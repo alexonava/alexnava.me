@@ -11,6 +11,7 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   MirroredRepeatWrapping,
+  PointLight,
   RepeatWrapping,
   RGBADepthPacking,
   ShaderMaterial,
@@ -354,6 +355,7 @@ test("scene quality reuses the probe's limits and opens its own context only wit
   const probe = {
     available: true,
     softwareRenderer: false,
+    gpuClass: "discrete",
     maxTextureSize: 8192,
     maxAnisotropy: 16,
   };
@@ -372,6 +374,13 @@ test("scene quality reuses the probe's limits and opens its own context only wit
   };
   const state = scene.createSceneQualityState({ ...options, caps });
   assert.equal(state.initialTier, "high");
+  const { gpuClass: _unnamed, ...nameless } = probe;
+  assert.equal(
+    scene.createSceneQualityState({ ...options, caps: scene.qualityCapsFromProbe(nameless) })
+      .initialTier,
+    "balanced",
+    "a probe that could not name the GPU does not start on high",
+  );
   assert.equal(contexts.length, 0, "probe limits need no second context");
 
   scene.createSceneQualityState({ ...options, caps: scene.qualityCapsFromProbe(undefined) });
@@ -1052,7 +1061,7 @@ test("shader warm-ups compile in their own task, hide waiting subjects and alway
   assert.equal(subject.visible, true);
 });
 
-async function mountainWarmupHarness(outcome, { shown = true } = {}) {
+async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {}) {
   const index = await source("scene/index.js");
   // Execute the real integration callbacks with the real hill and warm-up
   // owners; no WebGL context or whole-scene fixture is needed for this race.
@@ -1070,6 +1079,7 @@ async function mountainWarmupHarness(outcome, { shown = true } = {}) {
     invalidated = [];
   let integration, finish;
   const context = {
+    storm,
     WORLD: { SKY_DOME_RADIUS: 130, SUN_POSITION: [0, 0, -1] },
     assetTier: null,
     canvasShown: shown,
@@ -1101,7 +1111,11 @@ async function mountainWarmupHarness(outcome, { shown = true } = {}) {
     qualityDebug: {},
     rendering: {
       compileShaders(timeout, scope) {
-        const compile = { shown: integration.hillSilhouette.mesh.visible, scope };
+        const compile = {
+          shown: integration.hillSilhouette.mesh.visible,
+          scope,
+          ground: context.environmentRoot.visible,
+        };
         compiles.push(compile);
         return new Promise((resolve) => {
           compile.finish = resolve;
@@ -1154,13 +1168,83 @@ test("opening preparation warms the sky first and releases queued subjects only 
   assert.equal(h.shaderWarmup.pending, 2);
   for (const task of h.tasks.splice(0)) task();
   assert.ok(
-    h.compiles.slice(1).every((x) => x.scope === undefined),
-    "later work prepares the complete physical set",
+    h.compiles.slice(1).every((x) => x.scope === h.context.environmentRoot && x.ground),
+    "later work prepares all that stands on the ground, never the sky's drawing programs",
   );
   h.compiles.slice(1).forEach((x) => x.finish(true));
   await flush();
   assert.equal(h.shaderWarmup.pending, 0);
   h.hillSilhouette.dispose();
+});
+
+test("a tree opening's own warm-up, before the reveal, covers the whole scene", async () => {
+  const h = await mountainWarmupHarness("ready", { shown: false });
+  const opening = h.warmShaders("opening");
+  h.tasks.shift()();
+  assert.equal(h.compiles.length, 1);
+  assert.equal(h.compiles[0].scope, undefined);
+  assert.equal(h.compiles[0].ground, true);
+  assert.equal(h.context.environmentRoot.visible, false, "and the ground's visibility is back");
+  h.compiles[0].finish(true);
+  assert.equal(await opening, true);
+  h.hillSilhouette.dispose();
+});
+
+test("until it strikes, the lightning's bolt links after the reveal for sky and ground lights", async () => {
+  const bolt = {},
+    storm = { unstruck: bolt };
+  const h = await mountainWarmupHarness("ready", { storm });
+  const warm = h.warmShaders("lightning");
+  h.tasks.shift()();
+  assert.deepEqual(
+    h.compiles.map(({ scope, ground }) => [scope === bolt ? "bolt" : "ground", ground]),
+    [
+      ["bolt", false],
+      ["bolt", true],
+      ["ground", true],
+    ],
+  );
+  assert.equal(h.compiles[2].scope, h.context.environmentRoot);
+  h.compiles.forEach((x) => x.finish(true));
+  assert.equal(await warm, true);
+  // Once it has struck its program stays the one it draws with.
+  storm.unstruck = null;
+  h.warmShaders("tree");
+  h.tasks.shift()();
+  assert.equal(h.compiles.length, 4);
+  assert.equal(h.compiles[3].scope, h.context.environmentRoot);
+  h.compiles[3].finish(true);
+  h.hillSilhouette.dispose();
+});
+
+test("a compiled part of the scene does not count its own lights twice", async () => {
+  // Three r160's compile() gathers the target scene's visible lights, then the object's.
+  const counted = [];
+  const { rendering } = createRendering({
+    compile(objects, _camera, scene) {
+      let lights = 0;
+      const count = (object) => (lights += object.isPointLight ? 1 : 0);
+      scene.traverseVisible(count);
+      if (objects !== scene) objects.traverseVisible(count);
+      counted.push(lights);
+      return materialsOf(objects);
+    },
+  });
+  const root = new Group(),
+    geometry = new BoxGeometry(),
+    material = new MeshStandardMaterial();
+  root.add(new Mesh(geometry, material), new PointLight());
+  rendering.homeScene.add(root);
+  assert.equal(await rendering.compileShaders(), true);
+  assert.equal(await rendering.compileShaders(2000, root), true);
+  assert.deepEqual(counted, [1, 1], "the part takes the light set its draws will have");
+  // A detached part's lights are not in the scene yet, so they still count.
+  root.removeFromParent();
+  await rendering.compileShaders(2000, root);
+  assert.equal(counted[2], 1);
+  rendering.dispose();
+  geometry.dispose();
+  material.dispose();
 });
 
 test("a mountain commit after initial warm-ups stays hidden until its own programs settle", async () => {

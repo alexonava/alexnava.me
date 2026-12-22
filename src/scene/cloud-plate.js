@@ -43,11 +43,26 @@ function release(texture) {
   texture.image?.close?.();
 }
 
+// main.js requests the opening's plate beside the scene's scripts (scene.prefetchedSky). The
+// first plate asked for takes its response where the URL matches, and stops it otherwise.
+function fetchPlate(url, { signal }) {
+  const scene = globalThis.BabelSite?.scene,
+    early = scene?.prefetchedSky;
+  if (!early) return globalThis.fetch(url, { signal });
+  scene.prefetchedSky = null;
+  if (early.url !== url) {
+    early.abort();
+    return globalThis.fetch(url, { signal });
+  }
+  signal?.addEventListener("abort", early.abort, { once: true });
+  return early.response;
+}
+
 export async function loadCloudPlateTexture(
   url,
   signal,
   {
-    fetchImpl = globalThis.fetch,
+    fetchImpl = fetchPlate,
     decode = globalThis.createImageBitmap,
     limits = CLOUD_PLATE_LIMITS,
   } = {},

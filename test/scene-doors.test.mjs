@@ -306,16 +306,16 @@ test("a modifier alone, a browser shortcut or focus coming back to the page keep
   assert.equal(h.sceneDoors.state, "held");
 });
 
-test("the cap opens held doors after 10s of visible time; hidden time pauses it", () => {
+test("the cap opens held doors after 4s of visible time; hidden time pauses it", () => {
   const h = createHarness();
-  h.advance(4000);
+  h.advance(1500);
   h.setHidden(true);
   assert.match(h.classes, /\bis-paused\b/);
   h.advance(30000);
   assert.doesNotMatch(h.classes, /\bis-open\b/);
   h.setHidden(false);
   assert.doesNotMatch(h.classes, /\bis-paused\b/);
-  h.advance(5750);
+  h.advance(2250);
   assert.doesNotMatch(h.classes, /\bis-open\b/);
   h.advance(500);
   assert.match(h.classes, /\bis-open\b/);
@@ -324,13 +324,27 @@ test("the cap opens held doors after 10s of visible time; hidden time pauses it"
 test("the cap reads the stylesheet's own clock, so it always comes before the backstop", () => {
   const h = createHarness();
   // The page was hidden for most of the load: the script's own count would be far
-  // behind, but the stylesheet's clock (paused while hidden) says 9.8s of visible time.
-  h.setClock(9800);
+  // behind, but the stylesheet's clock (paused while hidden) says 3.8s of visible time.
+  h.setClock(3800);
   h.advance(250);
   assert.doesNotMatch(h.classes, /\bis-open\b/);
-  h.setClock(10050);
+  h.setClock(4050);
   h.advance(250);
   assert.match(h.classes, /\bis-open\b/);
+});
+
+test("a reveal after the cap finds the doors open and starts no second opening", () => {
+  const h = createHarness();
+  h.sceneDoors.light({ star: { x: 1188, y: 498, radius: 26.5 }, warm: 0.4, progress: 0.6 });
+  h.advance(4000);
+  assert.equal(h.sceneDoors.state, "open");
+  assert.equal(h.sceneDoors.closed, false, "the scene may start its tour as it fades in");
+  h.advance(300);
+  h.sceneDoors.open("revealed");
+  h.advance(1999);
+  assert.equal(h.doors.hidden, false);
+  h.advance(1);
+  assert.equal(h.doors.hidden, true, "they leave 2.3s after the cap, not after the reveal");
 });
 
 test("a backstop already under way finishes as it is, and the drawing gives way to it", () => {
@@ -343,7 +357,7 @@ test("a backstop already under way finishes as it is, and the drawing gives way 
   options.drawn(fake.drawing);
   h.advance(600);
   assert.match(h.classes, /\bis-drawn-only\b/);
-  // The script was held up past the stylesheet's backstop (11s on its clock).
+  // The script was held up past the stylesheet's backstop (5s on its clock).
   h.setClock(35400);
   h.sceneDoors.open("static");
   assert.doesNotMatch(h.classes, /\bis-open\b/, "no second opening over the first");
@@ -644,7 +658,8 @@ test("the stylesheet's failsafe, backstop and opening agree with the script and 
     rule(styles, ".scene-doors.is-held .scene-doors__leaf").match(/animation-delay: (\d+)ms/)?.[1],
   );
   assert.equal(backstop, constant("BACKSTOP_MS"));
-  assert.ok(backstop > constant("CAP_MS"), `${backstop}ms backstop`);
+  assert.equal(constant("CAP_MS"), 4000, "a slow load shows the title card by 4s");
+  assert.equal(backstop - constant("CAP_MS"), 1000, `${backstop}ms backstop`);
   // The stylesheet and the drawing open on one timing, travel and turn, and the doors
   // leave the page only after it.
   const doors = rule(styles, ".scene-doors");

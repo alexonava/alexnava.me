@@ -48,7 +48,8 @@
     saveData = false,
   }) {
     if (controls?.overrideTier) return controls.overrideTier;
-    if (isLean({ controls, caps, touchPrimary })) return "balanced";
+    const lean = isLean({ controls, caps, touchPrimary, viewport });
+    if (lean && !touchPrimary) return "balanced";
 
     // Respect metered connections and explicit data-saver settings before
     // spending on the full asset load.
@@ -63,8 +64,9 @@
     const phoneViewport = touchPrimary && shortSide > 0 && shortSide <= 500 && longSide <= 1000;
 
     if (memoryLimited || weakCaps) return "low";
-    if (cpuLimited) return "balanced";
-    if (phoneViewport) return "balanced";
+    if (cpuLimited || lean || phoneViewport) return "balanced";
+    // A GPU whose name says nothing may be built in: high would then stutter.
+    if (caps.gpuClass === "unknown") return "balanced";
 
     // iOS hides deviceMemory, so touch devices are judged by their viewport and
     // limits: phone-shaped viewports stay balanced for battery and thermals,
@@ -80,9 +82,14 @@
     return "high";
   }
 
-  // An integrated GPU on a desktop or laptop (touch devices keep their own path).
-  function isLean({ controls, caps = {}, touchPrimary = false }) {
-    return !controls?.overrideTier && !touchPrimary && caps?.gpuClass === "integrated";
+  // A GPU built into the processor on a laptop, a desktop or a tablet. Phones, by their
+  // short side, and touch Apple devices (iPads) keep the touch path.
+  function isLean({ controls, caps = {}, touchPrimary = false, viewport = {} }) {
+    if (controls?.overrideTier) return false;
+    if (!touchPrimary) return ["integrated", "apple"].includes(caps?.gpuClass);
+    return (
+      caps?.gpuClass === "integrated" && Math.min(viewport.width || 0, viewport.height || 0) > 500
+    );
   }
 
   function detectTouchPrimary() {

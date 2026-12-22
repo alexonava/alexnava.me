@@ -377,6 +377,127 @@ test("environment prepares once while detached and activates the ready grass at 
   }
 });
 
+test("hurried grass leaves idle time for timer tasks, and finishing it is immediate and exact", async () => {
+  const idle = grassIdleTasks(),
+    root = new Group(),
+    environment = createSceneEnvironment({ parent: root, groundHeight, profile });
+  try {
+    const ready = environment.prepareFilmDetail();
+    environment.setFilmTreatment(true);
+    await idle.step();
+    const hurried = environment.hurryFilmDetail();
+    // The idle task already asked for is the last; no idle time follows it.
+    await idle.step();
+    let asked = 0;
+    globalThis.requestIdleCallback = () => asked++;
+    const detail = await hurried;
+    assert.equal(asked, 0);
+    assert.equal(detail, await ready);
+    assert.equal(environment.root.children[0], detail.mesh);
+    environment.finishFilmDetail();
+    assert.equal(environment.root.children.length, 1, "nothing is left to finish");
+  } finally {
+    environment.dispose();
+    idle.restore();
+  }
+
+  const late = grassIdleTasks(),
+    cut = createSceneEnvironment({ parent: new Group(), groundHeight, profile });
+  const direct = createEstateGroundDetail(groundHeight);
+  try {
+    const ready = cut.prepareFilmDetail();
+    cut.setFilmTreatment(true);
+    await late.step();
+    assert.equal(cut.root.children.length, 0);
+    cut.finishFilmDetail();
+    const [mesh] = cut.root.children;
+    assert.ok(mesh, "the cut's own frame has the grass");
+    for (const name of ["position", "normal", "color", "aGrass"])
+      assert.deepEqual(
+        mesh.geometry.attributes[name].array,
+        direct.mesh.geometry.attributes[name].array,
+        name,
+      );
+    let freed = 0;
+    mesh.geometry.addEventListener("dispose", () => freed++);
+    await late.flush();
+    assert.equal((await ready).mesh, mesh, "the sliced build hands over the same grass");
+    assert.equal(cut.root.children.length, 1);
+    assert.equal(freed, 0);
+    cut.dispose();
+    assert.equal(freed, 1);
+  } finally {
+    direct.dispose();
+    cut.dispose();
+    late.restore();
+  }
+
+  const gone = grassIdleTasks(),
+    closed = createSceneEnvironment({ parent: new Group(), groundHeight, profile });
+  try {
+    const ready = closed.prepareFilmDetail();
+    await gone.step();
+    closed.dispose();
+    closed.finishFilmDetail();
+    await gone.flush();
+    assert.equal(await ready, null);
+    assert.equal(closed.root.children.length, 0);
+  } finally {
+    gone.restore();
+  }
+});
+
+test("the film's ground lands only once its grass stands, and a teardown meanwhile frees it", async () => {
+  for (const torn of [false, true]) {
+    const ground = new Mesh(new BoxGeometry(), new MeshStandardMaterial()),
+      original = ground.geometry,
+      terrain = new BoxGeometry();
+    let grown,
+      asked = 0,
+      settled = 0,
+      freed = 0;
+    terrain.addEventListener("dispose", () => freed++);
+    const grass = new Promise((resolve) => (grown = resolve));
+    const controller = createFilmScene({
+      ground,
+      groundHeight: () => 0,
+      skyMaterial: { uniforms: { sunColor: { value: new Color() } } },
+      rendering: { setFilmTreatment() {} },
+      atmosphere: { setFilmTreatment() {} },
+      groundDetail() {
+        asked++;
+        return grass;
+      },
+      loadTerrain: async () => ({
+        createEarthGeometry: async () => terrain,
+        settleRoots() {
+          settled++;
+          return Object.assign(() => 0, { ready: Promise.resolve(true), setActive() {} });
+        },
+      }),
+    });
+    controller.setActive(true);
+    for (let n = 0; n < 4; n++) await tick();
+    assert.equal(asked, 1);
+    assert.equal(settled, 0, "the roots seat the grass, so they wait for it");
+    assert.equal(controller.landed, false, "and so does the tour's cut to the ground");
+    // Off and on again meanwhile, the unshaded terrain never shows.
+    controller.setActive(false);
+    controller.setActive(true);
+    assert.equal(ground.geometry, original);
+    if (torn) controller.dispose();
+    grown(null);
+    for (let n = 0; n < 4; n++) await tick();
+    assert.equal(settled, torn ? 0 : 1);
+    assert.equal(controller.landed, !torn);
+    assert.equal(freed, torn ? 1 : 0);
+    controller.dispose();
+    assert.equal(freed, 1);
+    original.dispose();
+    ground.material.dispose();
+  }
+});
+
 test("pending grass activation and disposal never duplicate or leak the detached build", async () => {
   for (const cancel of [false, true]) {
     const idle = grassIdleTasks(),

@@ -355,6 +355,36 @@ test("the decoder bounds bytes and pixels, preserves alpha orientation, and clos
   assert.equal(closed, 3, "a late bitmap is closed even when its request ignored abort");
 });
 
+test("the opening's plate takes the page's early request once, and stops one for another file", async () => {
+  const saved = { site: globalThis.BabelSite, fetch: globalThis.fetch };
+  const decode = async () => ({ width: 2, height: 1, close() {} });
+  const reply = () => new Response(new Uint8Array([1, 2, 3]));
+  const fetched = [];
+  let stopped = 0;
+  const early = (url) => ({ url, response: Promise.resolve(reply()), abort: () => stopped++ });
+  try {
+    globalThis.fetch = async (url) => (fetched.push(url), reply());
+    globalThis.BabelSite = { scene: { prefetchedSky: early("/moon.webp") } };
+    const taken = new AbortController();
+    await loadCloudPlateTexture("/moon.webp", taken.signal, { decode });
+    assert.deepEqual(fetched, []);
+    assert.equal(globalThis.BabelSite.scene.prefetchedSky, null);
+    taken.abort();
+    assert.equal(stopped, 1, "the owner's timeout and disposal reach the early request");
+    await loadCloudPlateTexture("/moon.webp", new AbortController().signal, { decode });
+    assert.deepEqual(fetched, ["/moon.webp"], "it is taken once");
+    globalThis.BabelSite.scene.prefetchedSky = early("/moon-balanced.webp");
+    await loadCloudPlateTexture("/moon.webp", new AbortController().signal, { decode });
+    assert.deepEqual(fetched, ["/moon.webp", "/moon.webp"]);
+    assert.equal(stopped, 2, "a request for another tier's file is dropped");
+    assert.equal(globalThis.BabelSite.scene.prefetchedSky, null);
+  } finally {
+    globalThis.fetch = saved.fetch;
+    if (saved.site === undefined) delete globalThis.BabelSite;
+    else globalThis.BabelSite = saved.site;
+  }
+});
+
 test("the emitted cloud mask stays bounded and vanishes at the horizon, with no seam to fade", () => {
   const expression = cloudFieldGLSL()
     .match(/cp\.a=([^;]+);/)[1]
