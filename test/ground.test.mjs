@@ -1812,5 +1812,5 @@ test("the drifting mist lies below its ceiling on every film material, after its
   assert.equal(MIST_UNIFORMS.mistDrift.value.w, 0);
   const index = flatCode(source("src/scene/index.js"));
   assert.ok(index.includes("setMistShot(cinematic.shot?.name, filmActive && cinematicApplied);"));
-  assert.ok(index.includes("update(frame) { advanceMist(frame); }"));
+  assert.ok(index.includes("update(frame) { advanceMist(frame); advanceTreeBreeze(frame); }"));
 });

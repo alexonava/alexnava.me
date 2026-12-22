@@ -65,7 +65,12 @@ import {
 } from "three";
 import { createArchitectureAssetController, loadArchitectureAsset } from "./architecture-assets.js";
 import { createLanternMount } from "./lantern.js";
-import { createTreeArchitecture, prepareArchitecture } from "./architecture.js";
+import {
+  advanceTreeBreeze,
+  createTreeArchitecture,
+  prepareArchitecture,
+  setTreeBreezeTier,
+} from "./architecture.js";
 import { createSceneAtmosphere } from "./atmosphere.js";
 import { createSceneEnvironment } from "./environment.js";
 import {
@@ -545,12 +550,15 @@ const GROUND_WAIT_S = 6;
       subsystemRegistry.register({
         applyQuality(profile) {
           setMistTier(liteGround ? "lean" : profile?.tier);
+          setTreeBreezeTier(profile?.lean ? "lean" : profile?.tier);
         },
         update(frame) {
           advanceMist(frame);
+          advanceTreeBreeze(frame);
         },
       });
       setMistTier(liteGround ? "lean" : state.profile?.tier);
+      setTreeBreezeTier(state.profile?.lean ? "lean" : state.profile?.tier);
       const environmentSystem = createSceneEnvironment({
         groundHeight,
         parent: sceneRoot,

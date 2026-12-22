@@ -25,6 +25,10 @@ import {
   ENVIRONMENT_ROLES,
   ROCK_TEXT_LIGHTS,
   LANTERN_REACH,
+  TREE_BREEZE,
+  TREE_SWAY,
+  advanceTreeBreeze,
+  setTreeBreezeTier,
   FILM_GRADES,
   FLAME_STREAK,
   WET_BARK,
@@ -192,13 +196,63 @@ function sourceAsset(mapped) {
 function materialShader(material) {
   const shader = {
     uniforms: {},
-    vertexShader: "#include <common>\n#include <begin_vertex>",
+    vertexShader:
+      "#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <worldpos_vertex>",
     fragmentShader:
       "#include <common>\n#include <roughnessmap_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_physical_fragment>\n#include <lights_fragment_end>",
   };
   material.onBeforeCompile(shader);
   return shader;
 }
+
+test("the crown moves in a light breeze that pauses with the visitor, and its shadows rest", () => {
+  const source = sourceAsset(false),
+    tree = materialShader(materialFor(source, 1, "tree")),
+    rock = materialShader(materialFor(source, 1, "rock")),
+    vertex = tree.vertexShader;
+  // One set of phases for every tree program; the stones take none.
+  assert.equal(tree.uniforms.babelBreeze, TREE_BREEZE);
+  assert.doesNotMatch(rock.vertexShader, /babelBreeze/);
+  // Only the projected place moves: what the shadow map is read by is back at rest.
+  const moved = vertex.indexOf("transformed.xz +="),
+    projected = vertex.indexOf("#include <project_vertex>"),
+    rested = vertex.indexOf("transformed = babelRest;");
+  assert.ok(moved > 0 && moved < projected && projected < rested);
+  assert.ok(rested < vertex.indexOf("#include <worldpos_vertex>"));
+  // The roots, the trunk's foot and the wet and mossy bands stand still.
+  assert.ok(
+    vertex.includes(
+      `smoothstep(${TREE_SWAY.from.toFixed(1)}, ${TREE_SWAY.full.toFixed(1)}, position.y)`,
+    ),
+  );
+  assert.ok(TREE_SWAY.from > ROOT_MOSS.band[3]);
+  // Its clock holds for reduced motion and a pause, steps at most 0.1 s, and starts at rest.
+  setTreeBreezeTier("high");
+  const start = advanceTreeBreeze({ deltaSeconds: 5, reducedMotion: true });
+  assert.equal(start, 0);
+  assert.equal(TREE_BREEZE.value.z, 0, "as modelled until it runs");
+  assert.equal(advanceTreeBreeze({ deltaSeconds: 5, motionPaused: true }), 0);
+  assert.ok(Math.abs(advanceTreeBreeze({ deltaSeconds: 5 }) - 0.1) < 1e-9);
+  let limb = 0,
+    last = TREE_BREEZE.value.z;
+  for (let i = 0; i < 600; i++) {
+    advanceTreeBreeze({ deltaSeconds: 1 / 30 });
+    assert.ok(Math.abs(TREE_BREEZE.value.z - last) < 0.01, "it swells, never jumps");
+    last = TREE_BREEZE.value.z;
+    limb = Math.max(limb, last);
+  }
+  assert.ok(limb > 0.9 * TREE_SWAY.limb[0] && limb <= TREE_SWAY.limb[0]);
+  assert.ok(TREE_BREEZE.value.w > 0);
+  // Balanced moves the limbs alone; the lean path keeps the crown still.
+  setTreeBreezeTier("balanced");
+  advanceTreeBreeze();
+  assert.ok(TREE_BREEZE.value.z > 0 && TREE_BREEZE.value.w === 0);
+  setTreeBreezeTier("lean");
+  advanceTreeBreeze();
+  assert.equal(TREE_BREEZE.value.z, 0);
+  setTreeBreezeTier("high");
+  source.resources.forEach((resource) => resource.dispose());
+});
 
 test("non-lantern subjects cannot inherit self-illumination from supplied materials", () => {
   for (const role of ["tree", "rock"]) {
