@@ -21,6 +21,7 @@ export function createFilmScene({
   invalidate = () => {},
   tour,
   loadTerrain = () => import("./terrain-build.js"),
+  groundDetail = () => null,
 }) {
   let active = false,
     disposed = false,
@@ -82,20 +83,23 @@ export function createFilmScene({
         // its delegated height follows the visible ground until that commit.
         pending ||= loadTerrain()
           .then(async ({ createEarthGeometry, settleRoots }) => {
-            if (
-              disposed ||
-              !(terrain = await createEarthGeometry(
-                groundHeight,
-                EARTH,
-                rendering,
-                tour,
-                () => disposed,
-                typeof settleRoots === "function",
-              ))
-            )
-              return;
+            if (disposed) return;
+            const built = await createEarthGeometry(
+              groundHeight,
+              EARTH,
+              rendering,
+              tour,
+              () => disposed,
+              typeof settleRoots === "function",
+            );
+            if (!built) return;
+            // The roots' settlement seats the grass on this terrain and hangs the litter and
+            // the rushes under it, so the grass stands first; the film's ground has then
+            // landed with it (`landed`).
+            await groundDetail();
             // A terrain finished after disposal is freed, never kept.
-            if (disposed) return terrain.dispose();
+            if (disposed) return built.dispose();
+            terrain = built;
             // The sea (ocean.js, in the terrain's chunk) borrows the entry's shared GLSL and
             // uniforms, and adds the fault's own shots to the tree's list while it stands.
             settled = settleRoots?.(terrain, ground, rendering, groundHeight, invalidate, tour, {

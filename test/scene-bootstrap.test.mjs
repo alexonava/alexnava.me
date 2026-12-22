@@ -507,6 +507,19 @@ test("a cut to a tree shot waits for the film's own ground, which may land while
     /const groundPending = filmActive && filmScene\?\.active === true && !filmScene\.landed && !filmScene\.failed && cameraTour\?\.nextShot\?\.subject === "tree";/,
   );
   assert.match(index, /cutReady: !groundPending \|\| cameraTour\.waited >= GROUND_WAIT_S \}\)/);
+  // The Watch shows no ground, so its opening never waits for the grass; a tree opening does.
+  assert.match(
+    index,
+    /stage: \(\) => Promise\.all\(\[rendering\.environment\.ready, opening\.view === "tree" && filmDetailReady\]\),/,
+  );
+  // The film's ground lands on the finished grass, whose programs link as it joins; a cut
+  // that goes ahead of both has the rest of the grass built before its first frame.
+  assert.match(index, /groundDetail: \(\) => environmentSystem\.hurryFilmDetail\(\),/);
+  assert.match(index, /filmDetailReady\.then\(\(detail\) => detail && warmShaders\("grass"\)\);/);
+  assert.match(
+    index,
+    /if \(cinematic\.shot !== vortexShot\) \{ commitShotSky\(shotSun\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); growthRoot/,
+  );
   const terrain = flat(source("src/scene/terrain-build.js"));
   assert.match(
     terrain,

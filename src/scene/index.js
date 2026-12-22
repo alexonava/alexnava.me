@@ -787,6 +787,7 @@ const GROUND_WAIT_S = 6;
         skyMaterial: skyShell.material,
         invalidate: invalidateContent,
         tour: liveView,
+        groundDetail: () => environmentSystem.hurryFilmDetail(),
         onGroundChange(active) {
           environmentSystem.setFilmTreatment(active);
           hillSilhouette.setFilmTreatment(active);
@@ -987,6 +988,9 @@ const GROUND_WAIT_S = 6;
           }),
         );
       }
+      // Grass that joins after The watch's opening links before the cut that shows it.
+      if (opening.view !== "tree")
+        void filmDetailReady.then((detail) => detail && warmShaders("grass"));
       const lanternMount = createLanternMount({
         anisotropy: chooseAnisotropy(6),
         camera,
@@ -1015,11 +1019,13 @@ const GROUND_WAIT_S = 6;
           return asset;
         },
         onLanternReady: (asset) => lanternMount.stage(asset),
-        // The watch waits on the sky's own programs and capture and the film's detail
-        // (they link and build while the tree downloads), so its synchronous commit
-        // borrows a finished capture rather than blocking to introspect shaders in
-        // fromScene(). Its commit switches the film on and gives the camera the watch.
-        stage: () => Promise.all([rendering.environment.ready, filmDetailReady]),
+        // The watch waits on the sky's own programs and capture (they link while the tree
+        // downloads), so its synchronous commit borrows a finished capture rather than
+        // blocking to introspect shaders in fromScene(). Its commit switches the film on and
+        // gives the camera the watch. A tree opening shows the ground, so it waits on the
+        // grass too; The watch shows none, and the first shot that does has it (below).
+        stage: () =>
+          Promise.all([rendering.environment.ready, opening.view === "tree" && filmDetailReady]),
         onWatchReady() {
           const assemblyStart = sceneNow();
           setGroundedLighting(true);
@@ -1490,6 +1496,10 @@ const GROUND_WAIT_S = 6;
           // clock (estate-sky.js CLOUD_VORTEX.life): it is never seen forming; a refit keeps it.
           if (cinematic.shot !== vortexShot) {
             commitShotSky(shotSun);
+            // Every shot but The watch shows the ground: its grass is whole by now, since the
+            // film's ground lands on it, unless this cut stopped waiting for that ground
+            // (GROUND_WAIT_S) or a script stepped here.
+            if (cinematic.current !== "watch") environmentSystem.finishFilmDetail();
             // The plain's grass stands only in a shot that asks for it (directed-shots.js
             // `growth`: Lantern study), as in the owner's Artistic set (2026-10-27).
             growthRoot ??= homeScene.getObjectByName("estate-ground-growth") ?? null;

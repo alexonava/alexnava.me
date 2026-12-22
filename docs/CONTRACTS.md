@@ -133,18 +133,18 @@ The directed camera frames each shot by where the hero sits, which styles.css de
 
 Every scene name starts with `babel:`. Marks and measures are best effort: without User Timing nothing is recorded and nothing fails ([perf-marks.js](../src/scene/perf-marks.js)).
 
-| Name                   | Entry   | Emitted by             | Covers                                                                                                                      |
-| ---------------------- | ------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `babel:scene-request`  | mark    | main.js                | The scene script's request; with `babel:scene-entry`, both chunks' download and Three.js evaluation                         |
-| `babel:scene-entry`    | mark    | perf-marks.js          | The start of the entry chunk's evaluation, after the shared Three.js chunk evaluated                                        |
-| `babel:scene-eval`     | measure | perf-marks.js          | The entry chunk's evaluation, excluding Three.js                                                                            |
-| `babel:init`           | measure | index.js               | `initHomeScene()`                                                                                                           |
-| `babel:first-frame`    | measure | index.js               | The first frame that draws, at or before the reveal                                                                         |
-| `babel:reveal`         | mark    | index.js               | The first frame shown                                                                                                       |
-| `babel:glb-parse:ROLE` | measure | architecture-assets.js | Parsing a model: `tree`, `lantern`, `lichen-rock`, `weathered-stone`, `mountain-ridge`, `mountain-spine`, `mountain-summit` |
-| `babel:assembly:ROLE`  | measure | index.js               | Committing the `watch` or assembling the `tree`                                                                             |
-| `babel:shaders:LABEL`  | measure | index.js               | A shader warm-up, request to settle: `scene`, `ground`, `mountains`, `watch`, `tree`, `lantern`, `opening`                  |
-| `babel:ground-paint`   | measure | textures.js            | Painting the procedural ground canvases                                                                                     |
+| Name                   | Entry   | Emitted by             | Covers                                                                                                                           |
+| ---------------------- | ------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `babel:scene-request`  | mark    | main.js                | The scene script's request; with `babel:scene-entry`, both chunks' download and Three.js evaluation                              |
+| `babel:scene-entry`    | mark    | perf-marks.js          | The start of the entry chunk's evaluation, after the shared Three.js chunk evaluated                                             |
+| `babel:scene-eval`     | measure | perf-marks.js          | The entry chunk's evaluation, excluding Three.js                                                                                 |
+| `babel:init`           | measure | index.js               | `initHomeScene()`                                                                                                                |
+| `babel:first-frame`    | measure | index.js               | The first frame that draws, at or before the reveal                                                                              |
+| `babel:reveal`         | mark    | index.js               | The first frame shown                                                                                                            |
+| `babel:glb-parse:ROLE` | measure | architecture-assets.js | Parsing a model: `tree`, `lantern`, `lichen-rock`, `weathered-stone`, `mountain-ridge`, `mountain-spine`, `mountain-summit`      |
+| `babel:assembly:ROLE`  | measure | index.js               | Committing the `watch` or assembling the `tree`                                                                                  |
+| `babel:shaders:LABEL`  | measure | index.js               | A shader warm-up, request to settle: `scene`, `ground`, `mountains`, `watch`, `tree`, `lantern`, `lightning`, `grass`, `opening` |
+| `babel:ground-paint`   | measure | textures.js            | Painting the procedural ground canvases                                                                                          |
 
 Consumers:
 
