@@ -1861,6 +1861,9 @@ export const PUDDLE_MIRROR = Object.freeze({
   undulation: 0.006,
   undulationFade: Object.freeze([12, 34]),
   imageSoft: 0.45,
+  // In a shot with soft water edges, the mirrored sky's hue knee and blur (mud-ground.js SLATE_LOOK.soft): its bright banks pale as
+  // the film tone pales them in the sky, over `hue` scene units, and shallow water blurs it by `rough`.
+  soft: Object.freeze({ hue: 0.18, rough: 0.25 }),
   ggxKeep: 0.22,
   knee: 0.5,
   f0: 0.02,
@@ -2245,11 +2248,18 @@ ${
   #ifdef USE_ENVMAP
   float slateEnvRough = ${glsl(RIVER_RIPPLE.rough)}*slateRough+${glsl(RIVER_RIPPLE.roughTilt)}*slateRoughT;
   if (slateCoastStudy > .5) slateEnvRough = max(slateEnvRough, (.25+.5*slateRoughT)*slateBrink);
+  slateEnvRough = max(slateEnvRough, ${glsl(M.soft.rough)}*slateSoft);
   vec3 slateSkyW = textureCubeUV(envMap, slateR, slateEnvRough).rgb*envMapIntensity*${glsl(M.sky)}*(babelFlash.y > 0.0 ? 1.0+babelFlash.y*(1.0-slateBehindText()) : 1.0);
   #else
   vec3 slateSkyW = mix(mix(${glslVec(...M.horizon)}, fogColor, smoothstep(0.0, .1, slateR.y)), ${glslVec(...M.zenith)}, smoothstep(.12, .6, slateR.y));
   slateSkyW *= 1.0+${glsl(2 * M.cloud)}*(slateNoise((slateP.xz+slateR.xz*(60.0/max(slateR.y, .05)))/45.0)-.5)*smoothstep(.02, .12, slateR.y);
   #endif
+  // In a soft shot (mud-ground.js SLATE_LOOK.soft) the bright banks keep the pale hue the film tone gives them in the
+  // sky: dimmed by the Fresnel alone they came back as saturated red columns.
+  if (slateSoft > 0.0) {
+    vec3 slateHue = slateSkyW/(1.0+slateSkyW/${glsl(M.soft.hue)});
+    slateSkyW = slateHue*dot(slateSkyW, vec3(.2126, .7152, .0722))/max(dot(slateHue, vec3(.2126, .7152, .0722)), 1e-5);
+  }
   // The trunk and its root flare as a dark occluder.
   vec2 slateO = slateP.xz-${TRUNK_GLSL};
   float slateT = -dot(slateO, slateR.xz)/slateRA, slateTH = slateT*slateR.y, slateTD = length(slateO+slateT*slateR.xz), slateTrunk = 0.0;

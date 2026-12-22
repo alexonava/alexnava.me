@@ -1099,9 +1099,11 @@ test("the lazy ground shading extends only the slate's program, under its own ke
     assert.equal(count(fragment, "vSlateShade"), 7);
     // The puddle mirror: its own list, independent of the roots.
     assert.match(fragment, /^uniform vec4 slateDrip, slateFlame;\n[\s\S]*\n#define STANDARD/m);
+    assert.match(fragment, /float slateLevel;\nfloat slatePuddle = slateShoreAt\(slateLevel=/);
+    // In a shot with soft water edges the mirrored sky keeps its displayed hue at its own luminance.
     assert.match(
       fragment,
-      /float slateLevel;\nfloat slatePuddle = slateShoreAt\(slateLevel=/,
+      /if \(slateSoft > 0\.0\) \{\s*vec3 slateHue = slateSkyW\/\(1\.0\+slateSkyW\/0\.18\);/,
     );
     // Inside the puddle zones the grazing sky sheen and the wet sheen give way
     // to the mirror; beyond them (slateZoneW 0) every earlier term stays.
@@ -1118,7 +1120,7 @@ test("the lazy ground shading extends only the slate's program, under its own ke
     // without it.
     assert.match(
       fragment,
-      /#ifdef USE_ENVMAP\s*float slateEnvRough = [\d.]+\*slateRough\+[\d.]+\*slateRoughT;\s*if \(slateCoastStudy > \.5\) slateEnvRough = max\([^;]+;\s*vec3 slateSkyW = textureCubeUV\(envMap, slateR, slateEnvRough\)\.rgb\*envMapIntensity\*[\d.]+\*\(babelFlash\.y > 0\.0 \? 1\.0\+babelFlash\.y\*\(1\.0-slateBehindText\(\)\) : 1\.0\);\s*#else\s*vec3 slateSkyW = mix\(/,
+      /#ifdef USE_ENVMAP\s*float slateEnvRough = [\d.]+\*slateRough\+[\d.]+\*slateRoughT;\s*if \(slateCoastStudy > \.5\) slateEnvRough = max\([^;]+;\s*slateEnvRough = max\(slateEnvRough, 0\.25\*slateSoft\);\s*vec3 slateSkyW = textureCubeUV\(envMap, slateR, slateEnvRough\)\.rgb\*envMapIntensity\*[\d.]+\*\(babelFlash\.y > 0\.0 \? 1\.0\+babelFlash\.y\*\(1\.0-slateBehindText\(\)\) : 1\.0\);\s*#else\s*vec3 slateSkyW = mix\(/,
     );
     assert.match(fragment, /slatePuddle = mix\(slatePuddle, smoothstep\([^;]*\), slateZoneW\);/);
     assert.match(
