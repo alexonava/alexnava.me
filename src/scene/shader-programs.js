@@ -38,6 +38,18 @@ export function shaderWaitBudget(timeoutMs, clock = Date.now, document = globalT
   };
 }
 
+// Three r160 adds a compiled object's lights to the target scene's. One that already stands
+// in that scene would count its lights twice, and link programs its draws never use, so it
+// lends only its materials.
+function compileSubject(objects, scene) {
+  let above = objects?.parent,
+    lit = false;
+  while (above && above !== scene) above = above.parent;
+  if (above) objects.traverseVisible((object) => (lit ||= object.isLight === true));
+  if (!lit) return objects;
+  return { traverse: (callback) => objects.traverse(callback), traverseVisible() {} };
+}
+
 export function compilePrograms(renderer, objects, camera, targetScene, valid, timeoutMs = 2000) {
   let programs;
   const current = () => valid() && !renderer.getContext?.()?.isContextLost?.();
@@ -45,12 +57,14 @@ export function compilePrograms(renderer, objects, camera, targetScene, valid, t
     if (!current()) return Promise.resolve(false);
     programs = [
       ...new Set(
-        [...renderer.compile(objects, camera, targetScene)].flatMap((material) => {
-          const properties = renderer.properties.get(material);
-          return properties.programs
-            ? [...properties.programs.values()]
-            : [properties.currentProgram];
-        }),
+        [...renderer.compile(compileSubject(objects, targetScene), camera, targetScene)].flatMap(
+          (material) => {
+            const properties = renderer.properties.get(material);
+            return properties.programs
+              ? [...properties.programs.values()]
+              : [properties.currentProgram];
+          },
+        ),
       ),
     ];
     // Compilation runs in tasks, outside a frame boundary. Submit the batch

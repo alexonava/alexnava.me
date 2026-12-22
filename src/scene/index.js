@@ -496,10 +496,10 @@ const GROUND_WAIT_S = 6;
       // then a far bolt in the sky, and the flash on the lights, on its own clock and only
       // in film. A lazy chunk, fetched only in its season (the maelstrom's); it borrows
       // the entry's shared values (`lib`). The flash's text boxes are lent now, before any
-      // film material links. The chunk lands long before the reveal and takes the current
-      // quality and size; landing before the opening's warm-up, its bolt's program links
-      // in that one, else in its own.
+      // film material links. The chunk takes the current quality and size; landing before
+      // the opening's warm-up, its bolt's program links in that one, else in its own.
       lendFlashText(groundContacts);
+      let storm = null;
       if (vortexSeason)
         import("./lightning.js")
           .then(({ createLightning }) => {
@@ -528,6 +528,7 @@ const GROUND_WAIT_S = 6;
             subsystemRegistry.register(lightning);
             lightning.applyQuality(state.profile, { pixelRatio: renderer.getPixelRatio() });
             lightning.resize(viewport);
+            storm = lightning;
             if (qualityDebug) qualityDebug.lightning = lightning.state;
             if (openingShaderStarted || canvasShown) warmShaders("lightning");
           })
@@ -940,13 +941,31 @@ const GROUND_WAIT_S = 6;
             (!openingPrepared || opening.view === "watch")
           )
             return rendering.compileShaders(2000, atmosphereSystem.root);
+          // The opening's own warm-up covers all it draws. Once the scene shows, only what
+          // stands on the ground is new: the sky and the star keep the programs they draw
+          // with, which another set of lights would replace mid-shot. The lightning's bolt
+          // hangs with them, so until it has struck it links here on its own, for the
+          // lights of a sky shot and of a ground shot.
+          const revealed = canvasShown || openingBackgroundStarted;
+          const bolt = revealed ? (storm?.unstruck ?? null) : null;
           const visible = environmentRoot.visible;
-          environmentRoot.visible = true;
+          const links = [];
           try {
-            return rendering.compileShaders();
+            environmentRoot.visible = false;
+            if (bolt) links.push(rendering.compileShaders(2000, bolt));
+            environmentRoot.visible = true;
+            if (bolt) links.push(rendering.compileShaders(2000, bolt));
+            links.push(
+              revealed
+                ? rendering.compileShaders(2000, environmentRoot, environmentRoot)
+                : rendering.compileShaders(),
+            );
           } finally {
             environmentRoot.visible = visible;
           }
+          return links.length > 1
+            ? Promise.all(links).then((ready) => ready.every((linked) => linked === true))
+            : links[0];
         },
       });
       // A detail change before the reveal links the ground's new program.
