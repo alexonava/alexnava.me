@@ -25,6 +25,7 @@ import {
   COAST_MOOD,
   GLINT_MOOD,
   GRASS_MOOD,
+  GROWTH_SHOT,
   FLASH_GROUND,
   FLASH_UNIFORMS,
   LANTERN_MOOD,
@@ -1517,7 +1518,9 @@ const GROUND_WAIT_S = 6;
             // The plain's grass stands only in a shot that asks for it (directed-shots.js
             // `growth`: Lantern study), as in the owner's Artistic set (2026-10-27).
             growthRoot ??= homeScene.getObjectByName("estate-ground-growth") ?? null;
-            if (growthRoot) growthRoot.visible = !filmActive || Boolean(cinematic.shot?.growth);
+            const growthShown = !filmActive || Boolean(cinematic.shot?.growth);
+            if (growthRoot) growthRoot.visible = growthShown;
+            GROWTH_SHOT.value = growthShown ? 1 : 0;
             vortexHere =
               vortexSeason &&
               !state.profile.lean &&

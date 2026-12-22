@@ -723,6 +723,10 @@ test("foreground shader preserves the authored lighting hooks and fades complete
     mesh.onBeforeRender();
     assert.equal(shader.uniforms.grassTime, clock);
     assert.equal(shader.uniforms.foregroundChunkFade.value, 1);
+    // The tufts stand only in a shot with growth; every other piece always does.
+    assert.ok(
+      shader.vertexShader.includes("foregroundKeep*=max(grassShot,1.-step(1e-4,aGrass.y));"),
+    );
     assert.match(
       shader.vertexShader,
       /transformed=aForeground.xyz\+\(transformed-aForeground.xyz\)\*foregroundKeep/,

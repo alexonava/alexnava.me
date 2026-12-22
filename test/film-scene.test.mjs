@@ -26,7 +26,7 @@ import {
   estatePathDistance,
   streamDistance,
 } from "../src/scene/estate-ground-detail.js";
-import { GRASS_MOOD } from "../src/scene/film-light.js";
+import { GRASS_MOOD, GROWTH_SHOT } from "../src/scene/film-light.js";
 import { rockKeepouts } from "../src/scene/rock-scatter.js";
 import { createSceneEnvironment } from "../src/scene/environment.js";
 
@@ -659,11 +659,19 @@ test("a shot's grassInside reads the grass's colour inside its blades, and at 0 
     uniforms: {},
     vertexShader: "#include <common>\n#include <color_vertex>\n#include <begin_vertex>",
     fragmentShader:
-      "#include <common>\n#include <color_fragment>\n#include <normal_fragment_begin>\n#include <dithering_fragment>\n}",
+      "#include <common>\n#include <color_fragment>\n#include <normal_fragment_begin>\n#include <lights_fragment_end>\n#include <dithering_fragment>\n}",
   };
   material.onBeforeCompile(shader);
   // The mood's shared uniform, off unless a shot asks for it.
   assert.equal(shader.uniforms.grassInside, GRASS_MOOD);
+  // The stones and litter (no sky lean) take the sky's light in a shot without growth; the blades,
+  // and Lantern study, which has it, keep theirs.
+  assert.equal(shader.uniforms.grassShot, GROWTH_SHOT);
+  assert.equal(GROWTH_SHOT.value, 1, "as approved until a shot without growth is on screen");
+  assert.match(
+    shader.fragmentShader,
+    /reflectedLight\.indirectDiffuse \+= \(1\.-grassShot\)\*\(1\.-step\(1e-4, vGrassUp\)\)\*5\.00\*fogColor/,
+  );
   assert.equal(GRASS_MOOD.value, 0);
   // A centroid copy of the vertex colour, only where GLSL 3 has centroid
   // (WebGL2, where the film is multisampled), taken after color_vertex sets it.

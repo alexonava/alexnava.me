@@ -13,7 +13,7 @@ import { DEPTH_LAYER, stampDepthLayer } from "./depth-layers.js";
 import { mistHook } from "./drifting-mist.js";
 import { flashHook } from "./film-light.js";
 import { ESTATE, estatePathDistance, estatePoint } from "./estate-layout.js";
-import { GRASS_MOOD } from "./film-light.js";
+import { GRASS_MOOD, GROWTH_SHOT } from "./film-light.js";
 import { rockKeepouts } from "./rock-scatter.js";
 import { SLATE_PUDDLES, SLATE_STREAMS, riverAt, streamLines } from "./mud-ground.js";
 
@@ -99,6 +99,14 @@ if (grassInside > 0.0) diffuseColor.rgb = grassBase*mix(vColor, vGrassColor, gra
 // rather than standing as a dark card. Only the blades (their sky lean, aGrass.y,
 // is never 0); the litter and the stones stay opaque.
 export const GRASS_THROUGH = Object.freeze({ through: 0.3, forward: 0.6 });
+// Where the shot has no growth (film-light.js GROWTH_SHOT) the stones and litter take the sky's
+// light, as the ground they lie on does (this much of the air's colour, all of it from above).
+// Without it a stone's shaded side was a black disc on lit soil.
+export const STONE_SKY = 5;
+const STONE_LIGHT = `#include <lights_fragment_end>
+#ifdef USE_FOG
+reflectedLight.indirectDiffuse += (1.-grassShot)*(1.-step(1e-4, vGrassUp))*${STONE_SKY.toFixed(2)}*fogColor*(.5+.5*dot(normal, viewMatrix[1].xyz))*BRDF_Lambert(diffuseColor.rgb);
+#endif`;
 const GRASS_LIGHT = `void RE_Direct_Grass(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight) {
   RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
   reflectedLight.directDiffuse += step(1e-4, vGrassUp)*saturate(dot(-geometryNormal, directLight.direction))*directLight.color*BRDF_Lambert(material.diffuseColor)*${GRASS_THROUGH.through.toFixed(2)}*(1.-${GRASS_THROUGH.forward.toFixed(2)}*saturate(dot(geometryViewDir, directLight.direction)));
@@ -111,6 +119,7 @@ export function grassMaterial() {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.grassTime = time;
     shader.uniforms.grassInside = GRASS_MOOD;
+    shader.uniforms.grassShot = GROWTH_SHOT;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -123,9 +132,10 @@ export function grassMaterial() {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        `#include <common>\nvarying float vGrassUp;\nuniform float grassInside;\n${GRASS_INSIDE}`,
+        `#include <common>\nvarying float vGrassUp;\nuniform float grassInside;\nuniform float grassShot;\n${GRASS_INSIDE}`,
       )
       .replace("#include <color_fragment>", GRASS_INSIDE_COLOR)
+      .replace("#include <lights_fragment_end>", STONE_LIGHT)
       .replace(
         "#include <lights_lambert_pars_fragment>",
         `#include <lights_lambert_pars_fragment>\n${GRASS_LIGHT}`,
@@ -135,7 +145,7 @@ export function grassMaterial() {
         "#include <normal_fragment_begin>\nnormal = normalize(mix(normal, (viewMatrix*vec4(0., 1., 0., 0.)).xyz, vGrassUp));",
       );
   };
-  material.customProgramCacheKey = () => "estate-grass-v2";
+  material.customProgramCacheKey = () => "estate-grass-v3";
   material.userData.grassTime = time;
   // A lightning flash after the lights (film-light.js flashHook()) and the drifting
   // mist after the fog (drifting-mist.js): the growth, litter and rushes.

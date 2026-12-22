@@ -270,3 +270,7 @@ export const STONE_MOOD = { value: 0 };
 // the pixel (centroid).
 // Off (0) unless a shot asks for it.
 export const GRASS_MOOD = { value: 0 };
+// 1 in a shot with `growth` (directed-shots.js: Lantern study, kept as the owner approved it) and
+// without the film; 0 in the others, where the foreground's tufts are not drawn and its stones
+// take the sky's light (estate-ground-detail.js STONE_SKY). index.js sets it on each cut.
+export const GROWTH_SHOT = { value: 1 };
