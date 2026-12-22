@@ -5,7 +5,7 @@ The rules for visual, motion and typographic changes. Read them before changing 
 ## Principles
 
 - Calm by design: quiet on load, clear on click. Atmospheric, never generic dark UI or visual noise.
-- A motion picture at golden hour (the owner's pick of 2026-10-27, between night and a bright day). Every shot reads as a frame of film (`FILM_LOOK` in [postprocess.js](../src/scene/postprocess.js)): warm halation around the brightest lights, a cool print toe, fine midtone grain and a slight weave. The cel cloud banks are large and irregular, lit in volume: sunlit gold on their lit side, a dusk blue in shade, over a sky that runs from an amber horizon to a deep blue overhead (`GOLDEN_SKY` in [estate-sky.js](../src/scene/estate-sky.js)), deep enough that the light text keeps 5:1.
+- A motion picture at golden hour (the owner's pick of 2026-10-27, between night and a bright day). Every shot reads as a frame of film (`FILM_LOOK` in [postprocess.js](../src/scene/postprocess.js)): warm halation around the brightest lights, a cool print toe, fine midtone grain (soft specks, never a grid of cells) and a slight weave. The cel cloud banks are large and irregular, lit in volume: sunlit gold on their lit side, a dusk blue in shade, over a sky that runs from an amber horizon to a deep blue overhead (`GOLDEN_SKY` in [estate-sky.js](../src/scene/estate-sky.js)), deep enough that the light text keeps 5:1.
 - One gallery: every shot belongs to the same evening, with photographic materials and light beneath the layered cloud sky. Effects frame the scene quietly and preserve its natural surface detail.
 - Depth comes from gradients, light and procedural texture, not UI chrome.
 - Keep the current alignment and composition unless a task calls for a layout change.

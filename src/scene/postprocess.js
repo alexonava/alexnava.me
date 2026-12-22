@@ -49,8 +49,8 @@ void main() {
 //   shade keeps its form instead of clipping, and the grade's split tone a little stronger in film
 //   (`cool` shadows, `warm` highlights).
 // - `grain`: `strength` at mid-grey, weighted toward the midtones (`floor` of it in the
-//   deep shade and the highlights), in cells `cell` CSS px across, each channel `chroma`
-//   apart; at 24 frames a second and held with the scene.
+//   deep shade and the highlights), in soft specks `cell` CSS px across on a lattice turned `turn`
+//   degrees, each channel `chroma` apart, times `gain` (what the softening takes); at 24 frames a second and held with the scene.
 // - `weave`: the frame drifts up to `amount` CSS px on a slow wander, stepped at 24 frames
 //   a second, as film running through a gate; the bars, the text band and the page's
 //   text stay put, and it holds whenever the grain does.
@@ -70,7 +70,15 @@ export const FILM_LOOK = Object.freeze({
     cool: 0.2,
     warm: 0.15,
   }),
-  grain: Object.freeze({ on: 1, strength: 0.03, floor: 0.25, cell: 1.5, chroma: 0.35 }),
+  grain: Object.freeze({
+    on: 1,
+    strength: 0.03,
+    floor: 0.25,
+    cell: 1.5,
+    chroma: 0.35,
+    turn: 31,
+    gain: 1.35,
+  }),
   weave: Object.freeze({ on: 1, amount: 0.35 }),
 });
 
@@ -459,6 +467,10 @@ ${LENS_FLARE.ghosts.length ? "  vec2 g, e;\n" : ""}${LENS_FLARE.ghosts
     : ""
 }`;
 
+// The grain lattice's turn (FILM_LOOK.grain.turn): its cosine and sine.
+const GRAIN_TURN = [Math.cos, Math.sin].map((f) =>
+  lensNumber(Number(f((FILM_LOOK.grain.turn * Math.PI) / 180).toFixed(5))),
+);
 const VIGNETTE_GRAIN_SHADER = {
   name: "BabelVignetteGrainShader",
   uniforms: {
@@ -582,6 +594,13 @@ vec4 lensBlur(sampler2D map, vec2 uv, float radius, float nearCap, vec3 ground) 
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+// The film grain's hash, without a sine: a card's sine is too coarse this far from zero and
+// weaves a faint pattern through soft grain.
+float grainHash(vec2 p) {
+  vec3 q = fract(p.xyx * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
 }
 
 ${
@@ -741,9 +760,16 @@ void main() {
 
   if (uGrainEnabled == 1) {
     if (uLayered > 0.5) {
-      // Film grain (FILM_LOOK.grain): fine cells, each channel a little apart, strongest in the midtones.
-      vec2 g = floor(vUv / (uCssTexel * ${lensNumber(FILM_LOOK.grain.cell)})) + floor(fract(uGrainTime * vec2(0.618034, 0.414214)) * 97.0);
-      vec3 grain = vec3(hash(g) - 0.5) + ${lensNumber(FILM_LOOK.grain.chroma)} * (vec3(hash(g + 17.0), hash(g + 31.0), hash(g + 47.0)) - 0.5);
+      // Film grain (FILM_LOOK.grain): soft specks on a turned lattice that lands somewhere new each
+      // frame, so no row or column of cells shows; each channel a little apart (from the same
+      // four hashes), strongest in the midtones.
+      vec2 g = vUv / (uCssTexel * ${lensNumber(FILM_LOOK.grain.cell)});
+      g = vec2(${GRAIN_TURN[0]} * g.x - ${GRAIN_TURN[1]} * g.y, ${GRAIN_TURN[1]} * g.x + ${GRAIN_TURN[0]} * g.y) + fract(uGrainTime * vec2(0.618034, 0.414214)) * 97.0;
+      vec2 gi = floor(g), gf = g - gi;
+      gf *= gf * (3.0 - 2.0 * gf);
+      vec4 corners = vec4(grainHash(gi), grainHash(gi + vec2(1.0, 0.0)), grainHash(gi + vec2(0.0, 1.0)), grainHash(gi + 1.0)),
+        near = vec4((1.0 - gf.x) * (1.0 - gf.y), gf.x * (1.0 - gf.y), (1.0 - gf.x) * gf.y, gf.x * gf.y);
+      vec3 grain = ${lensNumber(FILM_LOOK.grain.gain)} * (vec3(dot(corners, near) - 0.5) + ${lensNumber(FILM_LOOK.grain.chroma)} * (vec3(dot(fract(corners * 17.0), near), dot(fract(corners * 31.0), near), dot(fract(corners * 47.0), near)) - 0.5));
       float gl = clamp(dot(color, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
       color += grain * uGrainStrength * mix(${lensNumber(FILM_LOOK.grain.floor)}, 1.0, 4.0 * gl * (1.0 - gl));
     } else {

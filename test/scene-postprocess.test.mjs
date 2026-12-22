@@ -1933,7 +1933,48 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   );
   assert.doesNotMatch(index, /setViewOffset/);
   // Film grain: in CSS-pixel cells, each channel a little apart, weighted toward the midtones.
-  assert.match(shader, /floor\(vUv \/ \(uCssTexel \* 1\.5\)\)/);
+  // Soft specks on a lattice turned off the screen's rows and columns, moved by a part of a
+  // cell each frame; four hashes a pixel, without a sine, serve all three channels.
+  const { cell, turn, gain } = FILM_LOOK.grain,
+    grainAt = shader.indexOf("vec2 g = vUv / (uCssTexel * "),
+    grain = shader.slice(grainAt, shader.indexOf("float gl = ", grainAt));
+  assert.ok(grain.startsWith(`vec2 g = vUv / (uCssTexel * ${cell});`));
+  assert.ok(turn > 20 && turn < 40 && gain > 1);
+  assert.match(grain, /\+ fract\(uGrainTime \* vec2\(0\.618034, 0\.414214\)\) \* 97\.0;/);
+  assert.equal(grain.match(/grainHash\(/g).length, 4);
+  assert.doesNotMatch(grain, /[^n]hash\(/i);
+  // The specks as the shader draws them, one CSS px a pixel: the step to the next pixel is as
+  // strong from every column and row of a 3 px period, where square cells left a grid.
+  const fract = (v) => v - Math.floor(v),
+    hash = (x, y) => {
+      const q = [x, y, x].map((v) => fract(v * 0.1031)),
+        d = q[0] * (q[1] + 33.33) + q[1] * (q[2] + 33.33) + q[2] * (q[0] + 33.33);
+      return fract((q[0] + q[1] + 2 * d) * (q[2] + d));
+    },
+    c = Math.cos((turn * Math.PI) / 180),
+    s = Math.sin((turn * Math.PI) / 180),
+    speck = (px, py) => {
+      const u = (px + 0.5) / cell,
+        v = (py + 0.5) / cell,
+        x = c * u - s * v + 12.3,
+        y = s * u + c * v + 45.6,
+        [i, j] = [Math.floor(x), Math.floor(y)],
+        [f, g] = [x - i, y - j].map((t) => t * t * (3 - 2 * t));
+      return (
+        (hash(i, j) * (1 - f) + hash(i + 1, j) * f) * (1 - g) +
+        (hash(i, j + 1) * (1 - f) + hash(i + 1, j + 1) * f) * g
+      );
+    };
+  for (const [dx, dy] of [
+    [1, 0],
+    [0, 1],
+  ]) {
+    const steps = [0, 0, 0];
+    for (let y = 0; y < 180; y++)
+      for (let x = 0; x < 180; x++)
+        steps[dx ? x % 3 : y % 3] += Math.abs(speck(x + dx, y + dy) - speck(x, y));
+    assert.ok(Math.min(...steps) > 0.9 * Math.max(...steps), "no grid of cells");
+  }
   assert.match(shader, /mix\(0\.25, 1\.0, 4\.0 \* gl \* \(1\.0 - gl\)\)/);
   // No canvas tooth over the sky: a woven one, fixed to the screen, read as a grid.
   assert.doesNotMatch(shader, /weft|warp/);
