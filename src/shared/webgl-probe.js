@@ -13,16 +13,31 @@
 
   const SOFTWARE_RENDERER_PATTERN =
     /swiftshader|llvmpipe|software (?:rasterizer|renderer)|microsoft basic render driver/i;
-  // GPUs built into the processor, by their renderer string: Intel's UHD, HD and Iris
-  // (not Arc), AMD's "Radeon(TM) Graphics", Vega and 7xxM/8xxM parts, Qualcomm's Adreno,
-  // Arm's Mali and Apple's base M-series chips, with NVIDIA's entry MX parts, which are no
-  // faster. Their pixel throughput is a fraction of a full discrete card's, so the scene
-  // takes its lean path on them (quality.js).
-  const INTEGRATED_GPU_PATTERN =
-    /\bintel\b.*\b(?:uhd|hd graphics|iris)\b|radeon(?:\(tm\))?\s+(?:graphics|vega|\d{3}m\b)|\badreno\b|\bmali\b|\bapple (?:gpu|m\d+)(?! (?:pro|max|ultra))|\bgeforce mx\d/i;
+  // The GPU's class from its renderer string, which sets the startup tier and the lean path
+  // (quality-tier.js): "integrated" is built into the processor, with NVIDIA's entry MX parts,
+  // which are no faster; "apple" is an Apple GPU, which Safari names no further ("Apple GPU")
+  // on Macs, iPhones and iPads alike; "discrete" is a card. Anything else is "unknown".
+  const GPU_CLASSES = [
+    // Firefox names a similar card in place of the real one. These two stand for a card or a
+    // processor's own GPU alike (any recent Radeon, any Arc), so they decide nothing.
+    ["unknown", /\br9 200 series\b.*or similar|\barc\b.*or similar/i],
+    // Apple's Pro, Max and Ultra chips draw like a card.
+    ["discrete", /\bapple m\d+ (?:pro|max|ultra)\b/i],
+    // Its base M chips, and the A chips ("A18 Pro") that a MacBook can carry too.
+    ["apple", /\bapple (?:gpu|[am]\d)/i],
+    // Intel's Arc cards (A770, Pro B50); Arc 140V, B390 and plain "Arc Graphics" are built in.
+    ["discrete", /\barc(?:\(tm\))? (?:pro )?(?:a\d|b(?!3\d\d))\d/i],
+    // AMD's: Radeon Graphics, R5 Graphics, 780M, 8060S, Vega up to 11, the Steam Deck's, the
+    // old APUs' HD numbers in G or D (HD 8650G, HD 7660D), and Firefox's stand-in for them
+    // (HD 3200 Graphics).
+    [
+      "integrated",
+      /\bintel\b|radeon(?:\(tm\))? (?:(?:r\d|hd 3200) )?graphics|radeon(?:\(tm\))? \d{3}m\b|radeon(?:\(tm\))? 80\d0s\b|radeon(?:\(tm\))? hd \d{4}[dg]\b|\bvega (?:[1-9]|1[01]|mobile)\b|\bamd custom gpu\b|\b(?:adreno|mali|immortalis|powervr|xclipse|videocore|v3d|tegra)\b|\bgeforce mx\d/i,
+    ],
+    ["discrete", /\b(?:nvidia|geforce|quadro|radeon|firepro)\b/i],
+  ];
   function gpuClassOf(renderer) {
-    if (!renderer) return "unknown";
-    return INTEGRATED_GPU_PATTERN.test(renderer) ? "integrated" : "discrete";
+    return GPU_CLASSES.find(([, pattern]) => pattern.test(renderer))?.[0] ?? "unknown";
   }
   let cachedCapabilities = null;
   let preparation = null;
@@ -170,7 +185,7 @@
           cachedCapabilities = Object.freeze({
             available: true,
             softwareRenderer: capabilities.softwareRenderer,
-            gpuClass: ["integrated", "discrete"].includes(capabilities.gpuClass)
+            gpuClass: ["integrated", "apple", "discrete"].includes(capabilities.gpuClass)
               ? capabilities.gpuClass
               : "unknown",
             maxTextureSize: capabilities.maxTextureSize,

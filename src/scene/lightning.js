@@ -768,6 +768,11 @@ export function createLightning({
 
   const controller = {
     lifecycleOrder: 35,
+    // The bolt, where the tier draws one, until it first strikes: its program has to link
+    // ahead of that (index.js). From then on it keeps the program it drew with.
+    get unstruck() {
+      return bolt && !disposed && settings.bolt.draw && !bolt.userData.event ? bolt : null;
+    },
     get state() {
       return state;
     },

@@ -320,6 +320,22 @@ test("a flash lights the banks, the film's materials, the ground and the mist, t
   rig.lightning.dispose();
 });
 
+test("the bolt asks for its program ahead of its first strike only, where the tier draws one", () => {
+  const strike = [{ at: 1, u: 0.7, v: 0.6, bolt: true, strength: 1 }];
+  const rig = lightningRig({ forceAt: strike });
+  rig.step(0.2);
+  assert.equal(rig.lightning.unstruck, rig.bolt);
+  rig.step(1);
+  assert.equal(rig.lightning.unstruck, null, "it has drawn: it keeps that program");
+  rig.lightning.dispose();
+  const balanced = lightningRig({ tier: "balanced", forceAt: strike });
+  assert.equal(balanced.lightning.unstruck, null, "balanced draws no bolt to link");
+  balanced.lightning.dispose();
+  const unlit = lightningRig({});
+  unlit.lightning.dispose();
+  assert.equal(unlit.lightning.unstruck, null);
+});
+
 test("a flash beside the frame lights the subjects from its side", () => {
   const rig = lightningRig({ forceAt: [{ at: 1, u: 2.4, v: 0.6, strength: 1 }] });
   rig.step(1);

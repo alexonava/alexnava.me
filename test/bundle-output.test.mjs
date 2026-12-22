@@ -8,7 +8,17 @@ import { createHash } from "node:crypto";
 
 import { promisify } from "node:util";
 
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  access,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 
 import path from "node:path";
 
@@ -212,7 +222,9 @@ test("preparation task scheduling stays lazy and outside the independent UI", as
   assert.match(tasks, /postTask/);
   assert.deepEqual(chunkImports(tasks), { static: [], dynamic: [] });
   const app = await readFile(await findHashedScript("app"), "utf8");
-  assert.doesNotMatch(app, /preparation-tasks/);
+  // The UI names the chunk to preload it, and carries none of it.
+  assert.deepEqual(app.match(/[\w./-]*preparation-tasks[\w.-]*/g), [`/scripts/${name}`]);
+  assert.doesNotMatch(app, /postTask/);
   assert.doesNotMatch([...loaded.values()].join("\n"), /priority:"user-visible"/);
 });
 
@@ -330,15 +342,37 @@ test("the film mountains' generator is a lazy chunk that imports only Three.js",
   assert.doesNotMatch(mountains, /BabelSite|initHomeScene|EstateMountains/);
 });
 
-test("the UI names exactly the scene entry's static chunks for modulepreload", async () => {
+test("the UI names exactly the scene entry's static chunks and every opening's lazy ones for modulepreload", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const { entry, loaded, lazy } = await sceneScripts();
   const named = new Set(app.match(/\/scripts\/scene\.[\w.-]+\.js/g) ?? []);
   const statics = [...loaded.keys()].filter((name) => name !== entry);
   assert.ok(statics.length >= 1, "the shared Three.js chunk is a static import");
-  assert.deepEqual([...named].sort(), statics.map((name) => `/scripts/${name}`).sort());
-  // The page names the entry; no lazy chunk is preloaded.
-  for (const name of [entry, ...lazy]) assert.ok(!app.includes(name), `${name} is named by the UI`);
+  const opening = ["cloud-plate", "preparation-tasks"].map((label) =>
+    [...lazy].find((name) => name.startsWith(`scene.${label}.`)),
+  );
+  assert.ok(opening.every(Boolean), "both stay lazy chunks");
+  assert.deepEqual(
+    [...named].sort(),
+    [...statics, ...opening].map((name) => `/scripts/${name}`).sort(),
+  );
+  // The page names the entry; no other lazy chunk is preloaded.
+  for (const name of [entry, ...lazy])
+    if (!opening.includes(name)) assert.ok(!app.includes(name), `${name} is named by the UI`);
+  // The plate each tier opens under is a published file.
+  const plates = [...new Set(app.match(/\/images\/materials\/cel-sky-[\w.-]+\.webp/g) ?? [])];
+  assert.deepEqual(
+    plates
+      .map((url) =>
+        url
+          .replace(/\.[a-f0-9]{8}\.webp$/, "")
+          .split("/")
+          .pop(),
+      )
+      .sort(),
+    ["cel-sky-moon", "cel-sky-moon-balanced"],
+  );
+  for (const url of plates) await access(path.join(path.dirname(scriptsDir), url));
   assert.match(app, /modulepreload/);
 });
 
@@ -374,7 +408,12 @@ test("Three.js does not leak into the UI bundle", async () => {
 test("the scene requests only slate maps and the three maps in their lazy owners", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const scene = await readSceneStatic();
-  assert.doesNotMatch(app, /images\/materials\//);
+  // The UI requests one map early: the sky plate each tier opens under.
+  const early = app.match(/images\/materials\/[\w-]+/g) ?? [];
+  assert.deepEqual([...new Set(early)].sort(), [
+    "images/materials/cel-sky-moon",
+    "images/materials/cel-sky-moon-balanced",
+  ]);
   assert.match(scene, /images\/materials\/slate-/);
   const materials = await readdir(path.join(projectRoot, "images", "materials"));
   assert.ok(
@@ -404,7 +443,7 @@ for (const [file, budget, owner] of [
     [`cel-sky-${key}-balanced.webp`, 224 * 1024, "scene.cloud-plate."],
   ]),
 ])
-  test(`${file} is fingerprinted and named only in its lazy owner`, async () => {
+  test(`${file} is fingerprinted and, in the scene, named only in its lazy owner`, async () => {
     const bytes = await readFile(path.join(projectRoot, "images", "materials", file)),
       hash = createHash("sha256").update(bytes).digest("hex").slice(0, 8),
       published = file.replace(".webp", `.${hash}.webp`),
@@ -421,7 +460,10 @@ for (const [file, budget, owner] of [
         !(await readFile(path.join(scriptsDir, other), "utf8")).includes(file.slice(0, -5)),
       );
     for (const text of loaded.values()) assert.ok(!text.includes(file.slice(0, -5)));
-    assert.ok(!(await readFile(await findHashedScript("app"), "utf8")).includes(file.slice(0, -5)));
+    // The opening's plate alone is also named by the UI, which requests it early.
+    const opening = file.startsWith("cel-sky-moon");
+    const app = await readFile(await findHashedScript("app"), "utf8");
+    assert.equal(app.includes(opening ? url : file.slice(0, -5)), opening);
   });
 
 test("dist/images publishes fingerprinted sources only under their hashed names", async () => {

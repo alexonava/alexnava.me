@@ -16,6 +16,7 @@ import {
   MeshStandardMaterial,
   NoBlending,
   NormalBlending,
+  Object3D,
   OneFactor,
   OneMinusSrcAlphaFactor,
   ShaderMaterial,
@@ -891,6 +892,36 @@ test("the cloud vortex turns about the star's eye, never over the reference bank
   material.dispose();
 });
 
+test("each cut sets the vortex's eye from the star's own position, a real point on the cloud plane", () => {
+  // Run index.js's own call with the scene's types: the star is an Object3D's position.
+  const index = source("src/scene/index.js"),
+    from = index.indexOf("cloudVortexCenter(\n"),
+    call = index.slice(from, index.indexOf(";", from));
+  const star = [-72.25, 50, -11.9],
+    camera = new PerspectiveCamera(),
+    material = skyMaterial();
+  camera.position.set(97.29, 26.38, -13.99);
+  camera.updateMatrixWorld();
+  const solarBody = { root: new Object3D() };
+  solarBody.root.position.set(...star);
+  const names = ["cloudVortexCenter", "camera", "vortexEye", "solarBody", "WORLD", "skyShell"];
+  const eye = new Function(...names, `return ${call}`)(
+    cloudVortexCenter,
+    camera,
+    new Vector3(),
+    solarBody,
+    { SKY_DOME_RADIUS: 130 },
+    { material },
+  );
+  assert.equal(eye, material.uniforms.uVortex.value);
+  const expected = cloudVortexCenter(camera.position, star, 130);
+  for (const key of ["x", "y", "z"]) {
+    assert.ok(Number.isFinite(eye[key]), `${key} is ${eye[key]}`);
+    assert.ok(Math.abs(eye[key] - expected[key]) < 1e-9);
+  }
+  material.dispose();
+});
+
 test("the maelstrom comes now and then, and each shot has it whole or not at all", () => {
   const [first, cycle, span] = CLOUD_VORTEX.life;
   assert.ok(Object.isFrozen(CLOUD_VORTEX.life));
@@ -1161,6 +1192,46 @@ test("film makes the sky shell opaque before the overlays switch, so the sky is 
   assert.equal(sky.blending, NormalBlending);
   assert.equal(stars.blending, AdditiveBlending);
   film.dispose();
+  atmosphere.dispose();
+  sky.dispose();
+  geometry.dispose();
+  ground.geometry.dispose();
+  ground.material.dispose();
+});
+
+test("the sky and the lens settle for film before anything links, so activation re-keys nothing", () => {
+  const { atmosphere, geometry } = overlayRig();
+  const sky = createEstateSkyMaterial({ sunDirection: new Vector3(0, 1, 0), shellOpacity: 0.52 });
+  const ground = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
+  const lens = [];
+  const rendering = {
+    setFilmTreatment: (active) => lens.push(active),
+    focusFilmShadow() {},
+    postprocessPipeline: { setFilmTreatment: (active) => lens.push(active) },
+  };
+  const create = () =>
+    createFilmScene({ ground, groundHeight, atmosphere, rendering, skyMaterial: sky });
+  const film = create();
+  assert.equal(sky.transparent, false);
+  assert.deepEqual(lens, [true]);
+  const linked = sky.version;
+  film.setActive(true);
+  assert.equal(sky.version, linked, "the opening's sky program is the film's");
+  film.setActive(false);
+  assert.equal(sky.transparent, true, "off, the baseline's compositing is back");
+  assert.ok(sky.version > linked);
+  const baseline = sky.version;
+  film.setActive(true);
+  assert.equal(sky.transparent, false);
+  assert.ok(sky.version > baseline);
+  film.dispose();
+  assert.equal(sky.transparent, true);
+  assert.deepEqual(lens, [true, true, false, true, false]);
+  // A film never turned on gives the sky back too.
+  const unused = create();
+  assert.equal(sky.transparent, false);
+  unused.dispose();
+  assert.equal(sky.transparent, true);
   atmosphere.dispose();
   sky.dispose();
   geometry.dispose();

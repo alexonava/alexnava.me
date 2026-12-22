@@ -175,6 +175,8 @@ test("main.js's startup tier is the one the scene's quality state starts on", as
     for (const caps of [
       { maxTextureSize: 8192, maxAnisotropy: 16, gpuClass: "discrete" },
       { maxTextureSize: 8192, maxAnisotropy: 16, gpuClass: "integrated" },
+      { maxTextureSize: 8192, maxAnisotropy: 16, gpuClass: "apple" },
+      { maxTextureSize: 8192, maxAnisotropy: 16, gpuClass: "unknown" },
       { maxTextureSize: 2048, maxAnisotropy: 16 },
       { maxTextureSize: 4096, maxAnisotropy: 4 },
     ])
@@ -1107,7 +1109,7 @@ test("composition profiles reframe portrait phones toward the estate", async () 
   assert.ok(portrait.sceneOffsetY > compact.sceneOffsetY);
 });
 
-test("an integrated GPU on a mouse-and-keyboard machine takes the lean path", async () => {
+test("a laptop's or tablet's own GPU takes the lean path", async () => {
   const scene = await loadQuality(createContext());
   const caps = { maxTextureSize: 8192, maxAnisotropy: 16, gpuClass: "integrated" };
   const controls = scene.readSceneQualityControls("");
@@ -1115,8 +1117,13 @@ test("an integrated GPU on a mouse-and-keyboard machine takes the lean path", as
   const viewport = { width: 1536, height: 864 };
   for (const [gpuClass, touchPrimary, tier] of [
     ["integrated", false, "balanced"],
+    ["apple", false, "balanced"],
     ["discrete", false, "high"],
-    ["unknown", false, "high"],
+    ["unknown", false, "balanced"],
+    ["integrated", true, "balanced"],
+    ["apple", true, "high"],
+    ["discrete", true, "high"],
+    ["unknown", true, "balanced"],
   ])
     assert.equal(
       scene.selectSceneQualityTier({
@@ -1127,7 +1134,7 @@ test("an integrated GPU on a mouse-and-keyboard machine takes the lean path", as
         touchPrimary,
       }),
       tier,
-      gpuClass,
+      `${gpuClass}${touchPrimary ? ", touch" : ""}`,
     );
   const state = scene.createSceneQualityState({
     caps,
@@ -1145,13 +1152,46 @@ test("an integrated GPU on a mouse-and-keyboard machine takes the lean path", as
   for (let step = state.stepDown({ profile }); step; step = state.stepDown({ profile: step }))
     caps1.push(step.dprCap);
   assert.deepEqual(caps1, [0.85, 0.7, 0.6]);
-  const touch = scene.createSceneQualityState({
-    caps,
-    touchPrimary: true,
-    viewport,
-    navigatorInfo,
-  });
-  assert.equal(touch.lean, false, "touch devices keep their own path");
+  // A Mac (Safari names every Apple GPU alike) is lean; an iPad with the same name, and
+  // every phone, keeps the touch path; a touch laptop or an Android tablet is lean.
+  const tablet = { width: 1024, height: 1366 };
+  const phone = { width: 412, height: 915 };
+  for (const [what, gpuClass, touchPrimary, size, lean, startup] of [
+    ["Mac", "apple", false, viewport, true, "balanced"],
+    ["iPad", "apple", true, tablet, false, "high"],
+    ["iPhone", "apple", true, { width: 390, height: 844 }, false, "balanced"],
+    ["Android phone", "integrated", true, phone, false, "balanced"],
+    ["Android tablet", "integrated", true, tablet, true, "balanced"],
+    ["touch laptop", "integrated", true, viewport, true, "balanced"],
+    ["touch laptop with a card", "discrete", true, viewport, false, "high"],
+    ["unnamed GPU", "unknown", false, viewport, false, "balanced"],
+  ]) {
+    const each = scene.createSceneQualityState({
+      caps: { ...caps, gpuClass },
+      touchPrimary,
+      viewport: size,
+      navigatorInfo,
+    });
+    assert.equal(each.lean, lean, what);
+    assert.equal(each.initialTier, startup, what);
+  }
+  // The lean path never lifts a touch device over the gates that keep its title card.
+  for (const limit of [
+    { navigatorInfo: { deviceMemory: 2, hardwareConcurrency: 8 } },
+    { saveData: true },
+    { caps: { ...caps, maxTextureSize: 2048 } },
+  ])
+    assert.equal(
+      scene.createSceneQualityState({
+        caps,
+        touchPrimary: true,
+        viewport: tablet,
+        navigatorInfo,
+        ...limit,
+      }).initialTier,
+      "low",
+      JSON.stringify(limit),
+    );
   const forced = scene.createSceneQualityState({
     caps,
     touchPrimary: false,
