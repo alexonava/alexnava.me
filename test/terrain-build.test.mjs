@@ -1101,7 +1101,7 @@ test("the lazy ground shading extends only the slate's program, under its own ke
     assert.match(fragment, /^uniform vec4 slateDrip, slateFlame;\n[\s\S]*\n#define STANDARD/m);
     assert.match(
       fragment,
-      /float slateLevel;\nfloat slatePuddle = smoothstep\(-\.04, \.04, slateLevel=/,
+      /float slateLevel;\nfloat slatePuddle = slateShoreAt\(slateLevel=/,
     );
     // Inside the puddle zones the grazing sky sheen and the wet sheen give way
     // to the mirror; beyond them (slateZoneW 0) every earlier term stays.

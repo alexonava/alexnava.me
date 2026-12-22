@@ -929,7 +929,7 @@ test("each ground shading has its own program cache key; the slate's shading nee
   // the night sky as standing water (SLATE_WATER above), no fog-colour sheen.
   assert.match(
     fragment,
-    /float slatePuddle = smoothstep\(-\.04, \.04, max\([^;]*-slateH, [^;]*\)\)\*\(1\.0-slateDry\);/,
+    /float slatePuddle = slateShoreAt\(max\([^;]*-slateH, [^;]*\)\)\*\(1\.0-slateDry\);/,
   );
   assert.equal(fragment.includes("slateSheen"), false);
   assert.equal(fragment.includes("mix(fogColor,"), false);
@@ -1548,6 +1548,7 @@ test("Portrait takes the whole look on its plain (a moonlit clearing, low mist, 
   // never a sheet over all of it), far enough out to reach the plain behind the tree.
   assert.equal(contacts.slatePools.value, look.pools);
   assert.ok(look.pools > 0.5 && look.pools < 1);
+  assert.equal(contacts.slateSoft.value, 1);
   assert.ok(SLATE_LOOK.pools.far[0] >= 60 && SLATE_LOOK.pools.far[1] > SLATE_LOOK.pools.far[0]);
   // Without a frame the look goes with the calm.
   slateCalmFor(contacts, portrait, 0, target);
@@ -1574,6 +1575,7 @@ test("the look's shading changes nothing until a shot asks for it", () => {
     "slateClearShade",
     "slateGloss",
     "slatePools",
+    "slateSoft",
     "slateShadowFade",
   ])
     assert.equal(shader.uniforms[name], contacts[name], name);
@@ -1582,6 +1584,23 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   assert.equal(contacts.slatePools.value, 0);
   assert.ok(fragment.includes("float slatePoolsAt(float h,float d){if(slatePools<=0.)return -1.;"));
   assert.match(fragment, /slatePoolsAt\(slateH, length\(vViewPosition\)\)\), mix\(-slateStreamBed/);
+  // The water's edge is a line unless a shot asks for a soft one (slateSoft): then it shoals
+  // through damp soil to dry about the same waterline. Lantern study keeps the ground it has.
+  assert.equal(contacts.slateSoft.value, 0);
+  assert.ok(
+    fragment.includes(
+      "return smoothstep(mix(-0.04,-0.25,slateSoft),mix(0.04,0.3,slateSoft),level);",
+    ),
+  );
+  assert.ok(fragment.includes("smoothstep(mix(0.42,0.32,slateSoft),mix(0.6,0.7,slateSoft),n)"));
+  assert.ok(fragment.includes("slateDamp=slateSoft*smoothstep(-0.6,0.0,level);"));
+  assert.deepEqual(
+    Object.values(DIRECTED_SHOTS)
+      .flat()
+      .filter(({ ground }) => ground?.soft)
+      .map(({ name }) => name),
+    ["Portrait", "Root and lantern"],
+  );
   assert.equal(shader.uniforms.slateMist, RANGE_MIST);
   // The moon's shadow fades from the subject only under a look (slateShadowFade.y > 0). On the
   // moving water (slateShadowWater, which terrain-build.js sets) its edge softens over

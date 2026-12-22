@@ -2445,7 +2445,7 @@ export function shadeSlatePuddles(shader, coastStudy = { value: 0 }) {
     ["fragmentShader", "|#define STANDARD", PUDDLE_HEAD],
     // The continuous water level (depth above the detail map's floor).
     ["fragmentShader", "|float slatePuddle =", "float slateLevel;\n"],
-    ["fragmentShader", "float slatePuddle = smoothstep(-.04, .04, |", "slateLevel="],
+    ["fragmentShader", "float slatePuddle = slateShoreAt(|", "slateLevel="],
     // Only inside the puddle zones (slateZoneW: the level's zone term is
     // positive; beyond them nothing changes): a soft shore at least a couple
     // of pixels wide, a damp margin that follows the cracks, and the thin

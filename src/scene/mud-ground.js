@@ -875,6 +875,8 @@ export function createSlateContacts(values = new Float32Array(SLATE_CONTACTS * 4
     slateGloss: { value: { x: 0, y: 0, z: 0, w: 0 } },
     // The rain pools' fill on the plain (SLATE_LOOK.pools), 0 for none.
     slatePools: { value: 0 },
+    // Whether the wet ground's edges are soft (SLATE_LOOK.soft), 0 or 1.
+    slateSoft: { value: 0 },
     slateShadowFade: { value: { x: 0, y: 0 } },
   };
 }
@@ -948,6 +950,15 @@ export const SLATE_LOOK = Object.freeze({
     patch: Object.freeze([0.42, 0.6]),
     far: Object.freeze([90, 160]),
   }),
+  // Where a shot asks, standing water shoals through damp soil to dry instead of ending at a
+  // line: the pools' patches ease wider about the same waterline, the water fades in over
+  // `shore` (levels) and the soil beside it is damp over `damp`, up to `darken` darker.
+  soft: Object.freeze({
+    patch: Object.freeze([0.32, 0.7]),
+    shore: Object.freeze([-0.25, 0.3]),
+    damp: Object.freeze([-0.6, 0]),
+    darken: 0.36,
+  }),
 });
 function slateLookFor(contacts, look, azimuth = 0, at = null) {
   const clear = contacts.slateClear.value,
@@ -981,6 +992,7 @@ function slateLookFor(contacts, look, azimuth = 0, at = null) {
     gloss.w = look.gloss.cool ?? 1;
   } else gloss.z = 0;
   pools.value = look?.pools ?? 0;
+  contacts.slateSoft.value = look?.soft ? 1 : 0;
   const fade = look?.shadow;
   shadow.x = fade ? fade[0] : 0;
   shadow.y = fade ? Math.max(fade[1], fade[0] + 0.01) : 0;
@@ -1295,10 +1307,14 @@ const FAR_MAP = `
 // slateBehind() measures it.
 const LOOK = SLATE_LOOK;
 const POOLS = LOOK.pools;
-const LOOK_GLSL = `uniform vec4 slateClear, slateClearLight, slateClearShade, slateMist, slateGloss;
+// A value eased to its soft one where the shot asks (slateSoft).
+const softly = (value, soft) => `mix(${glslNumber(value)},${glslNumber(soft)},slateSoft)`;
+const LOOK_GLSL = `float slateDamp = 0.0;
+uniform vec4 slateClear, slateClearLight, slateClearShade, slateMist, slateGloss;
 uniform vec2 slateShadowFade;
-uniform float slatePools;
-float slatePoolsAt(float h,float d){if(slatePools<=0.)return -1.;float n=${POOLS.cells.map((cell, i) => `${glslNumber(POOLS.weights[i])}*slateNoise(vMudWorld.xz/${glslNumber(cell)}${i ? "+" + glslNumber(5.1) : ""})`).join("+")};return mix(slatePools*smoothstep(${POOLS.patch.map(glslNumber).join(",")},n)-h,-1.,smoothstep(${POOLS.far.map(glslNumber).join(",")},d));}
+uniform float slatePools, slateSoft;
+float slatePoolsAt(float h,float d){if(slatePools<=0.)return -1.;float n=${POOLS.cells.map((cell, i) => `${glslNumber(POOLS.weights[i])}*slateNoise(vMudWorld.xz/${glslNumber(cell)}${i ? "+" + glslNumber(5.1) : ""})`).join("+")};return mix(slatePools*smoothstep(${POOLS.patch.map((v, i) => softly(v, LOOK.soft.patch[i])).join(",")},n)-h,-1.,smoothstep(${POOLS.far.map(glslNumber).join(",")},d));}
+float slateShoreAt(float level){slateDamp=slateSoft*smoothstep(${LOOK.soft.damp.map(glslNumber).join(",")},level);return smoothstep(${softly(-0.04, LOOK.soft.shore[0])},${softly(0.04, LOOK.soft.shore[1])},level);}
 float slateGlossT = 0.0, slateGlossW = 0.0;
 float slateTextGap(vec4 r,vec2 v){return length(max(max(r.xy-v,v-r.zw),0.)*vec2(slateAspect,1.)/min(slateAspect,1.));}
 float slateWaterFar(float d){return smoothstep(mix(${glslNumber(SLATE_WATER.far[0])},${glslNumber(LOOK.gloss.far[0])},slateGlossT),mix(${glslNumber(SLATE_WATER.far[1])},${glslNumber(LOOK.gloss.far[1])},slateGlossT),d);}
@@ -1596,7 +1612,7 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
       float slateStreamJoin, slateStreamR, slateStreamBend;
       vec4 slateStreamQ = slateStreamAt(vMudWorld.xz, slateStreamDir, slateStreamJoin, slateStreamR, slateStreamBend);
       float slateStreamCalm = smoothstep(${glslNumber(SLATE_STREAMS.calm.from)}, ${glslNumber(SLATE_STREAMS.calm.from + SLATE_STREAMS.calm.span)}, slateStreamQ.y);
-      float slatePuddle = smoothstep(-.04, .04, max(max(max(${PUDDLE_GLSL}*(${glslNumber(SLATE_PUDDLES.fill)}+.4*slateNoise(vMudWorld.xz*.9))-slateH, slatePoolsAt(slateH, length(vViewPosition))), ${STREAM_LEVEL}), ${RIVER_LEVEL}))*(1.0-slateDry);
+      float slatePuddle = slateShoreAt(max(max(max(${PUDDLE_GLSL}*(${glslNumber(SLATE_PUDDLES.fill)}+.4*slateNoise(vMudWorld.xz*.9))-slateH, slatePoolsAt(slateH, length(vViewPosition))), ${STREAM_LEVEL}), ${RIVER_LEVEL}))*(1.0-slateDry);
       float slateLanternPuddle = slatePuddle*max(1.0-smoothstep(1.0, 1.4, slateRiverR), 1.0-smoothstep(1.0, 1.4, slateStreamR));
       slateWet = max(slateWet, slatePuddle);
       // The banks (SLATE_BANKS): the wet band beyond the waterline, and through the stream's bends its cut bank (outside) and silt bar (inside).
@@ -1615,6 +1631,7 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
       float slateAo = 0.0;
       for (int i = 0; i < ${SLATE_CONTACTS}; i++) slateAo = max(slateAo, (1.0-smoothstep(.55, 1.35, length(vMudWorld.xz-slateContacts[i].xy)/max(slateContacts[i].z, .001)))*slateContacts[i].w*(i < 2 ? 1.0 : slateRockContact));
       diffuseColor.rgb *= 1.0 - slateAo*slateContactGain;
+      diffuseColor.rgb *= 1.0 - ${glslNumber(LOOK.soft.darken)}*slateDamp*(1.0-slatePuddle)*(1.0-slateDry);
       #ifdef SLATE_MUD_FLAT
       // The coast's bedrock (terrain-build.js COAST_ROCK) is matte stone, not the plain's damp film.
       roughnessFactor = mix(roughnessFactor, SLATE_ROCK_ROUGH, slateBedrock); slateWet *= 1.0-slateBedrock*SLATE_ROCK_DRY;

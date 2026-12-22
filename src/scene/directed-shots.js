@@ -183,6 +183,7 @@ export const DIRECTED_SHOTS = {
         },
         mist: { color: [0.23, 0.26, 0.335], amount: 0.8 },
         gloss: { film: 0.65, gain: 1, cool: 0 },
+        soft: true,
         shadow: [12, 30],
         // After the rain water stands on the plain in its low spots (the owner's ask of
         // 2026-10-23, "more reflection on the dirt", B Rain pools; mud-ground.js SLATE_LOOK.pools).
@@ -336,7 +337,7 @@ export const DIRECTED_SHOTS = {
       focus: { width: 0.3, depth: [-0.1, 0.32] },
       margin: 0.91,
       anchor: [0.52, 0.64],
-      ground: AFTER_RAIN,
+      ground: { ...AFTER_RAIN, soft: true },
       portrait: {
         focus: { width: 0.25, depth: [-0.1, 0.32] },
         anchor: [0.55, 0.66],
