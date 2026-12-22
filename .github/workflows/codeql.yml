@@ -1,0 +1,59 @@
+name: CodeQL
+
+# Replaces CodeQL default setup, which skips pull requests whose head
+# Dependabot pushed, so the required checks never reported on them. GitHub
+# rejects these uploads while default setup is on.
+on:
+  # No branch or path filter: a required check must report on every pull request.
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "32 15 * * 5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push replaces a pull request's run and reports on the newer commit.
+# Runs on main are never cancelled midway.
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    # Branch protection requires "Analyze (javascript-typescript)" and
+    # "Analyze (actions)" by name. No job-level if: a skipped job would pass.
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - actions
+          - javascript-typescript
+          - python
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The default query suite and the remote threat model, both by omission.
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      # Default setup's categories, so alert history carries over.
+      - name: Analyze and upload results
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

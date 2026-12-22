@@ -38,7 +38,7 @@ Outside `docs/`:
 
 **Reviewing a pull request.**
 
-- CI and CodeQL are green: `build`, `audit`, CodeQL's two analyses and, for a same-repository branch, `preview`.
+- CI and CodeQL are green: `build`, `audit`, CodeQL's three `Analyze` checks and, for a same-repository branch, `preview`.
 - The diff holds no `dist/` output, no new dependency and no workflow or secret change without the owner's authorization (AGENTS.md rule 6).
 - Every changed test value is a deliberate lock change with its reason ([Testing](TESTING.md#locked-values)).
 - Docs that state a changed behaviour, value or command are updated in the same pull request.
@@ -52,6 +52,8 @@ Outside `docs/`:
 1. `build`: `npm ci`, `audit:ci`, `format:check`, `verify`, `npm test` and `build:dist`, uploading `dist/` as the `site-dist` artifact.
 2. `audit`: Lighthouse on that artifact ([Testing](TESTING.md#lighthouse)).
 3. `preview`, for branches in this repository only: once the `preview` environment's approval is given, deploys the artifact to the Pages alias `preview-SLUG` and smoke-checks it; `comment` posts the URL on the pull request. `SLUG` is the branch name in lower case, with each character outside `a–z`, `0–9` and `-` replaced by `-`, runs of `-` collapsed to one and leading and trailing `-` removed, then cut to 20 characters (a trailing `-` removed again); if nothing remains it is `run-` and the run's id.
+
+[codeql.yml](../.github/workflows/codeql.yml) scans the same pull request ([Operations](OPERATIONS.md#code-scanning)).
 
 Merging the approved pull request releases through [deploy.yml](../.github/workflows/deploy.yml) ([Operations](OPERATIONS.md#deploy-and-smoke-checks)).
 
