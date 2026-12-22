@@ -17,6 +17,7 @@ import {
 } from "three";
 import {
   CLIFF,
+  CLIFF_STONE,
   COAST,
   COAST_SHADOW,
   COAST_SHOTS,
@@ -364,7 +365,15 @@ test("the cliffs cover the terrain's drop with their shelf, fall below the sea, 
   assert.equal(child.name, "estate-stacks");
   assert.equal(child.material, cliff.material);
   // The stacks: their own rock darker than the cliffs', a weedy band about their foot.
-  assert.ok(cliff.material.fragmentShader.includes(`float stack=step(1.5,vC.y),hs=vW.y-vSeaY+`));
+  assert.ok(cliff.material.fragmentShader.includes(`float hs=vW.y-vSeaY+`));
+  // Their beds run by their own height, leaning as they do.
+  assert.ok(
+    cliff.material.fragmentShader.includes("stack=step(1.5,vC.y),up=mix(vRock.y,vC.z,stack);"),
+  );
+  // In the shade a stack's face stays darker than a cliff's, its lift for the coast's studies
+  // (a quarter) included.
+  const [cliffSky, stackSky] = CLIFF_STONE.sky;
+  assert.ok(STACKS.wet * 1.25 * (1 + stackSky) < 1 + cliffSky);
   assert.ok(
     cliff.material.fragmentShader.includes(
       `alb*=mix(1.,${STACKS.wet},stack)*mix(vec3(1.),mix(vec3(`,

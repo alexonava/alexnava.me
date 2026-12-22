@@ -36,6 +36,14 @@ const height = filmHeight(context.window.BabelSite.scene.groundHeight, true),
       "5409d1d0c1b9992b400f49ceb9ea26873494b31eee5e37f16b053ea79385ea69",
     ],
   };
+// A stack's shape is its baseline's to the byte. Its third cliff attribute was a constant 1; it
+// now carries the height up the stack itself, so its beds lean with it (checked below).
+function shape(geometry) {
+  const plain = geometry.clone(),
+    marks = plain.attributes.aCliff;
+  for (let i = 0; i < marks.count; i++) marks.setZ(i, 1);
+  return plain;
+}
 function fingerprint(geometry) {
   const hash = createHash("sha256");
   for (const [name, attribute] of Object.entries(geometry.attributes))
@@ -102,7 +110,16 @@ for (const tier of ["high", "balanced"])
       }
       assert.ok(slices > 150, "preparation can yield throughout both expensive builders");
       for (const [i, geometry] of [prepared.cliff, prepared.stacks].entries()) {
-        assert.equal(fingerprint(geometry), baseline[tier][i], "physical bedding byte baseline");
+        assert.equal(
+          fingerprint(i ? shape(geometry) : geometry),
+          baseline[tier][i],
+          "physical bedding byte baseline",
+        );
+        if (i) {
+          const up = geometry.attributes.aCliff.array.filter((_, at) => at % 3 === 2);
+          assert.ok(up.every((n) => n >= 1));
+          assert.ok(Math.max(...up) > 1 + settings.stacks.base + 15, "beds run up the stack");
+        }
         assert.deepEqual(geometry.groups, original[i].groups);
         assert.deepEqual(geometry.userData, original[i].userData);
         assert.deepEqual(geometry.index?.array, original[i].index?.array);

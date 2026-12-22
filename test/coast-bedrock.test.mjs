@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MeshStandardMaterial, ShaderLib } from "three";
-import { coastDistance, COAST } from "../src/scene/ocean.js";
+import { coastDistance, COAST, SHORE } from "../src/scene/ocean.js";
 import { configureGroundShading } from "../src/scene/mud-ground.js";
 import {
   COAST_BEDROCK,
+  COAST_ROCK,
   coastBedrockWeight,
   shadeCoastBedrock,
   shadeSlateGround,
@@ -75,6 +76,17 @@ test("the shelf and ground share optional albedo and detail bindings without rec
     /\*rockR,slateBedrock\)\);\n\}else normal=normalize\(mix\(normal,nonPerturbedNormal,slateBedrock\*\.8\)\);/,
   );
   material.dispose();
+});
+
+test("the coast's bedrock runs dark and whole past the shelf, breaks raggedly, and never reaches the tree's ground", () => {
+  const { band, ragged, shelf, line } = COAST_ROCK;
+  // Whole and at the shelf's own tone where the ground meets the shelf's inner edge.
+  assert.ok(SHORE.shelf + ragged[0] < Math.min(band[0], shelf[1]));
+  assert.ok(shelf[0] < 1, "darkened toward the shelf, never the shelf lightened toward it");
+  // Its edge wanders further than it fades, so it reads as broken rock, not a soft strip.
+  assert.ok(ragged[1] > band[1] - band[0]);
+  // The tree's ground, 60 units about the trunk, lies past its farthest reach.
+  assert.ok(COAST.offset - line - 60 > band[1] + ragged[1]);
 });
 
 test("missing bedrock anchors leave every shader field and borrowed binding unchanged", () => {
