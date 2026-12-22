@@ -1168,6 +1168,46 @@ test("film makes the sky shell opaque before the overlays switch, so the sky is 
   ground.material.dispose();
 });
 
+test("the sky and the lens settle for film before anything links, so activation re-keys nothing", () => {
+  const { atmosphere, geometry } = overlayRig();
+  const sky = createEstateSkyMaterial({ sunDirection: new Vector3(0, 1, 0), shellOpacity: 0.52 });
+  const ground = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
+  const lens = [];
+  const rendering = {
+    setFilmTreatment: (active) => lens.push(active),
+    focusFilmShadow() {},
+    postprocessPipeline: { setFilmTreatment: (active) => lens.push(active) },
+  };
+  const create = () =>
+    createFilmScene({ ground, groundHeight, atmosphere, rendering, skyMaterial: sky });
+  const film = create();
+  assert.equal(sky.transparent, false);
+  assert.deepEqual(lens, [true]);
+  const linked = sky.version;
+  film.setActive(true);
+  assert.equal(sky.version, linked, "the opening's sky program is the film's");
+  film.setActive(false);
+  assert.equal(sky.transparent, true, "off, the baseline's compositing is back");
+  assert.ok(sky.version > linked);
+  const baseline = sky.version;
+  film.setActive(true);
+  assert.equal(sky.transparent, false);
+  assert.ok(sky.version > baseline);
+  film.dispose();
+  assert.equal(sky.transparent, true);
+  assert.deepEqual(lens, [true, true, false, true, false]);
+  // A film never turned on gives the sky back too.
+  const unused = create();
+  assert.equal(sky.transparent, false);
+  unused.dispose();
+  assert.equal(sky.transparent, true);
+  atmosphere.dispose();
+  sky.dispose();
+  geometry.dispose();
+  ground.geometry.dispose();
+  ground.material.dispose();
+});
+
 test("every part of the star writes the star's layer mask, and the glow faces the lens", () => {
   const parent = new Group(),
     camera = new PerspectiveCamera();

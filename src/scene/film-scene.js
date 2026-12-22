@@ -33,6 +33,11 @@ export function createFilmScene({
     undo = [];
   const releasePrelink = () => prelink?.then((handle) => handle?.release());
   const originalGeometry = ground.geometry;
+  // The scene opens in film: the sky is opaque and the lens graded for it before anything
+  // links, so turning the film on changes no program. Turning it off restores both.
+  const skyTransparent = skyMaterial.transparent;
+  skyMaterial.transparent = false;
+  rendering.postprocessPipeline?.setFilmTreatment?.(true);
   return {
     lifecycleOrder: 18,
     get ready() {
@@ -133,21 +138,22 @@ export function createFilmScene({
             terrain = settled = null;
             failed = true;
           }); // Keep the borrowed procedural ground on failure.
-        const sunColor = skyMaterial.uniforms.sunColor.value.clone(),
-          transparent = skyMaterial.transparent;
+        const sunColor = skyMaterial.uniforms.sunColor.value.clone();
         const filmUniform = skyMaterial.uniforms.uFilm,
           previousFilm = filmUniform?.value;
         undo.push(() => {
           skyMaterial.uniforms.sunColor.value.copy(sunColor);
-          skyMaterial.transparent = transparent;
+          skyMaterial.transparent = skyTransparent;
           skyMaterial.needsUpdate = true;
           if (filmUniform) filmUniform.value = previousFilm;
         });
         skyMaterial.uniforms.sunColor.value.setHex(0x7e8eab).multiplyScalar(0.35);
         if (filmUniform) filmUniform.value = 1;
         // Opaque-list first: the nearer shell must never haze over distant hills.
-        skyMaterial.transparent = false;
-        skyMaterial.needsUpdate = true;
+        if (skyMaterial.transparent) {
+          skyMaterial.transparent = false;
+          skyMaterial.needsUpdate = true;
+        }
       } else {
         ground.geometry = originalGeometry;
         undo
@@ -173,6 +179,7 @@ export function createFilmScene({
       if (disposed) return false;
       this.setActive(false);
       disposed = true;
+      skyMaterial.transparent = skyTransparent;
       releasePrelink();
       terrain?.dispose();
       terrain = null;
