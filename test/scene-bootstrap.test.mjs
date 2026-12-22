@@ -194,7 +194,7 @@ test("each frame runs the tour, the quality step, the capture skip, the crossfad
     "const transition = walk ? walk.step(elapsedTime, tourTransition) : tourTransition;",
     "adaptiveSteps.take(",
     "applyActiveQualityProfile(adaptiveProfile",
-    "lanternMount.take({ revealed: canvasShown, running: liveView.running, cut: transition.cut })",
+    "lanternMount.take({ revealed: canvasShown, running: liveView.running, cut: transition.cut || !environmentRoot.visible })",
     "qualityState.skipSamples?.(3)",
     "rendering.postprocessPipeline.setTransition?.(transition);",
     "cinematic.apply(",

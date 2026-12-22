@@ -1405,10 +1405,13 @@ const GROUND_WAIT_S = 6;
         }
         const adaptiveProfile = shotProfile ?? queuedProfile;
         if (adaptiveProfile) applyActiveQualityProfile(adaptiveProfile, "adaptive");
+        // The lantern hangs on a cut, or while the watch hides everything that stands on the
+        // ground: its programs then link, and the next shot fits it, well before that shot's
+        // cut, which would otherwise do both on its own frame.
         lanternMount.take({
           revealed: canvasShown,
           running: liveView.running,
-          cut: transition.cut,
+          cut: transition.cut || !environmentRoot.visible,
         });
         // The rocks appear on a cut too, with their ground contacts.
         if (rockScatter.take({ cut: transition.cut, running: liveView.running, nowMs })) {
