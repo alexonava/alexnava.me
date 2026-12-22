@@ -1809,7 +1809,8 @@ float bi=floor(yb),bf=fract(yb);
 // Long fractures run across several beds, with short splinters between them.
 // They interrupt strata instead of making a staggered masonry grid.
 float fracture=run/7.3+.24*seaNoise(vec2(up*.23,2.7))+.12*seaNoise(vec2(run*.29,up*.4));
-float ub=fracture+(seaHash(vec2(floor(up/5.7),4.4))-.5)*.16;
+// On the stacks, a joint or so across a face, each bed takes its own, shifted and mostly tight: never one crack from cap to foot.
+float ub=fracture+(seaHash(vec2(floor(up/5.7),4.4))-.5)*.16+stack*(seaHash(vec2(bi,6.1))-.5)*.8;
 float ji=floor(ub),jf=fract(ub),hb=seaHash(vec2(bi*1.31,ji)),hc=seaHash(vec2(ji,bi*.73+5.));
 float detail=(1.-smoothstep(.06,.3,px))*side,exposed=smoothstep(.25,.75,seaNoise(vec2(vC.x/11.,up/3.7)));
 // The beds' own tones hold out to the farthest stacks, where the joints have gone.
@@ -1817,7 +1818,7 @@ float strata=(1.-smoothstep(.3,.8,px))*side*(.45+.55*max(exposed,stack));
 // Joints: some open, some tight; the bedding planes open only here and there.
 float joint=min(jf,1.-jf)*7.3*(.6+.8*seaNoise(vec2(up*1.7,ji))),plane=min(bf,1.-bf)*${glsl(cliff.bed)}*(.6+.8*seaNoise(vec2(vC.x*.9,bi)));
 float fu=ub*3.1+hb,fine=(1.-smoothstep(.01,.04+px,min(fract(fu),1.-fract(fu))*7.3/3.1))*smoothstep(.5,.8,seaHash(vec2(floor(fu),bi*2.)))*.5*(1.-smoothstep(.02,.06,px));
-float crack=max(fine,max((1.-smoothstep(.02,.11+2.*px,joint))*smoothstep(.15,.55,seaHash(vec2(ji,floor(bi/3.)+1.5))),(1.-smoothstep(.015,.07+2.*px,plane))*exposed*smoothstep(.3,.75,seaNoise(vec2(vC.x/5.,bi))))*(1.-smoothstep(.03,.16,px)))*detail;
+float crack=max(fine,max((1.-smoothstep(.02,.11+2.*px,joint))*smoothstep(.15+.4*stack,.55+.4*stack,seaHash(vec2(ji,mix(floor(bi/3.),bi,stack)+1.5))),(1.-smoothstep(.015,.07+2.*px,plane))*exposed*smoothstep(.3,.75,seaNoise(vec2(vC.x/5.,bi))))*(1.-smoothstep(.03,.16,px)))*detail;
 crack=max(crack,.75*coastFracture(vC.x,up,vC.y)*side);
 vec3 alb=mix(${glslVec(...dark)},${glslVec(...pale)},.5+.16*(hb-.5)*detail+.16*(n2.x-.5))*(.94+.12*n3.x);
 // The scan is already linear from sRGB storage. Normalize its measured mean
