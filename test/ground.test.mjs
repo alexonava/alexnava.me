@@ -695,6 +695,12 @@ test("each ground shading has its own program cache key; the slate's shading nee
     fragment,
     /reflectedLight\.directSpecular \/= 1\.0 \+ 2\.5\*dot\(reflectedLight\.directSpecular,vec3\(\.2126,\.7152,\.0722\)\)\*slateLanternPuddle;/,
   );
+  // The sun's glint on wet ground rolls off below the sun; the redder lamp's keeps its light.
+  assert.ok(
+    fragment.includes(
+      `*slateWet*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4))/${SLATE_WET.glint};`,
+    ),
+  );
   // The zone's explicit support (the river and the stream, whose glint between
   // its white water flared white under the puddles' gain) prevents dark detail
   // texels elsewhere from receiving the lantern override; parentheses preserve

@@ -52,6 +52,7 @@ export const SLATE_WET = Object.freeze({
   roughnessWeight: 0.9,
   darken: 0.04,
   specular: 1.6, // direct specular clamp relaxed by up to 1 + 1.6 (the cap)
+  glint: 1.2, // the scene light over which the sun's glint on wet ground rolls off
   indirect: Object.freeze([0.18, 0.6]), // the soil's own sky reflection kept: dry, wet
   // Up close damp soil reads matte (the owner's note of 2026-10-04: "too
   // glossy"): fully within near[0] of the lens and gone by near[1], the soil
@@ -1674,6 +1675,8 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
           ? `
       reflectedLight.directSpecular *= mix(1.0, ${glslNumber(SLATE_WET.close.specular)}, slateMatte)*(1.0 + ${glslNumber(SLATE_WET.specular)}*slateWet)*(1.0 + ${glslNumber(SLATE_PUDDLES.specular)}*slatePuddle - ${glslNumber(SLATE_PUDDLES.specular - SLATE_PUDDLES.lantern.specular)}*slateLanternPuddle);
       reflectedLight.directSpecular /= 1.0 + 2.5*dot(reflectedLight.directSpecular,vec3(.2126,.7152,.0722))*slateLanternPuddle;
+      // The sun's glint on wet ground rolls off, so a pool is never brighter than the sun itself. The lamp's stays: its light is the redder (as slateGate tells them apart).
+      reflectedLight.directSpecular /= 1.0 + dot(reflectedLight.directSpecular,vec3(.2126,.7152,.0722))*slateWet*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4))/${glslNumber(SLATE_WET.glint)};
       float slateBehind = slateBehindText(), slateShow = 1.0-${glslNumber(WATER.text[0])}*slateBehind;
       // A lightning flash's light (film-light.js FLASH_UNIFORMS) at the slate's
       // shares of the fill and the flat light, none of it behind the text.
