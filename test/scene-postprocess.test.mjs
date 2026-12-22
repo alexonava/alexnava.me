@@ -1268,11 +1268,15 @@ test("the dissolve stages sky, mountains, ground and subject over the transition
     Math.abs(3 * LAYER_STAGGER.step + LAYER_STAGGER.window - 1) < 1e-12,
     "the subject settles at the end",
   );
-  // Halfway points at 0.2, 0.4, 0.6 and 0.8 of the dissolve (1 s in the tour).
+  // Halfway points at 0.38, 0.46, 0.54 and 0.62 of the dissolve (1 s in the tour): mid-way
+  // every layer holds a good share of both pictures.
   codes.forEach((code, layer) => {
-    const start = 3 * LAYER_STAGGER.step * code;
-    assert.ok(Math.abs(start + LAYER_STAGGER.window / 2 - 0.2 * (layer + 1)) < 1e-3);
-    assert.ok(Math.abs(layerWeight(0.2 * (layer + 1), code, code) - 0.5) < 1e-3);
+    const start = 3 * LAYER_STAGGER.step * code,
+      half = 0.38 + 0.08 * layer,
+      mid = layerWeight(0.5, code, code);
+    assert.ok(Math.abs(start + LAYER_STAGGER.window / 2 - half) < 1e-3);
+    assert.ok(Math.abs(layerWeight(half, code, code) - 0.5) < 1e-3);
+    assert.ok(mid > 0.25 && mid < 0.75, "both pictures read whole mid-way");
     assert.equal(layerWeight(start, code, code), 0);
     assert.equal(layerWeight(start + LAYER_STAGGER.window, code, code), 1);
   });
@@ -1318,8 +1322,15 @@ test("only sky in both frames takes the painted wash; other layers dissolve even
   // neighboring antialiased silhouettes, without changing the sky's brush field.
   assert.match(
     shader,
-    /start \+= span \* \(1\.0 - 0\.4\) \* brushTurn\(vUv\) \* brush;\s*span \*= mix\(1\.0, 0\.4, brush\);/,
+    /start \+= span \* \(1\.0 - 0\.75\) \* brushTurn\(vUv\) \* brush;\s*span \*= mix\(1\.0, 0\.75, brush\);/,
   );
+  // About the incoming star the strokes ease off to its own even turn, past the glow it covers.
+  assert.ok(
+    shader.includes(
+      "if (uStar.w > 0.0) brush *= smoothstep(3.0, 9.0, length((vUv - uStar.xy) * lensAspect()) / uStar.z);",
+    ),
+  );
+  assert.ok(DISSOLVE_BRUSH.star[0] >= DISSOLVE_SOFT.foot[1]);
   const brushExpression = shader.match(/float brush = ([^;]+);/)[1],
     brushMask = new Function(
       "nearPrev",

@@ -200,18 +200,20 @@ void main() {
 // layer (depth-layers.js) into the scene target's alpha, which bloom, grading
 // and the kept frame preserve. Each pixel waits for the later of its outgoing
 // and incoming layers, start = 3 * step * code, then dissolves over `window`
-// of the progress: sky, mountains, ground, subject. 3 * step + window = 1, so
+// of the progress: sky, mountains, ground, subject, each a little after the one
+// behind it, so mid-way both pictures read whole. 3 * step + window = 1, so
 // the subject settles as the transition ends. A layer's code is the maximum over
 // a 5-tap cross, so anti-aliased edges travel with the nearer layer. Every
 // weight stays in 0..1, a mix of two frames, so no frame can go black.
-export const LAYER_STAGGER = Object.freeze({ step: 0.2, window: 0.4 });
+export const LAYER_STAGGER = Object.freeze({ step: 0.08, window: 0.76 });
 
 // The dissolve as a wash of paint: within its layer's window each pixel takes its turn
 // from a soft field of long patches laid along a brush's direction (`angle` degrees;
 // `stretch`: the patches' frequency [along, across] the screen's height, a finer
 // `detail` share at `fine` times it), with a slight `sweep` across the frame, so the
 // incoming shot bleeds in through brush-like strokes rather than evenly; a pixel
-// turns over `edge` of the window, softly. Every turn ends by the window's end, so the
+// turns over `edge` of the window, softly; the strokes ease in over `star` [none, full] radii
+// of the incoming star, whose glow turns as one. Every turn ends by the window's end, so the
 // sky still settles within its layer's window. Only bare sky in both frames takes
 // these strokes; mountains, ground and subjects dissolve evenly. `on`: 0 dissolves
 // every layer evenly.
@@ -222,7 +224,8 @@ export const DISSOLVE_BRUSH = Object.freeze({
   detail: 0.35,
   fine: 2.6,
   sweep: 0.25,
-  edge: 0.4,
+  edge: 0.75,
+  star: Object.freeze([3, 9]),
 });
 
 // The dissolve's mask, softened (the review of 2026-10-14: each cut first showed the
@@ -675,6 +678,9 @@ void main() {
           ? /* glsl */ `
       // The sky's wash; a nearer layer in either frame keeps an even dissolve.
       float brush = 1.0 - smoothstep(0.0, 0.006, max(nearPrev, nearNow));
+      // About the incoming star the sky turns evenly with it, so its glow never stands as a disc
+      // on strokes that turn before or after it.
+      if (uStar.w > 0.0) brush *= smoothstep(${lensNumber(DISSOLVE_BRUSH.star[0])}, ${lensNumber(DISSOLVE_BRUSH.star[1])}, length((vUv - uStar.xy) * lensAspect()) / uStar.z);
       start += span * (1.0 - ${lensNumber(DISSOLVE_BRUSH.edge)}) * brushTurn(vUv) * brush;
       span *= mix(1.0, ${lensNumber(DISSOLVE_BRUSH.edge)}, brush);`
           : ""
