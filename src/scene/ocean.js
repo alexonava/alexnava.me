@@ -2621,7 +2621,7 @@ float coastPacket=streakFoam*smoothstep(.15,.6,coastChurn)*mix(.55,1.,k)*coastCh
 float coastLace=mix(lace,.3*churn,clamp(1.5-cell*.25,0.,1.));
 float coastTongue=1.-smoothstep(.15,.45,r);
 float coastCrest=1.-smoothstep(0.,${glsl(rapids.brink[0])}*(1.-${glsl(rapids.tongue)}*coastTongue),ra);
-float coastRaft=clamp(coastPacket*(1.+.2*coastLace),0.,1.);
+float coastRaft=clamp(coastPacket*mix(.55,1.35,coastLace),0.,1.);
 // At the brink the foam the current already carries gathers and whitens, tongues of
 // dark water running out between its streaks: never a bar held along the edge.
 coastRaft=max(coastRaft,${glsl(rapids.brink[2])}*coastCrest*mix(.3,smoothstep(.35,.8,.5+.5*s.x),smoothstep(1.5,3.,min(${glsl(1 / SA)},sp/${glsl(ST)})/fp))*coastChop);

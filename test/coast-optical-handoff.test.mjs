@@ -325,3 +325,25 @@ test("one existing toe shadow lookup converges to the pool datum and keeps profi
     o.dispose();
   }
 });
+
+test("the coast's low view of the river filters its ripples by the pixel's own ground, and only there", () => {
+  const o = owners();
+  try {
+    const body = o.shader.fragmentShader;
+    // Each coast-only edit sits behind the shot's switch, so every other shot keeps its river.
+    for (const edit of [
+      /slateFP = max\(slateFP, [\d.]+\*length\(fwidth\(vMudWorld\.xz\)\)\)/,
+      /slateR\.y = abs\(slateR\.y\);/,
+      /riverBank=smoothstep\(\.8,1\.05,/,
+    ]) {
+      const at = body.search(edit);
+      assert.ok(at > 0, `${edit}`);
+      assert.equal(body.slice(at).search(edit), 0);
+      assert.match(body.slice(at - 40, at), /if ?\(slateCoastStudy ?> ?\.5\) ?\{? ?$/);
+    }
+    const gains = [...body.matchAll(/riverBank=[^;]*\*(\.\d+);/g)].map((m) => Number(m[1]));
+    assert.deepEqual(gains, [0.24, 0.1], "the coast's bank foam is thinner than the plain's");
+  } finally {
+    o.dispose();
+  }
+});

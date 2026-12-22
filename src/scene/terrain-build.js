@@ -2154,6 +2154,9 @@ if (slateWater > 0.0) {
     if (slateRiverR < 1.1) {
       vec2 slateFU = vec2(slateRiverQ.y+slateFlow*${glsl(RIVER_CHANNEL.speed)}, slateRiverQ.z);
       float slateFP = slatePx*slateView/max(abs(dot(normal, normalize(vViewPosition))), .3);
+      // The coast looks along the river, far lower than that allows for: there the ripples fade by the ground a pixel
+      // really covers, their lost tilt blurring the mirror instead.
+      if (slateCoastStudy > .5) { slateFP = max(slateFP, 1.5*length(fwidth(vMudWorld.xz))); slateRoughT = .6*(1.0-smoothstep(1.5, 6.0, ${glsl(1 / RIVER_RIPPLE.fine[1])}/slateFP)); }
       // Smooth flow noise (no lattice lines for the mirror to rule into streaks), turning as it
       // drifts, about as long as wide; in broad boils and slicks the current calms or roughens.
       vec3 slateF1 = ${RIVER_NOISE}(slateFU*${glslVec(...RIVER_RIPPLE.coarse)}${RIVER_TURN(0.25)}), slateF2 = ${RIVER_NOISE}(slateFU*${glslVec(...RIVER_RIPPLE.fine)}+13.0${RIVER_TURN(0.4)});
@@ -2213,6 +2216,8 @@ ${
     slateNG = normalize(vec3(-slateG.x-slateGG.x, 1.0, -slateG.y-slateGG.y));
   }
   vec3 slateR = reflect(-slateV, slateN), slateRI = reflect(-slateV, slateNI);
+  // (Off a ripple's far side the coast's low rays would point into the water: they meet the next ripple and leave upward.)
+  if (slateCoastStudy > .5) slateR.y = abs(slateR.y);
   float slateF = ${glsl(M.f0)}+${glsl(1 - M.f0)}*pow(1.0-saturate(dot(slateN, slateV)), 5.0), slateRA = max(dot(slateR.xz, slateR.xz), 1e-4), slateRAI = max(dot(slateRI.xz, slateRI.xz), 1e-4);
   // The lantern, found by its light's world position among the point lights.
   vec3 slateLamp = vec3(0.0), slateLampW = vec3(0.0);
@@ -2484,6 +2489,8 @@ float riverCurrent=slateNoise(riverUV*vec2(.8,2.7))*.65+slateNoise(riverUV*vec2(
 float riverFP=max(.001,length(fwidth(vMudWorld.xz))),riverAA=1.-smoothstep(.18,.6,riverFP);
 float riverCrest=smoothstep(.56,.79,riverCurrent)*smoothstep(.3,.7,slateNoise(riverUV*vec2(.23,6.8)+7.))*riverAA;
 float riverBank=smoothstep(.7,1.,slateRiverR)*smoothstep(.36,.74,riverCurrent)*.24;
+// In the coast's shots the wet edge wanders and its foam is thin and torn, never a run of pale patches.
+if(slateCoastStudy>.5)riverBank=smoothstep(.8,1.05,slateRiverR+.3*(riverCurrent-.5))*smoothstep(.45,.8,slateNoise(riverUV*vec2(3.1,9.)+11.))*.1;
 diffuseColor.rgb=mix(vec3(.016,.035,.037),diffuseColor.rgb*.32,riverClear)*(1.+.48*(riverCurrent-.5));
 diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.23,.23),max(riverBank,riverCrest*.2));
 roughnessFactor=.13+.045*riverCurrent;
