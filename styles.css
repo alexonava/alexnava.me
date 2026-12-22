@@ -251,16 +251,30 @@ body.scene-walk-hidden > :not(.scene-shell) {
       rgba(10, 12, 22, 0.22) 42%,
       rgba(12, 13, 25, 0.48) 100%
     );
+  transition: opacity 480ms ease-out;
+}
+
+/* The veil is the title card's: over the live film it would grey the sun and lift the blacks
+   and the bars, so it leaves with the canvas's own fade, its grain with it, and returns if the
+   scene goes. The film's one vignette is in its print (postprocess.js). The vignette follows
+   the canvas in the markup, so a sibling selector fades it in every browser, relational
+   pseudo-class or not. */
+.scene-canvas.is-ready + .scene-vignette {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scene-vignette {
+    transition: none;
+  }
 }
 
 /* Anti-banding grain for the title card's dark gradients: a 150px tile of
    fine fractal noise split into faint white and black specks whose alphas
    balance on the night (no mean shift near code value 23), so 8-bit screens
    see the gradients dithered instead of stepped. It lies above the canvas
-   and beneath all text, and fades with the canvas's 480ms reveal, so the
-   live scene never shows it. The vignette follows the canvas in the markup,
-   so a sibling selector fades it in every browser, relational pseudo-class
-   or not. */
+   and beneath all text, and leaves with the vignette it belongs to, so the
+   live scene never shows it. */
 .scene-vignette::before {
   position: absolute;
   inset: 0;
@@ -268,17 +282,6 @@ body.scene-walk-hidden > :not(.scene-shell) {
   pointer-events: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='g' filterUnits='userSpaceOnUse' x='0' y='0' width='150' height='150' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' seed='7' stitchTiles='stitch' result='n'/%3E%3CfeColorMatrix in='n' values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .045 0 0 0 -.0225' result='l'/%3E%3CfeColorMatrix in='n' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -.45 0 0 0 .225' result='d'/%3E%3CfeMerge%3E%3CfeMergeNode in='d'/%3E%3CfeMergeNode in='l'/%3E%3C/feMerge%3E%3C/filter%3E%3Crect width='150' height='150' filter='url(%23g)'/%3E%3C/svg%3E");
   background-size: 150px 150px;
-  transition: opacity 480ms ease-out;
-}
-
-.scene-canvas.is-ready + .scene-vignette::before {
-  opacity: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .scene-vignette::before {
-    transition: none;
-  }
 }
 
 /* System colours and increased contrast take no texture. */
@@ -595,6 +598,79 @@ body.scene-walk-hidden > :not(.scene-shell) {
 
   .site-footer__contact {
     grid-row: 2;
+  }
+}
+
+/* Where the film has no widescreen bars for the footer to stand on (portrait, short and very
+   wide screens: postprocess.js uBars), Contact and its links lie on the picture itself. The
+   picture's foot then falls off gently in shade, and their ovals widen and deepen, so bright
+   cloud or sand under them keeps 5:1. The shade is the scene host's own, over the canvas: it
+   comes and goes with it, never shows on the title card, and is measured from the foot of the
+   window as the browser's toolbars leave it (lvh less svh). */
+@media (orientation: portrait), (max-width: 999px), (max-height: 500px), (min-aspect-ratio: 2/1) {
+  .scene-canvas::after {
+    --foot: min(210px, 34vh);
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: var(--foot);
+    height: calc(var(--foot) + 100lvh - 100svh);
+    content: "";
+    pointer-events: none;
+    background: linear-gradient(
+      180deg,
+      rgba(7, 10, 18, 0) 0,
+      rgba(7, 10, 18, 0.03) calc(0.12 * var(--foot)),
+      rgba(7, 10, 18, 0.11) calc(0.28 * var(--foot)),
+      rgba(7, 10, 18, 0.21) calc(0.47 * var(--foot)),
+      rgba(7, 10, 18, 0.29) calc(0.65 * var(--foot)),
+      rgba(7, 10, 18, 0.34) calc(0.84 * var(--foot)),
+      rgba(7, 10, 18, 0.36) var(--foot)
+    );
+  }
+
+  .site-footer__contact::before {
+    width: 280px;
+    height: 170px;
+    background: radial-gradient(
+      closest-side,
+      rgba(7, 10, 18, 0.52) 0%,
+      rgba(7, 10, 18, 0.51) 10%,
+      rgba(7, 10, 18, 0.479) 20%,
+      rgba(7, 10, 18, 0.431) 30%,
+      rgba(7, 10, 18, 0.367) 40%,
+      rgba(7, 10, 18, 0.292) 50%,
+      rgba(7, 10, 18, 0.213) 60%,
+      rgba(7, 10, 18, 0.135) 70%,
+      rgba(7, 10, 18, 0.067) 80%,
+      rgba(7, 10, 18, 0.019) 90%,
+      rgba(7, 10, 18, 0) 100%
+    );
+  }
+
+  /* The links' oval fits the links themselves, not their stretched grid column. */
+  .site-footer__links {
+    justify-self: start;
+  }
+
+  .site-footer__links::before {
+    width: calc(100% + 360px);
+    height: calc(100% + 230px);
+    background: radial-gradient(
+      closest-side,
+      rgba(7, 10, 18, 0.68) 0%,
+      rgba(7, 10, 18, 0.666) 10%,
+      rgba(7, 10, 18, 0.627) 20%,
+      rgba(7, 10, 18, 0.563) 30%,
+      rgba(7, 10, 18, 0.48) 40%,
+      rgba(7, 10, 18, 0.383) 50%,
+      rgba(7, 10, 18, 0.279) 60%,
+      rgba(7, 10, 18, 0.177) 70%,
+      rgba(7, 10, 18, 0.088) 80%,
+      rgba(7, 10, 18, 0.025) 90%,
+      rgba(7, 10, 18, 0) 100%
+    );
   }
 }
 
