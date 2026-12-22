@@ -50,7 +50,7 @@ void main() {
 //   (`cool` shadows, `warm` highlights).
 // - `grain`: `strength` at mid-grey, weighted toward the midtones (`floor` of it in the
 //   deep shade and the highlights), in soft specks `cell` CSS px across on a lattice turned `turn`
-//   degrees, each channel `chroma` apart, times `gain` (what the softening takes); at 24 frames a second and held with the scene.
+//   degrees, each channel `chroma` apart, times `gain` (what the softening takes); plain cells on the lean path; at 24 frames a second and held with the scene.
 // - `weave`: the frame drifts up to `amount` CSS px on a slow wander, stepped at 24 frames
 //   a second, as film running through a gate; the bars, the text band and the page's
 //   text stay put, and it holds whenever the grain does.
@@ -770,7 +770,11 @@ void main() {
     if (uLayered > 0.5) {
       // Film grain (FILM_LOOK.grain): soft specks on a turned lattice that lands somewhere new each
       // frame, so no row or column of cells shows; each channel a little apart (from the same
-      // four hashes), strongest in the midtones.
+      // four hashes), strongest in the midtones. The lean path draws plain cells.
+      #ifdef LEAN_GRAIN
+      vec2 cells = floor(vUv / (uCssTexel * ${lensNumber(FILM_LOOK.grain.cell)})) + floor(fract(uGrainTime * vec2(0.618034, 0.414214)) * 97.0);
+      vec3 grain = vec3(hash(cells) - 0.5) + ${lensNumber(FILM_LOOK.grain.chroma)} * (vec3(hash(cells + 17.0), hash(cells + 31.0), hash(cells + 47.0)) - 0.5);
+      #else
       vec2 g = vUv / (uCssTexel * ${lensNumber(FILM_LOOK.grain.cell)});
       g = vec2(${GRAIN_TURN[0]} * g.x - ${GRAIN_TURN[1]} * g.y, ${GRAIN_TURN[1]} * g.x + ${GRAIN_TURN[0]} * g.y) + fract(uGrainTime * vec2(0.618034, 0.414214)) * 97.0;
       vec2 gi = floor(g), gf = g - gi;
@@ -778,6 +782,7 @@ void main() {
       vec4 corners = vec4(grainHash(gi), grainHash(gi + vec2(1.0, 0.0)), grainHash(gi + vec2(0.0, 1.0)), grainHash(gi + 1.0)),
         near = vec4((1.0 - gf.x) * (1.0 - gf.y), gf.x * (1.0 - gf.y), (1.0 - gf.x) * gf.y, gf.x * gf.y);
       vec3 grain = ${lensNumber(FILM_LOOK.grain.gain)} * (vec3(dot(corners, near) - 0.5) + ${lensNumber(FILM_LOOK.grain.chroma)} * (vec3(dot(fract(corners * 17.0), near), dot(fract(corners * 31.0), near), dot(fract(corners * 47.0), near)) - 0.5));
+      #endif
       float gl = clamp(dot(color, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
       color += grain * uGrainStrength * mix(${lensNumber(FILM_LOOK.grain.floor)}, 1.0, 4.0 * gl * (1.0 - gl));
     } else {
@@ -979,6 +984,8 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     renderer.extensions?.has?.("EXT_shader_texture_lod") === true
   )
     vignetteGrainPass.material.defines.LENS_LOD0 = 1;
+  // The lean path keeps the plain grain: the soft specks cost its GPU a quarter of a millisecond more.
+  if (qualityProfile?.lean) vignetteGrainPass.material.defines.LEAN_GRAIN = 1;
   const matchMedia = options.matchMedia || globalThis.window?.matchMedia?.bind(globalThis.window);
   const onInvalidate = typeof options.onInvalidate === "function" ? options.onInvalidate : () => {};
   const transparencyQuery = matchMedia?.("(prefers-reduced-transparency: reduce)");

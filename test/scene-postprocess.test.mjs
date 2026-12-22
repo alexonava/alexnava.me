@@ -129,6 +129,19 @@ test("postprocess pipeline creates render, bloom, grading, and vignette-grain pa
   pipeline.dispose();
 });
 
+test("only the lean path draws the plain grain, whose cost its GPU can spare", () => {
+  for (const lean of [true, false]) {
+    const pipeline = createPipeline({ postprocessGrain: true, lean });
+    const { defines, fragmentShader } = pipeline.passes.vignetteGrain.material;
+    assert.equal(defines.LEAN_GRAIN, lean ? 1 : undefined);
+    assert.match(
+      fragmentShader,
+      /#ifdef LEAN_GRAIN\s+vec2 cells = floor\(vUv [^#]+#else[^#]+#endif/,
+    );
+    pipeline.dispose();
+  }
+});
+
 test("high tier enables bloom, grading, vignette, and grain", () => {
   const pipeline = createPipeline({
     postprocessGrading: true,
