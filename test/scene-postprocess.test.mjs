@@ -1566,6 +1566,7 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   // that keeps the text (#f7f1ea, about 0.89) at 5:1: its cap 0.138 at most, and below its knee
   // the frame passes unchanged.
   assert.ok(shader.includes(`lensBehind(slateText, vUv, ${TEXT_KNEE.reach})`));
+  assert.ok(TEXT_KNEE.reach >= 0.25, "it eases out over a long reach, with no patch's edge");
   assert.ok(TEXT_KNEE.knee < TEXT_KNEE.cap && (0.89 + 0.05) / (TEXT_KNEE.cap + 0.05) >= 5);
   const k = TEXT_KNEE.knee,
     span = TEXT_KNEE.cap - k;

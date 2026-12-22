@@ -256,8 +256,9 @@ export const LENS_NEAR = 1.5;
 // The text's knee (golden hour, 2026-10-27): behind the name and intro, out to `reach` of the
 // screen's smaller side, the finished frame's light (linear luminance) passes `knee` softly
 // toward `cap`, so no sunlit sky, cloud, ground or water behind them reads brighter than the
-// light text keeps 5:1 over (#f7f1ea, about 0.89: 0.138 at most). Darker frames pass unchanged.
-export const TEXT_KNEE = Object.freeze({ knee: 0.12, cap: 0.138, reach: 0.14 });
+// light text keeps 5:1 over (#f7f1ea, about 0.89: 0.138 at most). Darker frames pass unchanged,
+// and the long reach eases it out as a gradual shade, with no edge to a patch.
+export const TEXT_KNEE = Object.freeze({ knee: 0.12, cap: 0.138, reach: 0.3 });
 // The lens (the owner's pick of the Eye breakdown, 2026-10-09), all of it in the
 // final pass, in film only; each part switches off with its `on`.
 export const LENS_FX = Object.freeze({
