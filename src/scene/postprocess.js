@@ -272,13 +272,14 @@ export const LENS_NEAR = 1.5;
 // The text's knee (golden hour, 2026-10-27): behind the name and intro, out to `reach` of the
 // screen's smaller side, the finished frame's light (linear luminance) passes `knee` softly
 // toward `cap`, so no sunlit sky, cloud, ground or water behind them reads brighter than the
-// light text keeps 5:1 over (#f7f1ea, about 0.89: 0.138 at most). Darker frames pass unchanged,
+// light text keeps 5:1 over (#f7f1ea, 0.886: 0.137 as sRGB measures it; `cap` a little under, since a 2.2 power reads warm
+// tones up to 0.002 dark). Darker frames pass unchanged,
 // and the long reach eases it out as a gradual shade, with no edge to a patch. The star is the
 // whitest thing in the frame: past `near` (the guard's own reach) the shade leaves it alone,
 // coming back from `star` [none, whole] of its radii out.
 export const TEXT_KNEE = Object.freeze({
   knee: 0.12,
-  cap: 0.138,
+  cap: 0.134,
   near: 0.14,
   reach: 0.3,
   star: Object.freeze([2, 5]),

@@ -1650,11 +1650,26 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   // The text guard reaches LENS_FX.text of the smaller side.
   assert.ok(shader.includes(`lensBehind(slateText, vUv, ${LENS_FX.text[0]})`));
   // The text's knee (TEXT_KNEE) holds the frame behind the name and intro under the light
-  // that keeps the text (#f7f1ea, about 0.89) at 5:1: its cap 0.138 at most, and below its knee
+  // that keeps the text (#f7f1ea, 0.886) at 5:1 as sRGB measures it, for the picture's warm tones too, and below its knee
   // the frame passes unchanged.
   assert.ok(shader.includes(`lensBehind(slateText, vUv, ${TEXT_KNEE.reach})`));
   assert.ok(TEXT_KNEE.reach >= 0.25, "it eases out over a long reach, with no patch's edge");
-  assert.ok(TEXT_KNEE.knee < TEXT_KNEE.cap && (0.89 + 0.05) / (TEXT_KNEE.cap + 0.05) >= 5);
+  assert.ok(TEXT_KNEE.knee < TEXT_KNEE.cap);
+  const srgb = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4),
+    luma = (c, f) => 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  for (const hue of [
+    [1, 1, 1],
+    [1, 0.6, 0.35],
+    [1, 0.75, 0.7],
+    [0.55, 0.6, 1],
+  ]) {
+    const at = (TEXT_KNEE.cap / luma(hue, (v) => v ** 2.2)) ** (1 / 2.2),
+      shown = luma(
+        hue.map((v) => v * at),
+        srgb,
+      );
+    assert.ok((0.886 + 0.05) / (shown + 0.05) >= 5, `${hue}`);
+  }
   const k = TEXT_KNEE.knee,
     span = TEXT_KNEE.cap - k;
   for (const L of [0, 0.05, 0.12, 0.2, 0.5, 1, 4]) {
