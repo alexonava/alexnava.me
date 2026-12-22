@@ -2562,27 +2562,43 @@ export const PLAIN_MUD = Object.freeze({
   amount: 0.9,
   flat: 0.8,
 });
-// The coast's bedrock (2026-10-27, "near the falls is more bedrock"): it ends over `band`
-// [near, far] in from the fault, wider than the coast maps' own, along a line noise at three
-// sizes moves `ragged` units either way [by the shelf, inland, by this far in]. The distance is
-// the fault's own, never less than the way in from its mean line less `line`, so a tear's
-// narrow line draws no spoke of rock across the plain. shelf: [its share of its tone, up to,
-// and wholly paled by]: as dark as the cliff's shelf where they meet. Wherever the maps are
-// not on it is dark layered stone: beds along the fault (`bed` apart), each its own tone
-// about `tone`, crossed by two sets of joints. It keeps `film` less of the plain's wet
-// film and is `rough` and `dry` (mud-ground.js, by the SLATE_ROCK_* defines). The cliff
-// shelf is drawn in the cliff's own stone (ocean.js CLIFF_STONE).
+// The coast's bedrock (2026-10-27, "near the falls is more bedrock"): it ends over `band` [near,
+// far] in from the fault, wider than the coast maps' own, along a line noise at three sizes
+// moves `ragged` units either way [by the shelf, inland, by this far in]. The distance is the
+// fault's own, and past `clear` [from, wholly by] never less than the way in from its mean line
+// less `line`, so a tear's narrow line draws no spoke of rock across the plain; nearer than that
+// the guard never acts, or it would bring mud to the shelf's own edge (coastRockLand()). shelf:
+// [its share of its tone, up to, and wholly paled by]: as dark as the cliff's shelf where they
+// meet. lit: [up to, none by] a shot's clearing (mud-ground.js SLATE_LOOK), which the shelf does
+// not take, leaves it alone. Wherever the maps are not on it is dark layered stone: beds along
+// the fault (`bed` apart), each its own tone about `tone`, crossed by two sets of joints. It
+// keeps `film` less of the plain's wet film and is `rough` and `dry` (mud-ground.js, by the
+// SLATE_ROCK_* defines). The cliff shelf is drawn in the cliff's own stone (ocean.js
+// CLIFF_STONE).
 export const COAST_ROCK = Object.freeze({
   band: Object.freeze([24, 28]),
   ragged: Object.freeze([1.5, 14, 22]),
-  shelf: Object.freeze([0.3, 22, 34]),
+  shelf: Object.freeze([0.165, 13, 46]),
+  lit: Object.freeze([14, 30]),
   line: 9,
+  clear: Object.freeze([SHORE.shelf + 3, SHORE.shelf + 12]),
   tone: Object.freeze([0.07, 0.065, 0.062]),
   bed: 1.6,
   film: 0.85,
   rough: 0.9,
   dry: 0.8,
 });
+const ROCK_LINE = COAST.offset - COAST_ROCK.line;
+const ROCK_HEADING = [
+  Math.cos((COAST.bearing * Math.PI) / 180),
+  Math.sin((COAST.bearing * Math.PI) / 180),
+];
+// How far in the bedrock counts a point (world x/z), before its noise; shadeCoastBedrock() restates it.
+export function coastRockLand(x, z) {
+  const sea = coastDistance(x, z),
+    inland = Math.max(sea, ROCK_LINE - x * ROCK_HEADING[0] - z * ROCK_HEADING[1]);
+  return Math.max(0, sea + (inland - sea) * ease(...COAST_ROCK.clear, sea));
+}
 const PLAIN_MUD_GLSL = `
 {float mudBroad=slateNoise(vMudWorld.xz/23.), mudPatch=slateNoise(vMudWorld.xz/6.3);
 vec3 mudCol=${glslVec(...PLAIN_MUD.tone)}*(.86+.24*mudBroad)*(.93+.1*mudPatch);
@@ -2594,7 +2610,7 @@ export function shadeCoastBedrock(shader, uniforms) {
     [
       "fragmentShader",
       "|#define STANDARD",
-      `uniform sampler2D coastAlbedo, coastDetail;\nuniform float coastAlbedoOn, coastDetailOn;\n#define SLATE_MUD_FLAT ${glsl(PLAIN_MUD.flat)}\n#define SLATE_ROCK_FILM ${glsl(COAST_ROCK.film)}\n#define SLATE_ROCK_ROUGH ${glsl(COAST_ROCK.rough)}\n#define SLATE_ROCK_DRY ${glsl(COAST_ROCK.dry)}\n`,
+      `uniform sampler2D coastAlbedo, coastDetail;\nuniform float coastAlbedoOn, coastDetailOn;\n#define SLATE_MUD_FLAT ${glsl(PLAIN_MUD.flat)}\n#define SLATE_ROCK_FILM ${glsl(COAST_ROCK.film)}\n#define SLATE_ROCK_ROUGH ${glsl(COAST_ROCK.rough)}\n#define SLATE_ROCK_DRY ${glsl(COAST_ROCK.dry)}\n#define SLATE_ROCK_LIT slateBedrock*(1.-smoothstep(${glsl(COAST_ROCK.lit[0])},${glsl(COAST_ROCK.lit[1])},rockIn))\n`,
     ],
     [
       "fragmentShader",
@@ -2604,7 +2620,7 @@ float slateBedrock = 0., rockIn = 0.;
 vec3 slateRockXY = vec3(0.);
 // The rock's own tone (and below, its scans) only where it lies: elsewhere slateBedrock is 0.
 // Never far up a tear's own line, where the fault's distance pinches into spokes.
-{float rockSea=seaCoast(vMudWorld.xz),rockLand=max(0.,max(rockSea,${glsl(COAST.offset - COAST_ROCK.line)}-dot(vMudWorld.xz,${glslVec(Math.cos((COAST.bearing * Math.PI) / 180), Math.sin((COAST.bearing * Math.PI) / 180))})));
+{float rockSea=seaCoast(vMudWorld.xz),rockLand=max(0.,mix(rockSea,max(rockSea,${glsl(ROCK_LINE)}-dot(vMudWorld.xz,${glslVec(...ROCK_HEADING)})),smoothstep(${glsl(COAST_ROCK.clear[0])},${glsl(COAST_ROCK.clear[1])},rockSea)));
 if(rockLand<${glsl(COAST_ROCK.band[1] + COAST_ROCK.ragged[1])}){
 float rockRag=.45*slateNoise(vMudWorld.xz/${glsl(COAST_BEDROCK.cell)})+.35*slateNoise(vMudWorld.xz/4.3+5.)+.2*slateNoise(vMudWorld.xz/1.4+9.)-.5;
 rockIn=rockLand+2.*rockRag*mix(${glsl(COAST_ROCK.ragged[0])},${glsl(COAST_ROCK.ragged[1])},smoothstep(8.,${glsl(COAST_ROCK.ragged[2])},rockLand));

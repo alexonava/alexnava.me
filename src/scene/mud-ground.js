@@ -1334,7 +1334,12 @@ float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){fl
 const LOOK_AFTER = `
       if (slateClearShade.w > 0.) {
         float slateCR = length(vMudWorld.xz-slateClear.xy)*(1.+${glslNumber(LOOK.clearing.wobble)}*(slateNoise(vMudWorld.xz/${glslNumber(LOOK.clearing.cell)})-.5));
-        gl_FragColor.rgb *= mix(1.-slateClearShade.x, 1., smoothstep(slateClearShade.y, slateClearShade.z, length(vViewPosition)))*mix(vec3(mix(slateClearLight.w, 1., ${PLAIN_EDGE})), slateClearLight.rgb, 1.-smoothstep(slateClear.z, slateClear.w, slateCR));
+        float slateClearRest = slateClearLight.w;
+        #ifdef SLATE_MUD_FLAT
+        // Beside the cliff's shelf, which takes no clearing, the bedrock takes none either (COAST_ROCK.lit).
+        slateClearRest = mix(slateClearRest, 1., SLATE_ROCK_LIT);
+        #endif
+        gl_FragColor.rgb *= mix(1.-slateClearShade.x, 1., smoothstep(slateClearShade.y, slateClearShade.z, length(vViewPosition)))*mix(vec3(mix(slateClearRest, 1., ${PLAIN_EDGE})), slateClearLight.rgb, 1.-smoothstep(slateClear.z, slateClear.w, slateCR));
       }
       if (slateMist.w > 0.) {
         float slateMN = slateNoise(vMudWorld.xz/${glslNumber(LOOK.mist.cells[0])})*.65+slateNoise(vMudWorld.xz/${glslNumber(LOOK.mist.cells[1])}+3.7)*.35;

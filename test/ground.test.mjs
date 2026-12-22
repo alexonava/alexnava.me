@@ -1637,8 +1637,11 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   const edge = "smoothstep(155.0, 190.0, max(abs(vMudWorld.x),abs(vMudWorld.z)))";
   assert.ok(fragment.includes(`float earthHorizon = max(${edge},`));
   assert.match(fragment, /if \(slateClearShade\.w > 0\.\) \{/);
-  assert.ok(
-    fragment.includes(`mix(vec3(mix(slateClearLight.w, 1., ${edge})), slateClearLight.rgb,`),
+  assert.ok(fragment.includes(`mix(vec3(mix(slateClearRest, 1., ${edge})), slateClearLight.rgb,`));
+  // ...the look's own rest, but beside the coast's shelf (terrain-build.js SLATE_ROCK_LIT).
+  assert.match(
+    fragment,
+    /float slateClearRest = slateClearLight\.w; #ifdef SLATE_MUD_FLAT [^#]*#endif gl_FragColor/,
   );
   assert.match(fragment, /if \(slateMist\.w > 0\.\) \{/);
   assert.ok(fragment.includes(`*slateMN, 1., ${edge}), 0., 1.)*slateMist.w);`));
