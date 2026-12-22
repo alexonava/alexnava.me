@@ -12,7 +12,13 @@ import {
   ZeroFactor,
 } from "three";
 import { DEPTH_LAYER, STAR_LAYER } from "../src/scene/depth-layers.js";
-import { FILM_TONE, FILM_TONE_UNIFORM, filmExposure } from "../src/scene/film-light.js";
+import {
+  FILM_TONE,
+  FILM_TONE_GLSL,
+  FILM_TONE_UNIFORM,
+  FILM_UNTONE_GLSL,
+  filmExposure,
+} from "../src/scene/film-light.js";
 import { SOLAR_LOOK } from "../src/scene/solar-body.js";
 import {
   createPostprocessPipeline,
@@ -628,6 +634,30 @@ test("the generated film grade has no non-sky cel response; the lit layers' tone
   assert.ok(FILM_TONE.saturation > 0.7 && FILM_TONE.saturation < 1);
   assert.match(shader, /uniform vec4 uTone;\nvec3 filmTone\(vec3 x\)\{/);
   pipeline.dispose();
+});
+
+test("the shade keeps less of its colour than the light, and the curve's inverse gives it back", () => {
+  const { saturation, shade } = FILM_TONE;
+  assert.ok(shade.saturation >= 0.5 && shade.saturation < saturation && shade.from < shade.to);
+  // One share in both, of the same exposed luminance, multiplied in and divided out.
+  const share = FILM_TONE_GLSL.match(/x=mix\(vec3\(l\),x,(mix\(.+?,l\)\))\);t\/=/)[1];
+  assert.ok(FILM_UNTONE_GLSL.includes(`mix(vec3(l),x,1./${share})`));
+  const mix = (a, b, t) => a * (1 - t) + b * t,
+    kept = new Function("l", "mix", "smoothstep", `return ${share};`),
+    at = (l) => kept(l, mix, glslSmoothstep),
+    luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  assert.ok(Math.abs(at(0) - shade.saturation) < 1e-9 && Math.abs(at(1) - saturation) < 1e-9);
+  for (const c of [
+    [0.02, 0.008, 0.004],
+    [0.09, 0.05, 0.03],
+    [0.2, 0.3, 0.6],
+    [1.4, 0.9, 0.4],
+  ]) {
+    const l = luma(c),
+      toned = c.map((v) => mix(l, v, at(l))),
+      back = luma(toned);
+    toned.forEach((v, i) => assert.ok(Math.abs(mix(back, v, 1 / at(back)) - c[i]) < 1e-9));
+  }
 });
 
 // Records each draw as [scene or material name, render target].

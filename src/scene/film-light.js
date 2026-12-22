@@ -26,7 +26,9 @@ export const FILM_LIGHT = Object.freeze({
 // The film's tone curve (the owner's 2026-10-19 "the sky is the only artistic
 // element. everything else is photoreal"): the lit layers' scene-linear light,
 // exposed, white-balanced as a camera balanced warmer than the moon sees it
-// (`balance`), as dim as night vision's colour (`saturation`), rolls through a
+// (`balance`), as dim as night vision's colour (`saturation`; less still in the shade,
+// as a print's dyes thin out toward black: `shade`, its share below `from` of the exposed
+// luminance, easing back by `to`), rolls through a
 // toe and a shoulder (x^p/(x^p+k): contrast p, mid k) and is encoded for the
 // display (sRGB), on its luminance so warm and cool light keep their hue (only
 // near white do its channels roll off on their own, as film's do); the painted
@@ -41,6 +43,7 @@ export const FILM_TONE = Object.freeze({
   anchor: 0.3,
   balance: Object.freeze([0.96, 0.99, 1.04]),
   saturation: 0.85,
+  shade: Object.freeze({ saturation: 0.6, from: 0.02, to: 0.12 }),
 });
 // The exposure that shows a display level of FILM_TONE.anchor unchanged.
 export function filmExposure({ contrast, mid, anchor } = FILM_TONE) {
@@ -51,13 +54,16 @@ export function filmExposure({ contrast, mid, anchor } = FILM_TONE) {
 export const FILM_TONE_UNIFORM = {
   value: new Vector4(filmExposure(), FILM_TONE.contrast, FILM_TONE.mid, 1),
 };
+// The share of its colour the light keeps at an exposed luminance `l` (both ways: the curve
+// keeps that luminance, so the inverse reads the same share).
+const TONE_COLOUR = `mix(${FILM_TONE.shade.saturation.toFixed(4)},${FILM_TONE.saturation.toFixed(4)},smoothstep(${FILM_TONE.shade.from.toFixed(4)},${FILM_TONE.shade.to.toFixed(4)},l))`;
 const toneVec = (v) => `vec3(${v.map((c) => c.toFixed(4)).join(",")})`;
 export const FILM_TONE_GLSL = `uniform vec4 uTone;
-vec3 filmTone(vec3 x){x=max(x*uTone.x*${toneVec(FILM_TONE.balance)},0.);float l=max(dot(x,vec3(.2126,.7152,.0722)),1e-6),t=pow(l,uTone.y);x=mix(vec3(l),x,${FILM_TONE.saturation.toFixed(4)});t/=t+uTone.z;vec3 h=x*(t/l),q=pow(x,vec3(uTone.y));q/=q+uTone.z;return sRGBTransferOETF(vec4(mix(h,q,smoothstep(.6,1.,max(h.r,max(h.g,h.b)))),1.)).rgb;}`;
+vec3 filmTone(vec3 x){x=max(x*uTone.x*${toneVec(FILM_TONE.balance)},0.);float l=max(dot(x,vec3(.2126,.7152,.0722)),1e-6),t=pow(l,uTone.y);x=mix(vec3(l),x,${TONE_COLOUR});t/=t+uTone.z;vec3 h=x*(t/l),q=pow(x,vec3(uTone.y));q/=q+uTone.z;return sRGBTransferOETF(vec4(mix(h,q,smoothstep(.6,1.,max(h.r,max(h.g,h.b)))),1.)).rgb;}`;
 // Its inverse, channel by channel, for colours given as shown that light the lit
 // layers (the night sky as their environment, night-environment.js): the scene
 // light the curve shows as them.
-export const FILM_UNTONE_GLSL = `vec3 filmUntone(vec3 d){vec3 y=min(mix(pow((max(d,0.)+.055)/1.055,vec3(2.4)),d/12.92,step(d,vec3(.04045))),.995),x=pow(${FILM_TONE.mid.toFixed(4)}*y/(1.-y),vec3(${(1 / FILM_TONE.contrast).toFixed(4)}));return max(mix(vec3(dot(x,vec3(.2126,.7152,.0722))),x,${(1 / FILM_TONE.saturation).toFixed(4)}),0.)/${toneVec(FILM_TONE.balance)}/${filmExposure().toFixed(4)};}`;
+export const FILM_UNTONE_GLSL = `vec3 filmUntone(vec3 d){vec3 y=min(mix(pow((max(d,0.)+.055)/1.055,vec3(2.4)),d/12.92,step(d,vec3(.04045))),.995),x=pow(${FILM_TONE.mid.toFixed(4)}*y/(1.-y),vec3(${(1 / FILM_TONE.contrast).toFixed(4)}));float l=dot(x,vec3(.2126,.7152,.0722));return max(mix(vec3(l),x,1./${TONE_COLOUR}),0.)/${toneVec(FILM_TONE.balance)}/${filmExposure().toFixed(4)};}`;
 
 // A shot's `light` mood multiplies the film balance (key, fill) and the lantern.
 // Its guards set the share of the
