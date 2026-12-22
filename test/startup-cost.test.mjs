@@ -354,6 +354,7 @@ test("scene quality reuses the probe's limits and opens its own context only wit
   const probe = {
     available: true,
     softwareRenderer: false,
+    gpuClass: "discrete",
     maxTextureSize: 8192,
     maxAnisotropy: 16,
   };
@@ -372,6 +373,13 @@ test("scene quality reuses the probe's limits and opens its own context only wit
   };
   const state = scene.createSceneQualityState({ ...options, caps });
   assert.equal(state.initialTier, "high");
+  const { gpuClass: _unnamed, ...nameless } = probe;
+  assert.equal(
+    scene.createSceneQualityState({ ...options, caps: scene.qualityCapsFromProbe(nameless) })
+      .initialTier,
+    "balanced",
+    "a probe that could not name the GPU does not start on high",
+  );
   assert.equal(contexts.length, 0, "probe limits need no second context");
 
   scene.createSceneQualityState({ ...options, caps: scene.qualityCapsFromProbe(undefined) });
