@@ -1,11 +1,12 @@
-// Actual delivered geometry, with the original reconstructed from 252 recorded
-// byte differences. The source-hash check makes the fixture self-contained in
-// CI without a private asset archive or a Python/NumPy test dependency.
+// Actual delivered geometry, with the tree before its fork repair (its twigs already
+// seated) reconstructed from 252 recorded byte differences. The source-hash check
+// makes the fixture self-contained in CI without a private asset archive or a
+// Python/NumPy test dependency.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { Matrix3, Vector3 } from "three";
+import { Box3, Matrix3, Triangle, Vector3 } from "three";
 import { modelBytes, parseGlb, readAccessor } from "./support/glb.mjs";
 
 const baseline = JSON.parse(
@@ -37,7 +38,7 @@ function original(bytes, reference) {
     result[offset] = patch[i + 4];
     previous = offset;
   }
-  assert.equal(sha(result), reference.sourceSHA256, "reconstructed original SHA256");
+  assert.equal(sha(result), reference.forkSourceSHA256, "reconstructed fork source SHA256");
   return mesh(result);
 }
 
@@ -114,7 +115,8 @@ for (const tier of ["high", "balanced"]) {
         bounds[0][k] = Math.min(bounds[0][k], value);
         bounds[1][k] = Math.max(bounds[1][k], value);
       }
-      if (q.y < 0.5) {
+      // The roots, the trunk and the low limbs, below any loose twig, as supplied.
+      if (q.y < 0.36) {
         assert.ok(p.equals(q), `${i}: root moved`);
         protectedRows.push(raw(after.attributes.POSITION).subarray(i * 6, i * 6 + 6));
       }
@@ -134,6 +136,74 @@ for (const tier of ["high", "balanced"]) {
     assert.equal(sha(Buffer.concat(protectedRows)), reference.protectedPositionsSHA256);
     assert.equal(moved.size, reference.movedVertices);
     assert.equal(affected.size, reference.frameVertices);
+  });
+
+  test(`${name} holds every twig on the crown and folds every crumb away`, () => {
+    const position = after.attributes.POSITION,
+      ids = new Map(),
+      id = Array.from({ length: position.count }, (_, i) => {
+        const key = position.array.subarray(i * 3, i * 3 + 3).join();
+        if (!ids.has(key)) ids.set(key, ids.size);
+        return ids.get(key);
+      }),
+      parent = [...ids.values()],
+      find = (x) => {
+        while (parent[x] !== x) x = parent[x] = parent[parent[x]];
+        return x;
+      };
+    const drawn = [];
+    let folded = 0;
+    for (let i = 0; i < after.index.count; i += 3) {
+      const corners = [0, 1, 2].map((k) => after.index.getX(i + k)),
+        [a, b, c] = corners.map((v) => id[v]);
+      if (a === b && b === c) {
+        folded++;
+        continue;
+      }
+      parent[find(a)] = find(b);
+      parent[find(b)] = find(c);
+      drawn.push(corners);
+    }
+    assert.ok(folded > 0, "crumbs fold to a point and draw nothing");
+    const pieces = new Map();
+    for (const corners of drawn) {
+      const piece = find(id[corners[0]]);
+      if (!pieces.has(piece)) pieces.set(piece, []);
+      pieces.get(piece).push(corners);
+    }
+    const [tree, ...twigs] = [...pieces.values()].sort((a, b) => b.length - a.length);
+    assert.equal(twigs.length, reference.seatedTwigs);
+    // Seated: a vertex of each twig lies on the wood already held, within 0.05 world units.
+    const reach = 0.05 / 27.72,
+      surface = (faces) =>
+        faces.map((corners) => {
+          const triangle = new Triangle(...corners.map((i) => point(position, i)));
+          return {
+            triangle,
+            box: new Box3()
+              .setFromPoints([triangle.a, triangle.b, triangle.c])
+              .expandByScalar(reach),
+          };
+        }),
+      near = new Vector3();
+    let held = surface(tree),
+      loose = twigs.map((faces) => ({
+        faces,
+        points: [...new Set(faces.flat())].map((i) => point(position, i)),
+      }));
+    while (loose.length && held.length) {
+      const seated = loose.filter(({ points }) =>
+        points.some((p) =>
+          held.some(
+            ({ triangle, box }) =>
+              box.containsPoint(p) && triangle.closestPointToPoint(p, near).distanceTo(p) < reach,
+          ),
+        ),
+      );
+      loose = loose.filter((twig) => !seated.includes(twig));
+      held = seated.flatMap(({ faces }) => surface(faces));
+    }
+    assert.equal(loose.length, 0, "a twig floats");
   });
 
   test(`${name} preserves positive face area and transports local normal/tangent frames`, () => {

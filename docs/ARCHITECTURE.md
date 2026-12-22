@@ -170,21 +170,21 @@ _lazy_ marks a chunk loaded on demand.
 
 Build, development and authoring helpers in `tools/`. None is published.
 
-| File                          | Role                                                                                                                           |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `build-output.mjs`            | Validates the output folder, stages the payload, replaces assets before HTML, rolls back on failure                            |
-| `watch.mjs`                   | `npm run watch`: debounced, serialized rebuilds with `--retain-assets`                                                         |
-| `dev.mjs`                     | `npm run dev`: watch builds plus an owned Wrangler server (`--port`, default 4173)                                             |
-| `owned-process.mjs`           | Starts a child process and stops only what it started, never a process found by name or port                                   |
-| `shader-compact.mjs`          | Compacts the scene's GLSL template literals before esbuild                                                                     |
-| `bake-root-shade.mjs`         | Bakes the tree's root tables (`ROOT_RESTS`, `ROOT_SHADE`, `ROOT_COVER`) for terrain-build.js                                   |
-| `bake-lantern-outline.mjs`    | Bakes the supplied lantern's stored outline (`OPENING_LANTERN`) for opening-lantern.js                                         |
-| `strip-mountain-normals.mjs`  | Removes the six mountain models' unread `NORMAL` attribute, leaving every other byte's value in place                          |
-| `repair-landmark-geometry.py` | Local NumPy authoring: reproduces two SHA-pinned bounded tree-fork repairs, retaining topology, UVs, maps and contact geometry |
-| `bake-soil-roughness.py`      | Local authoring: SHA-checks 16-bit Dirt roughness, normalizes and filters to one 512px linear data tile                        |
-| `bake-coast-albedo.py`        | Local authoring: MD5-checks Seaside Rock diffuse, encodes the 512px tile and reports its measured linear mean; Pillow only     |
-| `og-card.html`                | Source of the share card, `public/og.png`                                                                                      |
-| `og-card-backdrop.webp`       | The share card's backdrop, a still of the live scene                                                                           |
+| File                          | Role                                                                                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `build-output.mjs`            | Validates the output folder, stages the payload, replaces assets before HTML, rolls back on failure                                                    |
+| `watch.mjs`                   | `npm run watch`: debounced, serialized rebuilds with `--retain-assets`                                                                                 |
+| `dev.mjs`                     | `npm run dev`: watch builds plus an owned Wrangler server (`--port`, default 4173)                                                                     |
+| `owned-process.mjs`           | Starts a child process and stops only what it started, never a process found by name or port                                                           |
+| `shader-compact.mjs`          | Compacts the scene's GLSL template literals before esbuild                                                                                             |
+| `bake-root-shade.mjs`         | Bakes the tree's root tables (`ROOT_RESTS`, `ROOT_SHADE`, `ROOT_COVER`) for terrain-build.js                                                           |
+| `bake-lantern-outline.mjs`    | Bakes the supplied lantern's stored outline (`OPENING_LANTERN`) for opening-lantern.js                                                                 |
+| `strip-mountain-normals.mjs`  | Removes the six mountain models' unread `NORMAL` attribute, leaving every other byte's value in place                                                  |
+| `repair-landmark-geometry.py` | Local NumPy authoring: reproduces the SHA-pinned tree models' bounded fork repair and seated twigs, retaining topology, UVs, maps and contact geometry |
+| `bake-soil-roughness.py`      | Local authoring: SHA-checks 16-bit Dirt roughness, normalizes and filters to one 512px linear data tile                                                |
+| `bake-coast-albedo.py`        | Local authoring: MD5-checks Seaside Rock diffuse, encodes the 512px tile and reports its measured linear mean; Pillow only                             |
+| `og-card.html`                | Source of the share card, `public/og.png`                                                                                                              |
+| `og-card-backdrop.webp`       | The share card's backdrop, a still of the live scene                                                                                                   |
 
 `node tools/bake-root-shade.mjs` prints the three constants from both tree variants, deterministically; paste them over the ones in [terrain-build.js](../src/scene/terrain-build.js) whenever one of its inputs changes: the tree models, the tree's seating (`TREE_FOOTING`, `TREE_SINK`), the root lines and lattice, the key-light direction (`KEY_LIGHT`), the lantern's flame (`LANTERN_FOOT`, `LANTERN_IMAGE.glow`), the terrain, or the ground the tables must leave untouched (the lantern clearing about `LANTERN_FOOT`, the river to its reach (`RIVER`, `RIVER_BED`, restating `SLATE_RIVER` and `SLATE_RIVER_BED` in mud-ground.js) and the puddles in `PUDDLE_ZONES`), or the stream's channel (`STREAMS`, restating `SLATE_STREAMS`). `test/terrain-build.test.mjs` re-bakes and fails on any difference.
 
@@ -196,7 +196,7 @@ The film's ground work also prepares before publication. `environment.prepareFil
 
 The Python material helpers are offline authoring tools, never build or runtime requirements. `python tools/bake-coast-albedo.py --source PATH --output images/materials/coast-albedo-512.webp` requires the known diffuse source MD5, uses Pillow locally and prints the final WebP's measured linear RGB mean for `COAST_ALBEDO.mean`. [Assets](ASSETS.md) and [Credits](CREDITS.md) describe their source and format contracts.
 
-`python tools/repair-landmark-geometry.py --source-dir PATH --output-dir images/architecture` reads the two original tree GLBs and verifies their SHA-256 hashes. It computes the bounded fork-volume change and affected surface frames, verifies every approved output hash in memory, and then writes the two results; optional `--report` records the checks. Local NumPy is its only authoring dependency. Model lengths, JSON, maps, UVs, indices, AABBs and protected contacts stay fixed; runtime code performs no repair or remeshing.
+`python tools/repair-landmark-geometry.py --source-dir PATH --output-dir images/architecture` reads the two original tree GLBs and verifies their SHA-256 hashes. It computes the bounded fork-volume change, seats the crown's loose twigs on the nearest attached wood from one list for both tiers and folds its loose crumbs away, moves the affected surface frames with them, verifies every approved output hash in memory, and then writes the two results; optional `--report` records the checks. Local NumPy is its only authoring dependency. Model lengths, JSON, maps, UVs, indices, AABBs and protected contacts stay fixed; runtime code performs no repair or remeshing.
 
 `node tools/strip-mountain-normals.mjs` removes the vertex normals the private mountain packager writes from the six mountain GLBs, closing up the binary chunk; it leaves a model without them as it is ([Assets](ASSETS.md#models)).
 

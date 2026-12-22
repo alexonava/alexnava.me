@@ -91,10 +91,11 @@ its luminous centre, which place a Lantern study opening's loading light.
 `tools/bake-lantern-outline.mjs` derives it from the delivered GLBs.
 
 The delivered tree also contains a local geometry repair on both tiers: added
-volume at a small tree fork. `tools/repair-landmark-geometry.py` reproduces these from the
+volume at a small tree fork, and the crown's loose twigs seated on its limbs with
+its loose crumbs folded away. `tools/repair-landmark-geometry.py` reproduces these from the
 SHA-pinned original GLBs with local NumPy. Topology, UVs, embedded artwork,
 file sizes, AABBs, roots and ground contacts remain exact; positions and their
-affected surface frames change only within the bounded neighborhoods. No new
+affected surface frames change only within the fork and those pieces. No new
 model generation or broad remeshing is involved.
 
 ## Supplied Meshy rocks

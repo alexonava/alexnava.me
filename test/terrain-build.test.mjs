@@ -2309,7 +2309,7 @@ test("the film terrain builds in idle slices and arrives only where it cannot sh
     digest.update("index").update(new Uint8Array(index.buffer, index.byteOffset, index.byteLength));
     assert.equal(
       digest.digest("hex"),
-      "b66e716730b80910151409d7613ee541b63ededbe06f580e0053bc1adbecc29b",
+      "1e2ec397e6e57b0f9fdc0df0f14b32a4f3fd22094eb6ee53f2b9547b62c9d5db",
     );
     for (const name of Object.keys(direct.attributes))
       assert.deepEqual(arrived.attributes[name].array, direct.attributes[name].array, name);
@@ -2802,7 +2802,7 @@ test("cooperative litter and rush builders retain the authored seeded geometry b
     // Pin the reviewed channel and varied grit seating: positions, colours,
     // normals, wind, metadata and exact bounds, including Float32 rounding.
     for (const [geometry, count, expected] of [
-      [litter, 256887, "e8a0cdc99f10e568d9311552101e9d149838dd81ff436d3d373f990ad0cba890"],
+      [litter, 256887, "13f89a1660cfd4d87d494428932ffd7dc0d896e1718a6f798ddaf2597c9bf746"],
       [rushes, 4336, "81fdea32dae352633390471f9d3f4e79866917ff483669b451ea5053f536dcef"],
     ]) {
       assert.equal(geometry.attributes.position.count, count);

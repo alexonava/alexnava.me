@@ -1,10 +1,15 @@
-"""Reproduce the approved local tree-fork volume.
+"""Reproduce the approved local tree-fork volume and seat the loose twigs.
 
 Requires the existing NumPy Python runtime, with no Blender or network access.
 Read the two ORIGINAL, SHA-pinned GLBs from --source-dir; both results are
 validated in memory before --output-dir is written. UVs, indices, embedded maps,
 JSON, byte lengths, AABBs and contact geometry stay exact. This is a small local
 repair, not a topology rebuild. The two tiers retain their existing triangles.
+
+The supplied crown also holds pieces that touch nothing. One list, made on the high
+tier, serves both: a twig is seated on the nearest attached wood by its nearer end,
+the bend easing out along it so its tip stays where it was; a crumb, or a piece
+farther off than it is long, is folded to one point of its own in place.
 """
 
 import argparse
@@ -21,8 +26,8 @@ ORIGINAL = {
     "tree-balanced": "688519100d5a45833aea72ed3edb3e0300ce8894b3109ad3eed392659744e7a5",
 }
 APPROVED = {
-    "tree-high": "29c068f92daf5bb0fa848fc17e61cdff972f0813741026dee6d64397a302a3a1",
-    "tree-balanced": "a5029454faac1bb6cc62110a2265b777674762bc2fb319ac806da395eac8d3f2",
+    "tree-high": "2b6c75a9b931d3d7d8ed29999029ed38745a458c3931f102d4f203bc9cf4bf79",
+    "tree-balanced": "4a3871d951a119193a07b88ceebf4ff5931351919b488dd31fe3a367b652798a",
 }
 COMPONENTS = {5120: "i1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
@@ -32,6 +37,9 @@ TREE_AXES = np.array([[-.33909859, -.92057248, -.19380002],
                       [-.61362118, .06028876, .78729557]])
 TREE_RADII = np.array([.012, .025, .038])
 TREE_GAIN = .6
+# The loose pieces, in model heights: a piece shorter than CRUMB, or farther from the
+# attached wood than REACH of its own length, folds away; the rest seat EMBED deep.
+CRUMB, REACH, EMBED = .018, .75, .0016
 TREE_VIEWS = (np.array([-.28284271, .2, 1.55563492]), np.array([-.906, -.45, -.423]))
 
 
@@ -153,6 +161,126 @@ def surface_frames(mesh, result):
     return normal, tangent, moved, affected, proof
 
 
+def closest(points, a, b, c):
+    """The nearest point of the triangles a, b, c to each point, and its distance."""
+    ab, ac, bc = b - a, c - a, c - b
+    found, distance = np.empty_like(points), np.empty(len(points))
+    dot = lambda u, v: np.sum(u * v, axis=1)
+    for i, p in enumerate(points):
+        d1, d2 = dot(ab, p - a), dot(ac, p - a)
+        d3, d4 = dot(ab, p - b), dot(ac, p - b)
+        d5, d6 = dot(ab, p - c), dot(ac, p - c)
+        va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+        with np.errstate(all="ignore"):
+            q = a + ab * (vb / (va + vb + vc))[:, None] + ac * (vc / (va + vb + vc))[:, None]
+            along = lambda start, edge, t: start + edge * np.nan_to_num(t)[:, None]
+            for where, value in (
+                    ((va <= 0) & (d4 >= d3) & (d5 >= d6), along(b, bc, (d4 - d3) / (d4 - d3 + d5 - d6))),
+                    ((vb <= 0) & (d2 >= 0) & (d6 <= 0), along(a, ac, d2 / (d2 - d6))),
+                    ((vc <= 0) & (d1 >= 0) & (d3 <= 0), along(a, ab, d1 / (d1 - d3))),
+                    ((d6 >= 0) & (d5 <= d6), c), ((d3 >= 0) & (d4 <= d3), b), ((d1 <= 0) & (d2 <= 0), a)):
+                q[where] = value[where]
+        squared = np.nan_to_num(np.sum((q - p) ** 2, axis=1), nan=np.inf)
+        k = squared.argmin()
+        found[i], distance[i] = q[k], np.sqrt(squared[k])
+    return found, distance
+
+
+def pieces(mesh):
+    """The connected pieces as (vertices, faces), the tree itself first."""
+    keys, reverse = np.unique(np.rint(mesh["p"] * 32767).astype(int), axis=0, return_inverse=True)
+    faces, parent = reverse.ravel()[mesh["faces"]], np.arange(len(keys))
+
+    def root(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b, c in faces:
+        parent[root(a)] = root(b)
+        parent[root(b)] = root(c)
+    label = np.array([root(a) for a in faces[:, 0]])
+    ids, counts = np.unique(label, return_counts=True)
+    split = [np.where(label == i)[0] for i in ids[np.argsort(-counts, kind="stable")]]
+    return [(np.unique(mesh["faces"][f]), f) for f in split]
+
+
+def twig_plan(mesh):
+    """The one list: each loose piece's middle and whether it seats, nearest first."""
+    p, faces = mesh["p"], mesh["faces"]
+    tree, *loose = pieces(mesh)
+    size = lambda v: np.linalg.norm(np.ptp(p[v], axis=0))
+    corners = lambda f: (p[faces[f, 0]], p[faces[f, 1]], p[faces[f, 2]])
+    gap = [closest(p[v], *corners(tree[1]))[1].min() for v, _ in loose]
+    plan = []
+    while loose:
+        k = int(np.argmin(gap))
+        (v, f), g = loose.pop(k), gap.pop(k)
+        seat = size(v) >= CRUMB and g <= REACH * size(v)
+        plan.append((p[v].mean(0), bool(seat)))
+        if seat:
+            gap = [min(old, closest(p[w], *corners(f))[1].min()) for old, (w, _) in zip(gap, loose)]
+    return plan
+
+
+def seat_twigs(mesh, plan):
+    p, faces = mesh["p"].copy(), mesh["faces"]
+    tree, *loose = pieces(mesh)
+    middles = np.array([p[v].mean(0) for v, _ in loose])
+    assert len(plan) == len(loose), "the tiers' loose pieces differ"
+    attached, folded, seated = list(tree[1]), [], []
+    for middle, seat in plan:
+        v, f = loose[int(np.argmin(np.linalg.norm(middles - middle, axis=1)))]
+        q = p[v]
+        if not seat:
+            folded.append(v)
+            p[v] = q[np.argmin(np.linalg.norm(q - q.mean(0), axis=1))]
+            continue
+        # The nearer of the twig's two ends, along its own length.
+        centred = q - q.mean(0)
+        along = centred @ np.linalg.svd(centred, full_matrices=False)[2][0]
+        length = np.ptp(along)
+        target, distance = closest(q, *(p[faces[attached, k]] for k in range(3)))
+        ends = [np.where(along <= along.min() + .15 * length)[0], np.where(along >= along.max() - .15 * length)[0]]
+        end = min(ends, key=lambda e: distance[e].min())
+        base = end[distance[end].argmin()]
+        offset = target[base] - q[base]
+        offset *= 1 + EMBED / max(np.linalg.norm(offset), 1e-9)
+        t = np.clip(np.abs(along - along[base]) / (.8 * length), 0, 1)
+        p[v] = q + offset * (1 - t * t * (3 - 2 * t))[:, None]
+        attached += list(f)
+        seated.append((v, float(distance[base])))
+    assert len(folded) + len(seated) == len(loose)
+    p = np.rint(np.clip(p, mesh["p"].min(0), mesh["p"].max(0)) * 32767) / 32767
+    assert np.array_equal(p.min(0), mesh["p"].min(0)) and np.array_equal(p.max(0), mesh["p"].max(0)), "AABB changed"
+    moved = np.any(p != mesh["p"], axis=1)
+    kept = np.setdiff1d(np.arange(len(p)), np.concatenate([v for v, _ in loose]))
+    assert not moved[kept].any(), "the tree itself moved"
+    # Each seated piece's frames follow its faces' turn; a folded one draws nothing.
+    normals, tangents, affected = mesh["n"].copy(), None if mesh["t"] is None else mesh["t"].copy(), moved.copy()
+    turned = np.zeros((len(p), 3, 3))
+    seatedFaces = np.isin(faces[:, 0], np.concatenate([v for v, _ in seated]))
+    for tri in faces[seatedFaces]:
+        a0, a1 = mesh["p"][tri], p[tri]
+        n0, n1 = np.cross(a0[1] - a0[0], a0[2] - a0[0]), np.cross(a1[1] - a1[0], a1[2] - a1[0])
+        area = np.linalg.norm(n0)
+        if area < 1e-12 or np.linalg.norm(n1) < 1e-12:
+            continue
+        frame = lambda x, n: np.column_stack((x[1] - x[0], x[2] - x[0], unit(n)))
+        turned[tri] += area * frame(a1, n1) @ np.linalg.inv(frame(a0, n0))
+    for i in np.where(moved & np.any(turned, axis=(1, 2)))[0]:
+        j = turned[i] / np.cbrt(np.linalg.det(turned[i])) if np.linalg.det(turned[i]) > 0 else np.eye(3)
+        n = unit(np.linalg.inv(j).T @ normals[i])
+        normals[i] = np.rint(n * 127) / 127
+        if tangents is not None:
+            t = j @ tangents[i, :3]
+            tangents[i, :3] = np.rint(unit(t - n * (t @ n)) * 127) / 127
+    proof = {"seated": len(seated), "folded": len(folded), "twigVertices": int(moved.sum()),
+             "longestSeat": max(g for _, g in seated)}
+    return p, normals, tangents, moved, affected, proof
+
+
 def write_bytes(mesh, points, normals, tangents, moved, affected):
     data, allowed = bytearray(mesh["data"]), set()
     arrays = [("POSITION", np.rint(points * 32767).astype("<i2"), moved),
@@ -190,10 +318,15 @@ def main():
     for name, data in originals.items():
         if sha(data) != ORIGINAL[name]:
             raise ValueError(f"{name}: expected original SHA256 {ORIGINAL[name]}")
+    plan = None
     for name, data in originals.items():
         mesh = read_glb(data)
         points = positions(mesh)
         normals, tangents, moved, affected, proof = surface_frames(mesh, points)
+        mesh = read_glb(write_bytes(mesh, points, normals, tangents, moved, affected))
+        plan = plan or twig_plan(mesh)
+        points, normals, tangents, moved, affected, twigs = seat_twigs(mesh, plan)
+        proof.update(twigs)
         result = write_bytes(mesh, points, normals, tangents, moved, affected)
         if sha(result) != APPROVED[name]:
             raise ValueError(f"{name}: differs from visually approved result")
