@@ -2580,9 +2580,9 @@ export const PLAIN_MUD = Object.freeze({
 // fault's own, and past `clear` [from, wholly by] never less than the way in from its mean line
 // less `line`, so a tear's narrow line draws no spoke of rock across the plain; nearer than that
 // the guard never acts, or it would bring mud to the shelf's own edge (coastRockLand()). shelf:
-// [its share of its tone, up to, and wholly paled by]: as dark as the cliff's shelf where they
-// meet. lit: [up to, none by] a shot's clearing (mud-ground.js SLATE_LOOK), which the shelf does
-// not take, leaves it alone. Wherever the maps are not on it is dark layered stone: beds along
+// [its share of its tone under the high key, up to, wholly paled by, and that share under a low
+// sun]: as dark as the cliff's shelf where they meet. lit: [up to, none by] a shot's clearing
+// (mud-ground.js SLATE_LOOK), which the shelf does not take, leaves it alone. Wherever the maps are not on it is dark layered stone: beds along
 // the fault (`bed` apart), each its own tone about `tone`, crossed by two sets of joints. It
 // keeps `film` less of the plain's wet film and is `rough` and `dry` (mud-ground.js, by the
 // SLATE_ROCK_* defines). The cliff shelf is drawn in the cliff's own stone (ocean.js
@@ -2590,7 +2590,7 @@ export const PLAIN_MUD = Object.freeze({
 export const COAST_ROCK = Object.freeze({
   band: Object.freeze([24, 28]),
   ragged: Object.freeze([1.5, 14, 22]),
-  shelf: Object.freeze([0.165, 13, 46]),
+  shelf: Object.freeze([0.165, 13, 46, 0.27]),
   lit: Object.freeze([14, 30]),
   line: 9,
   clear: Object.freeze([SHORE.shelf + 3, SHORE.shelf + 12]),
@@ -2636,7 +2636,8 @@ vec3 slateRockXY = vec3(0.);
 if(rockLand<${glsl(COAST_ROCK.band[1] + COAST_ROCK.ragged[1])}){
 float rockRag=.45*slateNoise(vMudWorld.xz/${glsl(COAST_BEDROCK.cell)})+.35*slateNoise(vMudWorld.xz/4.3+5.)+.2*slateNoise(vMudWorld.xz/1.4+9.)-.5;
 rockIn=rockLand+2.*rockRag*mix(${glsl(COAST_ROCK.ragged[0])},${glsl(COAST_ROCK.ragged[1])},smoothstep(8.,${glsl(COAST_ROCK.ragged[2])},rockLand));
-slateBedrock=1.-smoothstep(${glsl(COAST_ROCK.band[0])},${glsl(COAST_ROCK.band[1])},rockIn);}
+slateBedrock=1.-smoothstep(${glsl(COAST_ROCK.band[0])},${glsl(COAST_ROCK.band[1])},rockIn);
+slateShadowRock=(1.-smoothstep(16.,34.,rockLand))*(1.-smoothstep(.1,.5,babelKeyDir.y));}
 if(slateBedrock>0.){
 float rockC=rockSea+(slateNoise(vMudWorld.xz/7.)-.5)*3.;
 float rockBed=floor(rockC/${glsl(COAST_ROCK.bed)}), rockStrata=fract(sin(rockBed*12.9898)*43758.5453);
@@ -2656,7 +2657,7 @@ vec3 rockColour=vec3(.17,.1525,.1465)*mix(vec3(1.),rockScan,.6);
 diffuseColor.rgb=mix(diffuseColor.rgb,rockColour,slateBedrock*.9);
 }
 // Beside the cliff's shelf it is as dark as the shelf, paling inland.
-diffuseColor.rgb*=mix(1.,mix(${glsl(COAST_ROCK.shelf[0])},1.,smoothstep(${glsl(COAST_ROCK.shelf[1])},${glsl(COAST_ROCK.shelf[2])},rockIn)),slateBedrock);
+diffuseColor.rgb*=mix(1.,mix(mix(${glsl(COAST_ROCK.shelf[3])},${glsl(COAST_ROCK.shelf[0])},smoothstep(.1,.5,babelKeyDir.y)),1.,smoothstep(${glsl(COAST_ROCK.shelf[1])},${glsl(COAST_ROCK.shelf[2])},rockIn)),slateBedrock);
 if(coastDetailOn>.5){
 // The second lookup's slope turned back into world x/z; the relief fades as a texel shrinks, as on the cliff.
 vec2 rockPx=fwidth(vMudWorld.xz);

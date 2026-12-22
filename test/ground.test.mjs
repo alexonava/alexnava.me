@@ -1583,7 +1583,9 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   const { texels, taps } = SLATE_WATER.shadow;
   assert.ok(texels >= 6 && texels <= 24 && taps >= 8 && taps <= 16);
   assert.ok(
-    fragment.includes("float slateShadowWater = 0.0; #ifdef USE_SHADOWMAP #ifdef SLATE_LITE"),
+    fragment.includes(
+      "float slateShadowWater = 0.0, slateShadowRock = 0.0; #ifdef USE_SHADOWMAP #ifdef SLATE_LITE",
+    ),
   );
   assert.ok(
     fragment.includes(
@@ -1593,13 +1595,13 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   // The lite ground (phones and laptops) reads the key's shadow in one tap.
   assert.ok(
     fragment.includes(
-      "float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){vec3 c=coord.xyz/coord.w;c.z+=bias;float s=c.x<0.||c.x>1.||c.y<0.||c.y>1.||c.z>1.?1.:texture2DCompare(map,c.xy,c.z);return",
+      "float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){vec3 c=coord.xyz/coord.w;c.z+=bias;float s=c.x<0.||c.x>1.||c.y<0.||c.y>1.||c.z>1.?1.:texture2DCompare(map,c.xy,c.z);s=mix(s,1.,slateShadowRock);return",
     ),
   );
   assert.ok(fragment.includes(`for(int i=0;i<${taps};i++){`));
   assert.ok(
     fragment.includes(
-      `*${texels.toFixed(1)}/size,0.,1.),c.z);}s=mix(s,(s+b)/${(taps + 1).toFixed(1)},slateShadowWater);}}return slateShadowFade.y>0.?`,
+      `*${texels.toFixed(1)}/size,0.,1.),c.z);}s=mix(s,(s+b)/${(taps + 1).toFixed(1)},slateShadowWater);}}s=mix(s,1.,slateShadowRock);return slateShadowFade.y>0.?`,
     ),
   );
   assert.match(fragment, /:s;} #endif #define getShadow slateShadow #endif/);

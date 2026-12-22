@@ -84,6 +84,8 @@ test("the coast's bedrock runs dark and whole past the shelf, breaks raggedly, a
   // Whole and at the shelf's own tone where the ground meets the shelf's inner edge.
   assert.ok(SHORE.shelf + ragged[0] < Math.min(band[0], shelf[1]));
   assert.ok(shelf[0] < 1, "darkened toward the shelf, never the shelf lightened toward it");
+  // Lighter under a low sun, whose light reaches the shelf's own stone less differently.
+  assert.ok(shelf[3] > shelf[0] && shelf[3] < 1);
   // Its edge wanders further than it fades, so it reads as broken rock, not a soft strip.
   assert.ok(ragged[1] > band[1] - band[0]);
   // The tree's ground, 60 units about the trunk, lies past its farthest reach.

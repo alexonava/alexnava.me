@@ -1309,6 +1309,8 @@ void slateGlossSet(){if(slateGloss.z>0.){vec2 v=vSlateClip.xy/vSlateClip.w*.5+.5
 // which terrain-build.js sets) its edge softens over SLATE_WATER.shadow's
 // `texels` of the map: `taps` single taps in a disc (a Vogel spiral) about the
 // filtered one, so the trunk's shadow across the rippled water has no ruled line.
+// Under a low sun the coast's bedrock by the cliff takes no shadow (slateShadowRock, set in
+// terrain-build.js): the lip there, a third of a unit proud, threw one straight-sided tile.
 const SHADOW_SOFT = SLATE_WATER.shadow;
 const SHADOW_WATER = SHADOW_SOFT.texels
   ? `if(slateShadowWater>0.){vec3 c=coord.xyz/coord.w;c.z+=bias;if(c.z<=1.){float b=0.;for(int i=0;i<${SHADOW_SOFT.taps};i++){float t=float(i)+.5;b+=texture2DCompare(map,clamp(c.xy+vec2(cos(t*2.39996),sin(t*2.39996))*sqrt(t/${glslNumber(SHADOW_SOFT.taps)})*${glslNumber(SHADOW_SOFT.texels)}/size,0.,1.),c.z);}s=mix(s,(s+b)/${glslNumber(SHADOW_SOFT.taps + 1)},slateShadowWater);}}`
@@ -1319,12 +1321,12 @@ const SHADOW_WATER = SHADOW_SOFT.texels
 const LITE_SHADOW =
   "vec3 c=coord.xyz/coord.w;c.z+=bias;float s=c.x<0.||c.x>1.||c.y<0.||c.y>1.||c.z>1.?1.:texture2DCompare(map,c.xy,c.z);";
 const LOOK_SHADOW = `#include <shadowmap_pars_fragment>
-float slateShadowWater = 0.0;
+float slateShadowWater = 0.0, slateShadowRock = 0.0;
 #ifdef USE_SHADOWMAP
 #ifdef SLATE_LITE
-float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){${LITE_SHADOW}return slateShadowFade.y>0.?mix(1.,s,1.-smoothstep(slateShadowFade.x,slateShadowFade.y,length(vMudWorld.xz-slateCalmAt.xy))):s;}
+float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){${LITE_SHADOW}s=mix(s,1.,slateShadowRock);return slateShadowFade.y>0.?mix(1.,s,1.-smoothstep(slateShadowFade.x,slateShadowFade.y,length(vMudWorld.xz-slateCalmAt.xy))):s;}
 #else
-float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){float s=getShadow(map,size,bias,radius,coord);${SHADOW_WATER}return slateShadowFade.y>0.?mix(1.,s,1.-smoothstep(slateShadowFade.x,slateShadowFade.y,length(vMudWorld.xz-slateCalmAt.xy))):s;}
+float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){float s=getShadow(map,size,bias,radius,coord);${SHADOW_WATER}s=mix(s,1.,slateShadowRock);return slateShadowFade.y>0.?mix(1.,s,1.-smoothstep(slateShadowFade.x,slateShadowFade.y,length(vMudWorld.xz-slateCalmAt.xy))):s;}
 #endif
 #define getShadow slateShadow
 #endif`;
