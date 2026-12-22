@@ -1816,25 +1816,30 @@ float stack=step(1.5,vC.y),up=mix(vRock.y,vC.z,stack);
 // the grain never smears where the along-shore line stands still.
 float run=vC.x-(1.-stack)*side*max(vC.z,0.)*clamp(1.6*dot(vN.xz,${glslVec(TX, TZ)}),-1.,1.);
 vec2 q=mix(vec2(run/3.,up/1.3),vRock.xz/2.2,top);
-vec3 n1=seaNoiseD(q),n2=seaNoiseD(q*3.1+7.),n3=seaNoiseD(q*9.7+3.);
 float px=max(fwidth(run),fwidth(up)),f1=1.-smoothstep(.35,1.1,px/1.3),f2=1.-smoothstep(.35,1.1,px*3.1/1.3),f3=1.-smoothstep(.35,1.1,px*9.7/1.3);
+// Each noise only where the pixel can still show it: past that it is its mean either way.
+vec3 n1=vec3(0.),n2=n1,n3=n1;if(f1>0.)n1=seaNoiseD(q);if(f2>0.)n2=seaNoiseD(q*3.1+7.);if(f3>0.)n3=seaNoiseD(q*9.7+3.);
 n1=vec3(mix(.5,n1.x,f1),n1.yz*f1);n2=vec3(mix(.5,n2.x,f2),n2.yz*f2);n3=vec3(mix(.5,n3.x,f3),n3.yz*f3);
 float yb=coastBedPhase(vC.x,up,${glsl(cliff.bed)});
 float bi=floor(yb),bf=fract(yb);
+float detail=(1.-smoothstep(.06,.3,px))*side,exposed=smoothstep(.25,.75,seaNoise(vec2(vC.x/11.,up/3.7)));
+// The beds' own tones hold out to the farthest stacks, where the joints have gone.
+float strata=(1.-smoothstep(.3,.8,px))*side*(.45+.55*max(exposed,stack));
+// The joints only on a face near enough to show them: the tops and the far rock skip the work.
+float hb=.5,hc=.5,crack=0.;
+if(detail>0.){
 // Long fractures run across several beds, with short splinters between them.
 // They interrupt strata instead of making a staggered masonry grid.
 float fracture=run/7.3+.24*seaNoise(vec2(up*.23,2.7))+.12*seaNoise(vec2(run*.29,up*.4));
 // On the stacks, a joint or so across a face, each bed takes its own, shifted and mostly tight: never one crack from cap to foot.
 float ub=fracture+(seaHash(vec2(floor(up/5.7),4.4))-.5)*.16+stack*(seaHash(vec2(bi,6.1))-.5)*.8;
-float ji=floor(ub),jf=fract(ub),hb=seaHash(vec2(bi*1.31,ji)),hc=seaHash(vec2(ji,bi*.73+5.));
-float detail=(1.-smoothstep(.06,.3,px))*side,exposed=smoothstep(.25,.75,seaNoise(vec2(vC.x/11.,up/3.7)));
-// The beds' own tones hold out to the farthest stacks, where the joints have gone.
-float strata=(1.-smoothstep(.3,.8,px))*side*(.45+.55*max(exposed,stack));
+float ji=floor(ub),jf=fract(ub);hb=seaHash(vec2(bi*1.31,ji));hc=seaHash(vec2(ji,bi*.73+5.));
 // Joints: some open, some tight; the bedding planes open only here and there.
 float joint=min(jf,1.-jf)*7.3*(.6+.8*seaNoise(vec2(up*1.7,ji))),plane=min(bf,1.-bf)*${glsl(cliff.bed)}*(.6+.8*seaNoise(vec2(vC.x*.9,bi)));
 float fu=ub*3.1+hb,fine=(1.-smoothstep(.01,.04+px,min(fract(fu),1.-fract(fu))*7.3/3.1))*smoothstep(.5,.8,seaHash(vec2(floor(fu),bi*2.)))*.5*(1.-smoothstep(.02,.06,px));
-float crack=max(fine,max((1.-smoothstep(.02,.11+2.*px,joint))*smoothstep(.15+.4*stack,.55+.4*stack,seaHash(vec2(ji,mix(floor(bi/3.),bi,stack)+1.5))),(1.-smoothstep(.015,.07+2.*px,plane))*exposed*smoothstep(.3,.75,seaNoise(vec2(vC.x/5.,bi))))*(1.-smoothstep(.03,.16,px)))*detail;
-crack=max(crack,.75*coastFracture(vC.x,up,vC.y)*side);
+crack=max(fine,max((1.-smoothstep(.02,.11+2.*px,joint))*smoothstep(.15+.4*stack,.55+.4*stack,seaHash(vec2(ji,mix(floor(bi/3.),bi,stack)+1.5))),(1.-smoothstep(.015,.07+2.*px,plane))*exposed*smoothstep(.3,.75,seaNoise(vec2(vC.x/5.,bi))))*(1.-smoothstep(.03,.16,px)))*detail;
+}
+if(side>0.)crack=max(crack,.75*coastFracture(vC.x,up,vC.y)*side);
 vec3 alb=mix(${glslVec(...dark)},${glslVec(...pale)},.5+.16*(hb-.5)*detail+.16*(n2.x-.5))*(.94+.12*n3.x);
 // The scan is already linear from sRGB storage. Normalize its measured mean
 // to the same stone reflectance as the shelf, preserving local colour and
