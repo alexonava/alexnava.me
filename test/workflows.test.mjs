@@ -275,15 +275,47 @@ test("Cloudflare audit scripts never follow redirects, trace commands or keep ra
   }
 });
 
-test("CodeQL default setup is not duplicated by a workflow", async () => {
-  const workflowDir = path.join(projectRoot, ".github", "workflows");
-  const workflowFiles = await readdir(workflowDir);
-
-  assert.equal(
-    workflowFiles.some((file) => /codeql/i.test(file)),
-    false,
-    "CodeQL default setup should not be duplicated by an advanced-setup workflow",
+test("CodeQL reports its required checks on every pull request, with default setup's coverage", async () => {
+  const codeql = await readProjectFile(".github/workflows/codeql.yml");
+  // No branch or path filter, and no job-level if: a missing required check
+  // blocks the merge, and a skipped one passes it.
+  assert.match(
+    codeql,
+    /^on:\r?\n(?:  #.*\r?\n)*  pull_request:\r?\n  push:\r?\n    branches:\r?\n      - main\r?\n  schedule:\r?\n    - cron: "\d+ \d+ \* \* \d"\r?\n  workflow_dispatch:\r?\n\r?\npermissions:/m,
   );
+  assert.doesNotMatch(codeql, /pull_request_target|paths(?:-ignore)?:/);
+  assert.match(codeql, /^permissions:\r?\n  contents: read$/m);
+  assert.match(
+    codeql,
+    /^  group: codeql-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\r?\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
+  );
+
+  const analyze = job(codeql, "analyze");
+  assert.doesNotMatch(analyze, /^    if:/m);
+  // Branch protection requires the actions and javascript-typescript checks by name.
+  assert.match(analyze, /^    name: Analyze \(\$\{\{ matrix\.language \}\}\)$/m);
+  const languages = analyze.match(/^        language:\r?\n((?:          - .+\r?\n)+)/m);
+  assert.deepEqual(languages?.[1].match(/[\w-]+(?=\r?\n)/g), [
+    "actions",
+    "javascript-typescript",
+    "python",
+  ]);
+  assert.match(analyze, /^      fail-fast: false$/m);
+  assert.match(
+    analyze,
+    /^    permissions:\r?\n      contents: read\r?\n      security-events: write\r?\n    strategy:/m,
+  );
+  assert.match(analyze, /^          build-mode: none$/m);
+  assert.doesNotMatch(analyze, /queries:|config(?:-file)?:|threat-models/);
+  // Default setup's categories: alert history is kept per category.
+  assert.match(analyze, /^          category: \/language:\$\{\{ matrix\.language \}\}$/m);
+  // The action refuses to run its steps at different versions.
+  const pins = [...analyze.matchAll(/github\/codeql-action\/(\w+)@(\S+)/g)];
+  assert.deepEqual(
+    pins.map(([, step]) => step),
+    ["init", "analyze"],
+  );
+  assert.equal(pins[0][2], pins[1][2]);
 });
 
 test("production deploy is workflow-owned and explicitly publishes main", async () => {

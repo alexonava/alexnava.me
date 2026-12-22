@@ -39,7 +39,9 @@ Lighthouse (`lighthouserc.json`) audits the homepage from the built `dist/` thre
 - `preview` (same-repository pull requests only, in the `preview` environment) deploys that artifact with a pinned Wrangler to a `preview-<branch>` alias, without checking out pull-request code, and smoke-checks it.
 - `comment` posts the preview URL on the pull request.
 
-`deploy.yml` runs on pushes to `main` and manual runs, in one job in the `production` environment. Before publishing it installs, audits, checks formatting, verifies, tests and builds, as CI's `build` job does, then checks the credentials. It does not run Lighthouse: that gate runs only in `ci.yml`, on pull requests and manual runs. `cloudflare-audit.yml` runs weekly. CodeQL uses GitHub's default setup, not a workflow.
+`deploy.yml` runs on pushes to `main` and manual runs, in one job in the `production` environment. Before publishing it installs, audits, checks formatting, verifies, tests and builds, as CI's `build` job does, then checks the credentials. It does not run Lighthouse: that gate runs only in `ci.yml`, on pull requests and manual runs. `cloudflare-audit.yml` runs weekly.
+
+`codeql.yml` runs CodeQL ([Code scanning](#code-scanning)).
 
 ## Opening and tour review
 
@@ -101,8 +103,21 @@ Settings that rewrite live responses after `_headers`. The `edge-settings` job a
 5. **HTTP/3 (with QUIC)** on.
 6. **AI crawlers and HSTS preload.** AI training is declined; search, citation, archive and assistant crawlers stay welcome. Block only the training crawlers in AI Crawl Control (Amazonbot, Bytespider, CCBot, ClaudeBot, FacebookBot, GPTBot, Meta-ExternalAgent) and list the same tokens, plus `Applebot-Extended`, in `robots.txt`. Keep Cloudflare's managed robots.txt off (it disallows Google-Extended). HSTS preload is declined: keep the zone's preload box off and its values identical to `_headers`.
 
+## Code scanning
+
+`codeql.yml` analyzes `actions`, `javascript-typescript` and `python` on every pull request, on pushes to `main`, every Friday at 15:32 UTC and on demand, with CodeQL's default query suite and threat model and no build. Each language is a check named `Analyze (LANGUAGE)`; a renamed job or language needs the same change in branch protection. Dependabot and fork pull requests are analyzed too: GitHub accepts results from any `pull_request` run, even one with a read-only token. The checks fail when an analysis fails, not when it finds an alert; alerts appear in the separate `CodeQL` check and the Security tab.
+
+Keep CodeQL default setup off. It skips pull requests whose head Dependabot pushed, so the required checks never report on them; turning it on also disables `codeql.yml` and makes GitHub reject its uploads. To return to the workflow, turn default setup off, then enable the workflow:
+
+```powershell
+gh api -X PATCH repos/alexonava/alexnava.me/code-scanning/default-setup -f state=not-configured
+gh workflow enable codeql.yml
+```
+
+GitHub disables a public repository's scheduled workflows after 60 days without repository activity. If the `Analyze` checks stop reporting, look for that first; the same `gh workflow enable` command restores them.
+
 ## Repository controls
 
 - Every action is pinned to a full commit SHA with its version in a comment on the same line (Dependabot rewrites it there); checkouts never persist credentials; jobs get only the permissions they use.
-- CodeQL default setup is required on `main`.
+- `main` requires `build`, `audit`, `preview`, `Analyze (javascript-typescript)` and `Analyze (actions)`, on a branch that is up to date.
 - Dependabot updates npm and GitHub Actions weekly, except `three`, pinned at 0.160.1 for r160's legacy light units; upgrade it only with a deliberate visual review.
