@@ -385,6 +385,17 @@ export function letterboxShare(width, height) {
   const share = (height - width / LETTERBOX.ratio) / (2 * height);
   return share > 0.02 ? share : 0;
 }
+// Where a shot's own sun (`sun`) stands on screen: its world direction from the camera as
+// the shot opens, and how far off (SHOT_SUN_REACH: the disc about 3 degrees across). The key
+// always comes from `sun.at`; a sun near the frame's top may draw its star a little apart from
+// it (`sun.star`: `at` and `reach`), whole under the bars, and, where a bar deeper than
+// `bar` (a share of the height) would cut it, wholly behind the bar (`under`).
+export const SHOT_SUN_REACH = 118;
+export function shotStar(sun, bar = 0) {
+  const star = sun?.star;
+  if (!star) return { at: sun.at, reach: SHOT_SUN_REACH };
+  return { at: bar > star.bar ? star.under : star.at, reach: star.reach };
+}
 // Stacked layouts from this width (portrait tablets, and squares up to 1024px wide)
 // may take a shot's `tablet` variant over its portrait one: their frame is wider than
 // a phone's, so it reaches further round either side of the subject.

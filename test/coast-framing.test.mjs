@@ -14,7 +14,12 @@ import {
   Vector3,
 } from "three";
 import { createCinematicCamera, cinematicSafeArea } from "../src/scene/cinematic.js";
-import { DIRECTED_SHOTS, resolveDirectedShot } from "../src/scene/directed-shots.js";
+import {
+  DIRECTED_SHOTS,
+  letterboxShare,
+  resolveDirectedShot,
+  shotStar,
+} from "../src/scene/directed-shots.js";
 import {
   COAST_SHOTS,
   FALLS,
@@ -32,6 +37,7 @@ import {
 } from "../src/scene/ocean.js";
 import { dripClock, filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
 import { MIST_UNIFORMS } from "../src/scene/drifting-mist.js";
+import { SOLAR_LOOK, SOLAR_RADIUS } from "../src/scene/solar-body.js";
 import {
   createCoastObservation,
   assertCoastObservation,
@@ -248,6 +254,105 @@ test("the selected before Falls composition resolves on upright phones, tablets 
       [view.aim, view.azimuth, view.reach, view.rise, view.fovMax],
       [[80.5, -8, 82.3], -44, 33, 10.25, 48],
     );
+  }
+});
+
+test("The broken coast's sun stands whole over the sea, or wholly behind the bar, through the whole move", () => {
+  const estate = new Group(),
+    tree = new Mesh(new BoxGeometry(10, 20, 10), new MeshBasicMaterial()),
+    watch = new Mesh(tree.geometry, tree.material);
+  estate.position.y = -6.8;
+  estate.add(tree, watch);
+  estate.updateWorldMatrix(true, true);
+  const base = COAST_SHOTS.find((s) => s.name === "The broken coast"),
+    shot = coastShot(base, estate),
+    camera = new PerspectiveCamera(45, 1, 0.1, 450),
+    [kx, , kz] = base.sun.at,
+    { at, under, reach } = base.sun.star;
+  // Its star stands over the light's own path on the water, at the other shots' size.
+  for (const [x, , z] of [at, under]) assert.deepEqual([x, z], [kx, kz]);
+  const across = (2 * Math.asin(SOLAR_RADIUS / reach) * 180) / Math.PI;
+  assert.ok(across > 1.6 && across < 2, `${across} degrees`);
+  // A shot whose sun has no star of its own keeps the light's direction.
+  assert.deepEqual(shotStar({ at: [1, 2, 3] }, 0.2), { at: [1, 2, 3], reach: 118 });
+  DIRECTED_SHOTS.tree.push(shot);
+  let area;
+  const controller = createCinematicCamera({
+    camera,
+    selected: "tree",
+    getSafeArea: () => area,
+  });
+  try {
+    for (const [kind, root] of [
+      ["watch", watch],
+      ["tree", tree],
+    ]) {
+      controller.setSubject(kind, root);
+      controller.setStatus({ kind, status: "ready" });
+    }
+    assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+    const hidden = [];
+    for (const [width, height] of [
+      [1920, 1080],
+      [1440, 900],
+      [1280, 720],
+      [1366, 768],
+      [2560, 1080],
+      [1680, 1050],
+      [1500, 1000],
+      [1024, 768],
+      [1280, 1024],
+      [390, 844],
+      [844, 390],
+      [768, 1024],
+      [900, 700],
+    ]) {
+      area = cinematicSafeArea(
+        width,
+        height,
+        { right: 300, bottom: height * 0.8 },
+        { top: height * 0.9 },
+      );
+      const share = letterboxShare(width, height),
+        bar = share * height,
+        sun = new Vector3(),
+        away = new Vector3(),
+        centre = new Vector3();
+      for (const phase of [0, 0.5, 1]) {
+        controller.apply({ width, height, tourPhase: phase });
+        camera.updateMatrixWorld(true);
+        if (!phase) {
+          const star = shotStar(shot.sun, share);
+          sun
+            .set(...star.at)
+            .normalize()
+            .multiplyScalar(star.reach)
+            .add(camera.position);
+        }
+        const depth = -centre.copy(sun).applyMatrix4(camera.matrixWorldInverse).z,
+          radius = ((SOLAR_RADIUS * camera.projectionMatrix.elements[5]) / depth / 2) * height,
+          y = ((1 - centre.copy(sun).project(camera).y) * height) / 2;
+        camera.getWorldDirection(away).setY(0).normalize();
+        const horizon =
+            ((1 - away.multiplyScalar(1e5).add(camera.position).project(camera).y) * height) / 2,
+          at = `${width}x${height} at ${phase}: ${(y - radius).toFixed(1)} to ${(y + radius).toFixed(1)}, bar ${bar.toFixed(1)}, horizon ${horizon.toFixed(1)}`;
+        if (share > shot.sun.star.bar) {
+          // Behind the bar, its near glow with it.
+          assert.ok(y + radius * SOLAR_LOOK.near[0] < bar, at);
+          if (!phase) hidden.push(`${width}x${height}`);
+        } else {
+          // Whole, clear of the bar, and just above the sea's edge.
+          assert.ok(y - radius > bar + 0.005 * height, at);
+          assert.ok(y + radius < horizon && y + radius > horizon - 1.2 * radius, at);
+        }
+      }
+    }
+    assert.deepEqual(hidden, ["1500x1000", "1024x768", "1280x1024"]);
+  } finally {
+    DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+    controller.dispose();
+    tree.geometry.dispose();
+    tree.material.dispose();
   }
 });
 

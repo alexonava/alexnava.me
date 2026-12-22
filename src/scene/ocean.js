@@ -2016,7 +2016,19 @@ export const COAST_SHOTS = Object.freeze([
     // Its own sun (the owner's pick of 2026-10-27): low over the sea past the stacks, its
     // path on the water; the key comes from it and the cel sky is lit from there
     // (rendering.js setShotSun(), cloud-plate.js).
-    sun: Object.freeze({ at: Object.freeze([0.52, 0.06, 0.85]), plate: "broken-coast" }),
+    // Its star stands a little lower than the light, just over the horizon, and at the other
+    // shots' size (1.9 degrees), so the disc is whole under the bars for the whole move; on
+    // squarish windows, whose bars nearly reach the horizon, it stays behind the bar.
+    sun: Object.freeze({
+      at: Object.freeze([0.52, 0.06, 0.85]),
+      star: Object.freeze({
+        at: Object.freeze([0.52, 0.025, 0.85]),
+        reach: 190,
+        bar: 0.175,
+        under: Object.freeze([0.52, 0.1, 0.85]),
+      }),
+      plate: "broken-coast",
+    }),
     // On upright phones a wider bearing holds the offshore pillar and tilted
     // slab apart across open water, from beyond the tree (farther back it
     // stands in the frame); the lens is as narrow as both allow, 76 degrees

@@ -7,6 +7,7 @@ import {
   resolveDirectedShot,
   measureShot,
   measureShotSteps,
+  shotStar,
 } from "./directed-shots.js";
 import { readTourInterval, createCameraTour, TOUR_IDLE, TOUR_TRANSITION } from "./camera-tour.js";
 import { createFilmScene } from "./film-scene.js";
@@ -461,24 +462,24 @@ const GROUND_WAIT_S = 6;
       });
       subsystemRegistry.register(solarBody);
       // A shot's own sun (directed-shots.js `sun`: `at`, its world direction, and
-      // `plate`, its lit cel sky): the star stands in it, SHOT_SUN_REACH from the camera
-      // as the shot opens; the key turns to come from it and warms (rendering.js
+      // `plate`, its lit cel sky): the star stands in it, where shotStar() puts it from the
+      // camera as the shot opens (`bar`: the letterbox bar's share); the key turns to come from it and warms (rendering.js
       // setShotSun()); the sky takes its plate (cloud-plate.js); the mist's lights follow,
       // and the mirrors' environment is drawn again with all of it. null restores the moon
       // and the star's own place (world.js SUN_POSITION).
-      const SHOT_SUN_REACH = 118;
       let growthRoot = null;
       const sunEye = new Vector3(),
         sunAt = new Vector3();
       let starShot = null,
         environmentDirty = false;
-      function commitShotSky(sun) {
+      function commitShotSky(sun, bar) {
         let changed = rendering.setShotSun(sun);
         if (sun?.at) {
+          const { at, reach } = shotStar(sun, bar);
           camera.updateMatrixWorld();
           solarBody.root.position
             .copy(camera.getWorldPosition(sunEye))
-            .addScaledVector(sunAt.set(...sun.at).normalize(), SHOT_SUN_REACH);
+            .addScaledVector(sunAt.set(...at).normalize(), reach);
           starShot = sun;
         } else if (starShot) {
           solarBody.root.position.set(...WORLD.SUN_POSITION);
@@ -1493,12 +1494,12 @@ const GROUND_WAIT_S = 6;
         // The shot on screen's own sun (directed-shots.js `sun`), or the moon: changed only
         // here, where it cannot show (hidden preparation and cuts), by commitShotSky().
         const shotSun = cinematicApplied ? (cinematic.shot?.sun ?? null) : null;
-        if (!canvasShown) commitShotSky(shotSun);
+        if (!canvasShown) commitShotSky(shotSun, letterboxShare(width, height));
         if (cinematicApplied && (cinematic.shot !== vortexShot || cinematic.frame !== vortexFit)) {
           // Each shot takes the maelstrom whole or not at all as it opens, by the sky's drift
           // clock (estate-sky.js CLOUD_VORTEX.life): it is never seen forming; a refit keeps it.
           if (cinematic.shot !== vortexShot) {
-            commitShotSky(shotSun);
+            commitShotSky(shotSun, letterboxShare(width, height));
             // Every shot but The watch shows the ground: its grass is whole by now, since the
             // film's ground lands on it, unless this cut stopped waiting for that ground
             // (GROUND_WAIT_S) or a script stepped here.
