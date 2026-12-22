@@ -628,6 +628,12 @@ body.scene-walk-hidden > :not(.scene-shell) {
       rgba(7, 10, 18, 0.34) calc(0.84 * var(--foot)),
       rgba(7, 10, 18, 0.36) var(--foot)
     );
+    transition: opacity 420ms ease;
+  }
+
+  /* The walk hides Contact, so its shade goes with it (and comes back with the page). */
+  body.scene-walk-hidden .scene-canvas::after {
+    opacity: 0;
   }
 
   .site-footer__contact::before {

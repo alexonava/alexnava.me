@@ -139,7 +139,15 @@ test("the walk fades the page off the canvas and back, keeping every box's layou
   assert.match(hidden, /transition:\s*opacity 420ms ease,\s*visibility 0s linear 420ms;/);
   // Visibility, never display: the tour's safe area measures the hidden boxes.
   for (const { selector, body } of cssRules(styles, (list) => list.includes("scene-walk")))
-    assert.doesNotMatch(`${selector}{${body}`, /display|scene-canvas|scene-shell\s*>/, selector);
+    assert.doesNotMatch(
+      `${selector}{${body}`,
+      /display|scene-canvas(?!::after)|scene-shell\s*>/,
+      selector,
+    );
+  // Contact's shade over the picture's foot goes with the page, over the same time.
+  const bare = "body.scene-walk-hidden .scene-canvas::after";
+  assert.match(cssRule(styles, bare), /opacity:\s*0;/);
+  assert.match(cssRule(styles, ".scene-canvas::after"), /transition:\s*opacity 420ms ease;/);
 });
 
 test("the canvas keeps one 480ms fade over the title card, and the loading line finishes within it", async () => {
