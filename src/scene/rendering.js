@@ -23,12 +23,14 @@ import { createPostprocessPipeline } from "./postprocess.js";
 import { disposeSceneRuntimeResources } from "./runtime.js";
 import { compilePrograms, linkedPrograms } from "./shader-programs.js";
 
-// `bloom`: whether any profile it takes can bloom (postprocess.js), the startup tier's.
+// `bloom`, `lean`: whether any profile it takes can bloom, and whether this device takes the lean
+// path (postprocess.js): both the startup's, fixed for the visit.
 export function createSceneRendering({
   bloom,
   container,
   debugShaders = false,
   height,
+  lean,
   lighting,
   onContextLost,
   onContextRestored,
@@ -75,6 +77,7 @@ export function createSceneRendering({
 
   const postprocessPipeline = createPipeline(renderer, homeScene, camera, profile, {
     bloom,
+    lean,
     onInvalidate,
   });
   const composer = postprocessPipeline.composer;

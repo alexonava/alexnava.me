@@ -592,7 +592,7 @@ test("the film's environment, the ground's text guard and the flame's bloom are 
   );
   assert.match(
     flat(source("src/scene/rendering.js")),
-    /createPipeline\(renderer, homeScene, camera, profile, \{ bloom, onInvalidate \}\)/,
+    /createPipeline\(renderer, homeScene, camera, profile, \{ bloom, lean, onInvalidate \}\)/,
   );
   // sceneDebug reports the capture.
   assert.match(

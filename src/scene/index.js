@@ -280,6 +280,8 @@ const GROUND_WAIT_S = 6;
       container,
       debugShaders: qualityControls.debug,
       height: window.innerHeight,
+      // The lean path is the device's, not the high profile's the renderer is built with.
+      lean: qualityState.getProfile(qualityState.initialTier).lean === true,
       lighting: lightingConfig,
       onInvalidate() {
         invalidateContent();

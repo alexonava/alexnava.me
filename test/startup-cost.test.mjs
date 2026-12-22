@@ -20,12 +20,14 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { markSceneEvaluated, measureScene, sceneNow } from "../src/scene/perf-marks.js";
+import { createPostprocessPipeline } from "../src/scene/postprocess.js";
 import { createSceneRendering } from "../src/scene/rendering.js";
 import { createShaderWarmup } from "../src/scene/runtime.js";
 import { compilePrograms, linkedPrograms, shaderWaitBudget } from "../src/scene/shader-programs.js";
 import { createHillSilhouette } from "../src/scene/hill-silhouette.js";
 import { retireShaderMaterial } from "../src/scene/preparation-tasks.js";
 import { createOpeningPreparation } from "../src/scene/opening-preparation.js";
+import { flat } from "./support/code.mjs";
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const linkedPoll = () => new Promise((resolve) => setTimeout(resolve, 25));
@@ -455,6 +457,34 @@ function createRendering(rendererOverrides = {}, renderingOverrides = {}) {
   });
   return { calls, rendering, rendererOptions, getTarget: () => target };
 }
+
+test("the startup tier's lean path reaches the final pass, though the renderer is built with the high profile", async () => {
+  // index.js builds with the high profile, whose `lean` is always false, and only then applies the startup tier's.
+  assert.match(
+    flat(await source("scene/index.js")),
+    /createSceneRendering\(\{ [^{}]*lean: qualityState\.getProfile\(qualityState\.initialTier\)\.lean === true,/,
+  );
+  for (const lean of [true, false]) {
+    let grain = null;
+    const { rendering } = createRendering(
+      {
+        getPixelRatio: () => 1,
+        getSize: (size) => Object.assign(size, { width: 800, height: 600 }),
+      },
+      {
+        createPipeline(...args) {
+          const pipeline = createPostprocessPipeline(...args);
+          grain = pipeline.passes.vignetteGrain.material.defines.LEAN_GRAIN;
+          return pipeline;
+        },
+        lean,
+        profile: { lean: false, postprocessGrain: true },
+      },
+    );
+    assert.equal(grain, lean ? 1 : undefined);
+    rendering.dispose();
+  }
+});
 
 test("shader warm-up compiles against the composer's scene target and always settles", async () => {
   const ready = createRendering();

@@ -963,7 +963,8 @@ function createBloomPass(renderer, size) {
 }
 
 // options.bloom: whether any profile the pipeline takes can bloom (index.js: the
-// startup tier's, which the governor never climbs above); the given profile's by default.
+// startup tier's, which the governor never climbs above); options.lean: whether the device takes
+// the lean path; the given profile's by default.
 export function createPostprocessPipeline(renderer, scene, camera, qualityProfile, options = {}) {
   const composer = new EffectComposer(renderer);
   const renderPass = new SceneRenderPass(scene, camera);
@@ -987,7 +988,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
   )
     vignetteGrainPass.material.defines.LENS_LOD0 = 1;
   // The lean path keeps the plain grain: the soft specks cost its GPU a quarter of a millisecond more.
-  if (qualityProfile?.lean) vignetteGrainPass.material.defines.LEAN_GRAIN = 1;
+  if (options.lean ?? qualityProfile?.lean) vignetteGrainPass.material.defines.LEAN_GRAIN = 1;
   const matchMedia = options.matchMedia || globalThis.window?.matchMedia?.bind(globalThis.window);
   const onInvalidate = typeof options.onInvalidate === "function" ? options.onInvalidate : () => {};
   const transparencyQuery = matchMedia?.("(prefers-reduced-transparency: reduce)");
