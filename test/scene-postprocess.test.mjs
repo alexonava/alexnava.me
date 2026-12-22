@@ -1520,6 +1520,13 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   assert.equal((turn.match(/lensSample\(other, /g) || []).length, 5);
   // It is whole before that turn ends, so it never hangs there as a flat grey disc.
   assert.equal(DISSOLVE_SOFT.arrive, 0.6);
+  // Only the disc runs ahead: its glow comes with the sky about it, never as a ring on the old sky.
+  assert.ok(DISSOLVE_SOFT.disc[0] >= 1 && DISSOLVE_SOFT.disc[1] < DISSOLVE_SOFT.foot[1]);
+  assert.ok(
+    shader.includes(
+      `smoothstep(${DISSOLVE_SOFT.disc[0]}, ${DISSOLVE_SOFT.disc[1]}, length((vUv - uStar.xy) * aspect) / uStar.z)`,
+    ),
+  );
   assert.match(
     shader,
     /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, uStar\.z \* uPrevScale, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
