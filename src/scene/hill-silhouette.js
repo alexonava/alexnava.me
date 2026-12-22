@@ -26,7 +26,14 @@ import {
 } from "./architecture-assets.js";
 import { DEPTH_LAYER } from "./depth-layers.js";
 import { FILM_SKY_GLSL } from "./estate-sky.js";
-import { FILM_LIGHT, FILM_TONE, FILM_UNTONE_GLSL, filmExposure } from "./film-light.js";
+import {
+  FILM_LIGHT,
+  FILM_TONE,
+  FILM_TONE_UNIFORM,
+  FILM_UNTONE_SHOT_GLSL,
+  filmExposure,
+  HORIZON_AIR_UNIFORM,
+} from "./film-light.js";
 import { MIST_PARS, MIST_RANGES, MIST_UNIFORMS, mistOn } from "./drifting-mist.js";
 
 // South Downs elevation traverse, 48 samples (SRTM-derived public-domain
@@ -115,10 +122,12 @@ export function snowReach(elevation, massif, snow = SNOW) {
 // then thinning by [1] a unit, Beer-Lambert; summits see through thinner air:
 // it rises toward its square root from 0.5 to 6 degrees by `thin`) toward the
 // path light, the clear film sky plus `lift` of the clouds' average lift, in
-// the scene's light too (filmUntone()), so the far air meets the sky as shown.
+// the scene's light too (filmUntoneShot()), so the far air meets the sky as shown.
 // It never exceeds `rockMax` x the sky behind it, and each farther range reads
 // lighter than the one before it. The feet fade to the shared slate over the
-// lowest `footHazeHeight` units above the ground.
+// lowest `footHazeHeight` units above the ground. valley: the level air lying between the
+// ranges [its share at eye level, the degrees over which it thins, the degrees over which it
+// eases in above the nearer skyline].
 export const MOUNTAIN_AIR = Object.freeze({
   haze: Object.freeze([202, 0.0066]),
   albedo: Object.freeze([0.55, 0.8, 0.9, 1, 1.18]),
@@ -131,6 +140,7 @@ export const MOUNTAIN_AIR = Object.freeze({
   // own light fills the shade.
   wrap: 0,
   rockMax: 0.97,
+  valley: Object.freeze([0.42, 0.9, 0.25]),
   footHazeHeight: 3,
   renderOrder: -0.5,
 });
@@ -281,8 +291,14 @@ vec3 s0=filmSky(a)*uSky.y, lift=vec3(.24,.24,.3)*smoothstep(-.03,.17,a)*uSky.y, 
 // The air glows warm toward the orb, as haze does toward a bright light (forward scattering).
 vec2 v=d.xz/max(length(d.xz),1e-4), toSun=normalize(uSun.xz-o.xz);
 air*=1.+vec3(.1,.03,-.05)*pow(max(dot(v,toSun),0.),10.);
-// In the scene's light: the light the tone curve shows as that sky.
-s=filmUntone(s);air=filmUntone(air);`;
+// In the scene's light: the light the shot's tone curve shows as that sky.
+s=filmUntoneShot(s);air=filmUntoneShot(air);`;
+// Valley air: one level layer over the land between the ranges, thinning with height above
+// eye level and easing in just above the nearer layers' skyline (under, degrees), so the
+// feet sink into it and no band follows a crest. Its colour is the horizon's own air
+// (uAir, film-light.js HORIZON_AIR_UNIFORM), never lighter than the sky behind it.
+const VALLEY_AIR_GLSL = `float mist=far*${glslFloat(MOUNTAIN_AIR.valley[0])}*exp(-max(el,0.)/${glslFloat(MOUNTAIN_AIR.valley[1])})*smoothstep(0.,${glslFloat(MOUNTAIN_AIR.valley[2])},el-under);
+c=mix(c,uAir*min(1.,${glslFloat(MOUNTAIN_AIR.rockMax)}*sL/max(dot(uAir,W),1e-4)),mist);`;
 // The rock body from the face's moonlight (lit), its upward share (n.y) and occlusion (ao)
 // in the scene's light (MOUNTAIN_LIGHT, uLight), of range `at`'s albedo, seen through
 // the air over `far` units (MOUNTAIN_AIR) and never lighter than the sky behind it.
@@ -358,10 +374,9 @@ c=mix(c,uMist.rgb,uMist.w*(1.-smoothstep(${glslFloat(RANGE_MIST_SHAPE.floor)},${
 // 6 px wide; gullies and spurs slant down each flank along its fall line. The rock
 // is seen through the range's air (MOUNTAIN_AIR) toward the path light and never
 // lighter than the sky behind it, found by casting the ray onto the real sky shell
-// (uSky: radius squared, shell opacity) plus the cloud banks' average lift. Valley
-// mist rises from each nearer crest; on thin low strips it fades smoothly over most
-// of the strip and the rim and lean hold still, so stacked ranges read as layers
-// rather than echoing stripes. Snow (SNOW) is set against the sky: a
+// (uSky: radius squared, shell opacity) plus the cloud banks' average lift. Level
+// air lies between the ranges (VALLEY_AIR_GLSL), and on thin low strips the lean holds
+// still, so stacked ranges read as layers rather than echoing stripes. Snow (SNOW) is set against the sky: a
 // level, noisy snowline per massif with tongues down the gullies, bare ribs and
 // steep faces, and blue in shadow; its edge is anti-aliased across its own screen
 // gradient, so steep tongue sides stay smooth. The air glows faintly warm toward
@@ -410,13 +425,13 @@ gl_Position.z=mix(gl_Position.z,gl_Position.w,.8);
 uniform vec4 uMist, uLight;
 ${MOUNTAIN_MIST_PARS}
 uniform vec2 uSky;
-uniform vec3 uSun, fogColor;
+uniform vec3 uSun, uAir, fogColor;
 uniform float fogNear, fogFar;
 varying vec4 vT, vF;
 varying vec3 vL;
 varying float vD, vH;
 ${FILM_SKY_GLSL}
-${FILM_UNTONE_GLSL}
+${FILM_UNTONE_SHOT_GLSL}
 float mh(vec2 p){vec3 q=fract(p.xyx*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 // Value noise periodic in x over P cells around the ring; .y is its x slope.
 vec2 pn(vec2 p,float P){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);float i0=mod(i.x,P),i1=mod(i.x+1.,P);
@@ -469,12 +484,8 @@ ${WRAP_GLSL};
 float te=max(.05,1.5*fwidth(nl));
 float ao=(1.-.18*max(-fold,0.))*(1.-.24*gully*gully*det*gw)*(1.+.18*st);
 ${rockBodyGLSL("vT.y", "length(vL)")}
-// Valley mist rising from each nearer crest (aForm.w): at most .9 degrees and never
-// more than 60% of what shows above it. On a thin strip it fades smoothly over its
-// lower two thirds instead, dark under its crest to misted at its foot, so the
-// layers part without a second band echoing the crest.
-float mist=(1.-smoothstep(0.,min(.9,mix(.6,.65,slim)*max(rise,.05)),el-vF.w))*far*mix(.7,.65,slim);
-c=mix(c,mix(air,s,.9),mist);
+float under=vF.w;
+${VALLEY_AIR_GLSL}
 // Snow: a level, noisy snowline per massif (aTerrain.w), long tongues down the gullies,
 // bare rock on ribs and steep faces, blue in shadow.
 float rib1=1.-abs(2.*g1.x-1.), ribT=0., line=0.;
@@ -502,6 +513,8 @@ gl_FragColor=vec4(c,${DEPTH_LAYER.mountains});
   // Set after the merge, so every mountain material shares the ground's one object.
   material.uniforms.uMist = RANGE_MIST;
   material.uniforms.uLight = MOUNTAIN_LIGHT;
+  material.uniforms.uTone = FILM_TONE_UNIFORM;
+  material.uniforms.uAir = HORIZON_AIR_UNIFORM;
   material.uniforms.uSea = SEA_SINK;
   if (mistOn) Object.assign(material.uniforms, MIST_UNIFORMS);
   return material;
@@ -535,7 +548,7 @@ export const MASSIFS = Object.freeze({
 // orb) and the far plain are the ranges' own (the shared GLSL above), with
 // aTerrain = (degrees below the copy's own crest, layer, snowline: 0 on a bare
 // copy, massif height).
-// Valley mist rises from the nearer layers' skyline (uNearer: layer 0's and
+// The valley air begins at the nearer layers' skyline (uNearer: layer 0's and
 // layers 0-1's, MASSIFS.sky). Snow (MASSIF_SNOW) keeps the ranges' level snowline per
 // massif, jittered by smooth noise and drawn down gullies (the source's white or
 // its occlusion) by up to `tongue` x the cap, never past snowReach(); above it the
@@ -589,7 +602,7 @@ gl_Position.z=mix(gl_Position.z,gl_Position.w,.8);
 uniform vec4 uMist, uLight;
 ${MOUNTAIN_MIST_PARS}
 uniform vec2 uSky;
-uniform vec3 uSun, fogColor;
+uniform vec3 uSun, uAir, fogColor;
 uniform float fogNear, fogFar;
 uniform sampler2D uNormal, uMask, uAlbedo, uNearer;
 uniform float uAlbedoMean;
@@ -598,7 +611,7 @@ varying vec3 vL;
 varying vec2 vU;
 varying float vD, vH;
 ${FILM_SKY_GLSL}
-${FILM_UNTONE_GLSL}
+${FILM_UNTONE_SHOT_GLSL}
 // Smooth value noise, 0..1 (the snowline's jitter).
 float vn(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);
 vec4 h=fract(sin(vec4(dot(i,vec2(127.1,311.7)),dot(i+vec2(1,0),vec2(127.1,311.7)),dot(i+vec2(0,1),vec2(127.1,311.7)),dot(i+1.,vec2(127.1,311.7))))*43758.5453);
@@ -621,11 +634,9 @@ vec2 mk=texture2D(uMask,vU).gr;
 // Moonlight on the faces, as the ranges' (MOUNTAIN_AIR.wrap).
 ${WRAP_GLSL}, ao=mix(1.,mk.y,.6);
 ${rockBodyGLSL("(vT.y+1.)", `length(vL)*${glslFloat(MASSIFS.air)}`, "c*=clamp(texture2D(uAlbedo,vU).rgb/max(uAlbedoMean,.03),vec3(.15),vec3(2.));")}
-// Valley mist rising from the nearer layers' skyline: at most .9 degrees, 70% at its foot.
 vec2 nr=nearer(az);
-float under=mix(nr.x,nr.y,step(1.5,vT.y)), rise=el+vT.x-under;
-float mist=(1.-smoothstep(0.,min(.9,.6*max(rise,.05)),el-under))*far*.7;
-c=mix(c,mix(air,s,.9),mist);
+float under=mix(nr.x,nr.y,step(1.5,vT.y));
+${VALLEY_AIR_GLSL}
 float cap=clamp((vT.w-vT.z)*${glslFloat(MASSIF_SNOW.depth)},0.,${glslFloat(MASSIF_SNOW.max)});
 // The tongues follow the mask a few mip levels down, so they never step with its texels.
 // The snowline, its edge and the hold are derived outside the branch below.
@@ -661,6 +672,8 @@ gl_FragColor=vec4(c,${DEPTH_LAYER.mountains});
     uNearer: { value: nearerMap },
     uMist: RANGE_MIST,
     uLight: MOUNTAIN_LIGHT,
+    uTone: FILM_TONE_UNIFORM,
+    uAir: HORIZON_AIR_UNIFORM,
     uSea: SEA_SINK,
     ...(mistOn ? MIST_UNIFORMS : {}),
   });
