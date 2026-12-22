@@ -45,7 +45,8 @@ void main() {
 //   brightest channel, then screened), so it warms what lies under it and never burns it
 //   out. None where bloom is off (balanced).
 // - `print`: a print film's toe, the blacks lifted `lift` toward `tint` (cool, milky)
-//   below `toe` graded luma, and the grade's split tone a little stronger in film
+//   below `toe` graded luma, over a contrast that eases off below `shade` luma, so the deep
+//   shade keeps its form instead of clipping, and the grade's split tone a little stronger in film
 //   (`cool` shadows, `warm` highlights).
 // - `grain`: `strength` at mid-grey, weighted toward the midtones (`floor` of it in the
 //   deep shade and the highlights), in cells `cell` CSS px across, each channel `chroma`
@@ -62,8 +63,9 @@ export const FILM_LOOK = Object.freeze({
   }),
   print: Object.freeze({
     on: 1,
-    lift: 0.022,
+    lift: 0.016,
     toe: 0.12,
+    shade: 0.25,
     tint: Object.freeze([0.8, 0.92, 1.2]),
     cool: 0.2,
     warm: 0.15,
@@ -140,7 +142,9 @@ void main() {
   vec3 color = mix(texel.rgb, filmTone(texel.rgb), scene);
   float luma = dot(color, vec3(0.299, 0.587, 0.114));
 
-  color = (color - 0.5) * uContrast + 0.5;
+  // Contrast about mid-grey. In film it eases off toward black (FILM_LOOK.print.shade), so it
+  // takes nothing from the deep shade and the print's toe holds its form.
+  color = color * uContrast - 0.5 * (uContrast - 1.0) * mix(1.0, smoothstep(0.0, ${FILM_LOOK.print.shade.toFixed(3)}, luma), uLayerRelief);
 
   vec3 shadowLift = vec3(0.045, 0.055, 0.09);
   vec3 coolShadow = color * vec3(0.88, 0.94, 1.09);

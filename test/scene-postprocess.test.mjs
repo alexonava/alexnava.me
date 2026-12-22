@@ -1824,6 +1824,29 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
     ),
   );
   assert.ok(grading.indexOf("uPrintTint * uPrint.x") < shoulder);
+  // The film's contrast takes nothing from black: what little light the deep shade has stays
+  // above it and rises with it, before the toe's lift. Out of film it turns about mid-grey.
+  const contrast = new Function(
+      "color",
+      "luma",
+      "uContrast",
+      "uLayerRelief",
+      "smoothstep",
+      "mix",
+      `return ${grading.match(/color = (color \* uContrast[^;]+);/)[1]};`,
+    ),
+    grade = (v, film = 1) =>
+      contrast(v, v, 1.06, film, glslSmoothstep, (a, b, t) => a * (1 - t) + b * t);
+  assert.equal(grade(0), 0);
+  let shade = 0;
+  for (let v = 0.004; v <= 1; v += 0.004) {
+    assert.ok(grade(v) > shade, `form kept at ${v.toFixed(3)}`);
+    shade = grade(v);
+  }
+  assert.ok(
+    Math.abs(grade(FILM_LOOK.print.shade) - ((FILM_LOOK.print.shade - 0.5) * 1.06 + 0.5)) < 1e-9,
+  );
+  assert.ok(Math.abs(grade(0.1, 0) - ((0.1 - 0.5) * 1.06 + 0.5)) < 1e-9);
   // The gate weave: up to its amount in CSS px, stepped at 24 frames a second, for the
   // scene to offset its camera's projection by; no pass resamples the finished frame.
   pipeline.resize(1600, 900);
