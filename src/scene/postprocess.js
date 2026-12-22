@@ -38,10 +38,12 @@ void main() {
 // go for a motion picture film look"), in film only; each part switches off with its `on`.
 // - `halation`: the warm glow film stock bleeds about bright lights (the star, the
 //   lantern's flame): the bloom's own light (its composite, already drawn on high; no pass
-//   of its own) added again in `color` times `strength`, only as far as that light is
-//   warm: its red's lead over its blue, as a share of its red, eases in across `warm`, so
-//   cool moon glints and moonlit bark keep their colour (the review of 2026-10-14). None
-//   where bloom is off (balanced).
+//   of its own) laid over the frame again in `color` times `strength`, only as far as that
+//   light is warm: its red's lead over its blue, as a share of its red, eases in across
+//   `warm`, so cool moon glints and moonlit bark keep their colour (the review of
+//   2026-10-14). It rolls off as a second exposure does (its light over one more than its
+//   brightest channel, then screened), so it warms what lies under it and never burns it
+//   out. None where bloom is off (balanced).
 // - `print`: a print film's toe, the blacks lifted `lift` toward `tint` (cool, milky)
 //   below `toe` graded luma, and the grade's split tone a little stronger in film
 //   (`cool` shadows, `warm` highlights).
@@ -177,7 +179,9 @@ void main() {
   }
   if (uHalation != vec3(0.0)) {
   vec3 halo = texture2D(tHalation, vUv).rgb;
-  color += halo * uHalation * smoothstep(${FILM_LOOK.halation.warm[0].toFixed(3)}, ${FILM_LOOK.halation.warm[1].toFixed(3)}, (halo.r - halo.b) / max(halo.r, 1e-4));
+  float warm = smoothstep(${FILM_LOOK.halation.warm[0].toFixed(3)}, ${FILM_LOOK.halation.warm[1].toFixed(3)}, (halo.r - halo.b) / max(halo.r, 1e-4));
+  halo /= 1.0 + max(halo.r, max(halo.g, halo.b));
+  color = 1.0 - (1.0 - color) * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));
   }
   color += uPrintTint * uPrint.x * (1.0 - smoothstep(0.0, uPrint.y, dot(color, vec3(0.299, 0.587, 0.114))));
   vec3 over = max(color - 0.75, 0.0);
@@ -863,15 +867,24 @@ class SceneRenderPass extends RenderPass {
 const BLOOM_LIT =
   ((FILM_TONE.mid * 0.787) / 0.213) ** (1 / FILM_TONE.contrast) / filmExposure() / 0.9;
 
+// Only lights glow. The painted sky and its star give the bloom their light as shown. The
+// mountains and the ground's layer (soil, sea, cliffs, falls) give it none, however hard the
+// sun strikes them: what they send back is a surface's light, and film rolls it off. The
+// subject's layer holds the lantern beside the bark, so it gives what passes the threshold, no
+// pixel more than `subject` times it: the lamp keeps a soft glow about it, and a hot texel
+// never spreads as a blob.
+export const BLOOM_LIGHTS = Object.freeze({ threshold: 0.9, subject: 3 });
+
 function createBloomPass(renderer, size) {
-  const bloomPass = new UnrealBloomPass(size, 0.18, 0.45, 0.9);
-  // Bloom finds the bright lights: the lit layers' (codes from .2) scene light
-  // against its threshold as the tone curve shows it (BLOOM_LIT: the scene light
-  // shown at .9, over .9), so moonlit ground never glows; the painted sky's as shown.
+  const bloomPass = new UnrealBloomPass(size, 0.18, 0.45, BLOOM_LIGHTS.threshold);
+  // The lit layers' (codes from .2) scene light meets the threshold as the tone curve shows
+  // it (BLOOM_LIT: the scene light shown at .9, over .9); the painted sky's as shown.
   bloomPass.materialHighPassFilter.fragmentShader =
     bloomPass.materialHighPassFilter.fragmentShader.replace(
       "float v = dot( texel.xyz, luma );",
-      `float v = dot( texel.xyz, luma ) / mix( 1.0, ${BLOOM_LIT.toFixed(3)}, smoothstep( 0.17, 0.25, texel.a ) );`,
+      `float lit = smoothstep( 0.17, 0.25, texel.a );
+			float v = dot( texel.xyz, luma ) / mix( 1.0, ${BLOOM_LIT.toFixed(3)}, lit );
+			texel.rgb *= mix( 1.0, smoothstep( 0.85, 0.95, texel.a ) * min( 1.0, ${(BLOOM_LIGHTS.threshold * BLOOM_LIGHTS.subject).toFixed(3)} / max( v, 1e-4 ) ), lit );`,
     );
   // Bloom adds light, not depth: in film its composite keeps the layer codes.
   Object.assign(bloomPass.blendMaterial, {

@@ -18,6 +18,7 @@ import {
   createPostprocessPipeline,
   DISSOLVE_BRUSH,
   DISSOLVE_SOFT,
+  BLOOM_LIGHTS,
   FILM_LOOK,
   LAYER_STAGGER,
   SKY_INK,
@@ -1184,6 +1185,39 @@ test("bloom adds light but keeps the layer codes in film", () => {
   pipeline.dispose();
 });
 
+test("only lights glow: the ground and the mountains give the bloom nothing, a hot subject texel little", () => {
+  const pipeline = createPipeline({ postprocessGrading: true, postprocessBloom: true });
+  const shader = pipeline.passes.bloom.materialHighPassFilter.fragmentShader;
+  const at = shader.indexOf("float lit = "),
+    end = shader.indexOf("vec4 outputColor");
+  assert.ok(at > shader.indexOf("vec4 texel =") && end > at, "before the threshold's own test");
+  // The shader's own lines, run on a grey texel of scene light `x` in layer `a`: the level it
+  // meets the threshold with and the light it passes on.
+  const body = shader
+    .slice(at, end)
+    .replace("float lit", "const lit")
+    .replace("float v = dot( texel.xyz, luma )", "const v = x")
+    .replace("texel.rgb *=", "const out = x *")
+    .replaceAll("texel.a", "a");
+  const smoothstep = (a, b, v) => glslSmoothstep(a, b, v),
+    mix = (a, b, t) => a * (1 - t) + b * t,
+    pass = new Function("x", "a", "smoothstep", "mix", "min", "max", `${body} return [v, out];`),
+    glow = (x, a) => pass(x, a, smoothstep, mix, Math.min, Math.max);
+  for (const layer of [DEPTH_LAYER.ground, DEPTH_LAYER.mountains].map(Number))
+    for (const x of [0.5, 5, 80]) assert.equal(glow(x, layer)[1], 0, `none from layer ${layer}`);
+  // The sky and its star, as shown.
+  for (const code of [0, STAR_LAYER, 4 * STAR_LAYER])
+    assert.deepEqual(glow(1, code), [1, 1], "the sky's light unchanged");
+  // The subject: whole up to the cap, never past it.
+  const { threshold, subject } = BLOOM_LIGHTS;
+  const lit = 1 / glow(1, 1)[0];
+  assert.ok(Math.abs(glow(threshold * lit, 1)[1] - threshold * lit) < 1e-9);
+  for (const x of [10, 100])
+    assert.ok(Math.abs(glow(x * lit, 1)[1] / lit - threshold * subject) < 2e-3, "capped");
+  assert.equal(pipeline.passes.bloom.threshold, threshold);
+  pipeline.dispose();
+});
+
 // JS restatement of the final pass's per-pixel weight, checked against its source below.
 const glslSmoothstep = (e0, e1, x) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -1770,11 +1804,11 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   const grading = pipeline.passes.grading.material.fragmentShader;
   // Both land before the soft shoulder, which stays the last step.
   const shoulder = grading.indexOf("vec3 over = max(color - 0.75, 0.0);");
-  assert.ok(grading.indexOf("color += halo * uHalation") < shoulder);
+  assert.ok(grading.indexOf("clamp(halo * uHalation * warm, 0.0, 1.0)") < shoulder);
   // Without halation (no bloom, or before the film) its tap is never read.
   assert.ok(
     flat(grading).includes(
-      "if (uHalation != vec3(0.0)) { vec3 halo = texture2D(tHalation, vUv).rgb; color += halo * uHalation",
+      "if (uHalation != vec3(0.0)) { vec3 halo = texture2D(tHalation, vUv).rgb;",
     ),
   );
   // Only warm light bleeds: the halo's weight eases in with its red's lead over its blue.
@@ -1783,6 +1817,12 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
     /smoothstep\(0\.100, 0\.350, \(halo\.r - halo\.b\) \/ max\(halo\.r, 1e-4\)\)/,
   );
   assert.deepEqual([...FILM_LOOK.halation.warm], [0.1, 0.35]);
+  // It rolls off and is screened over the frame: never past white, never added raw.
+  assert.ok(
+    flat(grading).includes(
+      "halo /= 1.0 + max(halo.r, max(halo.g, halo.b)); color = 1.0 - (1.0 - color) * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));",
+    ),
+  );
   assert.ok(grading.indexOf("uPrintTint * uPrint.x") < shoulder);
   // The gate weave: up to its amount in CSS px, stepped at 24 frames a second, for the
   // scene to offset its camera's projection by; no pass resamples the finished frame.
