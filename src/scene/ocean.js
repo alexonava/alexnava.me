@@ -628,6 +628,8 @@ if(coastStudy>.5)landing=core;
 // rather than a uniform contact band, carry foam across the exposed water.
 shore=1.-.8*(1.-smoothstep(.25,.95,pr));
 if(coastStudy>.5)shore=1.-.94*(1.-smoothstep(.3,1.15,pr));
+// Without the lace (balanced) the contact band beside the falls takes the churn, or it lies as one flat pale sheet.
+if(coastStudy>.5&&pr<1.6)k*=mix(seaLace>0.?.72:.7*seaChurn(pool),1.,smoothstep(1.2,1.6,pr));
 k=max(k*shore,max(core,wash));}
 k=max(k,sf*(.85+.15*sin(seaTime*1.3+P.x*.2+P.z*.13)));
 // Thick, it covers the water; thinning, only its lace's strands stay, drifting.
@@ -2407,7 +2409,7 @@ export const FALLS = Object.freeze({
     line: 0.65,
     bursts: 24,
     knee: 1.6,
-    alpha: Object.freeze([0.7, 0.11]),
+    alpha: Object.freeze([0.5, 0.11]),
     shutter: 1 / 48,
     scatter: Object.freeze([0.6, 1.6]),
   }),
@@ -2636,10 +2638,10 @@ float coastPacket=streakFoam*smoothstep(.15,.6,coastChurn)*mix(.55,1.,k)*coastCh
 float coastLace=mix(lace,.3*churn,clamp(1.5-cell*.25,0.,1.));
 float coastTongue=1.-smoothstep(.15,.45,r);
 float coastCrest=1.-smoothstep(0.,${glsl(rapids.brink[0])}*(1.-${glsl(rapids.tongue)}*coastTongue),ra);
-float coastRaft=clamp(coastPacket*mix(.55,1.35,coastLace),0.,1.);
+float coastRaft=clamp(coastPacket*mix(.55,1.35,coastLace),0.,1.),coastTorn=mix(.5,1.,coastLace);
 // At the brink the foam the current already carries gathers and whitens, tongues of
 // dark water running out between its streaks: never a bar held along the edge.
-coastRaft=max(coastRaft,${glsl(rapids.brink[2])}*coastCrest*mix(.3,smoothstep(.35,.8,.5+.5*s.x),smoothstep(1.5,3.,min(${glsl(1 / SA)},sp/${glsl(ST)})/fp))*coastChop);
+coastRaft=max(coastRaft,${glsl(rapids.brink[2])}*coastCrest*mix(.3,smoothstep(.35,.8,.5+.5*s.x),smoothstep(1.5,3.,min(${glsl(1 / SA)},sp/${glsl(ST)})/fp))*coastChop*coastTorn);
 foam=mix(foam,coastRaft,1.-smoothstep(${glsl(W5)},${glsl(R)},ra));
 }
 `
@@ -2990,7 +2992,7 @@ if(coastStudy<=.5)water*=mix(vec3(1.),vec3(1.25,1.25,1.5),1.-fall);
 // turn, or it lands on stray pixels as a dotted line along the lip.
 float runGloss=.07+.3*rp.w;
 if(coastStudy>.5){vec3 nx=dFdx(rn),ny=dFdy(rn);runGloss=sqrt(runGloss*runGloss+min(.5*(dot(nx,nx)+dot(ny,ny)),.35));}
-water+=seaGGX(rn,E,runGloss,.02)*(1.-white)*(1.-.8*b);
+water+=seaGGX(rn,E,runGloss,.02)*(1.-white)*(1.-.8*b)*(coastStudy>.5?smoothstep(.02,.15,dot(rn,E)):1.);
 lit*=mix(1.,${glsl(rapids.run)},smoothstep(.3,1.6,raV)*(1.-fall));
 if(coastStudy>.5){
 // Match the ground's legacy-light Lambert balance and its indirect tint.
@@ -3108,7 +3110,7 @@ if(mist<.5){
 float v0=mix(${glsl(up[0])},${glsl(up[1])},r2*r2),h0=mix(${glsl(out[0])},${glsl(out[1])},r3);
 p=splashDrop(position,dir,v0,h0,age);p1=splashDrop(position,dir,v0,h0,age+${glsl(shutter)}*(1.-${glsl(1 - COAST_PACE)}*coastStudy)*mix(.4,1.,r2));
 sz=mix(${glsl(size[0])},${glsl(size[1])},aSeed.x*aSeed.x);
-vAlpha=${glsl(alpha[0])}*smoothstep(0.,.08,u)*(1.-smoothstep(.75,1.,u))*step(position.y-.05,p.y);
+vAlpha=${glsl(alpha[0])}*mix(.35,1.,r3)*smoothstep(0.,.08,u)*(1.-smoothstep(.75,1.,u))*step(position.y-.05,p.y);
 }else{
 // A mote of mist: rising off the impact, spreading, growing and fading.
 p.xz+=dir*(${glsl(carry[0])}*(1.-exp(-age/${glsl(carry[1])}))+${glsl(carry[2])}*age)+side*.4*sin(age*.7+aSeed.z*6.28);p.y+=${glsl(rise[0])}*${glsl(rise[1])}*(1.-exp(-age/${glsl(rise[1])}));
@@ -3149,7 +3151,8 @@ float d=dot(c,c),along=dot(c,vStreak.xy),dd=length(vec2(max(abs(along)-vStreak.z
 float shape=vMist>.5?max(1.-d,0.)*max(1.-d,0.):1.-smoothstep(.5*vStreak.w,vStreak.w,dd);
 if(shape<=0.)discard;
 // The puffs are torn by one drifting noise they share, so they read as a single ragged veil.
-if(vMist>.5&&splashTear>.5)shape*=mix(.35,1.6,smoothstep(-.6,.7,splashFlow((vPuff.xy+vec2(c.x,-c.y)*vPuff.z)*vec2(.62,.45),seaTime*.5).x));
+if(vMist>.5&&splashTear>.5){vec2 tearAt=(vPuff.xy+vec2(c.x,-c.y)*vPuff.z)*vec2(.62,.45);
+shape*=mix(.5,1.4,smoothstep(-.55,.6,.7*splashFlow(tearAt,seaTime*.5).x+.3*splashFlow(mat2(1.88,1.32,-1.32,1.88)*tearAt+4.7,seaTime*.6).x));}
 vec3 E=normalize(cameraPosition-vW);float b=slateBehindText();
 // White water's light from every side, and the moon carried forward through it.
 vec3 lit=${glsl(falls.albedo)}*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))+seaKeyColor*${glsl(scatter[1])}*seaHG(dot(-seaKey,E),${glsl(scatter[0])});

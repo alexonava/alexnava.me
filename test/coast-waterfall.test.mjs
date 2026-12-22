@@ -615,7 +615,7 @@ test("the splash goes up in shared bursts under one torn veil, with today's coun
       assert.equal(material.uniforms.splashTear.value, tear);
       assert.equal(geometry.drawRange.count, count);
     }
-    assert.match(material.fragmentShader, /if\(vMist>\.5&&splashTear>\.5\)shape\*=/);
+    assert.match(material.fragmentShader, /if\(vMist>\.5&&splashTear>\.5\)\{[^}]*shape\*=/);
   } finally {
     falls.dispose();
   }

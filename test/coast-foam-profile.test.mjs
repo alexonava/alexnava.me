@@ -156,7 +156,7 @@ test("profile zero and water beyond the fourteen-unit support preserve the old f
   assert.ok(run(1, 0, 0.8, 0.3) > 0.2, "advected aerated packets remain visible");
   // The brink carries only the current's own foam: dark water runs out between its
   // streaks, and no steady bar is held along the edge.
-  const brink = (streak, chop) =>
+  const brink = (streak, chop, lace = 1) =>
     evaluate(
       1,
       0,
@@ -164,7 +164,7 @@ test("profile zero and water beyond the fourteen-unit support preserve the old f
       0.7,
       1,
       { x: chop },
-      0,
+      lace,
       8,
       smoothstep,
       mix,
@@ -180,6 +180,7 @@ test("profile zero and water beyond the fourteen-unit support preserve the old f
   assert.equal(brink(-0.6, 0.9), 0, "dark water between the streaks at the very edge");
   assert.ok(brink(0.7, 0.9) > 0.45, "their foam gathers there");
   assert.ok(brink(0.7, -0.9) < brink(0.7, 0.9) / 3, "broken along the flow by the chop");
+  assert.ok(brink(0.7, 0.9, 0) < 0.6 * brink(0.7, 0.9), "and torn by its lace, never a smooth dab");
   for (const boundary of [RAPIDS.waves[5], RAPIDS.reach]) {
     const center = run(1, boundary, 0.2, 1),
       h = 0.0001;
