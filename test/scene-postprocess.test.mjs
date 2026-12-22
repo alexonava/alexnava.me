@@ -17,8 +17,17 @@ import {
   FILM_TONE_GLSL,
   FILM_TONE_UNIFORM,
   FILM_UNTONE_GLSL,
+  FILM_UNTONE_SHOT_GLSL,
+  HORIZON_AIR_UNIFORM,
+  HORIZON_SHARE,
+  SHOT_LOOK_DEFAULT,
+  applyShotTone,
   filmExposure,
+  filmUntoneShot,
+  shotLook,
 } from "../src/scene/film-light.js";
+import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
+import { GOLDEN_SKY } from "../src/scene/estate-sky.js";
 import { SOLAR_LOOK } from "../src/scene/solar-body.js";
 import {
   createPostprocessPipeline,
@@ -658,6 +667,51 @@ test("the shade keeps less of its colour than the light, and the curve's inverse
       back = luma(toned);
     toned.forEach((v, i) => assert.ok(Math.abs(mix(back, v, 1 / at(back)) - c[i]) < 1e-9));
   }
+});
+
+test("a shot's own inverse gives the light its tone shows as a colour, and the horizon's air follows it", () => {
+  // The curve in script, as filmTone() draws it.
+  const { balance, saturation, shade } = FILM_TONE,
+    mix = (a, b, t) => a * (1 - t) + b * t,
+    oetf = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055),
+    show = (scene, [exposure, p, k]) => {
+      const x = scene.map((v, i) => v * exposure * balance[i]),
+        l = 0.2126 * x[0] + 0.7152 * x[1] + 0.0722 * x[2],
+        kept = mix(shade.saturation, saturation, glslSmoothstep(shade.from, shade.to, l)),
+        c = x.map((v) => mix(l, v, kept)),
+        t = l ** p / (l ** p + k),
+        h = c.map((v) => (v * t) / l),
+        white = glslSmoothstep(0.6, 1, Math.max(...h));
+      return h.map((v, i) => oetf(mix(v, c[i] ** p / (c[i] ** p + k), white)));
+    };
+  const looks = [
+    null,
+    SHOT_LOOK_DEFAULT,
+    ...Object.values(DIRECTED_SHOTS)
+      .map((shot) => shotLook(shot))
+      .filter((look) => look.tone),
+  ];
+  for (const look of looks) {
+    applyShotTone(look);
+    const tone = FILM_TONE_UNIFORM.value.toArray(),
+      air = GOLDEN_SKY.horizon.map((c) => c * HORIZON_SHARE);
+    for (const shown of [air, GOLDEN_SKY.horizon, GOLDEN_SKY.mid, [0.12, 0.1, 0.09]])
+      show(filmUntoneShot(shown, tone), tone).forEach((v, i) =>
+        assert.ok(Math.abs(v - shown[i]) < 2e-3, `${v} shows as ${shown[i]}`),
+      );
+    show(HORIZON_AIR_UNIFORM.value.toArray(), tone).forEach((v, i) =>
+      assert.ok(Math.abs(v - air[i]) < 2e-3, "the air as shown, in every shot"),
+    );
+  }
+  applyShotTone(null);
+  // The shader's reads the grade's live uniform and the curve's own share of colour.
+  assert.match(FILM_UNTONE_SHOT_GLSL, /^uniform vec4 uTone;\nvec3 filmUntoneShot\(vec3 d\)\{/);
+  for (const part of [
+    "l=pow(uTone.z*t/(1.-t),1./uTone.y)",
+    ")/uTone.x;}",
+    FILM_TONE_GLSL.match(/mix\(\d\.\d+,\d\.\d+,smoothstep\(.+?,l\)\)/)[0],
+  ])
+    assert.ok(FILM_UNTONE_SHOT_GLSL.includes(part), part);
 });
 
 // Records each draw as [scene or material name, render target].

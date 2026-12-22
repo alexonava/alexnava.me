@@ -1,4 +1,5 @@
 import { Matrix4, Vector2, Vector3, Vector4 } from "three";
+import { GOLDEN_SKY } from "./estate-sky.js";
 
 // The film's moonlight over the base rig (rendering.js): the moon, a cool white
 // in the camera's balance (moon), is the key, many times the night sky's
@@ -64,6 +65,23 @@ vec3 filmTone(vec3 x){x=max(x*uTone.x*${toneVec(FILM_TONE.balance)},0.);float l=
 // layers (the night sky as their environment, night-environment.js): the scene
 // light the curve shows as them.
 export const FILM_UNTONE_GLSL = `vec3 filmUntone(vec3 d){vec3 y=min(mix(pow((max(d,0.)+.055)/1.055,vec3(2.4)),d/12.92,step(d,vec3(.04045))),.995),x=pow(${FILM_TONE.mid.toFixed(4)}*y/(1.-y),vec3(${(1 / FILM_TONE.contrast).toFixed(4)}));float l=dot(x,vec3(.2126,.7152,.0722));return max(mix(vec3(l),x,1./${TONE_COLOUR}),0.)/${toneVec(FILM_TONE.balance)}/${filmExposure().toFixed(4)};}`;
+// The inverse for the shot on screen, for the live film's materials (haze, far water) that
+// must meet the painted sky as shown: it reads the grade's own uniform (bind uTone to
+// FILM_TONE_UNIFORM), so a shot's exposure and contrast never part them. It undoes the
+// curve on the luminance, exact for a colour no brighter than the curve's own roll toward
+// white (0.8 shown). The environment's capture is shared by every shot: filmUntone() above.
+export const FILM_UNTONE_SHOT_GLSL = `uniform vec4 uTone;
+vec3 filmUntoneShot(vec3 d){vec3 y=mix(pow((max(d,0.)+.055)/1.055,vec3(2.4)),d/12.92,step(d,vec3(.04045)));float t=clamp(dot(y,vec3(.2126,.7152,.0722)),1e-6,.995),l=pow(uTone.z*t/(1.-t),1./uTone.y);return max(mix(vec3(l),y*(l/t),1./${TONE_COLOUR}),0.)/${toneVec(FILM_TONE.balance)}/uTone.x;}`;
+// The same in script: the scene light a tone [exposure, contrast, mid] shows as `shown`.
+export function filmUntoneShot(shown, [exposure, contrast, mid]) {
+  const { shade, saturation, balance } = FILM_TONE,
+    y = shown.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)),
+    t = Math.min(0.995, Math.max(1e-6, 0.2126 * y[0] + 0.7152 * y[1] + 0.0722 * y[2])),
+    l = ((mid * t) / (1 - t)) ** (1 / contrast),
+    s = Math.min(1, Math.max(0, (l - shade.from) / (shade.to - shade.from))),
+    kept = shade.saturation + (saturation - shade.saturation) * s * s * (3 - 2 * s);
+  return y.map((v, i) => Math.max(0, l + ((v * l) / t - l) / kept) / balance[i] / exposure);
+}
 
 // A shot's `light` mood multiplies the film balance (key, fill) and the lantern.
 // Its guards set the share of the
@@ -103,13 +121,25 @@ export function shotLook(shot) {
   if (!shot) return null;
   return { ...SHOT_LOOK_DEFAULT, ...(shot.look ?? {}) };
 }
-// Sets the grading pass's uTone for a look (null: the film's own curve).
+// The air at the horizon, a little under the sky's own glow there (HORIZON_SHARE of
+// GOLDEN_SKY.horizon as shown), as the scene light the shot on screen shows as it: what far
+// land and water fade to. Set with the shot's tone, on the cut.
+export const HORIZON_SHARE = 0.86;
+export const HORIZON_AIR_UNIFORM = { value: new Vector3() };
+// Sets the grading pass's uTone for a look (null: the film's own curve), and the air with it.
 export function applyShotTone(look) {
   const tone = look?.tone,
     value = FILM_TONE_UNIFORM.value;
   if (tone) value.set(FILM_TONE_BASE[0] * tone[0], tone[1], tone[2], value.w);
   else value.set(...FILM_TONE_BASE, value.w);
+  HORIZON_AIR_UNIFORM.value.set(
+    ...filmUntoneShot(
+      GOLDEN_SKY.horizon.map((c) => c * HORIZON_SHARE),
+      value.toArray(),
+    ),
+  );
 }
+applyShotTone(null);
 
 // A shot's own sun (directed-shots.js `sun`): the key turns to come from it and warms
 // to its colour on the cut (rendering.js setShotSun()), and the materials that tell the
