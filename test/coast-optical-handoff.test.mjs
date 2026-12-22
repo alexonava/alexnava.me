@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MeshStandardMaterial, Scene, ShaderLib, Vector3 } from "three";
-import { createFalls, RAPIDS, RAPIDS_BODY, rapidsWeight, riverFalls } from "../src/scene/ocean.js";
+import {
+  createFalls,
+  createSea,
+  FALLS,
+  RAPIDS,
+  RAPIDS_BODY,
+  rapidsWeight,
+  riverFalls,
+} from "../src/scene/ocean.js";
 import {
   RAPIDS_AT,
   PUDDLE_MIRROR,
@@ -33,8 +41,7 @@ function owners() {
     }).puddles,
     true,
   );
-  const falls = createFalls({
-    lib: {
+  const lib = {
       COAST_MOOD: mood,
       MIST_UNIFORMS: {},
       RANGE_MIST: { value: { x: 0, y: 0, z: 0, w: 0 } },
@@ -42,7 +49,10 @@ function owners() {
       SLATE_TEXT_GUARD: "",
       MIST_PARS: "",
     },
-    clock: { uniform: { value: 0 }, tick: () => 0 },
+    clock = { uniform: { value: 0 }, tick: () => 0 };
+  const falls = createFalls({
+    lib,
+    clock,
     flow: shader.uniforms.slateFlow,
     rendering: { homeScene: new Scene(), tier: "high" },
     drop: riverFalls(RIVER_LINE),
@@ -52,6 +62,8 @@ function owners() {
     ground,
     shader,
     falls,
+    lib,
+    clock,
     dispose() {
       falls.dispose();
       ground.dispose();
@@ -240,9 +252,27 @@ test("the coast toe retains pool coverage and the airborne core shrinks toward t
   const o = owners();
   try {
     const body = o.falls.material.fragmentShader;
-    assert.match(body, /if\(coastStudy>\.5\)foam=mix\(foam,\.8,toe\)/);
-    assert.doesNotMatch(body, /if\(coastStudy>\.5\)foam=mix\(foam,1\.,toe\)/);
-    assert.match(body, /vSeaY\+1\.2\+\.5\*bend.x/);
+    // Both owners take one churn at one place in the pool, so they meet without a line.
+    const water = createSea({ lib: o.lib, clock: o.clock, plunge: o.falls.plunge }),
+      sea = water.material.fragmentShader;
+    assert.match(
+      body,
+      /if\(coastStudy>\.5&&toe>0\.\)foam=mix\(foam,\.8\*seaChurn\(\(vW\.xz-seaPlume\.xy\)\*[\d.]+\/seaPlume\.z\),toe\)/,
+    );
+    assert.match(
+      sea,
+      /if\(landing>0\.\)foam=mix\(foam,\.8\*seaChurn\(\(P\.xz-seaFalls\.xy\)\/seaFalls\.z\),landing\)/,
+    );
+    const churn = /float seaChurn\(vec2 pool\)\{[^}]+\}/;
+    assert.equal(sea.match(churn)?.[0], body.match(churn)?.[0]);
+    const uniforms = o.falls.material.uniforms;
+    assert.ok(
+      Math.abs(uniforms.seaPlume.value.z / FALLS.spray[1] - o.falls.plunge[2]) < 1e-9,
+      "the sheet measures the pool in the pool's own radii",
+    );
+    // The hem rides with the streams that land, never one height.
+    assert.match(body, /float hem=[^;]*bend\.x[^;]*r1[^;]*r2[^;]*;/);
+    assert.match(body, /vSeaY\+max\(1\.2\+hem,\.35\)/);
     assert.match(body, /if\(coastStudy>\.5\)\{k.y=1\.1;plumeHeight\*=\.6;plumeSize\*=\.65;\}/);
     const positions = o.falls.mesh.geometry.attributes.position,
       { rows, ring } = o.falls.mesh.geometry.userData.falls;

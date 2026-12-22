@@ -363,6 +363,9 @@ export function rippleOctaves(ripple = SEA.ripple, swell = SEA.swell) {
 // p (a Gaussian's integral, its erf through a logistic), billowing where the
 // ray passes closest to its heart and breathing slowly.
 const sprayGlsl = (falls) => `uniform vec4 seaPlume;
+// The white water where the falls land, churned (pool: from its middle, in its radii):
+// the pool and the sheet's foot take the same, so no line shows where they meet.
+float seaChurn(vec2 pool){return mix(.3,1.,smoothstep(.26,.66,seaFoam(pool*12.+seaTime*vec2(.5,-.32))));}
 float sprayErf(float x){return 1.-2./(exp(2.4*clamp(x,-8.,8.))+1.);}
 float seaSpray(vec3 p,float y0){
 if(seaPlume.w<=0.)return 0.;
@@ -614,6 +617,8 @@ float core=1.-smoothstep(.06,.3,pr),wash=.45*(1.-smoothstep(.25,.95,pr))*mix(.35
 // Where the whole curtain lands, along the cliff its width (seaSheet: its heading),
 // the water churns white end to end, never dark beside a round pool.
 vec2 hd=seaSheet.zw;float la=dot(pool,vec2(-hd.y,hd.x)),lo=dot(pool,hd);
+// (In the coast's shots its bounds wander with the churn, so it has no straight side or corner.)
+if(coastStudy>.5){vec3 wander=seaNoiseD(pool*3.2-seaTime*vec2(.12,.07));la+=.34*(wander.x-.5);lo+=.1*wander.y;}
 core=max(core,(1.-smoothstep(${glsl(0.85 / FALLS.plunge)},${glsl(1.35 / FALLS.plunge)},abs(la)))*(1.-smoothstep(.1,.3,abs(lo+.05)))*(.8+.2*seaFoam(pool*6.+seaTime*vec2(.2,-.1))));
 // Aerated water persists at the landing line; the lace may break its outward
 // fans, but cannot punch dark holes through the sheet's immediate contact.
@@ -635,7 +640,7 @@ fq+=vec2(.4*sin(fq.y*.6+seaTime*.17),.3*sin(fq.x*.4-seaTime*.12));
 lace=.65*seaFoam(fq)+.35*seaFoam(fq*2.7+3.1);}
 float foam=mix(k,smoothstep(1.-k-fw,1.-k+fw,lace)*smoothstep(0.,.02,k),seaLace*(1.-far));
 foam=mix(foam,max(${glsl(surf.far)}*(1.-smoothstep(0.,${glsl(surf.reach)},z))*shore*(.6+.8*swash),.45*sf),far);
-if(coastStudy>.5)foam=max(foam,.8*landing);
+if(landing>0.)foam=mix(foam,.8*seaChurn((P.xz-seaFalls.xy)/seaFalls.z),landing);
 foam*=1.-${glsl(sea.text)}*b;
 vec3 lit=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));
 c=mix(c,${glsl(surf.albedo)}*lit,clamp(foam,0.,1.));}
@@ -2354,7 +2359,8 @@ export function coastShot(shot, frame, falls = null) {
 // how much of the moon they carry toward an eye looking into it.
 // scatter: falling
 // white water lit through, as a cloud of droplets is: its forward lean (g) and
-// how much of the moon it carries toward an eye looking into the light.
+// how much of the moon it carries toward an eye looking into the light; shoulder:
+// the luminance its brightest folds roll off from in the coast's shots.
 export const FALLS = Object.freeze({
   lift: -0.01,
   run: 3,
@@ -2384,6 +2390,7 @@ export const FALLS = Object.freeze({
     scatter: Object.freeze([0.6, 1.6]),
   }),
   scatter: Object.freeze([0.55, 1.4]),
+  shoulder: 2.5,
 });
 
 // Where the river (its sampled line, [x, z, along, half-width], from its
@@ -2451,10 +2458,12 @@ export function alongToFault(x, z, [hx, hz], d) {
 // along them; crests: more on the waves' crests. rough: the mirror's blur at
 // the brink; albedo: its froth, lit like the soil (as the stream's); run: the
 // falls' run's froth light, so it meets the shelf's; brink: how far above each
-// stream's brink it breaks white and how white; tongue: how much later its
+// stream's brink it breaks white and how white, and how white the current's own
+// foam gathers there in the coast's shots; tongue: how much later its
 // smooth middle breaks; chop: the surface tumbling with the current [its
-// coarse and fine cells per unit, their slope], so its mirror breaks into small
-// pieces and its white water into patches; text: how much of it thins behind
+// coarse and fine cells per unit, their slope, the speed at which they are as
+// long as they are wide], so its mirror breaks into small pieces and its white
+// water into patches; text: how much of it thins behind
 // the text.
 export const RAPIDS = Object.freeze({
   reach: 14,
@@ -2470,9 +2479,9 @@ export const RAPIDS = Object.freeze({
   rough: 0.7,
   albedo: 0.34,
   run: 0.62,
-  brink: Object.freeze([1.2, 0.9]),
+  brink: Object.freeze([1.2, 0.9, 0.5]),
   tongue: 0.5,
-  chop: Object.freeze([0.8, 2.2, 0.12]),
+  chop: Object.freeze([0.8, 2.2, 0.12, 5.5]),
   text: 0.9,
 });
 // The coastal run borrows the ground's water and froth albedos. Its manual
@@ -2545,7 +2554,7 @@ export function rapidsGlsl(p, frame, rapids = RAPIDS, coastProfile = null, loop 
     [SP, WT, W2, W3, W4, W5] = rapids.waves,
     K = (2 * Math.PI) / SP,
     [LA, LT] = rapids.lace,
-    [CA, CB, CS] = rapids.chop,
+    [CA, CB, CS, CV] = rapids.chop,
     [b0, b1, b2] = frame.brink;
   return `float ${p}H(vec2 q){vec3 r=fract(q.xyx*.1031);r+=dot(r,r.yzx+33.33);return fract((r.x+r.y)*r.z);}
 ${flowNoiseGlsl(`${p}F`, `${p}H`)}
@@ -2558,10 +2567,11 @@ float T=${glsl(L / rapids.to)}*(exp(e/${glsl(L)})-1.)+max(ra-${glsl(R)},0.)/${gl
 // Streaks drawn out along the flow, evolving as they go.
 vec3 s=${p}F(vec2(q*${glsl(SA)},T*${glsl(ST)}),t*.5);
 vec2 g=vec2(s.z*min(${glsl(ST)}/sp,2.)*${glsl(TA)},s.y*${glsl(SA * TQ)})*${glsl(1 / FLOW_RMS)}*smoothstep(1.5,3.,min(${glsl(1 / SA)},sp/${glsl(ST)})/fp);
-// Chop: the surface tumbling with the current, about as long as it is wide (its
-// along-flow coordinate the distance it has run), so the mirror breaks into small
-// bright pieces rather than long brushed streaks; rougher toward the brink.
-float along=T*sp;vec3 ch1=${p}F(vec2(q*${glsl(CA)},along*${glsl(CA)}),t*1.1),ch2=${p}F(vec2(q*${glsl(CB)}+5.,along*${glsl(CB)}),t*1.7);
+// Chop: the surface tumbling with the current, about as long as it is wide, so the
+// mirror breaks into small bright pieces rather than long brushed streaks; rougher
+// toward the brink. It is laid out by travel time, as the streaks are: scaled by the
+// local speed instead, the running clock would press it finer and finer, into rows.
+float along=T*${glsl(CV)};vec3 ch1=${p}F(vec2(q*${glsl(CA)},along*${glsl(CA)}),t*1.1),ch2=${p}F(vec2(q*${glsl(CB)}+5.,along*${glsl(CB)}),t*1.7);
 g+=(vec2(ch1.z,ch1.y)*smoothstep(1.5,3.,${glsl(1 / CA)}/fp)+.6*vec2(ch2.z,ch2.y)*smoothstep(1.5,3.,${glsl(1 / CB)}/fp))*${glsl(CS / FLOW_RMS)}*(.4+.6*k);
 // Standing waves held in place where it quickens, and a crossing pair off the banks (a diamond).
 vec3 waveBend=${p}F(vec2(q*.3,7.1+ra*.11),0.);
@@ -2589,9 +2599,9 @@ ${
 // fragments; a complete bright cell scaffold cannot survive between packets.
 // Both water owners use these same fields and clock over the existing support.
 if(${coastProfile}>.5){
-// The existing chop compresses along the flow as T*sp changes. Its analytic
+// The chop is pressed together where the water runs slower. Its analytic
 // footprint needs no new noise sample or derivative inside the branch.
-float coastStretch=1.-T*sp/${glsl(L)};
+float coastStretch=${glsl(CV)}/sp;
 float coastBrinkSlope=(${glsl(b1)})+2.*(${glsl(b2)})*q;
 float coastChopSpan=1./(${glsl(CA)}*sqrt(1.+coastStretch*coastStretch*(1.+coastBrinkSlope*coastBrinkSlope)));
 float coastChopResolve=smoothstep(1.5,3.,coastChopSpan/fp);
@@ -2605,7 +2615,9 @@ float coastLace=mix(lace,.3*churn,clamp(1.5-cell*.25,0.,1.));
 float coastTongue=1.-smoothstep(.15,.45,r);
 float coastCrest=1.-smoothstep(0.,${glsl(rapids.brink[0])}*(1.-${glsl(rapids.tongue)}*coastTongue),ra);
 float coastRaft=clamp(coastPacket*(1.+.2*coastLace),0.,1.);
-coastRaft=max(coastRaft,${glsl(rapids.brink[1])}*coastCrest*(.7+.3*coastRaft));
+// At the brink the foam the current already carries gathers and whitens, tongues of
+// dark water running out between its streaks: never a bar held along the edge.
+coastRaft=max(coastRaft,${glsl(rapids.brink[2])}*coastCrest*mix(.3,smoothstep(.35,.8,.5+.5*s.x),smoothstep(1.5,3.,min(${glsl(1 / SA)},sp/${glsl(ST)})/fp))*coastChop);
 foam=mix(foam,coastRaft,1.-smoothstep(${glsl(W5)},${glsl(R)},ra));
 }
 `
@@ -2874,14 +2886,16 @@ float r1=mix(.5,.5+.5*fallsSheet(vec2(q*6.+bend.x*.9,4.5*(tau-seaTime)),seaTime*
 float streak=r1*.45+r2*.35+r3*.2,d=smoothstep(.22,.78,.5+(streak-.5)*1.4/max(.3,sqrt(.2025*a1*a1+.1225*a2*a2+.04*a3*a3)));
 // Broad aerated clusters interrupt the fine vertical ribbons without changing
 // the closed body, travel clock, sample count or upper river's rapids.
-if(coastStudy>.5){float cluster=clamp(.5+(r1-.5)*.6+.27*bend.x+(r2-.5)*.2,0.,1.);d=mix(d,smoothstep(.12,.88,cluster),.8);}
+if(coastStudy>.5){float cluster=clamp(.5+(r1-.5)*.6+.27*bend.x+(r2-.5)*.2,0.,1.);d=mix(d,smoothstep(.12,.88,cluster),.5);}
 // The closed skin defines the silhouette. The same current turns around its
 // real lateral faces; froth may thin, but never discards a wall of the body.
 float side=4.*vF.z*(1.-vF.z),edge=max(side,1.-smoothstep(.62-fx,1.+fx,a+.3*(r2-.5)*smoothstep(.86,1.,v)+.4*smoothstep(1.2,2.,v)*(r1-.5)));
 // Where it runs over the lip, in the rapids' frame (the shelf's, ocean.js rapidsFrame()).
 ${frame ? "vec2 rpU=fallsRpUQ(vW.xz);float rpA=fallsRpRA(rpU),rpFP=max(length(fwidth(vW.xz)),1e-4);" : ""}
 float toe=1.-smoothstep(vSeaY+.15,vSeaY+1.8,vW.y);
-if(coastStudy>.5)toe=1.-smoothstep(vSeaY+.05,vSeaY+1.2+.5*bend.x,vW.y);
+// Its hem rides up and down with the streams that land, so it meets the pool in tongues.
+float hem=.5*bend.x+.8*(r1-.5)+.5*(r2-.5);
+if(coastStudy>.5)toe=1.-smoothstep(vSeaY+.05,vSeaY+max(1.2+hem,.35),vW.y);
 vec3 E=normalize(cameraPosition-vW),n=normalize(vN);
 if(coastStudy>.5)n=normalize(mix(vec3(0.,1.,0.),n,fall));
 // The slot's walls may hide the moon from it.
@@ -2930,7 +2944,7 @@ foam=mix(foam,max(foam,.4+.5*r2),impact*.45);
 // Fine streams thin unevenly into the existing impact cloud. Lower coverage
 // changes optical thickness, not geometry or an opaque grey overlay.
 foam=mix(foam,max(foam,.75+.25*r2),toe*.8);
-if(coastStudy>.5)foam=mix(foam,.8,toe);
+if(coastStudy>.5&&toe>0.)foam=mix(foam,.8*seaChurn((vW.xz-seaPlume.xy)*${glsl(falls.spray[1])}/seaPlume.z),toe);
 float b=slateBehindText();
 vec3 R=reflect(-E,rn);float runSky=${glsl(2 * SEA.sky)};
 if(coastStudy>.5){R.y=mix(R.y,max(R.y,.08),white);runSky=mix(1.,runSky,white);}
@@ -2950,7 +2964,11 @@ if(coastStudy>.5)lit=mix(lit,poolLight*${glsl(SEA.surf.albedo)},toe);
 // and its froth the shelf's soil-lit froth's light, up from the crest (RAPIDS.run).
 if(coastStudy<=.5)water*=mix(vec3(1.),vec3(1.25,1.25,1.5),1.-fall);
 // Glassy over the lip, it catches the moon.
-water+=seaGGX(rn,E,.07+.3*rp.w,.02)*(1.-white)*(1.-.8*b);
+// Where it curls away the normal turns within a pixel: the highlight widens by that
+// turn, or it lands on stray pixels as a dotted line along the lip.
+float runGloss=.07+.3*rp.w;
+if(coastStudy>.5){vec3 nx=dFdx(rn),ny=dFdy(rn);runGloss=sqrt(runGloss*runGloss+min(.5*(dot(nx,nx)+dot(ny,ny)),.35));}
+water+=seaGGX(rn,E,runGloss,.02)*(1.-white)*(1.-.8*b);
 lit*=mix(1.,${glsl(rapids.run)},smoothstep(.3,1.6,raV)*(1.-fall));
 if(coastStudy>.5){
 // Match the ground's legacy-light Lambert balance and its indirect tint.
@@ -2965,8 +2983,10 @@ water+=(runLight*${glslVec(...RAPIDS_BODY)}*runDiffuse-vec3(.004,.007,.009))*(1.
 lit=mix(runLight*${glsl(rapids.albedo)}*runDiffuse,lit,white);
 }
 water=mix(water,lit*.12,white);
-if(coastStudy>.5)water=mix(water,lit*.28,white);
+if(coastStudy>.5)water=mix(water,lit*.16,white);
 vec3 c=mix(water,lit,foam*(1.-${glsl(SEA.text)}*b));
+// Its brightest folds roll off as film does, so they keep their grain.
+if(coastStudy>.5){float cY=dot(c,vec3(.2126,.7152,.0722)),over=max(cY-${glsl(falls.shoulder)},0.);c*=(cY-over+over/(1.+over/${glsl(falls.shoulder)}))/max(cY,1e-4);}
 // Its sides turn away into shade, so the sheet reads rounded, not cut from paper.
 c*=mix(.4,1.,1.-smoothstep(.55,1.,a));
 ${landMist(lib)}
