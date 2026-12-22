@@ -154,7 +154,14 @@ export const landFactor = (d) => smooth(SHORE.shelf, SHORE.shelf + SHORE.hills, 
 // slopes a pixel holds lean toward the eye where it grazes (in their spread).
 // glitter: the moon's highlight: its gain, roughness floor and knee, and how
 // far it widens where the surface's normal turns within a pixel (aa, at most
-// aaMax of variance), so the ripples glint as fine sparkle, never flat tiles. surf:
+// aaMax of variance), so the ripples glint as fine sparkle, never flat tiles; sun: a low
+// sun's own knee, taken as the key sinks between the two heights (its direction's y), so its
+// road lies bright on the water where the high key's glints stay quiet. graze: how far the
+// mirror blurs toward the horizon, where the ripples lie under a pixel and turn to sheen
+// (still: the coast shots' own share of that). air: the air over the water, [its most, the
+// distance it gathers over] of the horizon's light (film-light.js HORIZON_AIR_UNIFORM), and
+// over the rock (rock: [its most, where it starts, its distance]), each farther thing a step
+// lighter. surf:
 // the white water at the cliffs' foot, struck by the swell itself (seaSurge()):
 // how far out it reaches; the swell heights at the rock (`sets`, the first
 // swell's crest with the second's height then: groups of bigger and smaller
@@ -165,12 +172,15 @@ export const landFactor = (d) => smooth(SHORE.shelf, SHORE.shelf + SHORE.hills, 
 // of the foot breaks at once (`cover`, in `cell`-unit patches), its albedo
 // (moonlit white water) and its far mean. rim: past `from` of the radius the
 // rim rises so any eye sees the sea out to `slope` below eye level (the open
-// horizon). mist: how much of a
+// horizon), and the swell dies away with it, so the horizon is a straight line.
+// mist: how much of a
 // shot's low mist (RANGE_MIST, laid on the plain and the ranges' feet) lies on
 // the open sea far below them; mistPast: how far past the fault's mean line
 // the drifting mist still gathers along a ray (to its headlands' tips; it lies
 // on the land). margin: how far inland the sea still draws. text: how much of
-// the foam keeps behind the text (as the stream's).
+// the foam keeps behind the text (as the stream's); shade: how much of the mirror and the
+// sun's road does (the frame's own knee, postprocess.js TEXT_KNEE, holds the text's 5:1).
+// colour: the share of the sky's colour its mirror keeps.
 export const SEA = Object.freeze({
   level: -12,
   radius: 330,
@@ -204,7 +214,26 @@ export const SEA = Object.freeze({
   knee: 0.5,
   horizon: 0.08,
   mask: 0.8,
-  glitter: Object.freeze({ gain: 3, alpha: 0.14, knee: 0.34, aa: 0.25, aaMax: 0.18 }),
+  glitter: Object.freeze({
+    gain: 3,
+    alpha: 0.14,
+    knee: 0.34,
+    sun: Object.freeze({
+      knee: 1.6,
+      height: Object.freeze([0.1, 0.3]),
+      tint: Object.freeze([1.08, 0.95, 0.74]),
+      sheen: Object.freeze([0.5, 0.06, 0.05, 0.6]),
+    }),
+    aa: 0.25,
+    aaMax: 0.18,
+  }),
+  graze: 0.4,
+  still: 0.004,
+  air: Object.freeze({
+    amount: 0.75,
+    distance: 4500,
+    rock: Object.freeze([0.3, 45, 90]),
+  }),
   surf: Object.freeze({
     reach: 9,
     sets: Object.freeze([0.12, 0.44]),
@@ -223,6 +252,8 @@ export const SEA = Object.freeze({
   mistPast: 12,
   margin: 2,
   text: 0.9,
+  shade: 0.35,
+  colour: 0.72,
 });
 
 // Restated from the entry (ocean.test.mjs holds them equal): depth-layers.js
@@ -416,9 +447,10 @@ void main(){
 float y0=modelMatrix[3].y+${glsl(sea.level)},r=length(position.xz),sw=0.;
 vec2 p=cameraPosition.xz+position.xz;
 ${swell}
-vec3 w=vec3(p.x,y0+sw,p.y);
+float rim=smoothstep(${glsl(sea.rim.from * sea.radius)},${glsl(sea.radius)},r);
+vec3 w=vec3(p.x,y0+sw*(1.-rim),p.y);
 // The far rim rises so every eye sees the open sea out to rim.slope below eye level.
-w.y+=smoothstep(${glsl(sea.rim.from * sea.radius)},${glsl(sea.radius)},r)*max(cameraPosition.y-y0-r*${glsl(sea.rim.slope)},0.);
+w.y+=rim*max(cameraPosition.y-y0-r*${glsl(sea.rim.slope)},0.);
 vSeaW=w;vSeaY=y0;
 gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);
 vSlateClip=gl_Position;
@@ -456,6 +488,7 @@ function seaFragment(sea, lib) {
   return `#define SEA_PI 3.1415927
 uniform float seaTime, seaLace, seaFine;
 uniform vec4 uMist, babelFlash, seaFalls, seaSheet;
+uniform vec3 seaAir;
 uniform mat4 projectionMatrix;
 varying vec3 vSeaW;
 varying vec4 vSlateClip;
@@ -501,9 +534,10 @@ ${ripple}
 v*=sv;
 // The coast studies resolve less fine slope into a ruled reflection lattice;
 // the removed slope energy broadens the same physical reflection lobe.
-if(coastStudy>.5){vec2 fine=g-gw;float keep=.62;v+=dot(fine,fine)*(1.-keep*keep);g=gw+fine*keep;}
+if(coastStudy>.5){vec2 fine=g-gw;float keep=.62;v+=dot(fine,fine)*(1.-keep*keep)+${glsl(sea.still)};g=gw+fine*keep;}
 // Impact roughens only the plunge, leaving the open sea's calm swell intact.
-if(seaFalls.w>0.){vec2 pool=(P.xz-seaFalls.xy)/max(seaFalls.z,1e-4);float impact=1.-smoothstep(.15,.95,length(pool));
+float impact=0.;
+if(seaFalls.w>0.){vec2 pool=(P.xz-seaFalls.xy)/max(seaFalls.z,1e-4);impact=1.-smoothstep(.15,.95,length(pool));
 if(impact>0.){vec3 churn=seaFlowD(pool*4.+seaTime*vec2(.13,-.09),seaTime*.45);float resolve=smoothstep(1.5,3.,seaFalls.z/(4.*fp));
 g+=churn.yz*${glsl(0.09 / FLOW_RMS)}*impact*resolve;v+=.006*impact+${glsl(0.09 ** 2)}*impact*impact*(1.-resolve*resolve);}}
 // At a graze the facets facing the eye hide the rest: the slopes the pixel holds tilt toward the eye, mirroring higher sky, more weakly.
@@ -514,7 +548,7 @@ vec3 N=normalize(vec3(-g.x+eh.x*${glsl(sea.mask)}*s*(1.-smoothstep(.1,.6,-V.y)),
 // sparkle rather than tile or crawl.
 vec3 dN=fwidth(N);float sg=sqrt(v+min(${glsl(glitter.aa)}*dot(dN,dN),${glsl(glitter.aaMax)}));
 // Near the horizon the surface's slopes blur its mirror (grazing, the slopes along the ray stretch it).
-float rough=sg+.65*(1.-smoothstep(.02,.3,-V.y));
+float rough=sg+${glsl(sea.graze)}*(1.-smoothstep(.02,.3,-V.y));
 vec3 R=reflect(V,N);R.y=${glsl(sea.horizon)}+(1.-${glsl(sea.horizon)})*max(R.y,0.);R=normalize(R);
 float ne=max(dot(N,E),0.),F=${glsl(sea.f0)}+${glsl(1 - sea.f0)}*pow(1.-ne,5.);
 float b=slateBehindText();
@@ -537,13 +571,21 @@ ${fallsMirrorGlsl(sea)}
 ${stacksMirrorGlsl(STACKS, sea)}
 float ss=seaSun;seaSun=1.;
 sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);seaSun=ss;}
-// The water's mirror, through the river's knee (keeping its hue).
-vec3 refl=sky*F;float rY=dot(refl,vec3(.2126,.7152,.0722));refl*=${glsl(sea.knee)}*(1.-exp(-rY/${glsl(sea.knee)}))/max(rY,1e-5);
-// The moon's glitter: a GGX lobe at the slopes the pixel holds (Smith-masked), through its own knee.
+// The water's mirror, through the river's knee (keeping its hue, a little paler than the
+// sky it mirrors: the ripples under a pixel mix it from many parts of the sky).
+vec3 refl=sky*F;float rY=dot(refl,vec3(.2126,.7152,.0722));refl=mix(vec3(rY),refl,${glsl(sea.colour)});refl*=${glsl(sea.knee)}*(1.-exp(-rY/${glsl(sea.knee)}))/max(rY,1e-5);
+// The key's glitter: a GGX lobe at the slopes the pixel holds (Smith-masked), through its own knee.
 vec3 glit=seaGGX(N,E,max(sg,${glsl(glitter.alpha)}),${glsl(sea.f0)})*${glsl(glitter.gain)};
-float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=${glsl(glitter.knee)}*(1.-exp(-gY/${glsl(glitter.knee)}))/max(gY,1e-5);
-// Behind the text the light keeps 70%, then passes the ground's text knee.
-refl=slateTextKnee(refl*(1.-.3*b),b);glit=slateTextKnee(glit*(1.-.3*b),b);
+// A low sun's road also carries the light of the countless facets under the pixel, so it runs
+// unbroken to the horizon between the crests' glints; near the eye the facets show themselves.
+float low=1.-smoothstep(${glsl(glitter.sun.height[0])},${glsl(glitter.sun.height[1])},seaKey.y);
+if(low>0.)glit=mix(glit,seaGGX(normalize(mix(vec3(0.,1.,0.),N,.35)),E,max(sg,${glsl(glitter.alpha)})+${glsl(glitter.sun.sheen[1])},${glsl(sea.f0)})*${glsl(glitter.gain)},${glsl(glitter.sun.sheen[0])}*low*smoothstep(${glsl(glitter.sun.sheen[2])},${glsl(glitter.sun.sheen[3])},fp))*mix(vec3(1.),${glslVec(...glitter.sun.tint)},low);
+// A low sun's road keeps far more of its light than the high key's glints.
+float gY=dot(glit,vec3(.2126,.7152,.0722)),gk=mix(${glsl(glitter.knee)},${glsl(glitter.sun.knee)},low);glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);
+// Aerated water scatters a low sun's light rather than glinting with it.
+glit*=1.-.75*impact*low;
+// Behind the text the water lies in a broad, even shade.
+refl*=1.-${glsl(sea.shade)}*b;glit*=1.-${glsl(sea.shade)}*b;
 // The water's own body: what of the moon's and the sky's light it scatters back
 // up (body: deep water's albedo), clouded by the surf's sand and bubbles near the
 // rock (turbid, fading out over turbidReach units), in drifting plumes.
@@ -599,6 +641,8 @@ vec3 lit=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));
 c=mix(c,${glsl(surf.albedo)}*lit,clamp(foam,0.,1.));}
 ${sprayOver(FALLS, "P", "vSeaY")}
 if(uMist.w>0.)c=mix(c,uMist.rgb,uMist.w*${glsl(sea.mist)}*smoothstep(55.,190.,t));
+// The air over miles of water, to the horizon's own light.
+c=mix(c,seaAir,${glsl(sea.air.amount)}*(1.-exp(-t/${glsl(sea.air.distance)}))*(1.-${glsl(sea.shade)}*b));
 ${
   lib.MIST_PARS
     ? `// The drifting mist lies on the land: it gathers along the ray only until the ray leaves it (the fault's mean line, past its headlands)
@@ -680,6 +724,8 @@ function sharedUniforms(lib, clock, plunge = null, falls = FALLS) {
     seaLace: { value: 1 },
     seaFine: { value: 1 },
     coastStudy: lib.COAST_MOOD ?? { value: 0 },
+    // The horizon's air (film-light.js), set with the shot's tone.
+    seaAir: lib.HORIZON_AIR_UNIFORM ?? { value: new Vector3() },
     seaKey: { value: new Vector3(0.71, 0.62, 0.31) },
     seaKeyColor: { value: new Vector3(1, 1, 1) },
     seaFill: { value: new Vector3(0, 1, 0) },
@@ -1674,8 +1720,8 @@ export function stacksSurfGlsl(stacks = STACKS, sea = SEA) {
     });
   return `float se=1e4;vec2 sq=vec2(1.,0.);
 ${near.join("\n")}
-if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-sd*max(se,0.));float e=se,facing=.5+.5*dot(sd,${glslVec(...seaward)}),breaks=seaWash(sg,0.),body=(1.-smoothstep(.05,.65+.9*facing,e))*(.6+.4*breaks),splash=max(.55*(1.-smoothstep(0.,${glsl(stacks.surf)}*(.35+.9*facing),e)),seaWash(sg,max(e,0.)*${glsl(sea.surf.reach / stacks.surf)}/(.35+.9*facing)))*facing,tail=(1.-smoothstep(.25,${glsl(stacks.surf)}*(.4+1.1*(1.-facing)),e))*smoothstep(.2,.85,breaks)*.32*(1.-facing);
-sf=max(body,max(splash,tail));}`;
+if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-sd*max(se,0.));float e=se,facing=.5+.5*dot(sd,${glslVec(...seaward)}),breaks=seaWash(sg,0.),torn=.6*seaNoise(P.xz*1.3+seaTime*vec2(.05,-.04))+.4*seaNoise(P.zx*3.1-seaTime*vec2(.07,.05)),ragged=e+.34*(torn-.5),body=(1.-smoothstep(.02,.25+1.1*facing,ragged))*mix(.15,1.,facing)*(.3+.7*breaks),splash=max(.55*(1.-smoothstep(0.,${glsl(stacks.surf)}*(.35+.9*facing),e)),seaWash(sg,max(e,0.)*${glsl(sea.surf.reach / stacks.surf)}/(.35+.9*facing)))*facing,tail=(1.-smoothstep(.25,${glsl(stacks.surf)}*(.4+1.1*(1.-facing)),e))*smoothstep(.2,.85,breaks)*.32*(1.-facing);
+sf=max(body,max(splash,tail))*mix(.25,1.,smoothstep(.3,.62,torn));}`;
 }
 
 // The falls' spray, then the low mist and the drifting mist, at a point vW of the
@@ -1814,6 +1860,9 @@ float white=(1.-smoothstep(0.,2.2,ra))*(.45+.55*rush)+smoothstep(.62,.92,rush)*.
 water=mix(water,${glsl(FALLS.albedo)}*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b)),clamp(white,0.,1.)*(1.-${glsl(SEA.text)}*b));
 c=mix(c*(1.-.45*smoothstep(-.3,.3,river)),water,smoothstep(.35,.65,river));}}
 ${landMist(lib)}
+// The air between: each farther rock stands a step lighter.
+vec3 air=seaEnv(normalize(vec3(-E.x,.12,-E.z)),.6);
+c=mix(c,mix(air,vec3(dot(air,vec3(.2126,.7152,.0722))),.4),${glsl(SEA.air.rock[0])}*(1.-exp(-max(length(vW-cameraPosition)-${glsl(SEA.air.rock[1])},0.)/${glsl(SEA.air.rock[2])}))*(1.-${glsl(SEA.shade)}*b));
 gl_FragColor=vec4(c,${SEA_SHARED.layer});
 }`;
 }

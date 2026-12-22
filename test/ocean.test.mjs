@@ -204,8 +204,13 @@ test("the sea is one program: the film's environment its only texture, the groun
   assert.ok(fragment.includes("if(z<70.)seaSun=seaShadow(P,vec3(0.,1.,0.));"));
   assert.equal(mesh.frustumCulled, false, "it rides on the lens");
   assert.equal(mesh.renderOrder, 0.5);
-  // Its light stays under the bloom's threshold (0.85 luma): the mirror's and the glitter's knees.
+  // Under the high key its light stays quiet: the mirror's and the glitter's knees. A low
+  // sun's road is brighter (the ground's layer gives no bloom), and the high key never takes it.
   assert.ok(SEA.knee + SEA.glitter.knee < 0.85);
+  assert.ok(SEA.glitter.sun.knee > SEA.glitter.knee);
+  const [lowest, highest] = SEA.glitter.sun.height;
+  assert.ok(lowest < highest && highest < new Vector3(...MOON_LIGHTS.key).normalize().y);
+  assert.ok(fragment.includes("if(low>0.)glit="));
   // White water reflects at most foam's own share of the light it takes.
   assert.ok(SEA.surf.albedo <= 0.8 && FALLS.albedo <= 0.8);
   // The white water about the stacks and where the falls land.
