@@ -477,6 +477,13 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
           path.join(fixture, "images", "materials", `cel-sky-${key}${suffix}.webp`),
           binary,
         );
+    for (const look of ["blend", "film", "photoreal"])
+      for (const key of ["watch", "moon", "close-up", "root-and-lantern", "broken-coast"])
+        for (const suffix of ["", "-balanced"])
+          await writeFile(
+            path.join(fixture, "images", "materials", `cloud-${look}-${key}${suffix}.webp`),
+            binary,
+          );
     for (const map of ["detail", "height"]) {
       await writeFile(path.join(fixture, "images", "paper", `paper-${map}.webp`), binary);
     }
