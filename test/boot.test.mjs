@@ -34,6 +34,15 @@ const ARCHITECTURE_URLS = Object.fromEntries(
   ]),
 );
 
+// The scene chunks the build names in the UI bundle: the entry's shared Three.js chunk and
+// a lazy one that every opening imports.
+const SHARED_CHUNK = "/scripts/scene.shared.0123abcd.js";
+const OPENING_CHUNK = "/scripts/scene.cloud-plate.0123abcd.js";
+
+// What the live path requests for the scene's bundle, in order (the harness's events).
+const SCENE_REQUEST = [`modulepreload:${SHARED_CHUNK}`, "script", `modulepreload:${OPENING_CHUNK}`];
+const hrefs = (harness) => harness.links.map(({ href }) => href);
+
 // Hardware limits that select the high tier on a desktop-sized viewport.
 const CAPABLE = { maxAnisotropy: 16, maxTextureSize: 8192, prefetch: true };
 
@@ -80,6 +89,7 @@ function createMutableChangeTarget(initialMatches = false) {
 }
 
 function createContext({
+  deviceMemory,
   forcedColors = false,
   hardwareConcurrency,
   height = 720,
@@ -88,7 +98,10 @@ function createContext({
   logger = console,
   maxAnisotropy = 1,
   maxTextureSize = 0,
-  modulePreloads,
+  // The build always names these; null stands for a bundle without the define.
+  modulePreloads = [SHARED_CHUNK],
+  openingPreloads = [OPENING_CHUNK],
+  skyUrls,
   prefetch = false,
   prefetchLantern = false,
   selection,
@@ -166,7 +179,7 @@ function createContext({
     },
     requestAnimationFrame() {},
   };
-  const navigator = { connection, hardwareConcurrency };
+  const navigator = { connection, deviceMemory, hardwareConcurrency };
   if (workerProbe) {
     window.OffscreenCanvas = function OffscreenCanvas() {};
     window.Worker = class Worker {
@@ -342,6 +355,9 @@ function createContext({
   if (workerProbe) context.__BABEL_WEBGL_PROBE_URL__ = "/scripts/webgl-probe.0123abcd.js";
   // The build names the scene entry's statically imported chunks in the UI bundle.
   if (modulePreloads) context.__BABEL_SCENE_MODULE_PRELOADS__ = modulePreloads;
+  // The lazy chunks every opening imports, and each tier's opening sky plate.
+  if (openingPreloads) context.__BABEL_SCENE_OPENING_PRELOADS__ = openingPreloads;
+  if (skyUrls) context.__BABEL_SKY_PREFETCH_URLS__ = skyUrls;
   // The build defines the hashed model manifest in the UI bundle; fetch is
   // recorded and left pending, as a download in flight.
   if (prefetch) {
@@ -531,7 +547,7 @@ test("forced colors blocks WebGL, scene chunks, models and the loading line even
     const harness = createContext({
       ...CAPABLE,
       forcedColors: true,
-      modulePreloads: ["/scripts/scene.shared.0123abcd.js"],
+      modulePreloads: [SHARED_CHUNK],
       sceneLoader: true,
       search,
     });
@@ -577,7 +593,7 @@ test("clearing forced colors shares one pending startup with scheduled boot and 
   const harness = createContext({
     ...CAPABLE,
     forcedColors: true,
-    modulePreloads: ["/scripts/scene.shared.0123abcd.js"],
+    modulePreloads: [SHARED_CHUNK],
     sceneLoader: true,
     scriptOutcomes: ["pending"],
   });
@@ -599,7 +615,7 @@ test("clearing forced colors shares one pending startup with scheduled boot and 
   harness.connection.setSaveData(false);
 
   assert.equal(harness.getScriptAppendCount(), 1);
-  assert.equal(harness.links.length, 1);
+  assert.deepEqual(hrefs(harness), [SHARED_CHUNK, OPENING_CHUNK]);
   assert.equal(harness.fetches.length, 1);
   assert.equal(harness.loaderCalls.filter(({ method }) => method === "begin").length, 1);
   assert.equal(harness.getSceneInitCount(), 0, "initialization waits for the scene bundle");
@@ -811,7 +827,7 @@ test("preferences interrupting a pending bundle rearm recovery and initialize th
       const tiers = [];
       const harness = createContext({
         ...CAPABLE,
-        modulePreloads: ["/scripts/scene.shared.0123abcd.js"],
+        modulePreloads: [SHARED_CHUNK],
         scriptOutcomes: ["pending"],
         initResult(scene) {
           // The real scene declines the low tier, chosen as the actual tier
@@ -865,7 +881,7 @@ test("preferences interrupting a pending bundle rearm recovery and initialize th
       }
       assert.equal(harness.getSceneInitCount(), 1);
       assert.equal(harness.getScriptAppendCount(), 1);
-      assert.equal(harness.links.length, 1);
+      assert.deepEqual(hrefs(harness), [SHARED_CHUNK, OPENING_CHUNK], "one link each");
       assert.equal(harness.fetches.length, 1, "recovery makes no duplicate model requests");
       for (const request of harness.fetches) assert.equal(request.options.signal.aborted, false);
     }
@@ -1170,10 +1186,8 @@ test("scene loader reads the inert metadata content as the deferred bundle URL",
 });
 
 test("scene loader preloads the entry's static chunks beside the module script, once", async () => {
-  const shared = "/scripts/scene.shared.0123abcd.js";
   const harness = createContext({
     logger: { warn() {} },
-    modulePreloads: [shared],
     sceneUrl: "/scripts/scene.content-hash.js",
     scriptOutcomes: ["error", "load"],
   });
@@ -1182,20 +1196,128 @@ test("scene loader preloads the entry's static chunks beside the module script, 
   assert.equal(await harness.context.window.BabelSite.ensureSceneReady(), false);
   // The preload starts with the entry request rather than after the entry
   // has downloaded and been parsed.
-  assert.deepEqual(harness.events.slice(0, 2), [`modulepreload:${shared}`, "script"]);
-  assert.equal(harness.links.length, 1);
-  assert.equal(harness.links[0].rel, "modulepreload");
-  assert.equal(harness.links[0].href, shared);
+  assert.deepEqual(harness.events, SCENE_REQUEST);
+  assert.ok(harness.links.every(({ rel }) => rel === "modulepreload"));
 
-  // A retry appends the entry again but reuses the earlier preload link.
+  // A retry appends the entry again but reuses the earlier preload links.
   assert.equal(await harness.context.window.BabelSite.ensureSceneReady(), true);
   assert.equal(harness.getScriptAppendCount(), 2);
-  assert.equal(harness.links.length, 1);
+  assert.deepEqual(hrefs(harness), [SHARED_CHUNK, OPENING_CHUNK]);
   assert.equal(harness.scripts[0].type, "module");
 });
 
+const EARLY = {
+  ...CAPABLE,
+  skyUrls: { high: "/images/materials/sky.webp", balanced: "/images/materials/sky-balanced.webp" },
+  workerProbe: true,
+};
+const answerProbe = async (harness, capabilities = {}) => {
+  harness.workers[0].onmessage({
+    data: { ...WORKER_CAPABILITIES, gpuClass: "discrete", ...capabilities },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+};
+
+test("a live visit probes as the script runs, and downloads the scene from the probe's answer, before the page's first paint", async () => {
+  const harness = createContext(EARLY);
+  await loadMainWithQuality(harness.context);
+  assert.equal(harness.workers.length, 1);
+  assert.deepEqual(harness.events, [], "nothing of the scene before the answer");
+  await answerProbe(harness);
+  assert.deepEqual(harness.events, [
+    `modulepreload:${SHARED_CHUNK}`,
+    "modulepreload:/scripts/scene.js",
+    `modulepreload:${OPENING_CHUNK}`,
+    "fetch:/images/materials/sky.webp",
+  ]);
+  assert.equal(harness.scripts.length, 0, "nothing runs yet");
+  harness.dispatchDOMContentLoaded();
+  await harness.flushIdleCallbacks();
+  assert.equal(harness.workers.length, 1, "the gate takes the same probe");
+  assert.deepEqual(
+    harness.events.slice(4),
+    ["script", `fetch:${ARCHITECTURE_URLS.high.tree}`],
+    "and asks for nothing twice",
+  );
+  const { prefetchedSky } = harness.context.window.BabelSite.scene;
+  assert.equal(prefetchedSky.url, "/images/materials/sky.webp");
+  assert.equal(harness.fetches[0].options.signal.aborted, false);
+});
+
+test("a settled title card or a hidden tab asks for nothing early", async () => {
+  for (const [what, options] of Object.entries({
+    "forced colours": { forcedColors: true, search: "?quality=high" },
+    "reduced motion": { reducedMotion: true },
+    "reduced data": { saveData: true },
+    "reduced data under debug": { saveData: true, search: "?sceneDebug=1" },
+    "little memory": { deviceMemory: 2 },
+    "the low tier": { search: "?quality=low" },
+    "a hidden tab": { hidden: true },
+    // Without a worker the probe blocks, so it stays behind the first paint.
+    "no worker": { workerProbe: false },
+  })) {
+    const harness = createContext({ ...EARLY, ...options });
+    await loadMainWithQuality(harness.context);
+    assert.deepEqual(harness.events, [], what);
+    assert.equal(harness.workers.length, 0, what);
+    assert.equal(harness.getWebglProbeCount(), 0, what);
+  }
+  const none = createContext(EARLY);
+  delete none.context.window.WebGLRenderingContext;
+  await loadMainWithQuality(none.context);
+  assert.equal(none.workers.length, 0, "no WebGL at all");
+  // An explicit live tier passes the same gates as it does later.
+  const forced = createContext({
+    ...EARLY,
+    reducedMotion: true,
+    saveData: true,
+    search: "?quality=high",
+  });
+  await loadMainWithQuality(forced.context);
+  await answerProbe(forced, { softwareRenderer: true });
+  assert.equal(forced.links.length, 3);
+  assert.equal(forced.fetches.length, 1);
+  // A preference or a hidden tab during the probe stops the head start.
+  for (const interrupt of [
+    (harness) => harness.motionQuery.setMatches(true),
+    (harness) => harness.setHidden(true),
+  ]) {
+    const harness = createContext(EARLY);
+    await loadMainWithQuality(harness.context);
+    interrupt(harness);
+    await answerProbe(harness);
+    assert.deepEqual(harness.events, []);
+  }
+});
+
+test("the opening's sky plate and chunks wait for the tier, and a failed scene releases the plate", async () => {
+  const live = { ...EARLY, workerProbe: false };
+  const laptop = createContext({ ...live, hardwareConcurrency: 4 });
+  await loadMainWithQuality(laptop.context);
+  await laptop.context.window.BabelSite.ensureSceneReady();
+  assert.ok(laptop.events.includes("fetch:/images/materials/sky-balanced.webp"));
+
+  const hidden = createContext({ ...live, hidden: true });
+  await loadMainWithQuality(hidden.context);
+  await hidden.context.window.BabelSite.ensureSceneReady();
+  assert.equal(hidden.fetches.length, 0, "a hidden tab leaves the plate to the scene");
+  assert.deepEqual(hrefs(hidden), [SHARED_CHUNK]);
+
+  const failed = createContext({
+    ...live,
+    logger: { warn() {} },
+    scriptOutcomes: ["error", "load"],
+  });
+  await loadMainWithQuality(failed.context);
+  assert.equal(await failed.context.window.BabelSite.ensureSceneReady(), false);
+  assert.ok(failed.fetches.every(({ options }) => options.signal.aborted));
+  assert.equal(failed.context.window.BabelSite.scene.prefetchedSky, null);
+  assert.equal(await failed.context.window.BabelSite.ensureSceneReady(), true);
+  assert.equal(failed.fetches.at(-1).url, "/images/materials/sky.webp", "a retry asks again");
+});
+
 test("without a build-defined chunk list the scene loader adds no preload", async () => {
-  const harness = createContext();
+  const harness = createContext({ modulePreloads: null, openingPreloads: null });
   await loadMainWithQuality(harness.context);
   assert.equal(await harness.context.window.BabelSite.ensureSceneReady(), true);
   assert.equal(harness.links.length, 0);
@@ -1251,7 +1373,7 @@ test("the live scene prioritizes its startup tree after requesting the bundle", 
     assert.equal(await harness.context.window.BabelSite.ensureSceneReady(), true);
 
     const urls = [ARCHITECTURE_URLS[tier].tree];
-    assert.deepEqual(harness.events, ["script", ...urls.map((url) => `fetch:${url}`)]);
+    assert.deepEqual(harness.events, [...SCENE_REQUEST, ...urls.map((url) => `fetch:${url}`)]);
     for (const { options: init } of harness.fetches) {
       assert.equal(init.priority, "high");
       assert.equal(init.signal.aborted, false);
@@ -1392,7 +1514,25 @@ test("the low tier keeps the title card and never requests the scene bundle", as
     );
     assert.equal(harness.host.hidden, true, "the static title card stays");
     assert.equal(harness.scripts.length, 0, "no scene script is requested");
+    assert.equal(harness.links.length, 0, "nor preloaded");
     assert.equal(harness.fetches.length, 0, "no model is requested");
+  }
+  // Nor when the probe starts with the page's script and answers before the gate runs.
+  for (const [capabilities, options] of [
+    [{ maxTextureSize: 2048 }],
+    [{ maxAnisotropy: 2 }],
+    [{ softwareRenderer: true }],
+    // The page checks again for a worker that finds no WebGL.
+    [{ available: false }, { webgl: false }],
+    [{}, { search: "?quality=low" }],
+  ]) {
+    const harness = createContext({ ...EARLY, ...options });
+    await loadMainWithQuality(harness.context);
+    const ready = options?.search ? harness.context.window.BabelSite.ensureSceneReady() : null;
+    await answerProbe(harness, capabilities);
+    assert.equal(await (ready ?? harness.context.window.BabelSite.ensureSceneReady()), false);
+    assert.equal(harness.host.hidden, true);
+    assert.deepEqual(harness.events, [], JSON.stringify(capabilities));
   }
   // The scene itself declines the low tier (scene-bootstrap.test.mjs), should
   // main.js not have known the tier; main.js then hides the host.
@@ -1663,7 +1803,12 @@ test("the live path begins the loading line before the bundle and reports the bu
     const harness = createContext({ ...options, sceneLoader: true });
     await loadMainWithQuality(harness.context);
     assert.equal(await harness.context.window.BabelSite.ensureSceneReady(), true);
-    assert.deepEqual(harness.events, ["loader:begin", "script", "loader:bundle", "loader:init"]);
+    assert.deepEqual(harness.events, [
+      "loader:begin",
+      ...SCENE_REQUEST,
+      "loader:bundle",
+      "loader:init",
+    ]);
     assert.equal(harness.loaderCalls[0].tier, tier, JSON.stringify(options));
     assert.equal(harness.host.hidden, false);
   }
@@ -1674,7 +1819,7 @@ test("the live path begins the loading line before the bundle and reports the bu
   const urls = [ARCHITECTURE_URLS.high.tree];
   assert.deepEqual(prefetching.events, [
     "loader:begin",
-    "script",
+    ...SCENE_REQUEST,
     ...urls.map((url) => `fetch:${url}`),
     "loader:bundle",
     "loader:init",
@@ -1685,13 +1830,16 @@ test("a failed bundle, a declined initialization or the scene's low-tier decline
   for (const [options, expected] of [
     [
       { logger: { warn() {} }, scriptOutcomes: ["error"] },
-      ["loader:begin", "script", "loader:end:static"],
+      ["loader:begin", ...SCENE_REQUEST, "loader:end:static"],
     ],
-    [{ initResult: false }, ["loader:begin", "script", "loader:bundle", "loader:end:static"]],
+    [
+      { initResult: false },
+      ["loader:begin", ...SCENE_REQUEST, "loader:bundle", "loader:end:static"],
+    ],
     // Unknown limits: the scene finds the low tier itself and declines.
     [
       { maxTextureSize: 0, initResult: false },
-      ["loader:begin", "script", "loader:bundle", "loader:end:static"],
+      ["loader:begin", ...SCENE_REQUEST, "loader:bundle", "loader:end:static"],
     ],
   ]) {
     const harness = createContext({ ...options, sceneLoader: true });

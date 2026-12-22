@@ -10,11 +10,12 @@ export function createSceneEnvironment({ groundHeight, parent, profile }) {
   let disposed = false;
   let groundDetail = null,
     pendingDetail = null,
+    build = null,
     filmActive = false,
     currentProfile = profile;
 
   function adopt(detail) {
-    if (!detail) return null;
+    if (!detail || detail === groundDetail) return detail;
     if (disposed || groundDetail) {
       detail.dispose();
       return groundDetail;
@@ -29,18 +30,28 @@ export function createSceneEnvironment({ groundHeight, parent, profile }) {
   return {
     lifecycleOrder: 10,
     root,
-    // Called before the watch commits: prepare exact grass geometry during
-    // downloads, keeping it detached until the film takes it.
+    // Prepare exact grass geometry in idle slices from the start, keeping it
+    // detached until the film takes it.
     prepareFilmDetail() {
       if (disposed) return Promise.resolve(null);
       if (groundDetail) return Promise.resolve(groundDetail);
-      pendingDetail ||= prepareEstateGroundDetail(groundHeight, { cancelled: () => disposed })
-        .then(adopt)
-        .catch((error) => {
-          pendingDetail = null;
+      if (!pendingDetail) {
+        build = prepareEstateGroundDetail(groundHeight, { cancelled: () => disposed });
+        pendingDetail = build.then(adopt).catch((error) => {
+          pendingDetail = build = null;
           throw error;
         });
+      }
       return pendingDetail;
+    },
+    // The film's terrain is built and seats the grass (film-scene.js): finish it soon.
+    hurryFilmDetail() {
+      build?.hurry();
+      return pendingDetail?.catch(() => null) ?? null;
+    },
+    // A shot that shows ground opens on this frame: whatever is left is built now.
+    finishFilmDetail() {
+      if (!disposed && !groundDetail) adopt(build?.finish());
     },
     applyQuality(nextProfile = {}) {
       if (disposed) return false;

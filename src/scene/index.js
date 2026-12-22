@@ -496,10 +496,10 @@ const GROUND_WAIT_S = 6;
       // then a far bolt in the sky, and the flash on the lights, on its own clock and only
       // in film. A lazy chunk, fetched only in its season (the maelstrom's); it borrows
       // the entry's shared values (`lib`). The flash's text boxes are lent now, before any
-      // film material links. The chunk lands long before the reveal and takes the current
-      // quality and size; landing before the opening's warm-up, its bolt's program links
-      // in that one, else in its own.
+      // film material links. The chunk takes the current quality and size; landing before
+      // the opening's warm-up, its bolt's program links in that one, else in its own.
       lendFlashText(groundContacts);
+      let storm = null;
       if (vortexSeason)
         import("./lightning.js")
           .then(({ createLightning }) => {
@@ -528,6 +528,7 @@ const GROUND_WAIT_S = 6;
             subsystemRegistry.register(lightning);
             lightning.applyQuality(state.profile, { pixelRatio: renderer.getPixelRatio() });
             lightning.resize(viewport);
+            storm = lightning;
             if (qualityDebug) qualityDebug.lightning = lightning.state;
             if (openingShaderStarted || canvasShown) warmShaders("lightning");
           })
@@ -786,6 +787,7 @@ const GROUND_WAIT_S = 6;
         skyMaterial: skyShell.material,
         invalidate: invalidateContent,
         tour: liveView,
+        groundDetail: () => environmentSystem.hurryFilmDetail(),
         onGroundChange(active) {
           environmentSystem.setFilmTreatment(active);
           hillSilhouette.setFilmTreatment(active);
@@ -940,13 +942,31 @@ const GROUND_WAIT_S = 6;
             (!openingPrepared || opening.view === "watch")
           )
             return rendering.compileShaders(2000, atmosphereSystem.root);
+          // The opening's own warm-up covers all it draws. Once the scene shows, only what
+          // stands on the ground is new: the sky and the star keep the programs they draw
+          // with, which another set of lights would replace mid-shot. The lightning's bolt
+          // hangs with them, so until it has struck it links here on its own, for the
+          // lights of a sky shot and of a ground shot.
+          const revealed = canvasShown || openingBackgroundStarted;
+          const bolt = revealed ? (storm?.unstruck ?? null) : null;
           const visible = environmentRoot.visible;
-          environmentRoot.visible = true;
+          const links = [];
           try {
-            return rendering.compileShaders();
+            environmentRoot.visible = false;
+            if (bolt) links.push(rendering.compileShaders(2000, bolt));
+            environmentRoot.visible = true;
+            if (bolt) links.push(rendering.compileShaders(2000, bolt));
+            links.push(
+              revealed
+                ? rendering.compileShaders(2000, environmentRoot, environmentRoot)
+                : rendering.compileShaders(),
+            );
           } finally {
             environmentRoot.visible = visible;
           }
+          return links.length > 1
+            ? Promise.all(links).then((ready) => ready.every((linked) => linked === true))
+            : links[0];
         },
       });
       // A detail change before the reveal links the ground's new program.
@@ -968,6 +988,9 @@ const GROUND_WAIT_S = 6;
           }),
         );
       }
+      // Grass that joins after The watch's opening links before the cut that shows it.
+      if (opening.view !== "tree")
+        void filmDetailReady.then((detail) => detail && warmShaders("grass"));
       const lanternMount = createLanternMount({
         anisotropy: chooseAnisotropy(6),
         camera,
@@ -996,11 +1019,13 @@ const GROUND_WAIT_S = 6;
           return asset;
         },
         onLanternReady: (asset) => lanternMount.stage(asset),
-        // The watch waits on the sky's own programs and capture and the film's detail
-        // (they link and build while the tree downloads), so its synchronous commit
-        // borrows a finished capture rather than blocking to introspect shaders in
-        // fromScene(). Its commit switches the film on and gives the camera the watch.
-        stage: () => Promise.all([rendering.environment.ready, filmDetailReady]),
+        // The watch waits on the sky's own programs and capture (they link while the tree
+        // downloads), so its synchronous commit borrows a finished capture rather than
+        // blocking to introspect shaders in fromScene(). Its commit switches the film on and
+        // gives the camera the watch. A tree opening shows the ground, so it waits on the
+        // grass too; The watch shows none, and the first shot that does has it (below).
+        stage: () =>
+          Promise.all([rendering.environment.ready, opening.view === "tree" && filmDetailReady]),
         onWatchReady() {
           const assemblyStart = sceneNow();
           setGroundedLighting(true);
@@ -1380,10 +1405,13 @@ const GROUND_WAIT_S = 6;
         }
         const adaptiveProfile = shotProfile ?? queuedProfile;
         if (adaptiveProfile) applyActiveQualityProfile(adaptiveProfile, "adaptive");
+        // The lantern hangs on a cut, or while the watch hides everything that stands on the
+        // ground: its programs then link, and the next shot fits it, well before that shot's
+        // cut, which would otherwise do both on its own frame.
         lanternMount.take({
           revealed: canvasShown,
           running: liveView.running,
-          cut: transition.cut,
+          cut: transition.cut || !environmentRoot.visible,
         });
         // The rocks appear on a cut too, with their ground contacts.
         if (rockScatter.take({ cut: transition.cut, running: liveView.running, nowMs })) {
@@ -1471,6 +1499,10 @@ const GROUND_WAIT_S = 6;
           // clock (estate-sky.js CLOUD_VORTEX.life): it is never seen forming; a refit keeps it.
           if (cinematic.shot !== vortexShot) {
             commitShotSky(shotSun);
+            // Every shot but The watch shows the ground: its grass is whole by now, since the
+            // film's ground lands on it, unless this cut stopped waiting for that ground
+            // (GROUND_WAIT_S) or a script stepped here.
+            if (cinematic.current !== "watch") environmentSystem.finishFilmDetail();
             // The plain's grass stands only in a shot that asks for it (directed-shots.js
             // `growth`: Lantern study), as in the owner's Artistic set (2026-10-27).
             growthRoot ??= homeScene.getObjectByName("estate-ground-growth") ?? null;
@@ -1485,7 +1517,7 @@ const GROUND_WAIT_S = 6;
           camera.updateMatrixWorld();
           cloudVortexCenter(
             camera.getWorldPosition(vortexEye),
-            solarBody.root.position,
+            solarBody.root.position.toArray(),
             WORLD.SKY_DOME_RADIUS,
             skyShell.material.uniforms.uVortex.value,
           );

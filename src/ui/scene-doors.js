@@ -4,8 +4,8 @@
 // the loading line under them, before the page knows whether the live scene will load, and
 // the stylesheet alone opens them after 4s, so a page whose scripts never run is never left
 // behind them. Evaluated early (app.js runs this before main.js), the script holds them:
-// the stylesheet's own opening moves out to an 11s backstop and pauses while the tab is
-// hidden, and the script opens them after 10s of visible time at the latest. They part at
+// the stylesheet's own opening moves out to a 5s backstop and pauses while the tab is
+// hidden, and the script opens them after 4s of visible time at the latest. They part at
 // the scene's reveal (which comes as soon as it draws, scene/opening-presentation.js), on
 // every static path, when the loading line retires, and at once on a tap on the paper, a
 // key or keyboard focus (the owner's call of 2026-10-27), so nothing the visitor reaches for
@@ -26,8 +26,8 @@
   // a margin: past it the stylesheet is already opening them. Held, its backstop
   // (.scene-doors.is-held), after the script's own cap.
   const FAILSAFE_MS = 4000 - 150;
-  const BACKSTOP_MS = 11000;
-  const CAP_MS = 10000;
+  const BACKSTOP_MS = 5000;
+  const CAP_MS = 4000;
   const TICK_MS = 250;
   // Longer than the slowest opening.
   const LEAVE_MS = 2300;

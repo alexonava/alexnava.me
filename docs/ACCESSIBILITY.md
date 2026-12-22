@@ -92,7 +92,7 @@ No `:hover` selector stands outside that query. The pressed (`:active`) styles a
 
 ## Browser support
 
-The build sets no browser list. esbuild compiles the scripts with `target: "es2022"`: the UI is one deferred classic script, and the scene is ES modules (a `type="module"` entry with `modulepreload` for its shared chunk). The stylesheet is minified without a target, so no CSS syntax is lowered ([build.mjs](../build.mjs)).
+The build sets no browser list. esbuild compiles the scripts with `target: "es2022"`: the UI is one deferred classic script, and the scene is ES modules (a `type="module"` entry with `modulepreload` for the chunks its opening needs). The stylesheet is minified without a target, so no CSS syntax is lowered ([build.mjs](../build.mjs)).
 
 ### WebGL
 
