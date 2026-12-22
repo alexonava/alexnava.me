@@ -1517,7 +1517,7 @@ const GROUND_WAIT_S = 6;
           camera.updateMatrixWorld();
           cloudVortexCenter(
             camera.getWorldPosition(vortexEye),
-            solarBody.root.position,
+            solarBody.root.position.toArray(),
             WORLD.SKY_DOME_RADIUS,
             skyShell.material.uniforms.uVortex.value,
           );

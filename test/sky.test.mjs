@@ -16,6 +16,7 @@ import {
   MeshStandardMaterial,
   NoBlending,
   NormalBlending,
+  Object3D,
   OneFactor,
   OneMinusSrcAlphaFactor,
   ShaderMaterial,
@@ -888,6 +889,36 @@ test("the cloud vortex turns about the star's eye, never over the reference bank
   );
   const { value } = material.uniforms.uVortex;
   assert.equal(value.z, cloudVortexReach(value.x, value.y));
+  material.dispose();
+});
+
+test("each cut sets the vortex's eye from the star's own position, a real point on the cloud plane", () => {
+  // Run index.js's own call with the scene's types: the star is an Object3D's position.
+  const index = source("src/scene/index.js"),
+    from = index.indexOf("cloudVortexCenter(\n"),
+    call = index.slice(from, index.indexOf(";", from));
+  const star = [-72.25, 50, -11.9],
+    camera = new PerspectiveCamera(),
+    material = skyMaterial();
+  camera.position.set(97.29, 26.38, -13.99);
+  camera.updateMatrixWorld();
+  const solarBody = { root: new Object3D() };
+  solarBody.root.position.set(...star);
+  const names = ["cloudVortexCenter", "camera", "vortexEye", "solarBody", "WORLD", "skyShell"];
+  const eye = new Function(...names, `return ${call}`)(
+    cloudVortexCenter,
+    camera,
+    new Vector3(),
+    solarBody,
+    { SKY_DOME_RADIUS: 130 },
+    { material },
+  );
+  assert.equal(eye, material.uniforms.uVortex.value);
+  const expected = cloudVortexCenter(camera.position, star, 130);
+  for (const key of ["x", "y", "z"]) {
+    assert.ok(Number.isFinite(eye[key]), `${key} is ${eye[key]}`);
+    assert.ok(Math.abs(eye[key] - expected[key]) < 1e-9);
+  }
   material.dispose();
 });
 
