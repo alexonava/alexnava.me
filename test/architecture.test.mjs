@@ -17,6 +17,9 @@ import {
   createTreeArchitecture,
   materialFor,
   applyFilmGrade,
+  BARK_EDGE,
+  BARK_EDGE_KNEE,
+  BARK_EDGE_ROUGHNESS,
   BARK_TEXT_GLINT,
   BARK_TEXT_LIGHTS,
   ENVIRONMENT_ROLES,
@@ -190,7 +193,8 @@ function materialShader(material) {
   const shader = {
     uniforms: {},
     vertexShader: "#include <common>\n#include <begin_vertex>",
-    fragmentShader: "#include <common>\n#include <roughnessmap_fragment>\n#include <map_fragment>",
+    fragmentShader:
+      "#include <common>\n#include <roughnessmap_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_physical_fragment>\n#include <lights_fragment_end>",
   };
   material.onBeforeCompile(shader);
   return shader;
@@ -433,6 +437,18 @@ test("the bare tree takes no procedural film extras and the rocks darken above t
   assert.ok(ROOT_MOSS.band[0] >= WET_BARK.mud[0] && ROOT_MOSS.band[3] > ROOT_MOSS.band[2]);
   const [r, g, b] = ROOT_MOSS.tone;
   assert.ok(g > r && g > b && (g - Math.min(r, b)) / g < 0.5, "a dull grey-green");
+  // Its edges against the light: a turning normal widens the highlight, never past
+  // fully rough, and the direct highlight alone rolls off, toward the wood's warmth.
+  const bark = treeShader.fragmentShader,
+    normals = bark.indexOf("#include <normal_fragment_maps>");
+  assert.ok(normals > 0 && bark.indexOf(BARK_EDGE_ROUGHNESS) > normals);
+  assert.ok(
+    bark.indexOf(BARK_EDGE_ROUGHNESS) < bark.indexOf("#include <lights_physical_fragment>"),
+  );
+  assert.ok(bark.indexOf(BARK_EDGE_KNEE) > bark.indexOf("#include <lights_fragment_end>"));
+  assert.match(BARK_EDGE_ROUGHNESS, /min\(roughnessFactor,1\.\)/);
+  assert.doesNotMatch(BARK_EDGE_KNEE, /Diffuse|indirect|geometryViewDir/);
+  assert.ok(BARK_EDGE.warm[0] === 1 && BARK_EDGE.warm[1] > BARK_EDGE.warm[2]);
   tree.dispose();
   source.resources.forEach((resource) => resource.dispose());
   const stone = sourceAsset(false),

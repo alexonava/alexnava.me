@@ -149,6 +149,22 @@ export const BARK_TEXT_GLINT = `float babelGlintBehind = babelGlint*slateBehind(
 if (babelGlintBehind > 0.0) reflectedLight.directSpecular = slateTextKnee(reflectedLight.directSpecular, babelGlintBehind);
 `;
 
+// The bark's edges against the light. Where the normal turns within a pixel (a twig, a
+// rim, a ridge at a distance), the pixel holds many facets: the turn widens the
+// highlight as roughness (`turn`, of the normal's squared screen derivative), so an
+// edge does not sparkle as one mirror. And the key's and lamps' highlight rolls off on
+// its luminance over `knee` scene units, taking the wood's own warmth (`warm`) as it does, so a rim against the sun stays warm wood
+// rather than a white outline; the diffuse light is as it was.
+export const BARK_EDGE = Object.freeze({
+  turn: 0.5,
+  knee: 1.5,
+  warm: Object.freeze([1, 0.76, 0.52]),
+});
+export const BARK_EDGE_ROUGHNESS = `{vec3 babelTx=dFdx(normal),babelTy=dFdy(normal);
+roughnessFactor=sqrt(roughnessFactor*roughnessFactor+${BARK_EDGE.turn.toFixed(2)}*min(dot(babelTx,babelTx)+dot(babelTy,babelTy),1.));roughnessFactor=min(roughnessFactor,1.);}`;
+export const BARK_EDGE_KNEE = `{float babelEdge=1.0/(1.0+dot(reflectedLight.directSpecular, vec3(.2126, .7152, .0722))/${BARK_EDGE.knee.toFixed(2)});
+reflectedLight.directSpecular *= babelEdge*mix(vec3(${BARK_EDGE.warm.map((v) => v.toFixed(2)).join(", ")}), vec3(1.0), babelEdge);}`;
+
 // Behind the name and intro, by the shot's share (babelStone, its mood's
 // stoneText), the stones' lamplight passes a luminance knee (film-light.js
 // STONE_TEXT), easing out over its reach: the point lights' direct diffuse and
@@ -327,7 +343,7 @@ roughnessFactor = mix(roughnessFactor, ${ROOT_MOSS.roughness.toFixed(2)}, babelM
     };
     material.userData.babelGrade = { role, uniforms };
     material.customProgramCacheKey = () =>
-      `babel-estate-material-v11-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
+      `babel-estate-material-v12-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader
@@ -375,15 +391,22 @@ ${ROOT_MOSS_MAP}`
               : ""
           }`,
         );
-      // Without the environment, the wet bark's faint grazing sheen.
+      // The bark's edges (BARK_EDGE); without the environment, the wet bark's faint
+      // grazing sheen.
       if (role === "tree")
-        shader.fragmentShader = shader.fragmentShader.replace(
-          "#include <lights_fragment_end>",
-          `#include <lights_fragment_end>
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            "#include <normal_fragment_maps>",
+            `#include <normal_fragment_maps>\n${BARK_EDGE_ROUGHNESS}`,
+          )
+          .replace(
+            "#include <lights_fragment_end>",
+            `#include <lights_fragment_end>
+          ${BARK_EDGE_KNEE}
           #if defined( USE_FOG ) && !defined( USE_ENVMAP )
           reflectedLight.indirectSpecular += fogColor*(babelWet*${WET_BARK.sheen.toFixed(2)}*pow(1.0-saturate(dot(geometryNormal, geometryViewDir)), 3.0));
           #endif`,
-        );
+          );
       if (guarded || stoneGuarded) {
         const mood = guarded ? "babelGlint" : "babelStone";
         Object.assign(shader.uniforms, {
