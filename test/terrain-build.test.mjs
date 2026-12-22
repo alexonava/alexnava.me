@@ -1180,6 +1180,12 @@ test("the lazy ground shading extends only the slate's program, under its own ke
       ),
     );
     assert.match(fragment, /\*smoothstep\(1\.5, 3\.0, [\d.]+\/slateFP\);/);
+    // Every shot fades the ripples by the ground a pixel covers; the lantern's glints keep their own reach.
+    assert.match(
+      fragment,
+      /float slateFPG = slateFP;\s*\{ slateFP = max\(slateFP, 1\.5\*length\(fwidth\(vMudWorld\.xz\)\)\);/,
+    );
+    assert.match(fragment, /slateGR = smoothstep\(1\.5, 3\.0, [\d.]+\/slateFPG\);/);
     // The stream's steeper ripples ease into the river's where it pours in, and the
     // lantern's image takes none of the currents' tilt up or down, which would break
     // it into stacked strips: it sways across the view with the river's coarse

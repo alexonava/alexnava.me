@@ -2162,9 +2162,10 @@ if (slateWater > 0.0) {
     if (slateRiverR < 1.1) {
       vec2 slateFU = vec2(slateRiverQ.y+slateFlow*${glsl(RIVER_CHANNEL.speed)}, slateRiverQ.z);
       float slateFP = slatePx*slateView/max(abs(dot(normal, normalize(vViewPosition))), .3);
-      // The coast looks along the river, far lower than that allows for: there the ripples fade by the ground a pixel
-      // really covers, their lost tilt blurring the mirror instead.
-      if (slateCoastStudy > .5) { slateFP = max(slateFP, 1.5*length(fwidth(vMudWorld.xz))); slateRoughT = .6*(1.0-smoothstep(1.5, 6.0, ${glsl(1 / RIVER_RIPPLE.fine[1])}/slateFP)); }
+      // Where the view runs low along the river, lower than that allows for, the ripples fade by the ground a pixel
+      // really covers, their lost tilt blurring the mirror instead: sheen, never hatching. The glints keep their own reach.
+      float slateFPG = slateFP;
+      { slateFP = max(slateFP, 1.5*length(fwidth(vMudWorld.xz))); slateRoughT = .6*(1.0-smoothstep(1.5, 6.0, ${glsl(1 / RIVER_RIPPLE.fine[1])}/slateFP)); }
       // Smooth flow noise (no lattice lines for the mirror to rule into streaks), turning as it
       // drifts, about as long as wide; in broad boils and slicks the current calms or roughens.
       vec3 slateF1 = ${RIVER_NOISE}(slateFU*${glslVec(...RIVER_RIPPLE.coarse)}${RIVER_TURN(0.25)}), slateF2 = ${RIVER_NOISE}(slateFU*${glslVec(...RIVER_RIPPLE.fine)}+13.0${RIVER_TURN(0.4)});
@@ -2175,7 +2176,7 @@ if (slateWater > 0.0) {
       vec2 slateFX = vec2(-slateRiverDir.y, slateRiverDir.x);
       // The glints' ripples (LANTERN_GLINT): the current's finest, tumbling with it; resolved where they span a few pixels.
       vec3 slateGlR = ${RIVER_NOISE}(slateFU*${glslVec(...LANTERN_GLINT.cells)}+41.0${RIVER_TURN(0.9)});
-      slateGR = smoothstep(1.5, 3.0, ${glsl(+(1 / LANTERN_GLINT.cells[0]).toFixed(4))}/slateFP);
+      slateGR = smoothstep(1.5, 3.0, ${glsl(+(1 / LANTERN_GLINT.cells[0]).toFixed(4))}/slateFPG);
       slateGG = (slateRiverDir*slateGlR.y+slateFX*slateGlR.z)*${glsl(+(LANTERN_GLINT.slope / FLOW_RMS).toFixed(5))}*(1.0-smoothstep(.8, 1.1, slateRiverR));
       float slateFS = 1.0-smoothstep(.8, 1.1, slateRiverR);
       slateGC = (slateRiverDir*slateFG.x+slateFX*slateFG.y)*slateFS*mix(1.,3.,vSlateRiverSurface.x);

@@ -326,16 +326,17 @@ test("one existing toe shadow lookup converges to the pool datum and keeps profi
   }
 });
 
-test("the coast's low view of the river filters its ripples by the pixel's own ground, and only there", () => {
+test("every low view filters the river's ripples by the pixel's own ground, and the coast's own edits stay the coast's", () => {
   const o = owners();
   try {
     const body = o.shader.fragmentShader;
+    // Far ripples become sheen in every shot (Portrait looks as low along the river as the coast does).
+    assert.match(
+      body,
+      /slateFPG = slateFP;\s*\{ slateFP = max\(slateFP, [\d.]+\*length\(fwidth\(vMudWorld\.xz\)\)\)/,
+    );
     // Each coast-only edit sits behind the shot's switch, so every other shot keeps its river.
-    for (const edit of [
-      /slateFP = max\(slateFP, [\d.]+\*length\(fwidth\(vMudWorld\.xz\)\)\)/,
-      /slateR\.y = abs\(slateR\.y\);/,
-      /riverBank=smoothstep\(\.8,1\.05,/,
-    ]) {
+    for (const edit of [/slateR\.y = abs\(slateR\.y\);/, /riverBank=smoothstep\(\.8,1\.05,/]) {
       const at = body.search(edit);
       assert.ok(at > 0, `${edit}`);
       assert.equal(body.slice(at).search(edit), 0);
