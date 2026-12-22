@@ -37,7 +37,7 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
         openingFailed = true;
         stopOpeningBudget();
         cancelDeferredPrefetch();
-        releaseArchitecturePrefetch();
+        releasePrefetches();
         disableSceneHost();
         clearStaticPreferenceRecovery();
         reject(new Error(`Opening ${reason}`));
@@ -127,6 +127,26 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     return typeof __BABEL_SCENE_MODULE_PRELOADS__ !== "undefined"
       ? __BABEL_SCENE_MODULE_PRELOADS__
       : [];
+  }
+
+  // The lazy chunks every opening asks for before it can show, which the browser would
+  // otherwise find only once the scene runs: the sky's plate loader and the opening's fit.
+  function getSceneOpeningPreloads() {
+    return typeof __BABEL_SCENE_OPENING_PRELOADS__ !== "undefined"
+      ? __BABEL_SCENE_OPENING_PRELOADS__
+      : [];
+  }
+
+  // A preloaded chunk downloads beside the entry, and the import that needs it reuses it.
+  // A failed preload surfaces as that import's own error. An earlier link stands.
+  function preloadModules(urls) {
+    for (const href of urls) {
+      if (document.querySelector(`link[rel="modulepreload"][href="${href}"]`)) continue;
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.href = href;
+      document.head.appendChild(link);
+    }
   }
 
   // src/shared/webgl-probe.js is bundled into the UI entry alone; the in-scene
@@ -278,16 +298,7 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
       } catch {
         // User Timing is best-effort, as in scene/perf-marks.js.
       }
-      // Each preloaded chunk downloads beside the entry, and the entry's import
-      // reuses it. A failed preload surfaces as the script's own error. A
-      // retry keeps the earlier link rather than adding another.
-      for (const href of modulePreloads) {
-        if (document.querySelector(`link[rel="modulepreload"][href="${href}"]`)) continue;
-        const link = document.createElement("link");
-        link.rel = "modulepreload";
-        link.href = href;
-        document.head.appendChild(link);
-      }
+      preloadModules(modulePreloads);
       document.head.appendChild(script);
     });
   }
@@ -349,6 +360,24 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     }
   }
 
+  // The opening's sky plate, which its reveal waits for, requested once the tier that picks
+  // its file is known rather than after the scene has run. scene/cloud-plate.js takes the
+  // response where its URL matches, once.
+  function prefetchSky(tier) {
+    const url =
+      typeof __BABEL_SKY_PREFETCH_URLS__ !== "undefined" ? __BABEL_SKY_PREFETCH_URLS__[tier] : null;
+    const scene = (site.scene = site.scene || {});
+    if (!url || scene.prefetchedSky || typeof AbortController !== "function") return;
+    const controller = new AbortController();
+    try {
+      const response = fetch(url, { signal: controller.signal });
+      response.catch(() => {});
+      scene.prefetchedSky = { url, response, abort: () => controller.abort() };
+    } catch {
+      // The scene requests its own plate when an early request cannot start.
+    }
+  }
+
   // Shown while the bundle still loads, the page makes the early request then.
   // Once the scene has initialized, its first frame requests the models itself.
   let deferredPrefetch = null;
@@ -369,7 +398,9 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     deferredPrefetch = null;
   }
 
-  function releaseArchitecturePrefetch() {
+  function releasePrefetches() {
+    site.scene?.prefetchedSky?.abort();
+    if (site.scene) site.scene.prefetchedSky = null;
     const prefetched = site.scene?.prefetched;
     prefetched?.forEach((entry) => entry.abort());
     prefetched?.clear();
@@ -406,14 +437,14 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
           if (starting) site.sceneLoader?.stage?.("init");
           clearStaticPreferenceRecovery();
         } else if (!deferForStaticPreference()) {
-          releaseArchitecturePrefetch();
+          releasePrefetches();
           disableSceneHost();
           clearStaticPreferenceRecovery();
         }
         return initialized;
       } catch (error) {
         console.warn("Scene bundle failed to load.", error);
-        releaseArchitecturePrefetch();
+        releasePrefetches();
         disableSceneHost();
         clearStaticPreferenceRecovery();
         return false;
@@ -453,7 +484,12 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
         chooseOpening();
         site.sceneLoader?.begin?.({ tier: startupTier });
         const sceneScript = loadScriptOnce(getSceneScriptUrl(), getSceneModulePreloads());
-        // Issued after the bundle request, which keeps its head start.
+        // Issued after the bundle request, which keeps its head start; a hidden tab leaves
+        // them to the scene.
+        if (document.hidden !== true) {
+          preloadModules(getSceneOpeningPreloads());
+          prefetchSky(startupTier);
+        }
         prefetchArchitectureModels(startupTier);
         await Promise.race([sceneScript, budget.expired]);
         budget.completed++;
@@ -468,7 +504,7 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
         const initialized = initScene();
         if (!initialized) {
           if (!deferForStaticPreference()) {
-            releaseArchitecturePrefetch();
+            releasePrefetches();
             disableSceneHost();
             clearStaticPreferenceRecovery();
           }
@@ -480,7 +516,7 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
       } catch (error) {
         console.warn("Scene bundle failed to load.", error);
         cancelDeferredPrefetch();
-        releaseArchitecturePrefetch();
+        releasePrefetches();
         disableSceneHost();
         clearStaticPreferenceRecovery();
         return false;
@@ -505,12 +541,39 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     }
   }
 
+  // What every live visit needs, whatever its tier, starts as soon as this script runs
+  // instead of after the first paint: the capability probe, where it runs in a worker, and
+  // the scene's own scripts, which only download here. A visit whose title card is already
+  // settled (its preferences, little memory, ?quality=low, no WebGL at all) and a hidden tab
+  // ask for nothing; every gate runs again before the scene loads (ensureSceneReady()).
+  function startEarly() {
+    const chunks = getSceneModulePreloads();
+    if (!chunks.length || document.hidden === true) return;
+    const controls = readSceneQualityControls();
+    if (staticPreferenceBlocksScene(controls)) return;
+    if (
+      controls?.overrideTier
+        ? controls.overrideTier === "low"
+        : detectsReducedData() || navigator.deviceMemory <= 2
+    )
+      return;
+    if (!window.WebGLRenderingContext && !window.WebGL2RenderingContext) return;
+    if (typeof window.Worker === "function" && typeof window.OffscreenCanvas === "function")
+      site.shared.prepareWebGLCapabilities();
+    preloadModules([...chunks, getSceneScriptUrl()]);
+  }
+
   function boot() {
     initUi();
     installStaticPreferenceRecovery();
     afterFirstPaint(() => site.ensureSceneReady());
   }
 
+  try {
+    startEarly();
+  } catch {
+    // Only a head start: the same work follows the first paint.
+  }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot, { once: true });
   } else {
