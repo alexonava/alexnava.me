@@ -307,6 +307,9 @@ function fingerprintChunks({ basename, entry: source }, { metafile, outputFiles 
   }));
 }
 
+// The lazy chunks every opening imports before it can show (atmosphere.js, index.js).
+const OPENING_CHUNKS = ["cloud-plate", "preparation-tasks"];
+
 // The scene loads every role. The UI can request the startup tree and lantern
 // beside the scene bundle, so it names only those, with the trees' sizes: the
 // other roles' hashes (the rocks among them) then never change the UI bundle.
@@ -314,7 +317,7 @@ function fingerprintChunks({ basename, entry: source }, { metafile, outputFiles 
 async function buildScriptBundle(
   { basename, entry, split },
   { architecture, materials, paper },
-  sceneModulePreloads,
+  { modulePreloads = [], openingPreloads = [] },
   webglProbeUrl,
   doorsUrl,
 ) {
@@ -346,7 +349,14 @@ async function buildScriptBundle(
           // The trees' sizes, which the title card's loading line
           // (src/ui/scene-loader.js) counts their downloads against.
           __BABEL_ARCHITECTURE_PREFETCH_BYTES__: JSON.stringify(openingModels(sizes, ["tree"])),
-          __BABEL_SCENE_MODULE_PRELOADS__: JSON.stringify(sceneModulePreloads ?? []),
+          __BABEL_SCENE_MODULE_PRELOADS__: JSON.stringify(modulePreloads),
+          __BABEL_SCENE_OPENING_PRELOADS__: JSON.stringify(openingPreloads),
+          // The sky plate each tier opens under (src/scene/cloud-plate.js).
+          __BABEL_SKY_PREFETCH_URLS__: JSON.stringify(
+            Object.fromEntries(
+              Object.entries(materials.cloudPlateUrls).map(([tier, plates]) => [tier, plates.moon]),
+            ),
+          ),
           __BABEL_WEBGL_PROBE_URL__: JSON.stringify(webglProbeUrl ?? ""),
           __BABEL_DOORS_URL__: JSON.stringify(doorsUrl ?? ""),
         };
@@ -369,26 +379,23 @@ async function buildScriptBundle(
 // Builds every script entry, scene first. The browser finds the scene entry's
 // static import (the shared Three.js chunk) only after downloading and parsing
 // the whole entry, one round trip later; the UI bundle therefore names those
-// chunks, and main.js adds a modulepreload for each beside the entry script.
-// The lazily imported chunks are not named. `assets` holds the architecture,
-// material and paper manifests. Returns [{ script, chunks }].
+// chunks, and main.js adds a modulepreload for each ahead of the entry script. Of the
+// lazily imported chunks it names only those every opening needs (OPENING_CHUNKS).
+// `assets` holds the architecture, material and paper manifests. Returns [{ script, chunks }].
 async function buildScripts(assets) {
   const built = [];
-  let sceneModulePreloads;
+  const scenePreloads = {};
   let webglProbeUrl;
   let doorsUrl;
   for (const script of SCRIPT_ENTRIES) {
-    const chunks = await buildScriptBundle(
-      script,
-      assets,
-      sceneModulePreloads,
-      webglProbeUrl,
-      doorsUrl,
-    );
+    const chunks = await buildScriptBundle(script, assets, scenePreloads, webglProbeUrl, doorsUrl);
     if (script.entry === SCENE_ENTRY) {
-      sceneModulePreloads = chunks
+      scenePreloads.modulePreloads = chunks
         .slice(1)
         .filter((chunk) => !chunk.lazy)
+        .map(({ name }) => `/scripts/${name}`);
+      scenePreloads.openingPreloads = chunks
+        .filter(({ name, lazy }) => lazy && OPENING_CHUNKS.includes(name.split(".")[1]))
         .map(({ name }) => `/scripts/${name}`);
     }
     if (script.entry === WEBGL_PROBE_ENTRY) webglProbeUrl = `/scripts/${chunks[0].name}`;

@@ -170,7 +170,7 @@
     },
   };
 
-  // The lean path (an integrated GPU on a desktop or laptop, the owner's call of 2026-10-27:
+  // The lean path (a laptop's or tablet's own GPU, quality-tier.js isLean(); the owner's call of 2026-10-27:
   // "colour and motion before quality"): balanced's materials at DPR 1 with its own cuts
   // (profile.lean, read by the scene's owners), at most LEAN_PIXELS drawn pixels, and
   // resolution steps down to LEAN_STEPS' last. High draws at most HIGH_PIXELS, so a 4K
@@ -470,7 +470,7 @@
       touchPrimary,
       saveData,
     });
-    const lean = isLean({ controls, caps: resolvedCaps, touchPrimary });
+    const lean = isLean({ controls, caps: resolvedCaps, touchPrimary, viewport });
     const steps = lean ? LEAN_STEPS : STEPS;
     const governor = createSceneQualityGovernor({
       initialTier,

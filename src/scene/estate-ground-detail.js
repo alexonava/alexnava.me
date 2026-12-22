@@ -201,36 +201,73 @@ export function createEstateGroundDetail(groundHeight) {
   }
 }
 
+// The same build in short slices: a promise, null once cancelled. It takes idle time only,
+// which a scene drawing every frame hardly leaves, so hurry() moves what is left to timer
+// tasks, between frames, and finish() does it all now and returns the result.
 export function prepareEstateGroundDetail(groundHeight, { cancelled = () => false } = {}) {
-  const steps = groundDetailSteps(groundHeight),
-    idle =
-      typeof globalThis.requestIdleCallback === "function"
-        ? (task) => globalThis.requestIdleCallback(task, { timeout: 100 })
-        : (task) => setTimeout(task, 0);
-  return new Promise((resolve, reject) => {
-    const slice = (deadline) => {
+  const steps = groundDetailSteps(groundHeight);
+  let hurried = false,
+    done = false,
+    resolve,
+    reject;
+  const settle = (value) => {
+    done = true;
+    resolve(value);
+    return value;
+  };
+  const fail = (error) => {
+    done = true;
+    reject(error);
+    return null;
+  };
+  const stop = () => {
+    steps.return();
+    return settle(null);
+  };
+  const next = () =>
+    !hurried && typeof globalThis.requestIdleCallback === "function"
+      ? globalThis.requestIdleCallback(slice, { timeout: 100 })
+      : setTimeout(slice, 0);
+  function slice(deadline) {
+    if (done) return;
+    try {
+      if (cancelled()) return stop();
+      const budget = deadline?.didTimeout
+          ? 2
+          : deadline
+            ? Math.max(1, Math.min(5, deadline.timeRemaining()))
+            : 5,
+        until = performance.now() + budget;
+      do {
+        const step = steps.next();
+        if (step.done) return settle(step.value);
+      } while (performance.now() < until);
+      next();
+    } catch (error) {
+      fail(error);
+    }
+  }
+  const ready = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  next();
+  return Object.assign(ready, {
+    hurry() {
+      hurried = true;
+    },
+    finish() {
+      if (done) return null;
       try {
-        if (cancelled()) {
-          steps.return();
-          return resolve(null);
-        }
-        const budget = deadline?.didTimeout
-            ? 2
-            : deadline
-              ? Math.max(1, Math.min(5, deadline.timeRemaining()))
-              : 5,
-          until = performance.now() + budget;
+        if (cancelled()) return stop();
         for (;;) {
-          const next = steps.next();
-          if (next.done) return resolve(next.value);
-          if (performance.now() >= until) break;
+          const step = steps.next();
+          if (step.done) return settle(step.value);
         }
-        idle(slice);
       } catch (error) {
-        reject(error);
+        return fail(error);
       }
-    };
-    idle(slice);
+    },
   });
 }
 

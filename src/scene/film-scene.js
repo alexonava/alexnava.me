@@ -21,6 +21,7 @@ export function createFilmScene({
   invalidate = () => {},
   tour,
   loadTerrain = () => import("./terrain-build.js"),
+  groundDetail = () => null,
 }) {
   let active = false,
     disposed = false,
@@ -33,6 +34,11 @@ export function createFilmScene({
     undo = [];
   const releasePrelink = () => prelink?.then((handle) => handle?.release());
   const originalGeometry = ground.geometry;
+  // The scene opens in film: the sky is opaque and the lens graded for it before anything
+  // links, so turning the film on changes no program. Turning it off restores both.
+  const skyTransparent = skyMaterial.transparent;
+  skyMaterial.transparent = false;
+  rendering.postprocessPipeline?.setFilmTreatment?.(true);
   return {
     lifecycleOrder: 18,
     get ready() {
@@ -77,20 +83,23 @@ export function createFilmScene({
         // its delegated height follows the visible ground until that commit.
         pending ||= loadTerrain()
           .then(async ({ createEarthGeometry, settleRoots }) => {
-            if (
-              disposed ||
-              !(terrain = await createEarthGeometry(
-                groundHeight,
-                EARTH,
-                rendering,
-                tour,
-                () => disposed,
-                typeof settleRoots === "function",
-              ))
-            )
-              return;
+            if (disposed) return;
+            const built = await createEarthGeometry(
+              groundHeight,
+              EARTH,
+              rendering,
+              tour,
+              () => disposed,
+              typeof settleRoots === "function",
+            );
+            if (!built) return;
+            // The roots' settlement seats the grass on this terrain and hangs the litter and
+            // the rushes under it, so the grass stands first; the film's ground has then
+            // landed with it (`landed`).
+            await groundDetail();
             // A terrain finished after disposal is freed, never kept.
-            if (disposed) return terrain.dispose();
+            if (disposed) return built.dispose();
+            terrain = built;
             // The sea (ocean.js, in the terrain's chunk) borrows the entry's shared GLSL and
             // uniforms, and adds the fault's own shots to the tree's list while it stands.
             settled = settleRoots?.(terrain, ground, rendering, groundHeight, invalidate, tour, {
@@ -133,21 +142,22 @@ export function createFilmScene({
             terrain = settled = null;
             failed = true;
           }); // Keep the borrowed procedural ground on failure.
-        const sunColor = skyMaterial.uniforms.sunColor.value.clone(),
-          transparent = skyMaterial.transparent;
+        const sunColor = skyMaterial.uniforms.sunColor.value.clone();
         const filmUniform = skyMaterial.uniforms.uFilm,
           previousFilm = filmUniform?.value;
         undo.push(() => {
           skyMaterial.uniforms.sunColor.value.copy(sunColor);
-          skyMaterial.transparent = transparent;
+          skyMaterial.transparent = skyTransparent;
           skyMaterial.needsUpdate = true;
           if (filmUniform) filmUniform.value = previousFilm;
         });
         skyMaterial.uniforms.sunColor.value.setHex(0x7e8eab).multiplyScalar(0.35);
         if (filmUniform) filmUniform.value = 1;
         // Opaque-list first: the nearer shell must never haze over distant hills.
-        skyMaterial.transparent = false;
-        skyMaterial.needsUpdate = true;
+        if (skyMaterial.transparent) {
+          skyMaterial.transparent = false;
+          skyMaterial.needsUpdate = true;
+        }
       } else {
         ground.geometry = originalGeometry;
         undo
@@ -173,6 +183,7 @@ export function createFilmScene({
       if (disposed) return false;
       this.setActive(false);
       disposed = true;
+      skyMaterial.transparent = skyTransparent;
       releasePrelink();
       terrain?.dispose();
       terrain = null;
