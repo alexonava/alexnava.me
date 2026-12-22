@@ -2351,11 +2351,14 @@ export function coastShot(shot, frame, falls = null) {
 // splash: the water thrown into the air where it lands (createFallsSplash()):
 // drops [high, balanced] thrown up at `up` and out at `out` units a second
 // (spread radians about the outflow), slowed by `drag` (linear, a second) and
-// falling back under gravity; mist [high, balanced] motes rising at rise[0]
-// (easing over rise[1] seconds) and spreading at rise[2]; life: the drops' and
+// falling back under gravity, thrown up in `bursts` places that each go off
+// together; mist [high, balanced] motes rising at rise[0] (easing over rise[1]
+// seconds) and driven out by the falls' own wind (carry: its speed, the seconds it
+// eases over, the drift left), `line` of them born along the line the sheet lands
+// on, the rest, thinner, about the pool; knee: the luminance the mist's light eases into; life: the drops' and
 // the motes' lifetimes [min, max] in seconds; size: their sizes in units;
-// alpha: their peak opacities; shutter: a drop streaks along its path over a
-// film shutter's time; scatter: their light's forward lean (g) and
+// alpha: their peak opacities; shutter: a drop streaks along its path over up to
+// a film shutter's time; scatter: their light's forward lean (g) and
 // how much of the moon they carry toward an eye looking into it.
 // scatter: falling
 // white water lit through, as a cloud of droplets is: its forward lean (g) and
@@ -2383,9 +2386,13 @@ export const FALLS = Object.freeze({
     spread: 1.2,
     drag: 0.9,
     life: Object.freeze([0.8, 1.8, 3, 6]),
-    size: Object.freeze([0.04, 0.1, 1, 4]),
-    rise: Object.freeze([2.5, 2, 1.5]),
-    alpha: Object.freeze([0.45, 0.08]),
+    size: Object.freeze([0.02, 0.09, 1, 4]),
+    rise: Object.freeze([2.5, 2]),
+    carry: Object.freeze([4.5, 1.1, 0.5]),
+    line: 0.65,
+    bursts: 24,
+    knee: 1.6,
+    alpha: Object.freeze([0.7, 0.11]),
     shutter: 1 / 48,
     scatter: Object.freeze([0.6, 1.6]),
   }),
@@ -3002,8 +3009,8 @@ gl_FragColor=vec4(c,${SEA_SHARED.layer});
 // ellipse about the plunge, along the cliff and out along the outflow.
 const GRAVITY = 32.2;
 function createFallsSplash({ lib, plunge, sheet, uniforms, falls = FALLS }) {
-  const { drops, mist, up, out, spread, drag, life, size, rise, alpha, scatter, shutter } =
-      falls.splash,
+  const { drops, mist, up, out, spread, drag, life, size, rise, carry, alpha } = falls.splash,
+    { scatter, shutter, knee } = falls.splash,
     count = drops[0] + mist[0],
     position = new Float32Array(count * 3),
     seed = new Float32Array(count * 4),
@@ -3017,12 +3024,28 @@ function createFallsSplash({ lib, plunge, sheet, uniforms, falls = FALLS }) {
   for (let i = 0; i < count; i++) {
     // The balanced share of each first (drops, then motes), then the rest of each.
     const isMist = (i >= drops[1] && i < drops[1] + mist[1]) || i >= drops[0] + mist[1] ? 1 : 0,
-      along = (random() * 2 - 1) * radius * (isMist ? 1.2 : 0.9),
-      outward = (random() * 2 - 1) * radius * (isMist ? 0.8 : 0.5);
+      // A drop's burst has its own place along the landing line and its own beat (its
+      // seed's y); most of the mist is born on that line, where the sheet strikes.
+      burst = isMist ? 0 : i % falls.splash.bursts,
+      line = isMist && random() < falls.splash.line,
+      along = isMist
+        ? (random() * 2 - 1) * radius * (line ? 1 : 1.2)
+        : (((burst * 0.618034) % 1) * 1.7 - 0.85 + (random() + random() - 1) * 0.22) * radius,
+      outward = isMist
+        ? (random() * 2 - 1) * radius * (line ? 0.12 : 0.8)
+        : (random() * 0.6 - 0.1) * radius;
     position[i * 3] = px + hx * outward - hz * along;
     position[i * 3 + 1] = SEA.level + 0.1;
     position[i * 3 + 2] = pz + hz * outward + hx * along;
-    seed.set([random(), random(), random(), isMist], i * 4);
+    seed.set(
+      [
+        random(),
+        isMist ? random() : (burst * 0.7548777 + 0.1) % 1,
+        random(),
+        line ? 1 : isMist * 0.51,
+      ],
+      i * 4,
+    );
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(position, 3));
@@ -3032,6 +3055,7 @@ function createFallsSplash({ lib, plunge, sheet, uniforms, falls = FALLS }) {
     splashScale: { value: 450 },
     splashView: { value: new Vector2(1600, 900) },
     splashHead: { value: { x: hx, y: hz } },
+    splashTear: { value: 1 },
   };
   const material = new ShaderMaterial({
     name: "EstateFallsSplash",
@@ -3048,14 +3072,18 @@ uniform float seaTime,splashScale;
 uniform vec2 splashHead,splashView;
 varying float vAlpha,vMist;
 varying vec4 vStreak;
+varying vec3 vPuff;
 // A drop's place at an age: thrown up and out, slowed by the air (linear drag), falling back under gravity.
 vec3 splashDrop(vec3 p,vec2 dir,float v0,float h0,float age){float k=${glsl(drag)},e=(1.-exp(-k*age))/k;p.xz+=dir*h0*e;p.y+=v0*e-${glsl(GRAVITY)}/k*(age-e);return p;}
 varying vec3 vW;
 varying vec4 vSlateClip;
 void main(){
-float mist=aSeed.w,r2=fract(aSeed.x*7.13+aSeed.z*3.7),r3=fract(aSeed.y*5.31+aSeed.x*2.9);
+float mist=step(.5,aSeed.w),r2=fract(aSeed.x*7.13+aSeed.z*3.7),r3=fract(aSeed.y*5.31+aSeed.x*2.9);
 float life=mix(mix(${glsl(life[0])},${glsl(life[1])},aSeed.x),mix(${glsl(life[2])},${glsl(life[3])},aSeed.x),mist);
-float age=mod(seaTime+aSeed.y*life*7.31,life),u=age/life;
+float age=mod(seaTime+aSeed.y*life*7.31,life);
+// A burst's drops go up within a moment of each other, on the burst's own beat.
+if(mist<.5){float beat=mix(${glsl(life[0])}+.3,${glsl(life[1])},fract(aSeed.y*5.7));age=mod(seaTime+aSeed.y*beat*7.31-.3*r3,beat);life=min(life,beat);}
+float u=min(age/life,1.);
 float turn=(aSeed.z-.5)*2.*${glsl(spread)};
 vec2 side=vec2(-splashHead.y,splashHead.x),dir=splashHead*cos(turn)+side*sin(turn);
 vec3 p=position;float sz;
@@ -3063,44 +3091,54 @@ vec3 p1=p;vStreak=vec4(1.,0.,0.,1.);
 if(mist<.5){
 // A drop, and where it is a film shutter later (its streak).
 float v0=mix(${glsl(up[0])},${glsl(up[1])},r2*r2),h0=mix(${glsl(out[0])},${glsl(out[1])},r3);
-p=splashDrop(position,dir,v0,h0,age);p1=splashDrop(position,dir,v0,h0,age+${glsl(shutter)});
-sz=mix(${glsl(size[0])},${glsl(size[1])},r3);
+p=splashDrop(position,dir,v0,h0,age);p1=splashDrop(position,dir,v0,h0,age+${glsl(shutter)}*mix(.4,1.,r2));
+sz=mix(${glsl(size[0])},${glsl(size[1])},aSeed.x*aSeed.x);
 vAlpha=${glsl(alpha[0])}*smoothstep(0.,.08,u)*(1.-smoothstep(.75,1.,u))*step(position.y-.05,p.y);
 }else{
 // A mote of mist: rising off the impact, spreading, growing and fading.
-p.xz+=dir*${glsl(rise[2])}*age+side*.4*sin(age*.7+aSeed.z*6.28);p.y+=${glsl(rise[0])}*${glsl(rise[1])}*(1.-exp(-age/${glsl(rise[1])}));
+p.xz+=dir*(${glsl(carry[0])}*(1.-exp(-age/${glsl(carry[1])}))+${glsl(carry[2])}*age)+side*.4*sin(age*.7+aSeed.z*6.28);p.y+=${glsl(rise[0])}*${glsl(rise[1])}*(1.-exp(-age/${glsl(rise[1])}));
 p1=p;
 sz=mix(${glsl(size[2])},${glsl(size[3])},sqrt(u))*mix(.7,1.3,r2);
-vAlpha=${glsl(alpha[1])}*sin(3.14159*u)*mix(.6,1.,r3);
+vAlpha=${glsl(alpha[1])}*sin(3.14159*u)*mix(.6,1.,r3)*aSeed.w;
 }
 vMist=mist;
 vec4 w=modelMatrix*vec4(p,1.),c0=projectionMatrix*viewMatrix*w,c1=projectionMatrix*viewMatrix*modelMatrix*vec4(p1,1.);vW=w.xyz;
 gl_Position=mix(c0,c1,.5);vSlateClip=gl_Position;
-// Its size on screen; finer than a pixel and a half, it fades rather than shrinks. A drop
+// Its size on screen; finer than a pixel, it fades by the share it covers rather than shrinks. A drop
 // streaks along its screen path over the shutter, its light spread along the streak.
 float px=sz*splashScale*projectionMatrix[1][1]/max(gl_Position.w,1e-3);
-vAlpha*=min(1.,px*px/2.25);px=max(px,1.);
+vAlpha*=min(1.,px*px);px=max(px,1.);
 vec2 sd=(c1.xy/max(c1.w,1e-3)-c0.xy/max(c0.w,1e-3))*splashView*.5;float sl=length(sd)*(1.-mist),ps=clamp(px+sl,1.5,128.);
 vStreak=vec4(sl>.01?vec2(sd.x,-sd.y)/max(length(sd),1e-4):vec2(1.,0.),sl/ps,px/ps);vAlpha*=px/(px+sl);
 gl_PointSize=ps;
+// Where the puff stands in one field shared by them all, square to the view and carried out
+// with them, and its half-size there (as drawn, the size limit included).
+vec3 field=w.xyz-vec3(${glsl(px)},0.,${glsl(pz)})-vec3(splashHead.x,.35,splashHead.y)*seaTime*.8;
+vPuff=vec3((mat3(viewMatrix)*field).xy,.5*ps*gl_Position.w/(splashScale*projectionMatrix[1][1]));
 }`,
     fragmentShader: `#define SEA_PI 3.1415927
-uniform float seaTime;
+uniform float seaTime,splashTear;
 uniform vec4 babelFlash;
 varying float vAlpha,vMist;
 varying vec4 vStreak;
+varying vec3 vPuff;
 varying vec3 vW;
 varying vec4 vSlateClip;
 ${lib.SLATE_TEXT_GUARD}
+${NOISE_GLSL}
+${flowNoiseGlsl("splashFlow", "seaHash")}
 ${ENV_PARS}
 void main(){
 vec2 c=gl_PointCoord*2.-1.;if(vAlpha<=0.)discard;
 float d=dot(c,c),along=dot(c,vStreak.xy),dd=length(vec2(max(abs(along)-vStreak.z,0.),dot(c,vec2(-vStreak.y,vStreak.x))));
-float shape=vMist>.5?exp(-3.*d)*step(d,1.):1.-smoothstep(.5*vStreak.w,vStreak.w,dd);
+float shape=vMist>.5?max(1.-d,0.)*max(1.-d,0.):1.-smoothstep(.5*vStreak.w,vStreak.w,dd);
 if(shape<=0.)discard;
+// The puffs are torn by one drifting noise they share, so they read as a single ragged veil.
+if(vMist>.5&&splashTear>.5)shape*=mix(.35,1.6,smoothstep(-.6,.7,splashFlow((vPuff.xy+vec2(c.x,-c.y)*vPuff.z)*vec2(.62,.45),seaTime*.5).x));
 vec3 E=normalize(cameraPosition-vW);float b=slateBehindText();
 // White water's light from every side, and the moon carried forward through it.
 vec3 lit=${glsl(falls.albedo)}*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))+seaKeyColor*${glsl(scatter[1])}*seaHG(dot(-seaKey,E),${glsl(scatter[0])});
+if(vMist>.5){float lY=dot(lit,vec3(.2126,.7152,.0722));lit*=${glsl(knee)}*(1.-exp(-lY/${glsl(knee)}))/max(lY,1e-4);}
 gl_FragColor=vec4(lit,shape*vAlpha*(1.-${glsl(SEA.text)}*b));
 }`,
   });
@@ -3117,6 +3155,7 @@ gl_FragColor=vec4(lit,shape*vAlpha*(1.-${glsl(SEA.text)}*b));
       renderer.getDrawingBufferSize(splashUniforms.splashView.value);
       splashUniforms.splashScale.value = splashUniforms.splashView.value.y / 2;
       const balanced = tier === "balanced";
+      splashUniforms.splashTear.value = balanced ? 0 : 1;
       geometry.setDrawRange(0, balanced ? drops[1] + mist[1] : count);
       return balanced;
     },
