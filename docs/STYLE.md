@@ -152,9 +152,9 @@ The rules for visual, motion and typographic changes. Read them before changing 
   remains native CSS text. Resolution changes appear only while concealed or on a
   tour cut, never during an exposed move; healthy devices keep their existing clarity.
 - Colour and motion come before fine detail on a laptop (the owner's call of 2026-10-27:
-  "i care about color and motion before quality so go for performance"). On an integrated
-  GPU the scene takes its lean path: balanced's materials at one device pixel per CSS
-  pixel, at most 2.1 million drawn pixels, with resolution steps to 0.85, 0.7 and 0.6.
+  "i care about color and motion before quality so go for performance"). On a GPU
+  built into the processor (a tablet's too, but not an iPad's or a phone's) the scene
+  takes its lean path: balanced's materials at one device pixel per CSS pixel, at most 2.1 million drawn pixels, with resolution steps to 0.85, 0.7 and 0.6.
   It keeps the grade, the palette, the grain, the clouds' drift, the water, the flame and
   every camera move; it gives up the maelstrom, all but one of the nebula's layers and
   all but one step of the mist. High draws at most 3.7 million pixels. The opening shows
