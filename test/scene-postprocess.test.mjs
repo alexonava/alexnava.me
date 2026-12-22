@@ -1639,6 +1639,31 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
     const T = L < k ? L : k + span * (1 - Math.exp(-(L - k) / span));
     assert.ok(T <= TEXT_KNEE.cap && (L >= k || T === L));
   }
+  // The star stays the whitest thing in the frame: a white disc standing .2 to .28 of the
+  // smaller side from the text box keeps at least 250 of 255 (the shade's reach alone took it
+  // under 240), while the shade is whole again a few radii out.
+  assert.ok(shader.includes(`lensBehind(slateText, vUv, ${TEXT_KNEE.near})`));
+  assert.match(shader, /behind = max\(behind \* off, lensBehind\(slateText, vUv, 0\.14\)\);/);
+  assert.match(
+    shader,
+    /off = mix\(1\.0, off, turnNow\) \* mix\(offPrev, 1\.0, turnPrev\);/,
+    "each frame's star keeps clear through the dissolve",
+  );
+  const ease = (a, b, x) => {
+      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    },
+    shown = (gap, radii) => {
+      const behind = Math.max(
+          (1 - ease(0, TEXT_KNEE.reach, gap)) * ease(...TEXT_KNEE.star, radii),
+          1 - ease(0, TEXT_KNEE.near, gap),
+        ),
+        T = k + span * (1 - Math.exp(-(1 - k) / span));
+      return 255 * (1 + (T ** (1 / 2.2) - 1) * behind);
+    };
+  for (let gap = 0.2; gap <= 0.28; gap += 0.01)
+    for (const radii of [0, 0.5, 1, 2]) assert.ok(shown(gap, radii) >= 250, `${gap} ${radii}`);
+  assert.ok(shown(0.2, 5) < 240 && shown(0.05, 0) < 200, "the guard holds beside it");
   pipeline.dispose();
 });
 

@@ -268,8 +268,16 @@ export const LENS_NEAR = 1.5;
 // screen's smaller side, the finished frame's light (linear luminance) passes `knee` softly
 // toward `cap`, so no sunlit sky, cloud, ground or water behind them reads brighter than the
 // light text keeps 5:1 over (#f7f1ea, about 0.89: 0.138 at most). Darker frames pass unchanged,
-// and the long reach eases it out as a gradual shade, with no edge to a patch.
-export const TEXT_KNEE = Object.freeze({ knee: 0.12, cap: 0.138, reach: 0.3 });
+// and the long reach eases it out as a gradual shade, with no edge to a patch. The star is the
+// whitest thing in the frame: past `near` (the guard's own reach) the shade leaves it alone,
+// coming back from `star` [none, whole] of its radii out.
+export const TEXT_KNEE = Object.freeze({
+  knee: 0.12,
+  cap: 0.138,
+  near: 0.14,
+  reach: 0.3,
+  star: Object.freeze([2, 5]),
+});
 // The lens (the owner's pick of the Eye breakdown, 2026-10-09), all of it in the
 // final pass, in film only; each part switches off with its `on`.
 export const LENS_FX = Object.freeze({
@@ -782,6 +790,13 @@ void main() {
     // The text's knee (TEXT_KNEE), on the frame as shown.
     float behind = lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.reach)});
     if (behind > 0.0) {
+      // The long shade keeps off each frame's star, going with that star's own turn.
+      float off = uStar.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((vUv - uStar.xy) * lensAspect()) / uStar.z) : 1.0;
+      if (uProgress < 1.0) {
+        float offPrev = uStarPrev.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((prevUv - uStarPrev.xy) * lensAspect()) / uStarPrev.z) : 1.0;
+        off = mix(1.0, off, turnNow) * mix(offPrev, 1.0, turnPrev);
+      }
+      behind = max(behind * off, lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.near)}));
       float L = dot(pow(max(color, 0.0), vec3(2.2)), vec3(.2126, .7152, .0722));
       float k = ${lensNumber(TEXT_KNEE.knee)}, span = ${lensNumber(TEXT_KNEE.cap - TEXT_KNEE.knee)};
       float T = L < k ? L : k + span * (1.0 - exp(-(L - k) / span));
