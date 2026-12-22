@@ -314,6 +314,15 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     }
   }
 
+  // The probe's verdict, which every scene request waits for: "low" keeps the static title
+  // card (no WebGL, a software renderer, weak limits, ?quality=low) and requests none of
+  // the scene; null leaves the tier to the scene.
+  function gateStartupTier(capabilities, controls) {
+    if (!capabilities.available || (!forcesLiveScene(controls) && capabilities.softwareRenderer))
+      return "low";
+    return controls?.overrideTier || readStartupTier(capabilities);
+  }
+
   // Once the live scene is chosen, request the startup tier's models beside the
   // bundle rather than after the scene's first frame. architecture-assets.js
   // takes a response whose URL matches once and releases the rest.
@@ -376,6 +385,13 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     } catch {
       // The scene requests its own plate when an early request cannot start.
     }
+  }
+
+  // What every opening waits for beside the bundle; a hidden tab leaves it to the scene.
+  function preloadOpening(tier) {
+    if (document.hidden === true) return;
+    preloadModules(getSceneOpeningPreloads());
+    prefetchSky(tier);
   }
 
   // Shown while the bundle still loads, the page makes the early request then.
@@ -465,15 +481,7 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
         // before any scene request, and keep recovery available for that visit.
         const latestControls = readSceneQualityControls();
         if (deferForStaticPreference(latestControls)) return false;
-        const forceLiveScene = forcesLiveScene(latestControls);
-        if (!capabilities.available || (!forceLiveScene && capabilities.softwareRenderer)) {
-          disableSceneHost();
-          return false;
-        }
-
-        // The low tier keeps the static title card (?quality=low included): the
-        // scene bundle is never requested.
-        const startupTier = latestControls?.overrideTier || readStartupTier(capabilities);
+        const startupTier = gateStartupTier(capabilities, latestControls);
         if (startupTier === "low") {
           disableSceneHost();
           return false;
@@ -484,12 +492,8 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
         chooseOpening();
         site.sceneLoader?.begin?.({ tier: startupTier });
         const sceneScript = loadScriptOnce(getSceneScriptUrl(), getSceneModulePreloads());
-        // Issued after the bundle request, which keeps its head start; a hidden tab leaves
-        // them to the scene.
-        if (document.hidden !== true) {
-          preloadModules(getSceneOpeningPreloads());
-          prefetchSky(startupTier);
-        }
+        // Issued after the bundle request, which keeps its head start.
+        preloadOpening(startupTier);
         prefetchArchitectureModels(startupTier);
         await Promise.race([sceneScript, budget.expired]);
         budget.completed++;
@@ -541,14 +545,14 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     }
   }
 
-  // What every live visit needs, whatever its tier, starts as soon as this script runs
-  // instead of after the first paint: the capability probe, where it runs in a worker, and
-  // the scene's own scripts, which only download here. A visit whose title card is already
-  // settled (its preferences, little memory, ?quality=low, no WebGL at all) and a hidden tab
-  // ask for nothing; every gate runs again before the scene loads (ensureSceneReady()).
+  // The capability probe, where it runs in a worker, starts as soon as this script runs
+  // instead of after the first paint, and the scene's scripts and opening plate download from
+  // the moment it finds a live tier. A visit whose title card is already settled (its
+  // preferences, little memory, ?quality=low, no WebGL at all) and a hidden tab start
+  // nothing; every gate runs again before the scene loads (ensureSceneReady()).
   function startEarly() {
-    const chunks = getSceneModulePreloads();
-    if (!chunks.length || document.hidden === true) return;
+    if (document.hidden === true) return;
+    if (typeof window.Worker !== "function" || typeof window.OffscreenCanvas !== "function") return;
     const controls = readSceneQualityControls();
     if (staticPreferenceBlocksScene(controls)) return;
     if (
@@ -558,9 +562,17 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     )
       return;
     if (!window.WebGLRenderingContext && !window.WebGL2RenderingContext) return;
-    if (typeof window.Worker === "function" && typeof window.OffscreenCanvas === "function")
-      site.shared.prepareWebGLCapabilities();
-    preloadModules([...chunks, getSceneScriptUrl()]);
+    Promise.resolve(site.shared.prepareWebGLCapabilities())
+      .then((capabilities) => {
+        const latestControls = readSceneQualityControls();
+        if (openingFailed || staticPreferenceBlocksScene(latestControls)) return;
+        const tier = gateStartupTier(capabilities, latestControls);
+        if (tier === "low" || document.hidden === true) return;
+        preloadModules([...getSceneModulePreloads(), getSceneScriptUrl()]);
+        preloadOpening(tier);
+      })
+      // Only a head start: ensureSceneReady() meets the same failure.
+      .catch(() => {});
   }
 
   function boot() {
