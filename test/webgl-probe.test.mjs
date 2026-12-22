@@ -229,6 +229,13 @@ test("the probe classes the GPU from its renderer string, so a laptop takes the 
     "ANGLE (AMD, AMD Radeon R7 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "ANGLE (AMD, AMD Radeon(TM) 8060S Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "AMD Custom GPU 0405 (vangogh)",
+    "ANGLE (AMD, AMD Radeon HD 8650G Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "ANGLE (AMD, AMD Radeon(TM) HD 8610G Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "ANGLE (AMD, AMD Radeon HD 7660D Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    // A Raspberry Pi's, as Mesa names it now and as it did.
+    "ANGLE (Broadcom, V3D 4.2.14.0, OpenGL ES 3.1 Mesa 23.2.1)",
+    "V3D 4.2",
+    "VideoCore IV HW",
     // Firefox's stand-ins for Intel's and AMD's built-in GPUs.
     "ANGLE (Intel, Intel(R) HD Graphics Direct3D11 vs_5_0 ps_5_0), or similar",
     "ANGLE (AMD, Radeon HD 3200 Graphics Direct3D11 vs_5_0 ps_5_0), or similar",
@@ -244,6 +251,9 @@ test("the probe classes the GPU from its renderer string, so a laptop takes the 
     "ANGLE (AMD, Radeon RX Vega 56 Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "ANGLE (AMD, AMD Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "ANGLE (AMD, AMD Radeon R7 200 Series Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "ANGLE (AMD, AMD Radeon HD 7970 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "ANGLE (AMD, AMD Radeon HD 7900 Series Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "ANGLE (AMD, AMD Radeon HD 8670M Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "AMD Radeon Pro 5500M OpenGL Engine",
     "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar",
     "Apple M3 Max",
@@ -256,6 +266,8 @@ test("the probe classes the GPU from its renderer string, so a laptop takes the 
     "Apple GPU",
     "Apple M1",
     "Apple M1, or similar",
+    "Apple A18 Pro",
+    "ANGLE (Apple, ANGLE Metal Renderer: Apple A18 Pro, Unspecified Version)",
     "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
   ])
     assert.equal(classOf(renderer), "apple", renderer);

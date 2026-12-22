@@ -23,14 +23,16 @@
     ["unknown", /\br9 200 series\b.*or similar|\barc\b.*or similar/i],
     // Apple's Pro, Max and Ultra chips draw like a card.
     ["discrete", /\bapple m\d+ (?:pro|max|ultra)\b/i],
-    ["apple", /\bapple (?:gpu|m\d)/i],
+    // Its base M chips, and the A chips ("A18 Pro") that a MacBook can carry too.
+    ["apple", /\bapple (?:gpu|[am]\d)/i],
     // Intel's Arc cards (A770, Pro B50); Arc 140V, B390 and plain "Arc Graphics" are built in.
     ["discrete", /\barc(?:\(tm\))? (?:pro )?(?:a\d|b(?!3\d\d))\d/i],
-    // AMD's: Radeon Graphics, R5 Graphics, 780M, 8060S, Vega up to 11, the Steam Deck's, and
-    // Firefox's stand-in for them (HD 3200 Graphics).
+    // AMD's: Radeon Graphics, R5 Graphics, 780M, 8060S, Vega up to 11, the Steam Deck's, the
+    // old APUs' HD numbers in G or D (HD 8650G, HD 7660D), and Firefox's stand-in for them
+    // (HD 3200 Graphics).
     [
       "integrated",
-      /\bintel\b|radeon(?:\(tm\))? (?:(?:r\d|hd 3200) )?graphics|radeon(?:\(tm\))? \d{3}m\b|radeon(?:\(tm\))? 80\d0s\b|\bvega (?:[1-9]|1[01]|mobile)\b|\bamd custom gpu\b|\b(?:adreno|mali|immortalis|powervr|xclipse|videocore|tegra)\b|\bgeforce mx\d/i,
+      /\bintel\b|radeon(?:\(tm\))? (?:(?:r\d|hd 3200) )?graphics|radeon(?:\(tm\))? \d{3}m\b|radeon(?:\(tm\))? 80\d0s\b|radeon(?:\(tm\))? hd \d{4}[dg]\b|\bvega (?:[1-9]|1[01]|mobile)\b|\bamd custom gpu\b|\b(?:adreno|mali|immortalis|powervr|xclipse|videocore|v3d|tegra)\b|\bgeforce mx\d/i,
     ],
     ["discrete", /\b(?:nvidia|geforce|quadro|radeon|firepro)\b/i],
   ];
