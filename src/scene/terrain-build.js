@@ -7,7 +7,9 @@ import {
   coastPlane,
   coastGeometrySteps,
   COAST,
+  COAST_PACE,
   COAST_SHOTS,
+  coastPace,
   coastShot,
   createCliff,
   createFalls,
@@ -2083,7 +2085,10 @@ export const RIVER_RIPPLE = Object.freeze({
 // The river's current noise: the rapids' smooth flow noise where the river has
 // its falls (turning on the drips' clock), else the slate's value noise.
 const RIVER_NOISE = RAPIDS_AT ? "slateRpF" : "slateNoiseD",
-  RIVER_TURN = (rate) => (RAPIDS_AT ? `, slateFlow*${glsl(rate)}` : "");
+  RIVER_TURN = (rate) =>
+    RAPIDS_AT
+      ? `, slateFlow*(${glsl(rate)}+${glsl(+(rate * (1 / COAST_PACE - 1)).toFixed(4))}*slateCoastStudy)`
+      : "";
 // The streams' current (STREAMS.current), on the same octaves' terms.
 const SC = STREAMS.current;
 // The puddles that lie on dune slopes keep the ground's height in the mirror:
@@ -2704,13 +2709,14 @@ export function shadeSlateGround(
 // pause: the flame's own holds), and starts in a calm gap. A gap
 // of a quarter second or more between drawn frames (a hold just ended, a
 // hidden page, a lost context) adds nothing, so nothing jumps on resuming.
-export function dripClock(uniform = RIPPLE_TIME, held = () => false) {
+// rate: how fast it runs, a share of real time, read each frame (coastPace()).
+export function dripClock(uniform = RIPPLE_TIME, held = () => false, rate = () => 1) {
   let last = null;
   return {
     uniform,
     tick(now) {
       if (last !== null && !held() && now - last < 250)
-        uniform.value += Math.min(0.1, Math.max(0, (now - last) / 1000));
+        uniform.value += Math.min(0.1, Math.max(0, (now - last) / 1000)) * rate();
       last = now;
       return uniform.value;
     },
@@ -4650,7 +4656,9 @@ export function settleRoots(
     tour.transition.cut ||
     tour.waiting === true ||
     (parallel && early());
-  const clock = dripClock(RIPPLE_TIME, motionHeld()),
+  // The river and the sea keep one pace, so the falls' run and the river stay joined.
+  const pace = () => coastPace(lib?.COAST_MOOD);
+  const clock = dripClock(RIPPLE_TIME, motionHeld(), pace),
     keyWorld = new Vector3(),
     keyTarget = new Vector3();
   const lampAt = new Vector3(),
@@ -4754,7 +4762,7 @@ export function settleRoots(
   // programs link with the slate's shading (link()) and they land with it
   // (commit(), unseen), the ranges past the fault sinking then
   // (hill-silhouette.js SEA_SINK); all of it goes with the terrain.
-  const seaClock = dripClock(SEA_TIME, motionHeld()),
+  const seaClock = dripClock(SEA_TIME, motionHeld(), pace),
     drop = riverFalls(RIVER_LINE),
     seaside = lib && rendering?.homeScene && ground.parent;
   // The river pours off the cliff where it meets the fault (ocean.js riverFalls()).

@@ -486,7 +486,9 @@ test("mist renders at its full rising trajectory while drops retain both shutter
       ballistic = shader.match(/vec3 splashDrop\([^)]*\)\{([^}]+)\}/)?.[1],
       midpoint = shader.match(/gl_Position=mix\(c0,c1,([^;]+)\);/)?.[1];
     assert.ok(branches && ballistic && midpoint);
-    const exposure = branches[1].match(/age\+([\d.]+)\*mix\(([\d.]+),1\.,r2\)\)/)?.slice(1);
+    const exposure = branches[1]
+      .match(/age\+([\d.]+)\*\(1\.-[\d.]+\*coastStudy\)\*mix\(([\d.]+),1\.,r2\)\)/)
+      ?.slice(1);
     assert.ok(exposure, "each drop streaks over its own share of the shutter");
     assert.ok(Math.abs(exposure[0] - FALLS.splash.shutter) < 1e-4, "the delivered film shutter");
     // (r2 is held at 0.5 below.)
@@ -519,8 +521,9 @@ test("mist renders at its full rising trajectory while drops retain both shutter
           "r3",
           "splashDrop",
           "mix",
+          "coastStudy",
           `let p={...position},p1={...p};${scalar(body)}return {p,p1,drawn:mix(p.y,p1.y,${midpoint})};`,
-        )({ y: SEA.level + 0.1 }, null, age, 0.5, 0.5, splashDrop, mix);
+        )({ y: SEA.level + 0.1 }, null, age, 0.5, 0.5, splashDrop, mix, 0);
       };
     for (const age of [0.1, 1, 2]) {
       const { p, p1, drawn } = sample(true, age),

@@ -482,7 +482,7 @@ function seaFragment(sea, lib) {
   const ripple = octaves
     .map(({ l, a, slope, drift, turn }, o) => {
       const m = `mat2(${glsl(Math.cos(a))},${glsl(Math.sin(a))},${glsl(-Math.sin(a))},${glsl(Math.cos(a))})`,
-        body = `{float f=smoothstep(1.5,3.,${glsl(l)}/fp);vec3 n=seaFlowD(${m}*(P.xz+gr*${glsl(sea.ripple.ride * l)})/${glsl(l)}+seaTime*${glslVec(...drift)},seaTime*${glsl(turn)});vec2 go=(n.yz*${m})*${glsl(slope / FLOW_RMS)}*sa;g+=go*f;gr+=go*${glsl(1 / spread)};v+=${glsl(slope * slope)}*(1.-f*f);}`;
+        body = `{float f=smoothstep(1.5,3.,${glsl(l)}/fp);vec3 n=seaFlowD(${m}*(P.xz+gr*${glsl(sea.ripple.ride * l)})/${glsl(l)}+rippleTime*${glslVec(...drift)},rippleTime*${glsl(turn)});vec2 go=(n.yz*${m})*${glsl(slope / FLOW_RMS)}*sa;g+=go*f;gr+=go*${glsl(1 / spread)};v+=${glsl(slope * slope)}*(1.-f*f);}`;
       return o < sea.ripple.balanced
         ? body
         : `if(seaFine>.5)${body}else v+=${glsl(slope * slope)};`;
@@ -522,6 +522,7 @@ if(z<70.)seaSun=seaShadow(P,vec3(0.,1.,0.));
 vec2 g=vec2(0.);float v=${glsl(sea.rough * sea.rough)};
 // Broad, slow phase variation breaks long ruled crests; its derivative
 // keeps the reflected normal consistent, and unresolved waves still fade.
+float rippleTime=seaTime*(1.+${glsl(1 / COAST_PACE - 1)}*coastStudy);
 vec3 phaseWarp=seaNoiseD(P.xz/31.+seaTime*vec2(.008,-.006));
 float warpFade=smoothstep(1.5,3.,31./fp);
 // The displaced mesh's broad swell and the mirror share the same phase and slope.
@@ -660,6 +661,15 @@ c=mistOver(c,cameraPosition+V*min(min(t,800.),min(tc,td)));`
 gl_FragColor=vec4(c,${SEA_SHARED.layer});
 }`;
 }
+
+// How fast the water's clocks run in the coast's shots, a share of real time: big water
+// falls and heaves slowly, so a little slow motion gives the falls and the swell their
+// size (1 takes it away everywhere). The clocks themselves run at it (terrain-build.js
+// dripClock()); the fine ripples, small in life, keep their own quick pace, and a
+// falling drop streaks no longer than it moves while the shutter is open.
+export const COAST_PACE = 0.7;
+// The clocks' rate for the shot's mood (film-light.js COAST_MOOD): exactly 1 off the coast.
+export const coastPace = (mood) => 1 - (1 - COAST_PACE) * (mood?.value ?? 0);
 
 // The scene's raw light colors/intensities and environment, read per draw.
 // seaLight() applies the shore's own diffuse normalization; do not add r160's
@@ -3068,7 +3078,7 @@ function createFallsSplash({ lib, plunge, sheet, uniforms, falls = FALLS }) {
     blendSrcAlpha: ZeroFactor,
     blendDstAlpha: OneFactor,
     vertexShader: `attribute vec4 aSeed;
-uniform float seaTime,splashScale;
+uniform float seaTime,splashScale,coastStudy;
 uniform vec2 splashHead,splashView;
 varying float vAlpha,vMist;
 varying vec4 vStreak;
@@ -3091,7 +3101,7 @@ vec3 p1=p;vStreak=vec4(1.,0.,0.,1.);
 if(mist<.5){
 // A drop, and where it is a film shutter later (its streak).
 float v0=mix(${glsl(up[0])},${glsl(up[1])},r2*r2),h0=mix(${glsl(out[0])},${glsl(out[1])},r3);
-p=splashDrop(position,dir,v0,h0,age);p1=splashDrop(position,dir,v0,h0,age+${glsl(shutter)}*mix(.4,1.,r2));
+p=splashDrop(position,dir,v0,h0,age);p1=splashDrop(position,dir,v0,h0,age+${glsl(shutter)}*(1.-${glsl(1 - COAST_PACE)}*coastStudy)*mix(.4,1.,r2));
 sz=mix(${glsl(size[0])},${glsl(size[1])},aSeed.x*aSeed.x);
 vAlpha=${glsl(alpha[0])}*smoothstep(0.,.08,u)*(1.-smoothstep(.75,1.,u))*step(position.y-.05,p.y);
 }else{
