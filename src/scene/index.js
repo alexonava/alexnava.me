@@ -1,5 +1,6 @@
 import "./quality.js";
 import { createSolarBody, SOLAR_RADIUS } from "./solar-body.js";
+import { cloudDrift, PLATE_WINDOWS, readCloudLook } from "./cloud-look.js";
 import { LENS_FX, lensKeepRect, lensSource } from "./postprocess.js";
 import { openingStar, watchMeasure } from "./opening-star.js";
 import {
@@ -469,6 +470,30 @@ const GROUND_WAIT_S = 6;
       // setShotSun()); the sky takes its plate (cloud-plate.js); the mist's lights follow,
       // and the mirrors' environment is drawn again with all of it. null restores the moon
       // and the star's own place (world.js SUN_POSITION).
+      // The path-traced looks (cloud-look.js) give The watch a plate lit by the sun it shows, and
+      // every plate that shows its sun turns with it, both as far off as each other.
+      const cloudLook = readCloudLook();
+      const lookPlate = () =>
+        cloudLook !== "painted" && cinematic.shot?.name === "The watch" ? "watch" : "moon";
+      const plateTurn = skyShell.material.uniforms.uPlateTurn,
+        plateEye = new Vector3();
+      function followSun() {
+        const sunAz = PLATE_WINDOWS[atmosphereSystem.shownPlate]?.sun;
+        if (!plateTurn) return;
+        const shine = skyShell.material.uniforms.uPlateSun.value,
+          drift = cloudDrift(skyShell.material.uniforms.uTime.value);
+        if (sunAz === undefined) {
+          plateTurn.value = drift;
+          shine.w = 0;
+          return;
+        }
+        camera.getWorldPosition(plateEye);
+        const { x, y, z } = solarBody.root.position,
+          reach = Math.hypot(x - plateEye.x, y - plateEye.y, z - plateEye.z);
+        shine.set((x - plateEye.x) / reach, (y - plateEye.y) / reach, (z - plateEye.z) / reach, 1);
+        const turn = Math.atan2(z - plateEye.z, x - plateEye.x) - (sunAz * Math.PI) / 180 + drift;
+        plateTurn.value = Math.atan2(Math.sin(turn), Math.cos(turn));
+      }
       let growthRoot = null;
       const sunEye = new Vector3(),
         sunAt = new Vector3();
@@ -489,7 +514,8 @@ const GROUND_WAIT_S = 6;
         }
         if (changed || sun?.at)
           setMistLights(sun?.at ?? WORLD.SUN_DIRECTION, solarBody.root.position.toArray());
-        if (atmosphereSystem.commitSky(sun?.plate ?? "moon")) changed = true;
+        if (atmosphereSystem.commitSky(sun?.plate ?? lookPlate())) changed = true;
+        followSun();
         if (changed) {
           if (canvasShown) rendering.refreshEnvironment();
           else environmentDirty = true;
@@ -1662,6 +1688,17 @@ const GROUND_WAIT_S = 6;
             !walking && width < 900 && isStackedLayout(width, height) && cinematic.shot?.arc === 2,
             (cinematicArea?.top || 200) / height,
           );
+        followSun();
+        if (qualityDebug) {
+          camera.updateMatrixWorld();
+          qualityDebug.lens = {
+            eye: camera.getWorldPosition(plateEye).toArray(),
+            world: camera.matrixWorld.toArray(),
+            inverse: camera.projectionMatrixInverse.toArray(),
+            star: solarBody.root.position.toArray(),
+            plate: atmosphereSystem.shownPlate,
+          };
+        }
         if (qualityDebug)
           qualityDebug.cinematic = {
             tour: cameraTour ? { ...cameraTour.state, transition: { ...transition } } : null,
@@ -1701,7 +1738,7 @@ const GROUND_WAIT_S = 6;
               profile: state.profile,
               nextShot: cameraTour?.nextShot?.name,
               tree: opening.view === "tree",
-              plate: cinematic.shot?.sun?.plate,
+              plate: cinematic.shot?.sun?.plate ?? lookPlate(),
             };
             openingPresentation
               .prepare(

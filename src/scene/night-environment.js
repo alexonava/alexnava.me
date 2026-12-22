@@ -14,6 +14,7 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { FILM_UNTONE_GLSL } from "./film-light.js";
+import { LOOK_LOW_FILL } from "./cloud-look.js";
 
 // The film's night sky as an environment map: the sky shell's own film sky and
 // cloud banks, drawn once into a prefiltered cube (PMREM) when the film starts
@@ -177,7 +178,7 @@ export function createNightEnvironment(
     const fragment = insertBefore(
       material.fragmentShader,
       "gl_FragColor=uFilm>.5?",
-      ENVIRONMENT_GLSL(shell),
+      ENVIRONMENT_GLSL(shell) + (sky.uniforms.uLowFill ? LOOK_LOW_FILL : ""),
     );
     if (!fragment) {
       material.dispose();
@@ -185,7 +186,7 @@ export function createNightEnvironment(
     }
     material.fragmentShader = fragment.replace(
       "void main()",
-      `uniform vec3 envKeyDirection;\n${FILM_UNTONE_GLSL}\nvoid main()`,
+      `uniform vec3 envKeyDirection;${sky.uniforms.uLowFill ? "uniform float uLowFill;" : ""}\n${FILM_UNTONE_GLSL}\nvoid main()`,
     );
     // The cube's faces have no name or intro behind them: the clouds' text guard
     // reads an empty box, not the live one the clone shares. The capture keeps the
@@ -201,6 +202,16 @@ export function createNightEnvironment(
       uCloudMix: sky.uniforms.uCloudMix ?? { value: 0 },
       uFlash: { value: new Vector4(0, 1, 0, 0) },
     });
+    // The look's window follows the live sky's plate (cloud-look.js).
+    for (const name of [
+      "uPlateTurn",
+      "uPlateAz",
+      "uPlateAlt",
+      "uPlateTop",
+      "uPlateSun",
+      "uLowFill",
+    ])
+      if (sky.uniforms[name]) material.uniforms[name] = sky.uniforms[name];
     material.uniforms.uFilm.value = 1;
     material.uniforms.uClouds.value = 1;
     material.uniforms.uNebulaLayers.value = NIGHT_SKY.layers;

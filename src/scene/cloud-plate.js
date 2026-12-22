@@ -37,6 +37,15 @@ const defaultUrls =
         ]),
       );
 
+// The path-traced looks' plates (cloud-look.js). The watch has its own there, lit by the sun it
+// shows; it opens the tour.
+const lookUrls =
+  typeof __BABEL_CLOUD_LOOK_URLS__ === "string" ? JSON.parse(__BABEL_CLOUD_LOOK_URLS__) : {};
+export const cloudLookPlates = (look) => ({
+  urls: lookUrls[look] ?? { high: {}, balanced: {} },
+  plates: ["watch", ...CLOUD_PLATES],
+});
+
 function release(texture) {
   if (!texture) return;
   texture.dispose();
@@ -113,6 +122,7 @@ export function createCloudPlate({
       limits: tier === "balanced" ? CLOUD_PLATE_BALANCED_LIMITS : CLOUD_PLATE_LIMITS,
     }),
   urls = defaultUrls,
+  plates = CLOUD_PLATES,
   scheduleTimeout = setTimeout,
   cancelTimeout = clearTimeout,
 } = {}) {
@@ -191,7 +201,7 @@ export function createCloudPlate({
       if (disposed || state !== "idle") return Promise.resolve(!disposed && state === "ready");
       state = "loading";
       // Only the opening's shared plate belongs to the preparation path.
-      pending = loadOne("moon").then((ok) => {
+      pending = loadOne(plates[0]).then((ok) => {
         if (disposed) return false;
         state = ok ? "ready" : "failed";
         pending = null;
@@ -199,15 +209,27 @@ export function createCloudPlate({
       });
       return pending;
     },
+    // An opening on another shot than the first plate's asks for its own before the reveal.
+    want(key) {
+      if (disposed || textures.has(key) || plates === CLOUD_PLATES || !selectedUrls[key])
+        return Promise.resolve(false);
+      return loadOne(key);
+    },
     startBackground(watchOpening = false) {
       if (disposed) return Promise.resolve();
-      const order = watchOpening
-        ? ["broken-coast", "close-up", "root-and-lantern"]
-        : CLOUD_PLATES.slice(1);
+      const order =
+        plates !== CLOUD_PLATES
+          ? plates.slice(1)
+          : watchOpening
+            ? ["broken-coast", "close-up", "root-and-lantern"]
+            : CLOUD_PLATES.slice(1);
       return (background ||= (pending ?? Promise.resolve()).then(() =>
         order
           .filter((key) => selectedUrls[key])
-          .reduce((chain, key) => chain.then(() => !disposed && loadOne(key)), Promise.resolve()),
+          .reduce(
+            (chain, key) => chain.then(() => !disposed && !textures.has(key) && loadOne(key)),
+            Promise.resolve(),
+          ),
       ));
     },
     setEnabled(value) {
@@ -222,7 +244,7 @@ export function createCloudPlate({
     // where a change cannot show: hidden preparation and tour cuts. Returns whether it changed.
     commit(key = "moon") {
       if (disposed || !enabled || !target) return false;
-      const want = textures.has(key) ? key : "moon";
+      const want = textures.has(key) ? key : textures.has("moon") ? "moon" : plates[0];
       const texture = textures.get(want);
       if (!texture || (shown === want && target.uCloudMix.value === 1)) return false;
       target.uCloudMap.value = texture;

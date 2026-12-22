@@ -1,6 +1,7 @@
-import { BackSide, Color, ShaderMaterial, Vector4 } from "three";
+import { BackSide, Color, ShaderMaterial, Vector2, Vector4 } from "three";
 import { CELESTIAL_FIELD_GLSL } from "./celestial-field.js";
 import { DEPTH_LAYER } from "./depth-layers.js";
+import { CLOUD_LOOK_GLSL, cloudLookMain, readCloudLook } from "./cloud-look.js";
 
 // Golden hour (the owner's pick of 2026-10-27, "golden hour between" night and a bright day):
 // the sky as the frame shows it, an amber glow at the horizon (`horizon`) through a dusk blue
@@ -524,7 +525,21 @@ export function cloudVortexReach(x, y) {
 // textGuard: the ground's createSlateContacts() uniforms, whose slateText and
 // slateAspect objects the clouds' text guard borrows;
 // without it nothing is behind the text.
-export function createEstateSkyMaterial(config, textGuard = null) {
+export function createEstateSkyMaterial(config, textGuard = null, look = readCloudLook()) {
+  const material = estateSkyMaterial(config, textGuard, look);
+  if (look === "painted") return material;
+  // The path-traced looks take the whole cel block's place.
+  Object.assign(material.uniforms, {
+    uPlateTurn: { value: 0 },
+    uPlateAz: { value: new Vector4(0, 0.5, 1, 1) },
+    uPlateAlt: { value: new Vector4(0, 0.5, 0, 1) },
+    uPlateTop: { value: new Vector2(0, 1) },
+    uPlateSun: { value: new Vector4(0, 1, 0, 0) },
+    uLowFill: { value: 0 },
+  });
+  return material;
+}
+function estateSkyMaterial(config, textGuard, look) {
   return new ShaderMaterial({
     side: BackSide,
     transparent: true,
@@ -586,7 +601,7 @@ mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
 ${CELESTIAL_FIELD_GLSL}
 ${FILM_SKY_GLSL}
 ${CLOUD_TEXT_GLSL}
-${CLOUD_PLATE_GLSL}
+${look === "painted" ? CLOUD_PLATE_GLSL : CLOUD_LOOK_GLSL}
 ${CLOUD_VORTEX_GLSL}vec3 nebula(vec3 direction) {
 vec2 p=celestialPlane(direction);
 float envelope=celestialEnvelope(direction,p);
@@ -611,8 +626,11 @@ col+=sunColor*(pow(sunDot,8.0)*.225+pow(sunDot,32.0)*.152);
 if (uFilm>.5) {
 float altitude=direction.y;
 col=filmSky(altitude);
-if(uNebulaLayers>0.5) col+=nebula(normalize(vWorldPosition-cameraPosition));
-if(uClouds>0.001){
+${look === "painted" ? "if(uNebulaLayers>0.5) col+=nebula(normalize(vWorldPosition-cameraPosition));" : ""}
+${
+  look !== "painted"
+    ? cloudLookMain(config.shellOpacity, look)
+    : `if(uClouds>0.001){
 float cloudText=cloudTextAt(vCloudClip);
 ${cloudFieldGLSL("uTime")}
 float lit=clamp(.45+(d-da)*4.0,0.0,1.0);
@@ -637,7 +655,8 @@ ${FLASH_GLSL}
 col+=vec3(.027,.03,.036)*smoothstep(.36,.54,d)*horizonFade*uClouds;
 col=mix(col,cloudCol,cover*.94);
 }
-}
+`
+}}
 gl_FragColor=uFilm>.5?vec4(col*${config.shellOpacity},${DEPTH_LAYER.sky}):vec4(col,${config.shellOpacity});
 }`,
   });

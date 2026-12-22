@@ -1,5 +1,6 @@
 import { Group, Mesh, PlaneGeometry, Quaternion, ShaderMaterial, SphereGeometry } from "three";
 import { starBlending } from "./depth-layers.js";
+import { LOOK_SUN_WHITE, readCloudLook } from "./cloud-look.js";
 
 // The disc's radius in world units.
 export const SOLAR_RADIUS = (6.5 * 1.15 * 0.81) / 2;
@@ -56,7 +57,8 @@ export function seededRandom(seed = 23917) {
   };
 }
 
-const L = SOLAR_LOOK;
+// The path-traced cloud looks warm the clipped disc (cloud-look.js); painted keeps it white.
+const L = readCloudLook() === "painted" ? SOLAR_LOOK : { ...SOLAR_LOOK, white: LOOK_SUN_WHITE };
 // The aureole at h radii past the limb (SOLAR_LOOK.aureole, gone by its reach), shared with the
 // lens.
 export const SOLAR_AUREOLE_GLSL = `
@@ -149,6 +151,9 @@ export function createSolarBody({ parent, camera, position }) {
     fragmentShader: DISC_FRAGMENT,
     transparent: true,
     ...starBlending(true),
+    // The warm looks let the glow, which holds the same light, draw the whole disc over
+    // the sky, so a coloured core never shows a paler ring; the disc still writes its depth.
+    colorWrite: L === SOLAR_LOOK,
     depthWrite: true,
     depthTest: true,
     fog: false,
