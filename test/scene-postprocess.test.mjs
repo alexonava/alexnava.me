@@ -1518,9 +1518,11 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
     /float start = 3\.0 \* uStagger\.x \* clamp\(code, 0\.0, 1\.0\);\s*return smoothstep\(start, start \+ uStagger\.y, uProgress\);/,
   );
   assert.equal((turn.match(/lensSample\(other, /g) || []).length, 5);
+  // It is whole before that turn ends, so it never hangs there as a flat grey disc.
+  assert.equal(DISSOLVE_SOFT.arrive, 0.6);
   assert.match(
     shader,
-    /turnNow = starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, uStar\.z \* uPrevScale, aspect\);\s*w = mix\(w, turnNow, foot\);/,
+    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, uStar\.z \* uPrevScale, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
   );
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tPrev, prevUv\)\.a\)\)/);
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tDiffuse, vUv\)\.a\)\)/);

@@ -249,7 +249,8 @@ export const DISSOLVE_BRUSH = Object.freeze({
 // of the progress, as the rest of that frame does (the owner's note of 2026-11-02: the sun
 // left before the camera), into that frame's own sky about it (`ring` radii out, along its
 // ray) while the incoming shot comes in under it; nothing of the incoming shot shows early through it. The incoming star
-// turns as one when the outgoing frame's nearest layer over its disc turns. `on`: 0 keeps the hard mask.
+// turns as one when the outgoing frame's nearest layer over its disc turns, whole by `arrive` of
+// that turn, so it lights the frame it enters and never hangs there as a flat grey disc. `on`: 0 keeps the hard mask.
 export const DISSOLVE_SOFT = Object.freeze({
   on: 1,
   radius: 0.03,
@@ -257,6 +258,7 @@ export const DISSOLVE_SOFT = Object.freeze({
   wash: Object.freeze([0.15, 0.6]),
   foot: Object.freeze([2, 3]),
   ring: 3.3,
+  arrive: 0.6,
   leave: Object.freeze([0.2, 0.9]),
 });
 
@@ -739,7 +741,7 @@ void main() {
       }
       if (uStar.w > 0.0) {
         float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.foot[0])}, ${lensNumber(DISSOLVE_SOFT.foot[1])}, length((vUv - uStar.xy) * aspect) / uStar.z)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tDiffuse, vUv).a));
-        turnNow = starTurn(tPrev, uPrevOrigin + (uStar.xy - uPrevOrigin) * uPrevScale, uStar.z * uPrevScale, aspect);
+        turnNow = smoothstep(0.0, ${lensNumber(DISSOLVE_SOFT.arrive)}, starTurn(tPrev, uPrevOrigin + (uStar.xy - uPrevOrigin) * uPrevScale, uStar.z * uPrevScale, aspect));
         w = mix(w, turnNow, foot);
       }
     }`
