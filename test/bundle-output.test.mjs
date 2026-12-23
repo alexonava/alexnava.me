@@ -360,7 +360,9 @@ test("the UI names exactly the scene entry's static chunks and every opening's l
   for (const name of [entry, ...lazy])
     if (!opening.includes(name)) assert.ok(!app.includes(name), `${name} is named by the UI`);
   // The plate each tier opens under is a published file.
-  const plates = [...new Set(app.match(/\/images\/materials\/cel-sky-[\w.-]+\.webp/g) ?? [])];
+  const plates = [
+    ...new Set(app.match(/\/images\/materials\/(?:cel-sky|cloud)-[\w.-]+\.webp/g) ?? []),
+  ];
   assert.deepEqual(
     plates
       .map((url) =>
@@ -370,7 +372,7 @@ test("the UI names exactly the scene entry's static chunks and every opening's l
           .pop(),
       )
       .sort(),
-    ["cel-sky-moon", "cel-sky-moon-balanced"],
+    ["cloud-blend-watch", "cloud-blend-watch-balanced"],
   );
   for (const url of plates) await access(path.join(path.dirname(scriptsDir), url));
   assert.match(app, /modulepreload/);
@@ -411,8 +413,8 @@ test("the scene requests only slate maps and the three maps in their lazy owners
   // The UI requests one map early: the sky plate each tier opens under.
   const early = app.match(/images\/materials\/[\w-]+/g) ?? [];
   assert.deepEqual([...new Set(early)].sort(), [
-    "images/materials/cel-sky-moon",
-    "images/materials/cel-sky-moon-balanced",
+    "images/materials/cloud-blend-watch",
+    "images/materials/cloud-blend-watch-balanced",
   ]);
   assert.match(scene, /images\/materials\/slate-/);
   const materials = await readdir(path.join(projectRoot, "images", "materials"));
@@ -420,14 +422,14 @@ test("the scene requests only slate maps and the three maps in their lazy owners
     materials.every(
       (name) =>
         name.startsWith("slate-") ||
-        /^(?:coast-(?:detail-256|albedo-512)|cel-sky-[\w-]+)\.webp$/.test(name),
+        /^(?:coast-(?:detail-256|albedo-512)|(?:cel-sky|cloud)-[\w-]+)\.webp$/.test(name),
     ),
     materials.join(", "),
   );
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:slate-[\w-]+|coast-detail-256|coast-albedo-512|cel-sky-[\w-]+)\.[a-f0-9]{8}\.webp$/.test(
+      /^(?:slate-[\w-]+|coast-detail-256|coast-albedo-512|(?:cel-sky|cloud)-[\w-]+)\.[a-f0-9]{8}\.webp$/.test(
         name,
       ),
     ),
@@ -442,6 +444,12 @@ for (const [file, budget, owner] of [
     [`cel-sky-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
     [`cel-sky-${key}-balanced.webp`, 224 * 1024, "scene.cloud-plate."],
   ]),
+  ...["blend", "film", "photoreal"].flatMap((look) =>
+    ["watch", "moon", "close-up", "root-and-lantern", "broken-coast"].flatMap((key) => [
+      [`cloud-${look}-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
+      [`cloud-${look}-${key}-balanced.webp`, 224 * 1024, "scene.cloud-plate."],
+    ]),
+  ),
 ])
   test(`${file} is fingerprinted and, in the scene, named only in its lazy owner`, async () => {
     const bytes = await readFile(path.join(projectRoot, "images", "materials", file)),
@@ -461,7 +469,7 @@ for (const [file, budget, owner] of [
       );
     for (const text of loaded.values()) assert.ok(!text.includes(file.slice(0, -5)));
     // The opening's plate alone is also named by the UI, which requests it early.
-    const opening = file.startsWith("cel-sky-moon");
+    const opening = file.startsWith("cloud-blend-watch");
     const app = await readFile(await findHashedScript("app"), "utf8");
     assert.equal(app.includes(opening ? url : file.slice(0, -5)), opening);
   });
@@ -816,8 +824,8 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
       ...slateMaps(tier),
       "coast-detail-256.webp",
       "coast-albedo-512.webp",
-      ...["moon", "close-up", "root-and-lantern", "broken-coast"].map(
-        (key) => `cel-sky-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
+      ...["watch", "moon", "close-up", "root-and-lantern", "broken-coast"].map(
+        (key) => `cloud-blend-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
       ),
     ])
       total += (await stat(path.join(projectRoot, "images", "materials", file))).size;

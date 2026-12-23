@@ -9,6 +9,7 @@ import {
   ZeroFactor,
 } from "three";
 import { celestialTier } from "./solar-body.js";
+import { plateWarp, readCloudLook } from "./cloud-look.js";
 
 export function createSceneAtmosphere({ parent, profile, assetTier = profile?.tier ?? "high" }) {
   const root = new Group();
@@ -19,6 +20,17 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
   let skyTier = celestialTier(profile),
     lean = Boolean(profile?.lean);
   let film = false;
+  const look = readCloudLook();
+  // A path-traced plate brings its own window (cloud-look.js).
+  function setPlateWarp() {
+    const u = skyMaterial?.uniforms;
+    if (!u?.uPlateAz || !cloudOwner?.shown) return;
+    const warp = plateWarp(cloudOwner.shown);
+    u.uPlateAz.value.set(...warp.turn);
+    u.uPlateAlt.value.set(...warp.rise);
+    u.uPlateTop.value.set(...warp.top);
+    u.uLowFill.value = { "broken-coast": 11, "root-and-lantern": 0.6 }[cloudOwner.shown] ?? 0;
+  }
   let cloudOwner = null,
     cloudPending = null;
 
@@ -34,7 +46,11 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
     cloudPending = import("./cloud-plate.js")
       .then((module) => {
         if (disposed) return;
-        cloudOwner = module.createCloudPlate({ uniforms: skyMaterial.uniforms, tier: assetTier });
+        cloudOwner = module.createCloudPlate({
+          uniforms: skyMaterial.uniforms,
+          tier: assetTier,
+          ...(look === "painted" ? {} : module.cloudLookPlates(look)),
+        });
         cloudOwner.setEnabled(film);
         return cloudOwner.prepare();
       })
@@ -87,11 +103,19 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
     root,
     // The plate for the shot on screen (cloud-plate.js): its own sun's, else the moon's.
     commitSky(plate = "moon") {
-      return cloudOwner?.commit(plate) ?? false;
+      const changed = cloudOwner?.commit(plate) ?? false;
+      setPlateWarp();
+      return changed;
+    },
+    get shownPlate() {
+      return cloudOwner?.shown ?? null;
     },
     async prepareOpening(plate = "moon") {
       await prepareClouds();
-      return cloudOwner?.commit(plate) ?? false;
+      await cloudOwner?.want?.(plate);
+      const changed = cloudOwner?.commit(plate) ?? false;
+      setPlateWarp();
+      return changed;
     },
     setRevealed(watchOpening = false) {
       cloudOwner?.startBackground(watchOpening);

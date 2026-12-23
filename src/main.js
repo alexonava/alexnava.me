@@ -376,6 +376,8 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     const url =
       typeof __BABEL_SKY_PREFETCH_URLS__ !== "undefined" ? __BABEL_SKY_PREFETCH_URLS__[tier] : null;
     const scene = (site.scene = site.scene || {});
+    // The other cloud looks (scene/cloud-look.js) open under plates of their own.
+    if (/[?&]clouds=(film|photoreal|painted)\b/.test(window.location?.search || "")) return;
     if (!url || scene.prefetchedSky || typeof AbortController !== "function") return;
     const controller = new AbortController();
     try {

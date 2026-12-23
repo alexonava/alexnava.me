@@ -1,5 +1,6 @@
 import { Group, Mesh, PlaneGeometry, Quaternion, ShaderMaterial, SphereGeometry } from "three";
 import { starBlending } from "./depth-layers.js";
+import { LOOK_SUN_WHITE, readCloudLook } from "./cloud-look.js";
 
 // The disc's radius in world units.
 export const SOLAR_RADIUS = (6.5 * 1.15 * 0.81) / 2;
@@ -56,7 +57,9 @@ export function seededRandom(seed = 23917) {
   };
 }
 
-const L = SOLAR_LOOK;
+// The path-traced cloud looks warm the clipped disc (cloud-look.js); painted keeps it white.
+const WARM = readCloudLook() !== "painted",
+  L = SOLAR_LOOK;
 // The aureole at h radii past the limb (SOLAR_LOOK.aureole, gone by its reach), shared with the
 // lens.
 export const SOLAR_AUREOLE_GLSL = `
@@ -68,11 +71,11 @@ vec3 solarAureole(float h){
 // its edge, and the lens's wing and the near aureole about it, coming in over the limb, all
 // clipped softly at the camera's white. The disc and the glow both draw it, so they meet
 // seamlessly wherever the disc's silhouette falls.
-const LIGHT = `${SOLAR_AUREOLE_GLSL}
+const LIGHT = `${WARM ? "uniform vec3 uWhite;" : ""}${SOLAR_AUREOLE_GLSL}
 vec3 solarLight(float r){
   float mu=sqrt(max(1.0-r*r,0.0)), h=max(r-1.0,0.0), w=1.0+h/${glsl(L.wing[1])};
   vec3 halo=(solarAureole(h)+mix(${vec3(L.outer)},${vec3(L.inner)},1.0/w)*${glsl(L.wing[0])}/(w*w*w))*smoothstep(${glsl(1 - 3 * L.soft)},1.0,r)*(1.0-smoothstep(${glsl(L.near[0])},${glsl(L.near[1])},r));
-  vec3 light=${glsl(L.exposure)}*${vec3(L.color)}*(1.0-${vec3(L.limb)}*(1.0-mu))*(1.0-smoothstep(${glsl(-L.soft)},${glsl(L.soft)},r-1.0))+halo, q=light/${vec3(L.white)};
+  vec3 light=${glsl(L.exposure)}*${vec3(L.color)}*(1.0-${vec3(L.limb)}*(1.0-mu))*(1.0-smoothstep(${glsl(-L.soft)},${glsl(L.soft)},r-1.0))+halo, q=light/${WARM ? "uWhite" : vec3(L.white)};
   q*=q;
   return light*inversesqrt(sqrt(1.0+q*q));
 }`;
@@ -119,15 +122,20 @@ void main() {
 }
 `;
 
-export function createSolarBody({ parent, camera, position }) {
+export function createSolarBody({ parent, camera, position, profile = {} }) {
   const root = new Group(),
     parentQuaternion = new Quaternion();
   root.name = "solar-body";
   root.position.copy(position);
   parent.add(root);
+  const uniforms = { uWhite: { value: null } },
+    setWhite = ({ postprocessBloom }) =>
+      (uniforms.uWhite.value = LOOK_SUN_WHITE[postprocessBloom === true ? "bloom" : "plain"]);
+  setWhite(profile);
   // The glow goes down first, under the disc.
   const glowMaterial = new ShaderMaterial({
     name: "SolarGlow",
+    uniforms,
     vertexShader: GLOW_VERTEX,
     fragmentShader: GLOW_FRAGMENT,
     transparent: true,
@@ -145,10 +153,14 @@ export function createSolarBody({ parent, camera, position }) {
   root.add(glow);
   const discMaterial = new ShaderMaterial({
     name: "SolarDisc",
+    uniforms,
     vertexShader: DISC_VERTEX,
     fragmentShader: DISC_FRAGMENT,
     transparent: true,
     ...starBlending(true),
+    // The warm looks let the glow, which holds the same light, draw the whole disc over
+    // the sky, so a coloured core never shows a paler ring; the disc still writes its depth.
+    colorWrite: !WARM,
     depthWrite: true,
     depthTest: true,
     fog: false,
@@ -161,6 +173,9 @@ export function createSolarBody({ parent, camera, position }) {
   const controller = {
     lifecycleOrder: 31,
     root,
+    applyQuality(next = {}) {
+      if (!disposed) setWhite(next);
+    },
     update() {
       if (disposed) return false;
       if (camera) {

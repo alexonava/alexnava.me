@@ -235,6 +235,7 @@ function harness({
       },
     },
     atmosphereSystem: { prepareOpening: async () => false, setRevealed() {} },
+    lookPlate: () => "watch",
     invalidateContent() {
       invalidations++;
     },

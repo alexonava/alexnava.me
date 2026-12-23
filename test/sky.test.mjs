@@ -49,6 +49,7 @@ import {
 } from "../src/scene/estate-sky.js";
 import { NEBULA_FRAME } from "../src/scene/celestial-field.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
+import { LOOK_SUN_WHITE } from "../src/scene/cloud-look.js";
 import { flat, source } from "./support/code.mjs";
 
 test("the star's two parts and its resources survive repeated transitions", () => {
@@ -188,7 +189,21 @@ test("the star is a camera's: a clipped warm-white core, a redder limb, a soft e
   assert.ok(
     disc.includes(`float k=1.0+h/${glsl(SOLAR_LOOK.aureole[1])};`) && disc.includes("/(k*k)"),
   );
-  assert.ok(disc.includes(`q=light/vec3(${white.map(glsl).join(",")})`));
+  // The default look warms that white (cloud-look.js), and one part alone draws the whole disc.
+  for (const warm of Object.values(LOOK_SUN_WHITE)) {
+    assert.ok(warm.every((c, i) => c <= white[i] || i === 0));
+    assert.ok(warm[0] > warm[1] && warm[1] > warm[2]);
+  }
+  assert.equal(mesh("solar-disc").material.colorWrite, false);
+  assert.ok(disc.includes("q=light/uWhite") && halo.includes("q=light/uWhite"));
+  // Without a bloom to lighten it the white itself is paler, so every tier shows one sun.
+  const uWhite = plate.material.uniforms.uWhite;
+  assert.equal(uWhite, mesh("solar-disc").material.uniforms.uWhite);
+  assert.equal(uWhite.value, LOOK_SUN_WHITE.plain);
+  controller.applyQuality({ postprocessBloom: true });
+  assert.equal(uWhite.value, LOOK_SUN_WHITE.bloom);
+  controller.applyQuality({ postprocessBloom: false });
+  assert.equal(uWhite.value, LOOK_SUN_WHITE.plain);
   assert.ok(disc.includes("return light*inversesqrt(sqrt(1.0+q*q));"));
   // No texture or unrest: a clipped disc shows none.
   assert.doesNotMatch(disc + halo, /noise3|cells\(|bristle|spot|uTime|uBreath|uLean/);
@@ -207,28 +222,40 @@ test("the star holds still: no breath, lean or shimmer, so a pause or reduced mo
     camera: new PerspectiveCamera(),
     position: new Vector3(0, 0, -60),
   });
-  // Nothing of it runs on a clock: its shaders take no uniforms.
-  controller.root.traverse((o) => {
-    if (o.isMesh) assert.deepEqual(Object.keys(o.material.uniforms), [], o.name);
-  });
+  // Nothing of it runs on a clock: its shaders take one uniform, the camera's white, which the
+  // quality tier alone sets and no update touches.
+  const white = controller.root.getObjectByName("solar-glow").material.uniforms.uWhite.value;
+  const still = () =>
+    controller.root.traverse((o) => {
+      if (!o.isMesh) return;
+      assert.deepEqual(Object.keys(o.material.uniforms), ["uWhite"], o.name);
+      assert.equal(o.material.uniforms.uWhite.value, white, o.name);
+    });
+  still();
   for (const state of [
     { elapsedSeconds: 0 },
     { elapsedSeconds: 9 },
     { elapsedSeconds: 15, reducedMotion: true },
   ])
     assert.equal(controller.update(state), true);
+  still();
   controller.dispose();
 });
 
-function skyMaterial() {
-  return createEstateSkyMaterial({
-    skyTopColor: 0x181d2d,
-    skyBottomColor: 0x4f4d55,
-    skyGlowColor: 0xc0895d,
-    sunDirection: new Vector3(32, 28, 14).normalize(),
-    sunColor: 0xdfb882,
-    shellOpacity: 0.52,
-  });
+// The cel sky (?clouds=painted), whose own field most of these checks read.
+function skyMaterial(look = "painted") {
+  return createEstateSkyMaterial(
+    {
+      skyTopColor: 0x181d2d,
+      skyBottomColor: 0x4f4d55,
+      skyGlowColor: 0xc0895d,
+      sunDirection: new Vector3(32, 28, 14).normalize(),
+      sunColor: 0xdfb882,
+      shellOpacity: 0.52,
+    },
+    null,
+    look,
+  );
 }
 
 test("nebula quality and film state reach a late-bound sky", () => {
@@ -328,14 +355,18 @@ test("film makes the sky opaque and restores its baseline compositing", () => {
 
 test("estate sky keeps one world-space shell and defaults its optional cloud plate off", () => {
   const direction = new Vector3(1, 2, 3).normalize();
-  const material = createEstateSkyMaterial({
-    skyTopColor: 0x112233,
-    skyBottomColor: 0x334455,
-    skyGlowColor: 0x445566,
-    sunColor: 0xffbb77,
-    sunDirection: direction,
-    shellOpacity: 0.9,
-  });
+  const material = createEstateSkyMaterial(
+    {
+      skyTopColor: 0x112233,
+      skyBottomColor: 0x334455,
+      skyGlowColor: 0x445566,
+      sunColor: 0xffbb77,
+      sunDirection: direction,
+      shellOpacity: 0.9,
+    },
+    null,
+    "painted",
+  );
   assert.equal(material.uniforms.uFilm.value, 0);
   assert.equal(material.uniforms.sunDirection.value, direction);
   assert.equal(material.uniforms.topColor.value.getHex(), 0x112233);
@@ -363,10 +394,11 @@ test("estate sky keeps one world-space shell and defaults its optional cloud pla
 });
 
 test("film clouds keep defined low-sky silhouettes while low quality retains its original fade", () => {
-  const material = createEstateSkyMaterial({
-    sunDirection: new Vector3(0, 1, 0),
-    shellOpacity: 0.52,
-  });
+  const material = createEstateSkyMaterial(
+    { sunDirection: new Vector3(0, 1, 0), shellOpacity: 0.52 },
+    null,
+    "painted",
+  );
   const smoothstep = (a, b, x) => {
     const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
@@ -774,7 +806,10 @@ return 1.-smoothstep(0.,${textReach},length(f));}`,
   assert.match(material.vertexShader, /vCloudClip = gl_Position;/);
   assert.deepEqual(material.uniforms.slateText.value, { x: 2, y: 2, z: -1, w: -1 });
   const guard = { slateText: { value: {} }, slateAspect: { value: 1 } };
-  const guarded = createEstateSkyMaterial({ sunDirection: new Vector3(0, 1, 0) }, guard);
+  const guarded = createEstateSkyMaterial(
+    { sunDirection: new Vector3(0, 1, 0), shellOpacity: 0.52 },
+    guard,
+  );
   assert.equal(guarded.uniforms.slateText, guard.slateText);
   assert.equal(guarded.uniforms.slateAspect, guard.slateAspect);
   guarded.dispose();

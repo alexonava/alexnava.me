@@ -10,15 +10,19 @@ import { createSceneRendering } from "../src/scene/rendering.js";
 import { FILM_UNTONE_GLSL } from "../src/scene/film-light.js";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
 
-const skyMaterial = () =>
-  createEstateSkyMaterial({
-    skyTopColor: 0x181d2d,
-    skyBottomColor: 0x4f4d55,
-    skyGlowColor: 0xc0895d,
-    sunDirection: new Vector3(32, 28, 14).normalize(),
-    sunColor: 0xdfb882,
-    shellOpacity: 0.52,
-  });
+const skyMaterial = (look) =>
+  createEstateSkyMaterial(
+    {
+      skyTopColor: 0x181d2d,
+      skyBottomColor: 0x4f4d55,
+      skyGlowColor: 0xc0895d,
+      sunDirection: new Vector3(32, 28, 14).normalize(),
+      sunColor: 0xdfb882,
+      shellOpacity: 0.52,
+    },
+    null,
+    look,
+  );
 
 // A renderer that links programs in parallel and records what it compiles.
 function parallelRenderer() {
@@ -325,7 +329,7 @@ test("the real renderer's bounded poll snapshots programs instead of polling mut
 test("the environment is the film sky shell's own shader, with the moon's glow, the ranges and the ground", () => {
   const renderer = parallelRenderer(),
     environment = createNightEnvironment(renderer, { keyDirection: [32, 28, 14] }),
-    sky = skyMaterial();
+    sky = skyMaterial("painted");
   const liveCloud = new Texture();
   let cloudDisposals = 0;
   liveCloud.addEventListener("dispose", () => cloudDisposals++);
@@ -391,12 +395,41 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
   liveCloud.dispose();
 });
 
+test("the default look's capture follows the live plate's window and adds only the low suns' fill", () => {
+  const renderer = parallelRenderer(),
+    environment = createNightEnvironment(renderer, { keyDirection: [32, 28, 14] }),
+    sky = skyMaterial();
+  environment.setSky(sky, 0.52);
+  const [, , scene] = renderer.calls.find(([kind]) => kind === "compile");
+  const { uniforms, fragmentShader } = scene.children[0].material;
+  // The same uniform objects, so a cut's plate, its window and its turn reach it on refresh().
+  for (const name of [
+    "uCloudMap",
+    "uCloudMix",
+    "uPlateTurn",
+    "uPlateAz",
+    "uPlateAlt",
+    "uPlateTop",
+    "uPlateSun",
+    "uLowFill",
+  ])
+    assert.equal(uniforms[name], sky.uniforms[name], name);
+  // The fill is the capture's alone: the sky on screen never draws it.
+  assert.ok(fragmentShader.includes("if(uLowFill>0.)col+="));
+  assert.ok(!sky.fragmentShader.includes("uLowFill"));
+  sky.dispose();
+  environment.dispose();
+});
+
 test("the published, compacted sky shader keeps the environment's anchor", async () => {
   const source = compactShaderSource(
     await readFile(new URL("../src/scene/estate-sky.js", import.meta.url), "utf8"),
   );
   assert.equal(source.split("gl_FragColor=uFilm>.5?").length - 1, 1);
-  assert.match(source, /col=mix\(col,cloudCol,cover\*\.94\);\s*\}\s*\}\s*gl_FragColor=uFilm>\.5\?/);
+  assert.match(
+    source,
+    /col=mix\(col,cloudCol,cover\*\.94\);\s*\}\s*`\s*\}\}\s*gl_FragColor=uFilm>\.5\?/,
+  );
 });
 
 test("a capture that cannot draw fails once, quietly, and never retries", () => {
