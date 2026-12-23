@@ -367,6 +367,17 @@ function takePreparedArchitecture(asset, role) {
   return record;
 }
 
+// On high an edge pixel's samples can lie on a twig its centre misses. Shaded at the centre the twig is
+// read past its own rim, where its normal runs on: beads of light and dark along every thin
+// branch. A centroid varying is read inside the samples covered; without samples (balanced, lean,
+// low) that is the centre, as ever.
+export function shadeInside(shader) {
+  const centroid = (way) =>
+    `#if __VERSION__ >= 300\n#undef varying\n#define varying centroid ${way}\n#endif\n`;
+  shader.vertexShader = centroid("out") + shader.vertexShader;
+  shader.fragmentShader = centroid("in") + shader.fragmentShader;
+}
+
 // textGuard: the ground's createSlateContacts() uniforms, for the bark's guards
 // beside Contact (BARK_TEXT_LIGHTS) and, by the shot's shares, its glints behind
 // the name and intro (BARK_TEXT_GLINT); the tree takes these, the rocks their
@@ -408,10 +419,13 @@ roughnessFactor = mix(roughnessFactor, ${ROOT_MOSS.roughness.toFixed(2)}, babelM
     };
     material.userData.babelGrade = { role, uniforms };
     material.customProgramCacheKey = () =>
-      `babel-estate-material-v14-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
+      `babel-estate-material-v15-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
-      if (role === "tree") shader.uniforms.babelBreeze = TREE_BREEZE;
+      if (role === "tree") {
+        shader.uniforms.babelBreeze = TREE_BREEZE;
+        shadeInside(shader);
+      }
       shader.vertexShader = shader.vertexShader
         .replace(
           "#include <common>",

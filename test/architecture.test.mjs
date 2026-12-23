@@ -205,6 +205,27 @@ function materialShader(material) {
   return shader;
 }
 
+test("a twig is shaded inside the samples it covers, in both stages, and only where the card can", () => {
+  const source = sourceAsset(false),
+    tree = materialFor(source, 1, "tree"),
+    { vertexShader, fragmentShader } = materialShader(tree),
+    rock = materialShader(materialFor(source, 1, "rock"));
+  // Ahead of every varying, three's own among them (it defines the word before this text). The
+  // stages must agree, or the program would not link.
+  assert.ok(
+    vertexShader.startsWith(
+      "#if __VERSION__ >= 300\n#undef varying\n#define varying centroid out\n#endif\n",
+    ),
+  );
+  assert.ok(
+    fragmentShader.startsWith(
+      "#if __VERSION__ >= 300\n#undef varying\n#define varying centroid in\n#endif\n",
+    ),
+  );
+  assert.doesNotMatch(rock.vertexShader + rock.fragmentShader, /centroid/);
+  tree.dispose();
+});
+
 test("the crown moves in a light breeze that pauses with the visitor, and its shadows rest", () => {
   const source = sourceAsset(false),
     tree = materialShader(materialFor(source, 1, "tree")),
