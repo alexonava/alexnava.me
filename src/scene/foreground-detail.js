@@ -810,7 +810,7 @@ transformed.y-=.02*(1.-foregroundKeep);
 #include <project_vertex>`,
       );
   };
-  material.customProgramCacheKey = () => "estate-grass-v3+foreground-v2";
+  material.customProgramCacheKey = () => "estate-grass-v4+foreground-v2";
   material.userData.foregroundViewport = viewport;
   material.userData.foregroundScale = scale;
   material.userData.foregroundFade = fade;

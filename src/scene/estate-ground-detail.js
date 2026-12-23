@@ -13,7 +13,7 @@ import { DEPTH_LAYER, stampDepthLayer } from "./depth-layers.js";
 import { mistHook } from "./drifting-mist.js";
 import { flashHook } from "./film-light.js";
 import { ESTATE, estatePathDistance, estatePoint } from "./estate-layout.js";
-import { GRASS_MOOD, GROWTH_SHOT } from "./film-light.js";
+import { COAST_MOOD, GRASS_MOOD, GROWTH_SHOT } from "./film-light.js";
 import { rockKeepouts } from "./rock-scatter.js";
 import { SLATE_PUDDLES, SLATE_STREAMS, riverAt, streamLines } from "./mud-ground.js";
 
@@ -101,8 +101,11 @@ if (grassInside > 0.0) diffuseColor.rgb = grassBase*mix(vColor, vGrassColor, gra
 export const GRASS_THROUGH = Object.freeze({ through: 0.3, forward: 0.6 });
 // Where the shot has no growth (film-light.js GROWTH_SHOT) the stones and litter take the sky's
 // light, as the ground they lie on does (this much of the air's colour, all of it from above).
-// Without it a stone's shaded side was a black disc on lit soil.
+// Without it a stone's shaded side was a black disc on lit soil. On the coast's dark bedrock
+// (film-light.js COAST_MOOD) they are of its own dark stone, `STONE_COAST` of their colour: the
+// plain's pale pebbles lay on it like salt.
 export const STONE_SKY = 5;
+export const STONE_COAST = 0.6;
 const STONE_LIGHT = `#include <lights_fragment_end>
 #ifdef USE_FOG
 reflectedLight.indirectDiffuse += (1.-grassShot)*(1.-step(1e-4, vGrassUp))*${STONE_SKY.toFixed(2)}*fogColor*(.5+.5*dot(normal, viewMatrix[1].xyz))*BRDF_Lambert(diffuseColor.rgb);
@@ -120,6 +123,7 @@ export function grassMaterial() {
     shader.uniforms.grassTime = time;
     shader.uniforms.grassInside = GRASS_MOOD;
     shader.uniforms.grassShot = GROWTH_SHOT;
+    shader.uniforms.grassCoast = COAST_MOOD;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -132,9 +136,12 @@ export function grassMaterial() {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        `#include <common>\nvarying float vGrassUp;\nuniform float grassInside;\nuniform float grassShot;\n${GRASS_INSIDE}`,
+        `#include <common>\nvarying float vGrassUp;\nuniform float grassInside;\nuniform float grassShot, grassCoast;\n${GRASS_INSIDE}`,
       )
-      .replace("#include <color_fragment>", GRASS_INSIDE_COLOR)
+      .replace(
+        "#include <color_fragment>",
+        `${GRASS_INSIDE_COLOR}\ndiffuseColor.rgb *= 1.-${(1 - STONE_COAST).toFixed(2)}*grassCoast*(1.-step(1e-4, vGrassUp));`,
+      )
       .replace("#include <lights_fragment_end>", STONE_LIGHT)
       .replace(
         "#include <lights_lambert_pars_fragment>",
@@ -145,7 +152,7 @@ export function grassMaterial() {
         "#include <normal_fragment_begin>\nnormal = normalize(mix(normal, (viewMatrix*vec4(0., 1., 0., 0.)).xyz, vGrassUp));",
       );
   };
-  material.customProgramCacheKey = () => "estate-grass-v3";
+  material.customProgramCacheKey = () => "estate-grass-v4";
   material.userData.grassTime = time;
   // A lightning flash after the lights (film-light.js flashHook()) and the drifting
   // mist after the fog (drifting-mist.js): the growth, litter and rushes.

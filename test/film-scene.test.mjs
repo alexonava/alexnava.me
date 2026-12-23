@@ -25,8 +25,9 @@ import {
   prepareEstateGroundDetail,
   estatePathDistance,
   streamDistance,
+  STONE_COAST,
 } from "../src/scene/estate-ground-detail.js";
-import { GRASS_MOOD, GROWTH_SHOT } from "../src/scene/film-light.js";
+import { COAST_MOOD, GRASS_MOOD, GROWTH_SHOT } from "../src/scene/film-light.js";
 import { rockKeepouts } from "../src/scene/rock-scatter.js";
 import { createSceneEnvironment } from "../src/scene/environment.js";
 
@@ -672,6 +673,15 @@ test("a shot's grassInside reads the grass's colour inside its blades, and at 0 
     shader.fragmentShader,
     /reflectedLight\.indirectDiffuse \+= \(1\.-grassShot\)\*\(1\.-step\(1e-4, vGrassUp\)\)\*5\.00\*fogColor/,
   );
+  // On the coast's dark bedrock the stones and litter are darker too; the blades never are.
+  assert.equal(shader.uniforms.grassCoast, COAST_MOOD);
+  assert.equal(COAST_MOOD.value, 0);
+  assert.ok(STONE_COAST > 0.4 && STONE_COAST < 1);
+  assert.ok(
+    shader.fragmentShader.includes(
+      `#endif\ndiffuseColor.rgb *= 1.-${(1 - STONE_COAST).toFixed(2)}*grassCoast*(1.-step(1e-4, vGrassUp));\n`,
+    ),
+  );
   assert.equal(GRASS_MOOD.value, 0);
   // A centroid copy of the vertex colour, only where GLSL 3 has centroid
   // (WebGL2, where the film is multisampled), taken after color_vertex sets it.
@@ -686,7 +696,7 @@ test("a shot's grassInside reads the grass's colour inside its blades, and at 0 
   // mood's share replaces it with the colour inside the blade.
   assert.match(
     shader.fragmentShader,
-    /uniform float grassInside;[^]*vec3 grassBase = diffuseColor\.rgb;\n#include <color_fragment>\n#if __VERSION__ >= 300\nif \(grassInside > 0\.0\) diffuseColor\.rgb = grassBase\*mix\(vColor, vGrassColor, grassInside\);\n#endif\n#include <normal_fragment_begin>/,
+    /uniform float grassInside;[^]*vec3 grassBase = diffuseColor\.rgb;\n#include <color_fragment>\n#if __VERSION__ >= 300\nif \(grassInside > 0\.0\) diffuseColor\.rgb = grassBase\*mix\(vColor, vGrassColor, grassInside\);\n#endif\n[^\n]*grassCoast[^\n]*\n#include <normal_fragment_begin>/,
   );
   // Every growth material shares the one mood.
   const other = createEstateGroundDetail(groundHeight),
