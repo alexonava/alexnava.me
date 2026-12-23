@@ -1,13 +1,13 @@
 // The film storm's lightning (src/scene/lightning.js): its seeded schedule and
-// the flash limit, the reference banks it keeps off, the bolt's path, the
-// subsystem's flash on the sky, the film's materials, the ground and the
+// the flash limit, the sky it keeps off, the bolt's path, the
+// subsystem's flash on the film's materials, the ground and the
 // mist (never the scene's lights or the moon rim) and its holds, the flash's
 // guarded term (film-light.js flashHook()), and the shaders and wiring that
 // carry it.
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Group, PerspectiveCamera, Vector3, Vector4 } from "three";
+import { Group, PerspectiveCamera, Vector3 } from "three";
 import {
   LIGHTNING,
   boltPath,
@@ -17,30 +17,30 @@ import {
   lightningPulse,
   lightningRandom,
   lightningTier,
-  referenceKeep,
+  outsideKept,
   skyDirection,
 } from "../src/scene/lightning.js";
 import { STAR_LAYER } from "../src/scene/depth-layers.js";
+import { CLOUD_TEXT_REACH } from "../src/scene/estate-sky.js";
 import {
-  CLOUD_RESHAPE,
-  CLOUD_VORTEX,
-  FLASH_REFERENCE,
-  FLASH_SKY,
-} from "../src/scene/estate-sky.js";
-import { FLASH_GROUND, FLASH_UNIFORMS, flashHook, lendFlashText } from "../src/scene/film-light.js";
+  FLASH_GROUND,
+  FLASH_UNIFORMS,
+  flashHook,
+  lendFlashText,
+  STORM_MONTHS,
+} from "../src/scene/film-light.js";
 import { MIST_UNIFORMS } from "../src/scene/drifting-mist.js";
 import { flat, source } from "./support/code.mjs";
 
 // The entry's shared values the lazy chunk borrows (index.js `lib`).
 const lib = {
   STAR_LAYER,
-  CLOUD_RESHAPE,
-  FLASH_REFERENCE,
+  CLOUD_TEXT_REACH,
   MIST_UNIFORMS,
   FLASH_GROUND,
   FLASH_UNIFORMS,
 };
-const keep = (direction) => referenceKeep(direction, FLASH_REFERENCE);
+const keep = (direction) => outsideKept(direction);
 
 // Every pulse peak an event list holds.
 const peaksOf = (events) => events.flatMap((event) => event.peaks.map((p) => p.t));
@@ -80,7 +80,6 @@ test("the storm's lightning is occasional, calm and off nothing but a debug over
   const balanced = lightningTier(LIGHTNING, "balanced");
   assert.equal(balanced.bolt.draw, false, "phones draw no bolt");
   assert.equal(balanced.bolt.chance, 0);
-  assert.equal(balanced.sky.thin, 0, "and a plain glow");
   assert.equal(lightningTier(LIGHTNING, "high"), LIGHTNING);
   assert.equal(balanced.relight.fill, LIGHTNING.relight.fill, "a tier overrides only its own");
   // The watch looks up at least 15 degrees, so its flickers rise into the frame
@@ -156,19 +155,13 @@ test("a pulse rises over its attack and falls to exactly nothing", () => {
   assert.equal(only.at(24, "The watch").forced.shot, "The watch");
 });
 
-test("a flash keeps exactly off The watch's reference banks, its crop's span", () => {
-  // The crop spans azimuths 122-174 from radius 1.13 out (estate-sky.js);
-  // FLASH_REFERENCE zeroes at least that, inside the reshaping's own wedge.
-  assert.ok(FLASH_REFERENCE.wedge[1] <= 122 && FLASH_REFERENCE.wedge[2] >= 174);
-  assert.ok(FLASH_REFERENCE.radius[1] <= 1.13);
-  assert.ok(FLASH_REFERENCE.wedge[0] >= CLOUD_RESHAPE.wedge[0]);
-  assert.ok(FLASH_REFERENCE.wedge[3] <= CLOUD_RESHAPE.wedge[3]);
+test("a flash keeps wholly off the sky beside The watch's name", () => {
   for (let az = 122.5; az <= 173.5; az += 1.5)
     for (const alt of [-2, 0, 3, 8, 15, 25, 33])
       assert.equal(keep(skyDirection(az, alt)), 0, `az ${az} alt ${alt}`);
   for (const az of [0, 60, 100, 200, 300])
     for (const alt of [2, 10, 30]) assert.equal(keep(skyDirection(az, alt)), 1);
-  assert.ok(keep(skyDirection(150, 70)) === 1, "the zenith beyond the crop is free");
+  assert.ok(keep(skyDirection(150, 70)) === 1, "the zenith is free");
 });
 
 test("a bolt's path is seeded, jagged, branching and reaches below the crest", () => {
@@ -206,14 +199,6 @@ function lookToward(az, alt = 4) {
   camera.updateProjectionMatrix();
   return camera;
 }
-function skyUniforms() {
-  return {
-    uFlash: { value: new Vector4(0, 1, 0, 0) },
-    uFlashGlow: { value: new Vector4() },
-    uFlashTone: { value: new Vector4() },
-    uFlashCore: { value: 0 },
-  };
-}
 function lightningRig({
   az = 20,
   forceAt = [],
@@ -224,7 +209,6 @@ function lightningRig({
   date = new Date(2026, 9, 13),
   ...rest
 } = {}) {
-  const sky = skyUniforms();
   const parent = new Group();
   const state = { shot, film: true, cutIn: Infinity };
   const grey = { r: 1, g: 1, b: 1 };
@@ -239,7 +223,6 @@ function lightningRig({
     camera: lookToward(az),
     rendering: { lights },
     textGuard,
-    sky,
     film: () => state.film,
     shot: () => state.shot,
     cutIn: () => state.cutIn,
@@ -252,7 +235,7 @@ function lightningRig({
     for (let i = 0; i < Math.round(seconds * 60); i++)
       lightning.update({ deltaSeconds: 1 / 60, ...options });
   };
-  return { lightning, sky, state, step, bolt: parent.children[0] };
+  return { lightning, state, step, bolt: parent.children[0] };
 }
 
 test("the storm comes only in October, by the visitor's own calendar", () => {
@@ -274,18 +257,15 @@ test("the storm comes only in October, by the visitor's own calendar", () => {
   }
 });
 
-test("a flash lights the banks, the film's materials, the ground and the mist, then nothing", () => {
+test("a flash lights the film's materials, the ground and the mist, then nothing", () => {
   const L = FLASH_UNIFORMS.babelFlashLight.value;
   const rig = lightningRig({ forceAt: [{ at: 2, u: 0.7, v: 0.6, bolt: true, strength: 1 }] });
   rig.step(1.9);
-  assert.equal(rig.sky.uFlash.value.w, 0, "nothing before the event");
+  assert.equal(rig.lightning.state.level, 0, "nothing before the event");
   assert.equal(L.w, 0);
   rig.step(0.1);
   assert.ok(Math.abs(rig.lightning.state.time - 2) < 1e-9);
-  assert.ok(rig.sky.uFlash.value.w > 0.99, "the peak");
-  assert.ok(Math.abs(new Vector3(...rig.sky.uFlash.value).length() - 1) < 1e-6);
-  assert.equal(rig.sky.uFlashGlow.value.y, LIGHTNING.sky.gain);
-  assert.equal(rig.sky.uFlashCore.value, LIGHTNING.sky.core);
+  assert.ok(rig.lightning.state.level > 0.99, "the peak");
   // The flash's light on the film's materials: from the cool fill's side for a
   // flash in view, its sky a share of the hemisphere's, the text guard; no rim.
   const { relight } = LIGHTNING;
@@ -309,7 +289,7 @@ test("a flash lights the banks, the film's materials, the ground and the mist, t
   assert.ok(rig.bolt.geometry.drawRange.count > 0);
   assert.ok(rig.bolt.material.uniforms.uLevel.value > 1);
   rig.step(1.5);
-  assert.equal(rig.sky.uFlash.value.w, 0, "gone after the event");
+  assert.equal(rig.lightning.state.level, 0, "gone after the event");
   assert.equal(L.w, 0);
   assert.deepEqual(L.toArray(), [0, 0, 0, 0]);
   assert.deepEqual(FLASH_UNIFORMS.babelFlashSky.value.toArray(), [0, 0, 0, 0]);
@@ -340,7 +320,8 @@ test("a flash beside the frame lights the subjects from its side", () => {
   const rig = lightningRig({ forceAt: [{ at: 1, u: 2.4, v: 0.6, strength: 1 }] });
   rig.step(1);
   const key = FLASH_UNIFORMS.babelFlashKey.value,
-    flash = new Vector3(...rig.sky.uFlash.value).normalize(),
+    { azimuth, altitude } = rig.lightning.state.event,
+    flash = skyDirection(azimuth, altitude),
     fill = new Vector3(-30, 22, -28).normalize();
   assert.ok(
     key.distanceTo(flash) < 0.3 * fill.distanceTo(flash),
@@ -374,7 +355,7 @@ test("a bolt's leader grows down before its first stroke", () => {
   const u = rig.bolt.material.uniforms;
   assert.ok(u.uGrow.value > 0 && u.uGrow.value < 0.6);
   assert.ok(u.uLevel.value > 0 && u.uLevel.value < LIGHTNING.bolt.brightness);
-  assert.equal(rig.sky.uFlash.value.w, 0, "no flash until the stroke");
+  assert.equal(rig.lightning.state.level, 0, "no flash until the stroke");
   assert.equal(FLASH_UNIFORMS.babelFlashLight.value.w, 0);
   rig.lightning.dispose();
 });
@@ -384,7 +365,6 @@ test("disposing mid-flash leaves no flash behind", () => {
   rig.step(1);
   assert.ok(FLASH_UNIFORMS.babelFlashLight.value.w > 0.99);
   rig.lightning.dispose();
-  assert.equal(rig.sky.uFlash.value.w, 0);
   assert.equal(FLASH_UNIFORMS.babelFlashLight.value.w, 0);
   assert.equal(MIST_UNIFORMS.mistFlash.value.w, 0);
   assert.equal(FLASH_GROUND.babelFlash.value.x, 0);
@@ -397,33 +377,33 @@ test("lightning holds with the scene and never flashes under reduced motion", ()
   rig.step(5, { motionPaused: true });
   assert.ok(Math.abs(rig.lightning.state.time - 0.5) < 1e-9, "a pause holds its clock");
   rig.step(0.5);
-  const lit = rig.sky.uFlash.value.w;
+  const lit = rig.lightning.state.level;
   assert.ok(lit > 0.99);
   rig.step(3, { motionPaused: true });
-  assert.equal(rig.sky.uFlash.value.w, lit, "a held flash holds still");
+  assert.equal(rig.lightning.state.level, lit, "a held flash holds still");
   rig.step(3, { reducedMotion: true });
-  assert.equal(rig.sky.uFlash.value.w, 0, "reduced motion: no flash");
+  assert.equal(rig.lightning.state.level, 0, "reduced motion: no flash");
   assert.ok(Math.abs(rig.lightning.state.time - 1) < 1e-9, "and no clock");
   const off = lightningRig({ forceAt: [{ at: 1, u: 0.7, v: 0.6 }] });
   off.state.film = false;
   off.step(1);
-  assert.equal(off.sky.uFlash.value.w, 0, "only in film");
+  assert.equal(off.lightning.state.level, 0, "only in film");
   assert.equal(FLASH_UNIFORMS.babelFlashLight.value.w, 0);
 });
 
 test("a cut ends a flash, whose place belonged to the shot before", () => {
   const rig = lightningRig({ forceAt: [{ at: 1, u: 0.7, v: 0.6, strength: 1 }] });
   rig.step(1);
-  assert.ok(rig.sky.uFlash.value.w > 0.99);
+  assert.ok(rig.lightning.state.level > 0.99);
   rig.state.shot = "Lantern study";
   rig.step(1 / 60);
-  assert.equal(rig.sky.uFlash.value.w, 0);
+  assert.equal(rig.lightning.state.level, 0);
   assert.equal(FLASH_UNIFORMS.babelFlashLight.value.w, 0);
   assert.equal(rig.lightning.state.event, null, "no stale event");
 });
 
-test("no flash centres on the reference banks and no bolt reaches them", () => {
-  // Facing the crop's azimuths, the schedule's flashes find the sky beside them.
+test("no flash centres on the kept-out sky and no bolt reaches it", () => {
+  // Facing its azimuths, the schedule's flashes find the sky beside them.
   for (const az of [130, 150, 170, 180]) {
     const rig = lightningRig({ az, first: 0.5, interval: [1.2, 1.6], bolt: { chance: 0.5 } });
     let lit = 0;
@@ -447,7 +427,7 @@ test("no flash centres on the reference banks and no bolt reaches them", () => {
 });
 
 test("a tall bolt keeps its size where it fits and falls back to shorter ones before going without", () => {
-  // The owner's tall bolts, facing the reference banks' edge, where many don't fit.
+  // The owner's tall bolts, facing the kept-out sky's edge, where many don't fit.
   const big = { ...LIGHTNING.bolt, chance: 1, top: [26, 40], lean: 7, branches: [5, 9] };
   const run = (fallback) => {
     const rig = lightningRig({
@@ -509,7 +489,7 @@ test("a bolt keeps its gap from the name, the intro and Contact", () => {
 test("balanced draws no bolt, even a forced one", () => {
   const rig = lightningRig({ tier: "balanced", forceAt: [{ at: 1, u: 0.7, v: 0.6, bolt: true }] });
   rig.step(1);
-  assert.ok(rig.sky.uFlash.value.w > 0);
+  assert.ok(rig.lightning.state.level > 0);
   assert.equal(rig.lightning.state.event.bolt, false);
   assert.equal(rig.bolt.visible, false);
 });
@@ -629,29 +609,7 @@ test("a flash dims to nothing by a tour cut's capture, so the kept frame never h
   assert.equal(bolt(0, leaderAt), 0, "nor a leader");
 });
 
-test("the sky draws the flash in the banks, off the crop and the text, never in the environment", () => {
-  const sky = flat(source("src/scene/estate-sky.js"));
-  assert.ok(sky.includes("if(uFlash.w>0.){"), "the shell's glow costs nothing between flashes");
-  const [w0, w1, w2, w3] = FLASH_REFERENCE.wedge.map((v) => v.toFixed(1));
-  assert.ok(sky.includes("const { wedge: flashWedge, radius: flashRadius } = FLASH_REFERENCE;"));
-  assert.ok(
-    sky.includes(
-      "(1.-smoothstep(${glslFloat(flashWedge[0])},${glslFloat(flashWedge[1])},cloudAz)*(1.-smoothstep(${glslFloat(flashWedge[2])},${glslFloat(flashWedge[3])},cloudAz))*smoothstep(${glslFloat(flashRadius[0])},${glslFloat(flashRadius[1])},bl))",
-    ),
-  );
-  assert.ok(sky.includes("*(1.-max(cloudText,1.-smoothstep(0.,uFlashTone.w,length(fa))))"));
-  // The open sky lifts only in the banks' soft edges (near their cover threshold, times
-  // the cover), so the cel step never cuts a lone disc or a slab of light out of clear sky.
-  assert.ok(
-    sky.includes(
-      "col+=uFlashTone.rgb*fl*fg*uFlashGlow.z*smoothstep(${glslFloat(FLASH_SKY.near[0])},${glslFloat(FLASH_SKY.near[1])},d)*cover;",
-    ),
-  );
-  assert.equal(FLASH_SKY.near[1], 0.548, "full at the banks' cover threshold");
-  assert.ok(FLASH_SKY.near[0] > 0.3 && FLASH_SKY.near[0] < FLASH_SKY.near[1]);
-  assert.ok([w0, w1, w2, w3].every((v) => Number.isFinite(Number(v))));
-  const environment = flat(source("src/scene/night-environment.js"));
-  assert.ok(environment.includes("uFlash: { value: new Vector4(0, 1, 0, 0) }"));
+test("the ground, the water and the mist take the flash off the text", () => {
   const ground = flat(source("src/scene/mud-ground.js"));
   assert.ok(!ground.includes("babelFillAim"), "the slate's fill keeps its fixed direction");
   assert.ok(
@@ -681,7 +639,7 @@ test("index.js fetches the lightning only in season and wires it in film, by sho
   assert.doesNotMatch(index, /from "\.\/lightning\.js"/);
   assert.ok(
     index.includes(
-      'if (vortexSeason) import("./lightning.js") .then(({ createLightning }) => { if (runtimeDisposed) return;',
+      'if (STORM_MONTHS.includes(sceneDate.getMonth() + 1)) import("./lightning.js") .then(({ createLightning }) => { if (runtimeDisposed) return;',
     ),
   );
   // The flash's text boxes are lent before any film material links, in any month.
@@ -698,8 +656,10 @@ test("index.js fetches the lightning only in season and wires it in film, by sho
     ),
   );
   assert.ok(index.includes('if (openingShaderStarted || canvasShown) warmShaders("lightning");'));
-  // Its season is the maelstrom's, read before the chunk is fetched.
-  assert.deepEqual([...LIGHTNING.months], [...CLOUD_VORTEX.months]);
+  // The entry's own copy of its season, read before the chunk is fetched, by one date.
+  assert.deepEqual([...LIGHTNING.months], [...STORM_MONTHS]);
+  assert.equal(index.match(/new Date\(/g).length, 1, "one date for the whole storm");
+  assert.match(index, /createLightning\(\{ lib: \{[^}]*\}, [^}]*date: sceneDate,? \}\)/);
   // A lazy chunk imports only Three.js; the entry lends what it shares.
   assert.deepEqual(
     [...source("src/scene/lightning.js").matchAll(/from "([^"]+)"/g)].map((m) => m[1]),
@@ -707,7 +667,7 @@ test("index.js fetches the lightning only in season and wires it in film, by sho
   );
   assert.ok(
     index.includes(
-      "lib: { STAR_LAYER, CLOUD_RESHAPE, FLASH_REFERENCE, MIST_UNIFORMS, FLASH_GROUND, FLASH_UNIFORMS },",
+      "lib: { STAR_LAYER, CLOUD_TEXT_REACH, MIST_UNIFORMS, FLASH_GROUND, FLASH_UNIFORMS },",
     ),
   );
   assert.ok(index.includes("film: () => filmActive,"));
@@ -720,7 +680,6 @@ test("index.js fetches the lightning only in season and wires it in film, by sho
       "tourCutIn = cameraTour?.running && tourPhase !== null ? Math.max(0, (1 - tourPhase) * cameraTour.state.dwell) : Infinity;",
     ),
   );
-  assert.ok(index.includes("sky: skyShell.material.uniforms,"));
   assert.ok(index.includes("textGuard: groundContacts,"));
   assert.ok(index.includes("if (qualityDebug) qualityDebug.lightning = lightning.state;"));
 });

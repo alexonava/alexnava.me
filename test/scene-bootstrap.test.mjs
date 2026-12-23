@@ -289,7 +289,7 @@ test("the hidden canvas idles until the reveal, which marks it and lets the rock
   );
   assert.match(
     index,
-    /if \(sceneShown && !canvasShown\) \{ markScene\("reveal"\); revealTime = elapsedTime; cameraTour\?\.reset\(\); stopOpeningPreparation\(\); rockScatter\.setRevealed\(\); atmosphereSystem\.setRevealed\(opening\.view === "watch"\); groundTextures\.update\?\.\(\{ revealed: true \}\); openingBackgroundStarted = true;[^]*?deferredWarmups\.clear\(\); \}/,
+    /if \(sceneShown && !canvasShown\) \{ markScene\("reveal"\); revealTime = elapsedTime; cameraTour\?\.reset\(\); stopOpeningPreparation\(\); rockScatter\.setRevealed\(\); atmosphereSystem\.setRevealed\(\); groundTextures\.update\?\.\(\{ revealed: true \}\); openingBackgroundStarted = true;[^]*?deferredWarmups\.clear\(\); \}/,
   );
 });
 
@@ -518,7 +518,7 @@ test("a cut to a tree shot waits for the film's own ground, which may land while
   assert.match(index, /filmDetailReady\.then\(\(detail\) => detail && warmShaders\("grass"\)\);/);
   assert.match(
     index,
-    /if \(cinematic\.shot !== vortexShot\) \{ commitShotSky\(shotSun, letterboxShare\(width, height\)\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); growthRoot/,
+    /if \(cinematicApplied && cinematic\.shot !== shownShot\) \{ commitShotSky\(shotSun, letterboxShare\(width, height\)\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); growthRoot/,
   );
   const terrain = flat(source("src/scene/terrain-build.js"));
   assert.match(

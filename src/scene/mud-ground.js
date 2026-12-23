@@ -784,7 +784,7 @@ export const SLATE_LIGHT = Object.freeze({
 // over the whole reach (slateTextKnee()), never scaled into its divisor, where
 // a knee that low would crush bright glare at a few percent of the guard and
 // end the wet plain's moon glare in a hard wall beside the name. Half the
-// screen's smaller side, the clouds' reach (estate-sky.js CLOUD_RESHAPE.text),
+// screen's smaller side, the clouds' reach (estate-sky.js CLOUD_TEXT_REACH),
 // lets the glare fade out along the plain; the small Contact label keeps a fifth,
 // so on phones the river's image of the lantern above it stays bright.
 // On the moving water the moon's shadow edge softens (`shadow`, LOOK_SHADOW).

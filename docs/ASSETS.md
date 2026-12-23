@@ -79,81 +79,36 @@ The 512px lossy albedo tile is sRGB and is normalized in the shader by its measu
 
 ## The sky's plates
 
-`images/materials/cloud-blend-<key>.webp`, the default sky's clouds ([cloud-look.js](../src/scene/cloud-look.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` is lit by the sun The watch shows, `moon` from the shared key's direction (the code keeps the night's name) for every shot without a sun of its own, and `close-up`, `root-and-lantern` and `broken-coast` by each shot's own sun. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each still runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window, and a plate rendered to another window needs its numbers there. The renderer is not in this repository.
+`images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` is lit by the sun The watch shows, `moon` from the shared key's direction (the code keeps the night's name) for every shot without a sun of its own, and `close-up`, `root-and-lantern` and `broken-coast` by each shot's own sun. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.
 
-| File                                         | Pixels    |   Bytes | Tier     | Lit by           |
-| -------------------------------------------- | --------- | ------: | -------- | ---------------- |
-| `cloud-blend-watch.webp`                     | 3072×1344 | 116,804 | high     | The watch        |
-| `cloud-blend-moon.webp`                      | 4096×896  | 105,644 | high     | shared key       |
-| `cloud-blend-close-up.webp`                  | 3072×1152 |  72,724 | high     | Close-up         |
-| `cloud-blend-root-and-lantern.webp`          | 3072×1024 |  86,728 | high     | Root and lantern |
-| `cloud-blend-broken-coast.webp`              | 4096×1024 |  86,832 | high     | The broken coast |
-| `cloud-blend-watch-balanced.webp`            | 1536×672  |  51,268 | balanced | The watch        |
-| `cloud-blend-moon-balanced.webp`             | 2048×448  |  44,990 | balanced | shared key       |
-| `cloud-blend-close-up-balanced.webp`         | 1536×576  |  32,716 | balanced | Close-up         |
-| `cloud-blend-root-and-lantern-balanced.webp` | 1536×512  |  34,828 | balanced | Root and lantern |
-| `cloud-blend-broken-coast-balanced.webp`     | 2048×512  |  35,430 | balanced | The broken coast |
+| File                                   | Pixels    |   Bytes | Tier     | Lit by           |
+| -------------------------------------- | --------- | ------: | -------- | ---------------- |
+| `cloud-watch.webp`                     | 3072×1344 | 116,804 | high     | The watch        |
+| `cloud-moon.webp`                      | 4096×896  | 105,644 | high     | shared key       |
+| `cloud-close-up.webp`                  | 3072×1152 |  72,724 | high     | Close-up         |
+| `cloud-root-and-lantern.webp`          | 3072×1024 |  86,728 | high     | Root and lantern |
+| `cloud-broken-coast.webp`              | 4096×1024 |  86,832 | high     | The broken coast |
+| `cloud-watch-balanced.webp`            | 1536×672  |  51,268 | balanced | The watch        |
+| `cloud-moon-balanced.webp`             | 2048×448  |  44,990 | balanced | shared key       |
+| `cloud-close-up-balanced.webp`         | 1536×576  |  32,716 | balanced | Close-up         |
+| `cloud-root-and-lantern-balanced.webp` | 1536×512  |  34,828 | balanced | Root and lantern |
+| `cloud-broken-coast-balanced.webp`     | 2048×512  |  35,430 | balanced | The broken coast |
 
 The high set is 468,732 bytes and the balanced set 199,232. The two sets are one artwork: balanced is a LANCZOS resize to half each way.
 
-## The other looks' plates
+To swap a plate, replace its two files under the same names (balanced is the high one resized to half each way), put its window, sun and fill in `PLATE_WINDOWS`, and update the table above and the sizes under [Budgets](#budgets). Nothing else names a plate's figures; the build fingerprints the new files and the tests check their alpha, limits, windows and suns.
 
-`images/materials/cloud-film-<key>.webp` and `images/materials/cloud-photoreal-<key>.webp` are the two looks blend was drawn between, in the same form. Nothing fetches them unless the address says `?clouds=film` or `?clouds=photoreal`.
-
-| File                                             | Pixels    |   Bytes | Tier     | Lit by           |
-| ------------------------------------------------ | --------- | ------: | -------- | ---------------- |
-| `cloud-film-watch.webp`                          | 3072×1344 | 108,434 | high     | The watch        |
-| `cloud-film-moon.webp`                           | 4096×896  |  83,404 | high     | shared key       |
-| `cloud-film-close-up.webp`                       | 3072×1152 |  81,430 | high     | Close-up         |
-| `cloud-film-root-and-lantern.webp`               | 3072×1024 | 117,758 | high     | Root and lantern |
-| `cloud-film-broken-coast.webp`                   | 4096×1024 | 134,274 | high     | The broken coast |
-| `cloud-film-watch-balanced.webp`                 | 1536×672  |  46,314 | balanced | The watch        |
-| `cloud-film-moon-balanced.webp`                  | 2048×448  |  36,954 | balanced | shared key       |
-| `cloud-film-close-up-balanced.webp`              | 1536×576  |  33,416 | balanced | Close-up         |
-| `cloud-film-root-and-lantern-balanced.webp`      | 1536×512  |  47,258 | balanced | Root and lantern |
-| `cloud-film-broken-coast-balanced.webp`          | 2048×512  |  54,552 | balanced | The broken coast |
-| `cloud-photoreal-watch.webp`                     | 3072×1344 | 166,890 | high     | The watch        |
-| `cloud-photoreal-moon.webp`                      | 4096×896  | 176,502 | high     | shared key       |
-| `cloud-photoreal-close-up.webp`                  | 3072×1152 | 141,944 | high     | Close-up         |
-| `cloud-photoreal-root-and-lantern.webp`          | 3072×1024 | 124,418 | high     | Root and lantern |
-| `cloud-photoreal-broken-coast.webp`              | 4096×1024 | 132,388 | high     | The broken coast |
-| `cloud-photoreal-watch-balanced.webp`            | 1536×672  |  72,472 | balanced | The watch        |
-| `cloud-photoreal-moon-balanced.webp`             | 2048×448  |  75,276 | balanced | shared key       |
-| `cloud-photoreal-close-up-balanced.webp`         | 1536×576  |  58,070 | balanced | Close-up         |
-| `cloud-photoreal-root-and-lantern-balanced.webp` | 1536×512  |  49,674 | balanced | Root and lantern |
-| `cloud-photoreal-broken-coast-balanced.webp`     | 2048×512  |  53,978 | balanced | The broken coast |
-
-## The cel sky's plates
-
-`images/materials/cel-sky-<key>.webp`, fetched by the painted look (`?clouds=painted`) alone, are RGBA WebPs of the film sky's own cel banks (estate-sky.js `cloudFieldGLSL`), lit in volume and baked once round the sky, four times as wide as tall: u is the azimuth over a full turn and v runs from 0.78 at the horizon to the zenith. `moon` is lit from the shared key's direction (the code keeps the night's name) and is the plate for every shot without a sun of its own; `close-up`, `root-and-lantern` and `broken-coast` are each lit from that shot's sun (directed-shots.js `sun`). They are display-referred artwork, sampled as `NoColorSpace`; alpha stores real clear-sky windows. The build fingerprints each separately from the slate maps. The bake tools (`tools/sky-bake`, `bake-live.ps1`) are kept in the local review archive.
-
-| File                                     | Pixels    |   Bytes | Tier     | Lit by           |
-| ---------------------------------------- | --------- | ------: | -------- | ---------------- |
-| `cel-sky-moon.webp`                      | 4096×1024 | 445,888 | high     | shared key       |
-| `cel-sky-close-up.webp`                  | 3072×768  | 271,714 | high     | Close-up         |
-| `cel-sky-root-and-lantern.webp`          | 3072×768  | 305,348 | high     | Root and lantern |
-| `cel-sky-broken-coast.webp`              | 3072×768  | 303,184 | high     | The broken coast |
-| `cel-sky-moon-balanced.webp`             | 2048×512  | 163,032 | balanced | shared key       |
-| `cel-sky-close-up-balanced.webp`         | 2048×512  | 173,928 | balanced | Close-up         |
-| `cel-sky-root-and-lantern-balanced.webp` | 2048×512  | 188,036 | balanced | Root and lantern |
-| `cel-sky-broken-coast-balanced.webp`     | 2048×512  | 186,516 | balanced | The broken coast |
-
-The balanced set is derived from the same own artwork using a LANCZOS resize and WebP
-quality 88, method 6, exact alpha. Its 711,512 bytes save 614,622 bytes against the high
-set; no third-party image or license is added. Original high images remain byte-identical.
-
-The lazy [cloud-plate.js](../src/scene/cloud-plate.js) owner loads every look's plates and
-pins the startup asset tier. The opening's plate (The watch's; the shared one when painted)
-settles before final shader preparation, with an 8 s deadline, and an opening on a shot with
-a plate of its own waits for that one too; failure settles to the sky's clear gradient, or to
-the procedural clouds when painted. Only after reveal do the others load, one at
-a time in upcoming-tour order. A request's timeout never aborts another plate. High uses
-a 640 KiB file and 4,194,304-pixel limit; balanced uses 224 KiB and 1,048,576 pixels.
-The painted high set stays within 2 MiB and balanced within 768 KiB. All sets use mipmaps and
-NoColorSpace. Quality changes reuse the pinned set without another download. Each ready
-plate and its environment reflection publish only while hidden or on a tour cut.
-Disposal restores borrowed uniforms, aborts owned requests, frees textures and closes
-bitmaps; late decodes are freed without rebinding.
+The lazy [cloud-plate.js](../src/scene/cloud-plate.js) owner loads the plates and pins the
+startup asset tier. The opening's plate (The watch's) settles before final shader
+preparation, with an 8 s deadline, and an opening on a shot with a plate of its own waits for
+that one too; failure settles to the sky's clear gradient. Only after reveal do the others
+load, one at a time in upcoming-tour order. A request's timeout never aborts another plate.
+High uses a 640 KiB file and 4,194,304-pixel limit; balanced uses 224 KiB and 1,048,576
+pixels. The high set stays within 640 KiB and balanced within 256 KiB. Both use mipmaps.
+Quality changes reuse the pinned set without another download. Each ready plate and its
+environment reflection publish only while hidden or on a tour cut. Disposal restores borrowed
+uniforms, aborts owned requests, frees textures and closes bitmaps; late decodes are freed
+without rebinding.
 
 ## The opening's paper
 
@@ -216,15 +171,15 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 
 ## Budgets
 
-| Budget                                                                                                                      | Limit                                              | Now              | Enforced by                                                                               |
-| --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
-| Any one model, high                                                                                                         | 6 MiB (6,291,456)                                  | 2,028,412 (tree) | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
-| Any one model, balanced                                                                                                     | 3 MiB (3,145,728)                                  | 896,532 (tree)   | The same                                                                                  |
-| Complete scene, high: seven models, five slate maps, soil roughness, both optional coast maps and the five blend sky plates | 7.25 MiB (7,602,176)                               | 5,234,556        | `bundle-output`: complete-scene budget, including all optional maps                       |
-| Complete scene, balanced                                                                                                    | 3.5 MiB (3,670,016)                                | 2,095,784        | The same                                                                                  |
-| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                     | under 36 KiB                                       |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
-| Scene entry and the chunks it imports statically                                                                            | under 844 KiB, exactly two files                   |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
-| `public/og.png`                                                                                                             | opaque, exactly 1200×630, at most 300 KB (300,000) | 298,049          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
+| Budget                                                                                                                | Limit                                              | Now              | Enforced by                                                                               |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
+| Any one model, high                                                                                                   | 6 MiB (6,291,456)                                  | 2,028,412 (tree) | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
+| Any one model, balanced                                                                                               | 3 MiB (3,145,728)                                  | 896,532 (tree)   | The same                                                                                  |
+| Complete scene, high: seven models, five slate maps, soil roughness, both optional coast maps and the five sky plates | 7.25 MiB (7,602,176)                               | 5,234,556        | `bundle-output`: complete-scene budget, including all optional maps                       |
+| Complete scene, balanced                                                                                              | 3.5 MiB (3,670,016)                                | 2,095,784        | The same                                                                                  |
+| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                               | under 36 KiB                                       |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
+| Scene entry and the chunks it imports statically                                                                      | under 844 KiB, exactly two files                   |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
+| `public/og.png`                                                                                                       | opaque, exactly 1200×630, at most 300 KB (300,000) | 298,049          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
 
 The cliff and stack meshes together are capped at 45,000 triangles on high and 25,000 on balanced (`coastGeometrySettings`, `test/coast-geometry.test.mjs`). Their default geometry totals 41,360 and 20,000 triangles; with the river's actual falls notch it totals 41,322 and 19,962. The three buttresses and sparse rubble stay merged into the existing cliff groups rather than adding meshes or passes. The live terrain prepares these same cliff and stack buffers cooperatively in its existing idle slices before handing them to the coastal owner; fixed byte baselines hold the output equal to the synchronous builders. This changes preparation scheduling, not the geometry, shaders, asset downloads or draw groups.
 
@@ -234,9 +189,9 @@ The UI and the one-shot capability worker share a 36 KiB budget; the worker does
 
 ## Publication
 
-The build publishes these sources only as `name.HASH.ext`, eight hex digits of the file's SHA-256, cached immutably for a year: every model, the slate maps, both coast maps, the 38 sky plates, the opening's two paper maps and the fonts ([build.mjs](../build.mjs) `isFingerprintedSource`), besides the scripts and stylesheet. Pages, the stylesheet, the scene and the doors' script name only the hashed copies (the paper's through `paperAssetManifest` and `__BABEL_PAPER_URLS__`). Optional coastal URLs remain in the lazy terrain chunk, outside the entry's slate manifest. `public/` files are copied under their stable names.
+The build publishes these sources only as `name.HASH.ext`, eight hex digits of the file's SHA-256, cached immutably for a year: every model, the slate maps, both coast maps, the 10 sky plates, the opening's two paper maps and the fonts ([build.mjs](../build.mjs) `isFingerprintedSource`), besides the scripts and stylesheet. Pages, the stylesheet, the scene and the doors' script name only the hashed copies (the paper's through `paperAssetManifest` and `__BABEL_PAPER_URLS__`). Optional coastal URLs remain in the lazy terrain chunk, outside the entry's slate manifest. `public/` files are copied under their stable names.
 
-`test/bundle-output.test.mjs` fails when a file in `images/` is published under its plain name or is missing under its hashed name, and `test/hosting.test.mjs` expects exactly 64 fingerprinted files in `images/` (14 models, 7 slate maps, optional soil roughness, both coast maps, 38 sky plates and both paper maps); a new file there means updating that count. `images/` holds only `architecture/`, `materials/` and `paper/`, and the stylesheet requests no picture: its only URLs are the hashed fonts, the paper's hashed detail map and `data:` URIs (`test/bundle-output.test.mjs`). `.gitignore` ignores `*.png` except `og.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png`, so a new PNG must be added there as an exception before Git sees it.
+`test/bundle-output.test.mjs` fails when a file in `images/` is published under its plain name or is missing under its hashed name, and `test/hosting.test.mjs` expects exactly 36 fingerprinted files in `images/` (14 models, 7 slate maps, optional soil roughness, both coast maps, 10 sky plates and both paper maps); a new file there means updating that count. `images/` holds only `architecture/`, `materials/` and `paper/`, and the stylesheet requests no picture: its only URLs are the hashed fonts, the paper's hashed detail map and `data:` URIs (`test/bundle-output.test.mjs`). `.gitignore` ignores `*.png` except `og.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png`, so a new PNG must be added there as an exception before Git sees it.
 
 ## How to
 

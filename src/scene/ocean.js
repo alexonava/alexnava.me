@@ -2116,7 +2116,7 @@ export const COAST_SHOTS = Object.freeze([
     after: "Portrait",
     ...BROKEN_COAST_VIEW,
     // Its own sun (the owner's pick of 2026-10-27): low over the sea past the stacks, its
-    // path on the water; the key comes from it and the cel sky is lit from there
+    // path on the water; the key comes from it and the clouds are lit from there
     // (rendering.js setShotSun(), cloud-plate.js).
     // Its star stands a little lower than the light, just over the horizon, and at the other
     // shots' size (1.9 degrees), so the disc is whole under the bars for the whole move; on

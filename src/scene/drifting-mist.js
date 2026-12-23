@@ -17,7 +17,7 @@
 //   feet and the far plain always show through it. It falls off as the square of the height below the
 //   ceiling, so the hollows (the tree's knoll, the plain below the terrace) hold
 //   more of it. Every camera stands above the far ceiling in the wide shots, so
-//   nothing above eye level, the sky and the reference banks included, ever takes it;
+//   nothing above eye level, the sky included, ever takes it;
 // - `cells`: [the banks' size in units along the wind, across it and in height]: long
 //   banks lying along the wind; `banks`: the noise levels where a bank starts and is
 //   whole, so there are gaps of clear air, never a flat wall; `fine`: the second

@@ -66,7 +66,7 @@ vec3 filmTone(vec3 x){x=max(x*uTone.x*${toneVec(FILM_TONE.balance)},0.);float l=
 // light the curve shows as them.
 export const FILM_UNTONE_GLSL = `vec3 filmUntone(vec3 d){vec3 y=min(mix(pow((max(d,0.)+.055)/1.055,vec3(2.4)),d/12.92,step(d,vec3(.04045))),.995),x=pow(${FILM_TONE.mid.toFixed(4)}*y/(1.-y),vec3(${(1 / FILM_TONE.contrast).toFixed(4)}));float l=dot(x,vec3(.2126,.7152,.0722));return max(mix(vec3(l),x,1./${TONE_COLOUR}),0.)/${toneVec(FILM_TONE.balance)}/${filmExposure().toFixed(4)};}`;
 // The inverse for the shot on screen, for the live film's materials (haze, far water) that
-// must meet the painted sky as shown: it reads the grade's own uniform (bind uTone to
+// must meet the sky as shown: it reads the grade's own uniform (bind uTone to
 // FILM_TONE_UNIFORM), so a shot's exposure and contrast never part them. It undoes the
 // curve on the luminance, exact for a colour no brighter than the curve's own roll toward
 // white (0.8 shown). The environment's capture is shared by every shot: filmUntone() above.
@@ -153,6 +153,10 @@ export const LANTERN_MOOD = { value: 1 };
 // Only the fault's three studies refine the shore response. The protected
 // lantern opening, other tree views and walk keep the established path at zero.
 export const COAST_MOOD = { value: 0 };
+
+// The calendar months (1-12) the lightning comes in (lightning.js LIGHTNING.months): index.js
+// fetches that chunk in no other.
+export const STORM_MONTHS = Object.freeze([10]);
 
 // A lightning flash on the film ground's sky light and water (lightning.js),
 // read by the slate (mud-ground.js) and its puddle mirror (terrain-build.js).

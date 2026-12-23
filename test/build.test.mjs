@@ -471,19 +471,12 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
     }
     await writeFile(path.join(fixture, "images", "materials", "coast-detail-256.webp"), binary);
     await writeFile(path.join(fixture, "images", "materials", "coast-albedo-512.webp"), binary);
-    for (const key of ["moon", "close-up", "root-and-lantern", "broken-coast"])
+    for (const key of ["watch", "moon", "broken-coast", "close-up", "root-and-lantern"])
       for (const suffix of ["", "-balanced"])
         await writeFile(
-          path.join(fixture, "images", "materials", `cel-sky-${key}${suffix}.webp`),
+          path.join(fixture, "images", "materials", `cloud-${key}${suffix}.webp`),
           binary,
         );
-    for (const look of ["blend", "film", "photoreal"])
-      for (const key of ["watch", "moon", "close-up", "root-and-lantern", "broken-coast"])
-        for (const suffix of ["", "-balanced"])
-          await writeFile(
-            path.join(fixture, "images", "materials", `cloud-${look}-${key}${suffix}.webp`),
-            binary,
-          );
     for (const map of ["detail", "height"]) {
       await writeFile(path.join(fixture, "images", "paper", `paper-${map}.webp`), binary);
     }

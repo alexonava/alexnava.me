@@ -1711,7 +1711,7 @@ test("the drifting mist lies below its ceiling on every film material, after its
   assert.equal(MIST_DRIFT.on, 1);
   assert.ok(mistOn && Object.isFrozen(MIST_DRIFT) && Object.isFrozen(MIST_DRIFT.ceiling));
   // Exactly none above its ceiling, which rises toward the ranges: a lens above it
-  // sees none above eye level (The watch's reference banks, the sky), and none
+  // sees none above eye level (the sky), and none
   // within MIST_DRIFT.near[0] of the lens.
   const [near, far] = MIST_DRIFT.ceiling;
   assert.ok(near > 0 && far >= near);

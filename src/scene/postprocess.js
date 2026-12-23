@@ -315,7 +315,7 @@ export const LENS_FX = Object.freeze({
   // ghosts of "the lens flare that's in C", the brightest of the three tried, at twice their
   // strength, "make the lens glare a bit stronger", and no rays: "just a tight ball of
   // brightness"), only while the star is in frame: the aureole's far part, past where the star
-  // draws it (solar-body.js SOLAR_LOOK, from its `near` on), over the clouds' cel step; and
+  // draws it (solar-body.js SOLAR_LOOK, from its `near` on); and
   // ghosts along the line from the star through the frame's centre, shaped as the aperture (six
   // blades turned `angle` radians) and a little brighter at the rim: [t along it (1 at the
   // centre), radius in frame heights, r, g, b, strength]. Its light adds as light does to film,
@@ -333,7 +333,7 @@ export const LENS_FX = Object.freeze({
   // None of it reaches the text: it eases out over `text[0]` of the screen's
   // smaller side about the name and intro, and `text[1]` about Contact.
   text: Object.freeze([0.1, 0.05]),
-  // Nor do the heat and the fringes reach The watch's reference banks (STYLE.md, Sky) on
+  // Nor do the heat and the fringes reach The watch's upper-left sky on
   // desktop landscape frames: the frame's share [x0, y0, x1, y1] from its top-left corner, kept
   // whole, with the lens easing in over `keepSoft` frame heights beyond it. The flare's light
   // crosses them (the owner's call of 2026-10-25, "Ghosts on desktops too"). Looking up toward
@@ -930,7 +930,7 @@ class SceneRenderPass extends RenderPass {
 const BLOOM_LIT =
   ((FILM_TONE.mid * 0.787) / 0.213) ** (1 / FILM_TONE.contrast) / filmExposure() / 0.9;
 
-// Only lights glow. The painted sky and its star give the bloom their light as shown. The
+// Only lights glow. The sky and its star give the bloom their light as shown. The
 // mountains and the ground's layer (soil, sea, cliffs, falls) give it none, however hard the
 // sun strikes them: what they send back is a surface's light, and film rolls it off. The
 // subject's layer holds the lantern beside the bark, so it gives what passes the threshold, no
@@ -941,7 +941,7 @@ export const BLOOM_LIGHTS = Object.freeze({ threshold: 0.9, subject: 3 });
 function createBloomPass(renderer, size) {
   const bloomPass = new UnrealBloomPass(size, 0.18, 0.45, BLOOM_LIGHTS.threshold);
   // The lit layers' (codes from .2) scene light meets the threshold as the tone curve shows
-  // it (BLOOM_LIT: the scene light shown at .9, over .9); the painted sky's as shown.
+  // it (BLOOM_LIT: the scene light shown at .9, over .9); the sky's as shown.
   bloomPass.materialHighPassFilter.fragmentShader =
     bloomPass.materialHighPassFilter.fragmentShader.replace(
       "float v = dot( texel.xyz, luma );",

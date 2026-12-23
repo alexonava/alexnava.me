@@ -9,8 +9,8 @@ import { Box3, Vector3 } from "three";
 // background milky theme, with bigger than life close up scenes… one cohesive idea"): the
 // tour alternates the sky over the watch and the tree by the water. The watch (GIANT, below)
 // stands its lens low on the terrace and looks up, so on desktops the horizon, the plain and
-// the ranges fall below the name and the painted banks fill the frame behind it, the star and
-// its maelstrom whole beside the name, and travels a dolly zoom as the gaze lifts; no lens
+// the ranges fall below the name and the clouds fill the frame behind it, the star
+// whole beside the name, and travels a dolly zoom as the gaze lifts; no lens
 // softens the sky. The lookout it was framed around is gone (the owner's call of 2026-10-20:
 // "leave the tower out going forward"); it frames that lookout's stored outline
 // (opening-star.js watchMeasure()), so the sky keeps the composition picked with it. The
@@ -45,7 +45,7 @@ const AFTER_RAIN = Object.freeze({
 // Portrait on upright and squat screens: the tree on the lower third, open sky above it, at
 // its own size (no tilt) and pushed in without the sideways truck. The tall frame reaches
 // high into the sky, clear at the base's -72 degrees ("for this one the sky cannot be
-// seen"), so it turns toward the banks (the owner's pick of 2026-10-14, -38, then -40).
+// seen"), so it turns toward the clouds (the owner's pick of 2026-10-14, -38, then -40).
 const PORTRAIT_UPRIGHT = Object.freeze({
   move: Object.freeze({
     dolly: Object.freeze([1.06, 0.94]),
@@ -94,7 +94,7 @@ export const DIRECTED_SHOTS = {
     {
       name: "The watch",
       // The opener: the sky over the terrace, facing the star from the east (164 degrees), the
-      // star and its maelstrom whole right of the frame's middle, the name in the open sky on
+      // star whole right of the frame's middle, the name in the open sky on
       // its left. Its region, focus, height and target height select the stored outline it
       // frames (opening-outline-key.js), the lookout's cab and upper legs, from the foot of
       // its legs. Its flourish is the dolly zoom (46 to 36 degrees on desktops, the owner's
@@ -261,7 +261,7 @@ export const DIRECTED_SHOTS = {
       light: { key: 2.8, fill: 2.9, glintText: 1 },
       look: { tone: [1.9, 1.95, 0.3], ambient: 0.7, hemisphere: 0.9 },
       // Its own sun (the owner's pick of 2026-10-27, "use the sun instead"): low behind the
-      // crown's right, the key coming from it, the cel sky lit from there (rendering.js
+      // crown's right, the key coming from it, the clouds lit from there (rendering.js
       // setShotSun(), cloud-plate.js).
       sun: { at: [0.9, 0.35, 0.16], plate: "close-up" },
       // The low sun catches the branches from the lens's side (the owner's reference of

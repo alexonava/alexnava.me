@@ -123,12 +123,7 @@
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 
-# The sky's plates (cel-sky-<shot>[-balanced]), fingerprinted the same way.
-/images/materials/cel-sky-:plate.:hash.webp
-  ! Cache-Control
-  Cache-Control: public, max-age=31536000, immutable
-
-# The path-traced looks' plates (cloud-<look>-<shot>[-balanced]), fingerprinted the same way.
+# The sky's plates (cloud-<shot>[-balanced]), fingerprinted the same way.
 /images/materials/cloud-:plate.:hash.webp
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable

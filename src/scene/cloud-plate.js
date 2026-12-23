@@ -7,11 +7,18 @@ import {
   Texture,
 } from "three";
 
-// The sky's plates: the cel sky's own banks, lit in volume and baked all the way round
-// (u = azimuth / 2pi), one lit by the moon and one for each shot that shows its own sun
-// (directed-shots.js `sun.plate`). The moon's loads first; the suns' follow in the
-// background, each only ever shown from a cut.
-export const CLOUD_PLATES = Object.freeze(["moon", "close-up", "root-and-lantern", "broken-coast"]);
+// The sky's plates by key (clouds.js PLATE_WINDOWS; build.mjs restates them), in the order the
+// tour shows them: The watch's, which opens it, the one every shot without a sun of its own
+// shares (`moon`, lit from the shared key's direction), and one for each shot that shows its
+// own sun (directed-shots.js, ocean.js `sun.plate`). The first loads for the opening; the
+// others follow in the background, each only ever shown from a cut.
+export const CLOUD_PLATES = Object.freeze([
+  "watch",
+  "moon",
+  "broken-coast",
+  "close-up",
+  "root-and-lantern",
+]);
 export const CLOUD_PLATE_LIMITS = Object.freeze({
   bytes: 640 * 1024,
   pixels: 4096 * 1024,
@@ -31,20 +38,11 @@ const defaultUrls =
           Object.fromEntries(
             CLOUD_PLATES.map((key) => [
               key,
-              `/images/materials/cel-sky-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
+              `/images/materials/cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
             ]),
           ),
         ]),
       );
-
-// The path-traced looks' plates (cloud-look.js). The watch has its own there, lit by the sun it
-// shows; it opens the tour.
-const lookUrls =
-  typeof __BABEL_CLOUD_LOOK_URLS__ === "string" ? JSON.parse(__BABEL_CLOUD_LOOK_URLS__) : {};
-export const cloudLookPlates = (look) => ({
-  urls: lookUrls[look] ?? { high: {}, balanced: {} },
-  plates: ["watch", ...CLOUD_PLATES],
-});
 
 function release(texture) {
   if (!texture) return;
@@ -102,7 +100,7 @@ export async function loadCloudPlateTexture(
   // The artistic sky is display-referred, like filmSky(), outside the surface tone curve.
   texture.colorSpace = NoColorSpace;
   texture.flipY = false;
-  // All the way round: it wraps at its seam; never past the zenith or the horizon.
+  // All the way round: it wraps at its seam, never past the zenith or the horizon.
   texture.wrapS = RepeatWrapping;
   texture.wrapT = ClampToEdgeWrapping;
   texture.magFilter = LinearFilter;
@@ -122,7 +120,6 @@ export function createCloudPlate({
       limits: tier === "balanced" ? CLOUD_PLATE_BALANCED_LIMITS : CLOUD_PLATE_LIMITS,
     }),
   urls = defaultUrls,
-  plates = CLOUD_PLATES,
   scheduleTimeout = setTimeout,
   cancelTimeout = clearTimeout,
 } = {}) {
@@ -200,8 +197,8 @@ export function createCloudPlate({
       if (pending) return pending;
       if (disposed || state !== "idle") return Promise.resolve(!disposed && state === "ready");
       state = "loading";
-      // Only the opening's shared plate belongs to the preparation path.
-      pending = loadOne(plates[0]).then((ok) => {
+      // Only The watch's plate, which opens the tour, belongs to the preparation path.
+      pending = loadOne(CLOUD_PLATES[0]).then((ok) => {
         if (disposed) return false;
         state = ok ? "ready" : "failed";
         pending = null;
@@ -209,22 +206,15 @@ export function createCloudPlate({
       });
       return pending;
     },
-    // An opening on another shot than the first plate's asks for its own before the reveal.
+    // An opening on another shot than The watch asks for its own plate before the reveal.
     want(key) {
-      if (disposed || textures.has(key) || plates === CLOUD_PLATES || !selectedUrls[key])
-        return Promise.resolve(false);
+      if (disposed || textures.has(key) || !selectedUrls[key]) return Promise.resolve(false);
       return loadOne(key);
     },
-    startBackground(watchOpening = false) {
+    startBackground() {
       if (disposed) return Promise.resolve();
-      const order =
-        plates !== CLOUD_PLATES
-          ? plates.slice(1)
-          : watchOpening
-            ? ["broken-coast", "close-up", "root-and-lantern"]
-            : CLOUD_PLATES.slice(1);
       return (background ||= (pending ?? Promise.resolve()).then(() =>
-        order
+        CLOUD_PLATES.slice(1)
           .filter((key) => selectedUrls[key])
           .reduce(
             (chain, key) => chain.then(() => !disposed && !textures.has(key) && loadOne(key)),
@@ -240,11 +230,11 @@ export function createCloudPlate({
         shown = null;
       }
     },
-    // Puts `key`'s plate on the sky (the moon's while a sun's has not loaded). Called only
+    // Puts `key`'s plate on the sky (the shared one while it has not loaded, else The watch's). Called only
     // where a change cannot show: hidden preparation and tour cuts. Returns whether it changed.
     commit(key = "moon") {
       if (disposed || !enabled || !target) return false;
-      const want = textures.has(key) ? key : textures.has("moon") ? "moon" : plates[0];
+      const want = textures.has(key) ? key : textures.has("moon") ? "moon" : CLOUD_PLATES[0];
       const texture = textures.get(want);
       if (!texture || (shown === want && target.uCloudMix.value === 1)) return false;
       target.uCloudMap.value = texture;

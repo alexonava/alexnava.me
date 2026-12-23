@@ -631,7 +631,7 @@ test("a tree opening begins its sliced physical preparation alongside the sky, w
 test("the sky-only Watch culls the physical set only until its next shot or the walk", async () => {
   const index = await source("scene/index.js");
   const start = index.indexOf("const showEnvironment =");
-  const end = index.indexOf("// The cloud vortex", start);
+  const end = index.indexOf("// The shot on screen's own sun", start);
   assert.ok(start > 0 && end > start);
   const update = new Function(
     "walking",
