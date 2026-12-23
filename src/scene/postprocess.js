@@ -279,7 +279,7 @@ export const LENS_NEAR = 1.5;
 // coming back from `star` [none, whole] of its radii out.
 export const TEXT_KNEE = Object.freeze({
   knee: 0.12,
-  cap: 0.134,
+  cap: 0.132,
   near: 0.14,
   reach: 0.3,
   star: Object.freeze([2, 5]),
