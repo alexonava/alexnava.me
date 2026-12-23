@@ -45,7 +45,8 @@ function evaluator() {
     "sp=6.4",
     "fp=.01",
     "r=0",
-    `let foam=${initial};${gate.replace(/\bfloat\b/g, "let").replace(/\bsqrt\(/g, "Math.sqrt(")};return clamp(foam,0,1);`,
+    "s={x:0}",
+    `let foam=${initial};${gate.replace(/\bfloat\b/g, "let").replace(/\b(sqrt|min)\(/g, "Math.$1(")};return clamp(foam,0,1);`,
   );
 }
 
@@ -101,8 +102,8 @@ test("unresolved coastal chop converges to its measured mean while resolved valu
     mix,
   );
   assert.equal(early.resolve, 1);
-  assert.equal(later.resolve, 0, "time-compressed chop cannot bypass its pixel filter");
-  assert.ok(later.span < early.span / 5);
+  assert.deepEqual(later, early, "the running clock never presses the chop finer");
+  assert.ok(profiled.includes(`float along=T*${RAPIDS.chop[3].toFixed(1)};`));
   for (const ra of [0.5, 2, 6])
     for (const q of [-3, 0, 3])
       for (const time of [0, 8, 32, 120]) {
@@ -111,7 +112,7 @@ test("unresolved coastal chop converges to its measured mean while resolved valu
           h = 0.0001;
         const coordinate = (u, q) => {
           const a = Math.max(0, u - b0 - b1 * q - b2 * q * q);
-          return [q * RAPIDS.chop[0], (rapidsTravel(a) + time) * rapidsSpeed(a) * RAPIDS.chop[0]];
+          return [q * RAPIDS.chop[0], (rapidsTravel(a) + time) * RAPIDS.chop[3] * RAPIDS.chop[0]];
         };
         const du = coordinate(u + h, q).map((v, i) => (v - coordinate(u - h, q)[i]) / (2 * h));
         const dq = coordinate(u, q + h).map((v, i) => (v - coordinate(u, q - h)[i]) / (2 * h));
@@ -153,6 +154,33 @@ test("profile zero and water beyond the fourteen-unit support preserve the old f
     "near-coast lace cannot form a complete cell scaffold between packets",
   );
   assert.ok(run(1, 0, 0.8, 0.3) > 0.2, "advected aerated packets remain visible");
+  // The brink carries only the current's own foam: dark water runs out between its
+  // streaks, and no steady bar is held along the edge.
+  const brink = (streak, chop, lace = 1) =>
+    evaluate(
+      1,
+      0,
+      0,
+      0.7,
+      1,
+      { x: chop },
+      lace,
+      8,
+      smoothstep,
+      mix,
+      Math.max,
+      clamp,
+      0,
+      0,
+      6.4,
+      0.01,
+      0,
+      { x: streak },
+    );
+  assert.equal(brink(-0.6, 0.9), 0, "dark water between the streaks at the very edge");
+  assert.ok(brink(0.7, 0.9) > 0.45, "their foam gathers there");
+  assert.ok(brink(0.7, -0.9) < brink(0.7, 0.9) / 3, "broken along the flow by the chop");
+  assert.ok(brink(0.7, 0.9, 0) < 0.6 * brink(0.7, 0.9), "and torn by its lace, never a smooth dab");
   for (const boundary of [RAPIDS.waves[5], RAPIDS.reach]) {
     const center = run(1, boundary, 0.2, 1),
       h = 0.0001;

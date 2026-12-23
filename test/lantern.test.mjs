@@ -25,7 +25,12 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
-import { createLanternFlame, FLAME, lanternDraught } from "../src/scene/lantern-flame.js";
+import {
+  createLanternFlame,
+  FLAME,
+  IRON_KNEE,
+  lanternDraught,
+} from "../src/scene/lantern-flame.js";
 
 const near = (actual, expected) =>
   assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} != ${expected}`);
@@ -513,6 +518,14 @@ test("flame v3 keeps the pinned hooks, adds the near field and owns no borrowed 
     /#include <lights_fragment_end>[\s\S]*NUM_POINT_LIGHTS[\s\S]*lanternNearGain/,
     "near field after the lights",
   );
+  // The iron beside the flame rolls off on its luminance, diffuse and highlight
+  // alike, so it never clips whiter than the flame.
+  assert.ok(
+    shader.fragmentShader.includes(
+      `dot(lanternNear.directDiffuse + lanternNear.directSpecular, vec3(.2126, .7152, .0722)) / ${IRON_KNEE.toFixed(1)}) - 1.`,
+    ),
+  );
+  assert.ok(IRON_KNEE < FLAME.gain, "the iron's ceiling is below the fire's gain");
   // The practical light is recognised where the view matrix puts it, not by
   // a prop-scale-dependent distance from the flame.
   assert.match(

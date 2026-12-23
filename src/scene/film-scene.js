@@ -1,7 +1,7 @@
 import { DIRECTED_SHOTS, measureShot, measureShotSteps } from "./directed-shots.js";
 import { EARTH } from "./filmic-earth.js";
 import { MIST_PARS, MIST_UNIFORMS } from "./drifting-mist.js";
-import { COAST_MOOD, FLASH_GROUND } from "./film-light.js";
+import { COAST_MOOD, FLASH_GROUND, HORIZON_AIR_UNIFORM } from "./film-light.js";
 import { RANGE_MIST, SEA_SINK } from "./hill-silhouette.js";
 import { SLATE_TEXT_GUARD } from "./mud-ground.js";
 import { createCinematicCamera, cinematicSafeArea } from "./cinematic.js";
@@ -108,6 +108,7 @@ export function createFilmScene({
               MIST_UNIFORMS,
               FLASH_GROUND,
               COAST_MOOD,
+              HORIZON_AIR_UNIFORM,
               RANGE_MIST,
               SEA_SINK,
               DIRECTED_SHOTS,

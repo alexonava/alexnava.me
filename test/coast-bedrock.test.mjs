@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MeshStandardMaterial, ShaderLib } from "three";
-import { coastDistance, COAST } from "../src/scene/ocean.js";
+import { coastDistance, COAST, SHORE } from "../src/scene/ocean.js";
 import { configureGroundShading } from "../src/scene/mud-ground.js";
 import {
   COAST_BEDROCK,
+  COAST_ROCK,
   coastBedrockWeight,
+  coastRockLand,
   shadeCoastBedrock,
   shadeSlateGround,
 } from "../src/scene/terrain-build.js";
@@ -73,6 +75,74 @@ test("the shelf and ground share optional albedo and detail bindings without rec
   assert.match(
     before,
     /\*rockR,slateBedrock\)\);\n\}else normal=normalize\(mix\(normal,nonPerturbedNormal,slateBedrock\*\.8\)\);/,
+  );
+  material.dispose();
+});
+
+test("the coast's bedrock runs dark and whole past the shelf, breaks raggedly, and never reaches the tree's ground", () => {
+  const { band, ragged, shelf, line } = COAST_ROCK;
+  // Whole and at the shelf's own tone where the ground meets the shelf's inner edge.
+  assert.ok(SHORE.shelf + ragged[0] < Math.min(band[0], shelf[1]));
+  assert.ok(shelf[0] < 1, "darkened toward the shelf, never the shelf lightened toward it");
+  // Lighter under a low sun, whose light reaches the shelf's own stone less differently.
+  assert.ok(shelf[3] > shelf[0] && shelf[3] < 1);
+  // Its edge wanders further than it fades, so it reads as broken rock, not a soft strip.
+  assert.ok(ragged[1] > band[1] - band[0]);
+  // The tree's ground, 60 units about the trunk, lies past its farthest reach.
+  assert.ok(COAST.offset - line - 60 > band[1] + ragged[1]);
+});
+
+test("beside the cliff's shelf the bedrock is whole at the shelf's tone for every noise value, along the whole fault", () => {
+  const { band, ragged, shelf, lit, clear, line } = COAST_ROCK,
+    ease = (a, b, v) => {
+      const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    },
+    bearing = (COAST.bearing * Math.PI) / 180,
+    n = [Math.cos(bearing), Math.sin(bearing)];
+  let beside = 0,
+    guarded = 0;
+  for (let s = -160; s <= 160; s += 0.7)
+    for (let q = 40; q < 145; q += 0.7) {
+      const x = -n[1] * s + n[0] * q,
+        z = n[0] * s + n[1] * q,
+        sea = coastDistance(x, z),
+        land = coastRockLand(x, z);
+      if (sea > SHORE.shelf - 1 && sea < SHORE.shelf + 2) {
+        beside++;
+        // shadeCoastBedrock()'s rockIn at the noise's two ends (rockRag, -.5 to .5).
+        for (const rag of [-0.5, 0.5]) {
+          const reach =
+            land + 2 * rag * (ragged[0] + (ragged[1] - ragged[0]) * ease(8, ragged[2], land));
+          assert.ok(reach < band[0], "whole rock: no mud meets the shelf's edge");
+          assert.ok(reach < Math.min(shelf[1], lit[0]), "at the shelf's own tone and light");
+        }
+      }
+      // Past the shelf's reach a tear's line still draws no spoke of rock inland.
+      if (sea > clear[1]) {
+        guarded++;
+        assert.ok(land >= COAST.offset - line - q - 1e-9);
+      }
+    }
+  assert.ok(beside > 1000 && guarded > 10000);
+  const shader = {
+    uniforms: {},
+    vertexShader: ShaderLib.physical.vertexShader,
+    fragmentShader: ShaderLib.physical.fragmentShader,
+  };
+  const material = new MeshStandardMaterial();
+  configureGroundShading(material, true, { detail: { isTexture: true } });
+  material.onBeforeCompile(shader);
+  assert.equal(shadeSlateGround(shader).shore, true);
+  // coastRockLand() is the shader's own expression.
+  assert.match(
+    shader.fragmentShader,
+    /rockLand=max\(0\.,mix\(rockSea,max\(rockSea,111\.0-dot\(vMudWorld\.xz,vec2\(0\.5,0\.866\)\)\),smoothstep\(11\.0,20\.0,rockSea\)\)\);/,
+  );
+  // The shelf takes no shot's clearing, so the rock beside it takes none either.
+  assert.match(
+    shader.fragmentShader,
+    /#ifdef SLATE_MUD_FLAT[^#]*slateClearRest = mix\(slateClearRest, 1\., SLATE_ROCK_LIT\);\s*#endif/,
   );
   material.dispose();
 });

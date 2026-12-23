@@ -17,6 +17,7 @@ import {
   SphereGeometry,
   TorusGeometry,
   Vector3,
+  Vector4,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { smoothTreeNormals, smoothTreeNormalSteps } from "./tree-normals.js";
@@ -148,6 +149,86 @@ if (babelBehind > 0.0) {
 export const BARK_TEXT_GLINT = `float babelGlintBehind = babelGlint*slateBehind(slateText, vSlateClip.xy/vSlateClip.w*.5+.5, ${GLINT.reach.toFixed(2)});
 if (babelGlintBehind > 0.0) reflectedLight.directSpecular = slateTextKnee(reflectedLight.directSpecular, babelGlintBehind);
 `;
+
+// The bark's edges against the light. Where the normal turns within a pixel (a twig, a
+// rim, a ridge at a distance), the pixel holds many facets: the turn widens the
+// highlight as roughness (`turn`, of the normal's squared screen derivative), so an
+// edge does not sparkle as one mirror. And the key's and lamps' highlight rolls off on
+// its luminance over `knee` scene units, taking the wood's own warmth (`warm`) as it does, so a rim against the sun stays warm wood
+// rather than a white outline; the diffuse light is as it was.
+export const BARK_EDGE = Object.freeze({
+  turn: 0.5,
+  knee: 0.7,
+  warm: Object.freeze([1, 0.76, 0.52]),
+});
+export const BARK_EDGE_ROUGHNESS = `{vec3 babelTx=dFdx(normal),babelTy=dFdy(normal);
+roughnessFactor=sqrt(roughnessFactor*roughnessFactor+${BARK_EDGE.turn.toFixed(2)}*min(dot(babelTx,babelTx)+dot(babelTy,babelTy),1.));roughnessFactor=min(roughnessFactor,1.);}`;
+export const BARK_EDGE_KNEE = `{float babelEdge=1.0/(1.0+dot(reflectedLight.directSpecular, vec3(.2126, .7152, .0722))/${BARK_EDGE.knee.toFixed(2)});
+reflectedLight.directSpecular *= babelEdge*mix(vec3(${BARK_EDGE.warm.map((v) => v.toFixed(2)).join(", ")}), vec3(1.0), babelEdge);}`;
+
+// The crown moves in the grass's light breeze: nothing below `from` units (the trunk,
+// roots and low limbs stand still), all of it by `full`, more out along the limbs than
+// over the trunk (`reach`). The limbs lean and swing together (`limb`: units at the
+// tip, cycles a second), the twigs shiver over them on high alone (`twig`), and the
+// breeze swells and falls over `gust` seconds. The field is smooth in space, so no
+// joint opens. Only the drawn place moves: the shadows are read where the wood rests, so
+// they lie still on it as the static map has them. Its clock is the grass's: drawn frames, held for reduced motion and a
+// visitor's pause, and the crown stands as modelled until it first runs. The lean path
+// keeps it still; a tier that changes mid-shot takes the limbs' and twigs' shares over
+// `settle` seconds of that clock, so the crown never snaps.
+export const TREE_SWAY = Object.freeze({
+  from: 9,
+  full: 26,
+  reach: Object.freeze([2, 10]),
+  limb: Object.freeze([0.14, 0.37]),
+  twig: Object.freeze([0.04, 1.1]),
+  gust: 17,
+  ease: 3,
+  settle: 2,
+});
+// The limbs' and twigs' phases and their strengths now, shared by the tree's programs.
+export const TREE_BREEZE = { value: new Vector4(0, 0, 0, 0) };
+let breezeClock = 0,
+  breezeTier = "high",
+  limbShare = 1,
+  twigShare = 1;
+export function setTreeBreezeTier(tier) {
+  breezeTier = tier;
+}
+export function advanceTreeBreeze({
+  deltaSeconds = 0,
+  reducedMotion = false,
+  motionPaused = false,
+} = {}) {
+  const step =
+      !reducedMotion && !motionPaused && Number.isFinite(deltaSeconds)
+        ? Math.max(0, Math.min(0.1, deltaSeconds))
+        : 0,
+    { limb, twig, gust, ease, settle } = TREE_SWAY,
+    turn = 2 * Math.PI,
+    // Before the breeze first runs nothing shows, so the tier's shares are taken whole.
+    toward = (share, target) =>
+      breezeClock > 0
+        ? share + Math.max(-step / settle, Math.min(step / settle, target - share))
+        : target;
+  limbShare = toward(limbShare, breezeTier === "lean" ? 0 : 1);
+  twigShare = toward(twigShare, breezeTier === "high" ? 1 : 0);
+  breezeClock += step;
+  const strength =
+    Math.min(1, breezeClock / ease) * (0.7 + 0.3 * Math.sin((turn * breezeClock) / gust));
+  TREE_BREEZE.value.set(
+    (turn * limb[1] * breezeClock) % turn,
+    (turn * twig[1] * breezeClock) % turn,
+    limb[0] * strength * limbShare,
+    twig[0] * strength * twigShare,
+  );
+  return breezeClock;
+}
+const SWAY_VERTEX = `if (babelBreeze.z > 0.0) {
+  float babelBend = smoothstep(${TREE_SWAY.from.toFixed(1)}, ${TREE_SWAY.full.toFixed(1)}, position.y)*(.4+.6*smoothstep(${TREE_SWAY.reach.map((v) => v.toFixed(1)).join(", ")}, length(position.xz)));
+  transformed.xz += vec2(.85, .53)*(babelBend*babelBreeze.z*sin(babelBreeze.x+dot(position.xz, vec2(.16, .11))));
+  transformed += vec3(.5, .6, -.6)*(babelBend*babelBreeze.w*sin(babelBreeze.y+dot(position, vec3(.9, .7, .8))));
+}`;
 
 // Behind the name and intro, by the shot's share (babelStone, its mood's
 // stoneText), the stones' lamplight passes a luminance knee (film-light.js
@@ -327,17 +408,24 @@ roughnessFactor = mix(roughnessFactor, ${ROOT_MOSS.roughness.toFixed(2)}, babelM
     };
     material.userData.babelGrade = { role, uniforms };
     material.customProgramCacheKey = () =>
-      `babel-estate-material-v11-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
+      `babel-estate-material-v13-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
+      if (role === "tree") shader.uniforms.babelBreeze = TREE_BREEZE;
       shader.vertexShader = shader.vertexShader
         .replace(
           "#include <common>",
-          "#include <common>\nvarying vec3 babelLocal;\nvarying vec3 babelLocalN;",
+          `#include <common>\nvarying vec3 babelLocal;\nvarying vec3 babelLocalN;${role === "tree" ? "\nuniform vec4 babelBreeze;" : ""}`,
         )
         .replace(
           "#include <begin_vertex>",
           "#include <begin_vertex>\nbabelLocal = position;\nbabelLocalN = objectNormal;",
+        );
+      if (role === "tree")
+        shader.vertexShader = shader.vertexShader.replace(
+          "#include <project_vertex>",
+          `vec3 babelRest = transformed;\n${SWAY_VERTEX}` +
+            "\n#include <project_vertex>\ntransformed = babelRest;",
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -375,15 +463,22 @@ ${ROOT_MOSS_MAP}`
               : ""
           }`,
         );
-      // Without the environment, the wet bark's faint grazing sheen.
+      // The bark's edges (BARK_EDGE); without the environment, the wet bark's faint
+      // grazing sheen.
       if (role === "tree")
-        shader.fragmentShader = shader.fragmentShader.replace(
-          "#include <lights_fragment_end>",
-          `#include <lights_fragment_end>
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            "#include <normal_fragment_maps>",
+            `#include <normal_fragment_maps>\n${BARK_EDGE_ROUGHNESS}`,
+          )
+          .replace(
+            "#include <lights_fragment_end>",
+            `#include <lights_fragment_end>
+          ${BARK_EDGE_KNEE}
           #if defined( USE_FOG ) && !defined( USE_ENVMAP )
           reflectedLight.indirectSpecular += fogColor*(babelWet*${WET_BARK.sheen.toFixed(2)}*pow(1.0-saturate(dot(geometryNormal, geometryViewDir)), 3.0));
           #endif`,
-        );
+          );
       if (guarded || stoneGuarded) {
         const mood = guarded ? "babelGlint" : "babelStone";
         Object.assign(shader.uniforms, {

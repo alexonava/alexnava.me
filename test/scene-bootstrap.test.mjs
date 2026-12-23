@@ -518,7 +518,7 @@ test("a cut to a tree shot waits for the film's own ground, which may land while
   assert.match(index, /filmDetailReady\.then\(\(detail\) => detail && warmShaders\("grass"\)\);/);
   assert.match(
     index,
-    /if \(cinematic\.shot !== vortexShot\) \{ commitShotSky\(shotSun\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); growthRoot/,
+    /if \(cinematic\.shot !== vortexShot\) \{ commitShotSky\(shotSun, letterboxShare\(width, height\)\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); growthRoot/,
   );
   const terrain = flat(source("src/scene/terrain-build.js"));
   assert.match(
@@ -592,7 +592,7 @@ test("the film's environment, the ground's text guard and the flame's bloom are 
   );
   assert.match(
     flat(source("src/scene/rendering.js")),
-    /createPipeline\(renderer, homeScene, camera, profile, \{ bloom, onInvalidate \}\)/,
+    /createPipeline\(renderer, homeScene, camera, profile, \{ bloom, lean, onInvalidate \}\)/,
   );
   // sceneDebug reports the capture.
   assert.match(

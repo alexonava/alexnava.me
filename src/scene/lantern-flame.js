@@ -181,7 +181,10 @@ if (lanternMask > .001) {
 // light is recognised by position: lanternLight is its world position, taken
 // to view space by the same viewMatrix Three applies for pointLights[], so the
 // match needs no prop-scale distance (the slack only absorbs float
-// precision) and the draught factor carries through.
+// precision) and the draught factor carries through. What is left rolls off on its
+// luminance over IRON_KNEE scene units: the hand's width would clip the posts to
+// white, and a flame is always brighter than the iron it lights.
+export const IRON_KNEE = 1;
 const NEAR_FIELD = `#include <lights_fragment_end>
 #if defined( USE_EMISSIVEMAP ) && NUM_POINT_LIGHTS > 0
 {
@@ -201,8 +204,9 @@ const NEAR_FIELD = `#include <lights_fragment_end>
     }
   }
   #pragma unroll_loop_end
-  reflectedLight.directDiffuse += lanternNearGain * (1. - lanternMask) * lanternNear.directDiffuse;
-  reflectedLight.directSpecular += lanternNearGain * (1. - lanternMask) * lanternNear.directSpecular;
+  float lanternIron = (1. + lanternNearGain) / (1. + (1. + lanternNearGain) * dot(lanternNear.directDiffuse + lanternNear.directSpecular, vec3(.2126, .7152, .0722)) / ${n(IRON_KNEE)}) - 1.;
+  reflectedLight.directDiffuse += lanternIron * (1. - lanternMask) * lanternNear.directDiffuse;
+  reflectedLight.directSpecular += lanternIron * (1. - lanternMask) * lanternNear.directSpecular;
 }
 #endif`;
 

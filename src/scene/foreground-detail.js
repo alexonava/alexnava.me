@@ -796,19 +796,21 @@ function foregroundMaterial({ grassMaterial }, windTime, shared = {}) {
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nattribute vec4 aForeground; attribute vec2 aForegroundRange; uniform float foregroundViewport, foregroundRangeScale, foregroundChunkFade;",
+        "#include <common>\nattribute vec4 aForeground; attribute vec2 aForegroundRange; uniform float foregroundViewport, foregroundRangeScale, foregroundChunkFade, grassShot;",
       )
       .replace(
         "#include <project_vertex>",
         `vec3 foregroundCentre=(modelViewMatrix*vec4(aForeground.xyz,1.)).xyz;
 float foregroundPixels=abs(projectionMatrix[1][1])*foregroundViewport*aForeground.w/max(.1,-foregroundCentre.z);
 float foregroundKeep=foregroundChunkFade*(1.-smoothstep(aForegroundRange.x*foregroundRangeScale,aForegroundRange.y*foregroundRangeScale,length(foregroundCentre)))*smoothstep(.75,1.5,foregroundPixels);
+// The tufts (their sky lean, aGrass.y, is never 0) stand only in a shot with growth.
+foregroundKeep*=max(grassShot,1.-step(1e-4,aGrass.y));
 transformed=aForeground.xyz+(transformed-aForeground.xyz)*foregroundKeep;
 transformed.y-=.02*(1.-foregroundKeep);
 #include <project_vertex>`,
       );
   };
-  material.customProgramCacheKey = () => "estate-grass-v2+foreground-v1";
+  material.customProgramCacheKey = () => "estate-grass-v4+foreground-v2";
   material.userData.foregroundViewport = viewport;
   material.userData.foregroundScale = scale;
   material.userData.foregroundFade = fade;

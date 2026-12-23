@@ -207,7 +207,7 @@ test("the fires' cores stay under the bloom's threshold, and the air reddens and
   const MEASURED_AIR = 0.3;
   assert.match(
     source("src/scene/postprocess.js"),
-    /new UnrealBloomPass\(size, 0\.18, 0\.45, 0\.9\)/,
+    /BLOOM_LIGHTS = Object\.freeze\(\{ threshold: 0\.9,[\s\S]+new UnrealBloomPass\(size, 0\.18, 0\.45, BLOOM_LIGHTS\.threshold\)/,
   );
   const { peak, edge, air } = FAR_FIRES.light;
   // Core and halo at the flicker's crest reach at most `peak`, and with the air

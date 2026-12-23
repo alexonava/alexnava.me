@@ -192,7 +192,7 @@ test("near-shore foam follows the rastered swell while the raised horizon retain
     assert.ok(Math.abs(edges[0] - SEA.rim.from * SEA.radius) < 1e-5);
     assert.equal(edges[1], SEA.radius);
     const raisedEdges = flat(sea.material.vertexShader)
-      .match(/w.y\+=smoothstep\(([\d.]+),([\d.]+),r\)/)
+      .match(/float rim=smoothstep\(([\d.]+),([\d.]+),r\);/)
       ?.slice(1)
       .map(Number);
     assert.deepEqual(

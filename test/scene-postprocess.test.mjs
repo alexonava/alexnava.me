@@ -12,12 +12,28 @@ import {
   ZeroFactor,
 } from "three";
 import { DEPTH_LAYER, STAR_LAYER } from "../src/scene/depth-layers.js";
-import { FILM_TONE, FILM_TONE_UNIFORM, filmExposure } from "../src/scene/film-light.js";
+import {
+  FILM_TONE,
+  FILM_TONE_GLSL,
+  FILM_TONE_UNIFORM,
+  FILM_UNTONE_GLSL,
+  FILM_UNTONE_SHOT_GLSL,
+  HORIZON_AIR_UNIFORM,
+  HORIZON_SHARE,
+  SHOT_LOOK_DEFAULT,
+  applyShotTone,
+  filmExposure,
+  filmUntoneShot,
+  shotLook,
+} from "../src/scene/film-light.js";
+import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
+import { GOLDEN_SKY } from "../src/scene/estate-sky.js";
 import { SOLAR_LOOK } from "../src/scene/solar-body.js";
 import {
   createPostprocessPipeline,
   DISSOLVE_BRUSH,
   DISSOLVE_SOFT,
+  BLOOM_LIGHTS,
   FILM_LOOK,
   LAYER_STAGGER,
   SKY_INK,
@@ -111,6 +127,19 @@ test("postprocess pipeline creates render, bloom, grading, and vignette-grain pa
   assert.equal(pipeline.passes.vignetteGrain.uniforms.uGrainStrength.value, 0.022);
 
   pipeline.dispose();
+});
+
+test("only the lean path draws the plain grain, whose cost its GPU can spare", () => {
+  for (const lean of [true, false]) {
+    const pipeline = createPipeline({ postprocessGrain: true, lean });
+    const { defines, fragmentShader } = pipeline.passes.vignetteGrain.material;
+    assert.equal(defines.LEAN_GRAIN, lean ? 1 : undefined);
+    assert.match(
+      fragmentShader,
+      /#ifdef LEAN_GRAIN\s+vec2 cells = floor\(vUv [^#]+#else[^#]+#endif/,
+    );
+    pipeline.dispose();
+  }
 });
 
 test("high tier enables bloom, grading, vignette, and grain", () => {
@@ -627,6 +656,75 @@ test("the generated film grade has no non-sky cel response; the lit layers' tone
   assert.ok(FILM_TONE.saturation > 0.7 && FILM_TONE.saturation < 1);
   assert.match(shader, /uniform vec4 uTone;\nvec3 filmTone\(vec3 x\)\{/);
   pipeline.dispose();
+});
+
+test("the shade keeps less of its colour than the light, and the curve's inverse gives it back", () => {
+  const { saturation, shade } = FILM_TONE;
+  assert.ok(shade.saturation >= 0.5 && shade.saturation < saturation && shade.from < shade.to);
+  // One share in both, of the same exposed luminance, multiplied in and divided out.
+  const share = FILM_TONE_GLSL.match(/x=mix\(vec3\(l\),x,(mix\(.+?,l\)\))\);t\/=/)[1];
+  assert.ok(FILM_UNTONE_GLSL.includes(`mix(vec3(l),x,1./${share})`));
+  const mix = (a, b, t) => a * (1 - t) + b * t,
+    kept = new Function("l", "mix", "smoothstep", `return ${share};`),
+    at = (l) => kept(l, mix, glslSmoothstep),
+    luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  assert.ok(Math.abs(at(0) - shade.saturation) < 1e-9 && Math.abs(at(1) - saturation) < 1e-9);
+  for (const c of [
+    [0.02, 0.008, 0.004],
+    [0.09, 0.05, 0.03],
+    [0.2, 0.3, 0.6],
+    [1.4, 0.9, 0.4],
+  ]) {
+    const l = luma(c),
+      toned = c.map((v) => mix(l, v, at(l))),
+      back = luma(toned);
+    toned.forEach((v, i) => assert.ok(Math.abs(mix(back, v, 1 / at(back)) - c[i]) < 1e-9));
+  }
+});
+
+test("a shot's own inverse gives the light its tone shows as a colour, and the horizon's air follows it", () => {
+  // The curve in script, as filmTone() draws it.
+  const { balance, saturation, shade } = FILM_TONE,
+    mix = (a, b, t) => a * (1 - t) + b * t,
+    oetf = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055),
+    show = (scene, [exposure, p, k]) => {
+      const x = scene.map((v, i) => v * exposure * balance[i]),
+        l = 0.2126 * x[0] + 0.7152 * x[1] + 0.0722 * x[2],
+        kept = mix(shade.saturation, saturation, glslSmoothstep(shade.from, shade.to, l)),
+        c = x.map((v) => mix(l, v, kept)),
+        t = l ** p / (l ** p + k),
+        h = c.map((v) => (v * t) / l),
+        white = glslSmoothstep(0.6, 1, Math.max(...h));
+      return h.map((v, i) => oetf(mix(v, c[i] ** p / (c[i] ** p + k), white)));
+    };
+  const looks = [
+    null,
+    SHOT_LOOK_DEFAULT,
+    ...Object.values(DIRECTED_SHOTS)
+      .map((shot) => shotLook(shot))
+      .filter((look) => look.tone),
+  ];
+  for (const look of looks) {
+    applyShotTone(look);
+    const tone = FILM_TONE_UNIFORM.value.toArray(),
+      air = GOLDEN_SKY.horizon.map((c) => c * HORIZON_SHARE);
+    for (const shown of [air, GOLDEN_SKY.horizon, GOLDEN_SKY.mid, [0.12, 0.1, 0.09]])
+      show(filmUntoneShot(shown, tone), tone).forEach((v, i) =>
+        assert.ok(Math.abs(v - shown[i]) < 2e-3, `${v} shows as ${shown[i]}`),
+      );
+    show(HORIZON_AIR_UNIFORM.value.toArray(), tone).forEach((v, i) =>
+      assert.ok(Math.abs(v - air[i]) < 2e-3, "the air as shown, in every shot"),
+    );
+  }
+  applyShotTone(null);
+  // The shader's reads the grade's live uniform and the curve's own share of colour.
+  assert.match(FILM_UNTONE_SHOT_GLSL, /^uniform vec4 uTone;\nvec3 filmUntoneShot\(vec3 d\)\{/);
+  for (const part of [
+    "l=pow(uTone.z*t/(1.-t),1./uTone.y)",
+    ")/uTone.x;}",
+    FILM_TONE_GLSL.match(/mix\(\d\.\d+,\d\.\d+,smoothstep\(.+?,l\)\)/)[0],
+  ])
+    assert.ok(FILM_UNTONE_SHOT_GLSL.includes(part), part);
 });
 
 // Records each draw as [scene or material name, render target].
@@ -1184,6 +1282,39 @@ test("bloom adds light but keeps the layer codes in film", () => {
   pipeline.dispose();
 });
 
+test("only lights glow: the ground and the mountains give the bloom nothing, a hot subject texel little", () => {
+  const pipeline = createPipeline({ postprocessGrading: true, postprocessBloom: true });
+  const shader = pipeline.passes.bloom.materialHighPassFilter.fragmentShader;
+  const at = shader.indexOf("float lit = "),
+    end = shader.indexOf("vec4 outputColor");
+  assert.ok(at > shader.indexOf("vec4 texel =") && end > at, "before the threshold's own test");
+  // The shader's own lines, run on a grey texel of scene light `x` in layer `a`: the level it
+  // meets the threshold with and the light it passes on.
+  const body = shader
+    .slice(at, end)
+    .replace("float lit", "const lit")
+    .replace("float v = dot( texel.xyz, luma )", "const v = x")
+    .replace("texel.rgb *=", "const out = x *")
+    .replaceAll("texel.a", "a");
+  const smoothstep = (a, b, v) => glslSmoothstep(a, b, v),
+    mix = (a, b, t) => a * (1 - t) + b * t,
+    pass = new Function("x", "a", "smoothstep", "mix", "min", "max", `${body} return [v, out];`),
+    glow = (x, a) => pass(x, a, smoothstep, mix, Math.min, Math.max);
+  for (const layer of [DEPTH_LAYER.ground, DEPTH_LAYER.mountains].map(Number))
+    for (const x of [0.5, 5, 80]) assert.equal(glow(x, layer)[1], 0, `none from layer ${layer}`);
+  // The sky and its star, as shown.
+  for (const code of [0, STAR_LAYER, 4 * STAR_LAYER])
+    assert.deepEqual(glow(1, code), [1, 1], "the sky's light unchanged");
+  // The subject: whole up to the cap, never past it.
+  const { threshold, subject } = BLOOM_LIGHTS;
+  const lit = 1 / glow(1, 1)[0];
+  assert.ok(Math.abs(glow(threshold * lit, 1)[1] - threshold * lit) < 1e-9);
+  for (const x of [10, 100])
+    assert.ok(Math.abs(glow(x * lit, 1)[1] / lit - threshold * subject) < 2e-3, "capped");
+  assert.equal(pipeline.passes.bloom.threshold, threshold);
+  pipeline.dispose();
+});
+
 // JS restatement of the final pass's per-pixel weight, checked against its source below.
 const glslSmoothstep = (e0, e1, x) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -1204,11 +1335,15 @@ test("the dissolve stages sky, mountains, ground and subject over the transition
     Math.abs(3 * LAYER_STAGGER.step + LAYER_STAGGER.window - 1) < 1e-12,
     "the subject settles at the end",
   );
-  // Halfway points at 0.2, 0.4, 0.6 and 0.8 of the dissolve (1 s in the tour).
+  // Halfway points at 0.38, 0.46, 0.54 and 0.62 of the dissolve (1 s in the tour): mid-way
+  // every layer holds a good share of both pictures.
   codes.forEach((code, layer) => {
-    const start = 3 * LAYER_STAGGER.step * code;
-    assert.ok(Math.abs(start + LAYER_STAGGER.window / 2 - 0.2 * (layer + 1)) < 1e-3);
-    assert.ok(Math.abs(layerWeight(0.2 * (layer + 1), code, code) - 0.5) < 1e-3);
+    const start = 3 * LAYER_STAGGER.step * code,
+      half = 0.38 + 0.08 * layer,
+      mid = layerWeight(0.5, code, code);
+    assert.ok(Math.abs(start + LAYER_STAGGER.window / 2 - half) < 1e-3);
+    assert.ok(Math.abs(layerWeight(half, code, code) - 0.5) < 1e-3);
+    assert.ok(mid > 0.25 && mid < 0.75, "both pictures read whole mid-way");
     assert.equal(layerWeight(start, code, code), 0);
     assert.equal(layerWeight(start + LAYER_STAGGER.window, code, code), 1);
   });
@@ -1254,8 +1389,15 @@ test("only sky in both frames takes the painted wash; other layers dissolve even
   // neighboring antialiased silhouettes, without changing the sky's brush field.
   assert.match(
     shader,
-    /start \+= span \* \(1\.0 - 0\.4\) \* brushTurn\(vUv\) \* brush;\s*span \*= mix\(1\.0, 0\.4, brush\);/,
+    /start \+= span \* \(1\.0 - 0\.75\) \* brushTurn\(vUv\) \* brush;\s*span \*= mix\(1\.0, 0\.75, brush\);/,
   );
+  // About the incoming star the strokes ease off to its own even turn, past the glow it covers.
+  assert.ok(
+    shader.includes(
+      "if (uStar.w > 0.0) brush *= smoothstep(3.0, 9.0, length((vUv - uStar.xy) * lensAspect()) / uStar.z);",
+    ),
+  );
+  assert.ok(DISSOLVE_BRUSH.star[0] >= DISSOLVE_SOFT.foot[1]);
   const brushExpression = shader.match(/float brush = ([^;]+);/)[1],
     brushMask = new Function(
       "nearPrev",
@@ -1376,9 +1518,18 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
     /float start = 3\.0 \* uStagger\.x \* clamp\(code, 0\.0, 1\.0\);\s*return smoothstep\(start, start \+ uStagger\.y, uProgress\);/,
   );
   assert.equal((turn.match(/lensSample\(other, /g) || []).length, 5);
+  // It is whole before that turn ends, so it never hangs there as a flat grey disc.
+  assert.equal(DISSOLVE_SOFT.arrive, 0.6);
+  // Only the disc runs ahead: its glow comes with the sky about it, never as a ring on the old sky.
+  assert.ok(DISSOLVE_SOFT.disc[0] >= 1 && DISSOLVE_SOFT.disc[1] < DISSOLVE_SOFT.foot[1]);
+  assert.ok(
+    shader.includes(
+      `smoothstep(${DISSOLVE_SOFT.disc[0]}, ${DISSOLVE_SOFT.disc[1]}, length((vUv - uStar.xy) * aspect) / uStar.z)`,
+    ),
+  );
   assert.match(
     shader,
-    /turnNow = starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, uStar\.z \* uPrevScale, aspect\);\s*w = mix\(w, turnNow, foot\);/,
+    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, uStar\.z \* uPrevScale, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
   );
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tPrev, prevUv\)\.a\)\)/);
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tDiffuse, vUv\)\.a\)\)/);
@@ -1499,16 +1650,57 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   // The text guard reaches LENS_FX.text of the smaller side.
   assert.ok(shader.includes(`lensBehind(slateText, vUv, ${LENS_FX.text[0]})`));
   // The text's knee (TEXT_KNEE) holds the frame behind the name and intro under the light
-  // that keeps the text (#f7f1ea, about 0.89) at 5:1: its cap 0.138 at most, and below its knee
+  // that keeps the text (#f7f1ea, 0.886) at 5:1 as sRGB measures it, for the picture's warm tones too, and below its knee
   // the frame passes unchanged.
   assert.ok(shader.includes(`lensBehind(slateText, vUv, ${TEXT_KNEE.reach})`));
-  assert.ok(TEXT_KNEE.knee < TEXT_KNEE.cap && (0.89 + 0.05) / (TEXT_KNEE.cap + 0.05) >= 5);
+  assert.ok(TEXT_KNEE.reach >= 0.25, "it eases out over a long reach, with no patch's edge");
+  assert.ok(TEXT_KNEE.knee < TEXT_KNEE.cap);
+  const srgb = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4),
+    luma = (c, f) => 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  for (const hue of [
+    [1, 1, 1],
+    [1, 0.6, 0.35],
+    [1, 0.75, 0.7],
+    [0.55, 0.6, 1],
+  ]) {
+    const at = (TEXT_KNEE.cap / luma(hue, (v) => v ** 2.2)) ** (1 / 2.2),
+      shown = luma(
+        hue.map((v) => v * at),
+        srgb,
+      );
+    assert.ok((0.886 + 0.05) / (shown + 0.05) >= 5, `${hue}`);
+  }
   const k = TEXT_KNEE.knee,
     span = TEXT_KNEE.cap - k;
   for (const L of [0, 0.05, 0.12, 0.2, 0.5, 1, 4]) {
     const T = L < k ? L : k + span * (1 - Math.exp(-(L - k) / span));
     assert.ok(T <= TEXT_KNEE.cap && (L >= k || T === L));
   }
+  // The star stays the whitest thing in the frame: a white disc standing .2 to .28 of the
+  // smaller side from the text box keeps at least 250 of 255 (the shade's reach alone took it
+  // under 240), while the shade is whole again a few radii out.
+  assert.ok(shader.includes(`lensBehind(slateText, vUv, ${TEXT_KNEE.near})`));
+  assert.match(shader, /behind = max\(behind \* off, lensBehind\(slateText, vUv, 0\.14\)\);/);
+  assert.match(
+    shader,
+    /off = mix\(1\.0, off, turnNow\) \* mix\(offPrev, 1\.0, turnPrev\);/,
+    "each frame's star keeps clear through the dissolve",
+  );
+  const ease = (a, b, x) => {
+      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    },
+    shown = (gap, radii) => {
+      const behind = Math.max(
+          (1 - ease(0, TEXT_KNEE.reach, gap)) * ease(...TEXT_KNEE.star, radii),
+          1 - ease(0, TEXT_KNEE.near, gap),
+        ),
+        T = k + span * (1 - Math.exp(-(1 - k) / span));
+      return 255 * (1 + (T ** (1 / 2.2) - 1) * behind);
+    };
+  for (let gap = 0.2; gap <= 0.28; gap += 0.01)
+    for (const radii of [0, 0.5, 1, 2]) assert.ok(shown(gap, radii) >= 250, `${gap} ${radii}`);
+  assert.ok(shown(0.2, 5) < 240 && shown(0.05, 0) < 200, "the guard holds beside it");
   pipeline.dispose();
 });
 
@@ -1770,11 +1962,11 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   const grading = pipeline.passes.grading.material.fragmentShader;
   // Both land before the soft shoulder, which stays the last step.
   const shoulder = grading.indexOf("vec3 over = max(color - 0.75, 0.0);");
-  assert.ok(grading.indexOf("color += halo * uHalation") < shoulder);
+  assert.ok(grading.indexOf("clamp(halo * uHalation * warm, 0.0, 1.0)") < shoulder);
   // Without halation (no bloom, or before the film) its tap is never read.
   assert.ok(
     flat(grading).includes(
-      "if (uHalation != vec3(0.0)) { vec3 halo = texture2D(tHalation, vUv).rgb; color += halo * uHalation",
+      "if (uHalation != vec3(0.0)) { vec3 halo = texture2D(tHalation, vUv).rgb;",
     ),
   );
   // Only warm light bleeds: the halo's weight eases in with its red's lead over its blue.
@@ -1783,7 +1975,36 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
     /smoothstep\(0\.100, 0\.350, \(halo\.r - halo\.b\) \/ max\(halo\.r, 1e-4\)\)/,
   );
   assert.deepEqual([...FILM_LOOK.halation.warm], [0.1, 0.35]);
+  // It rolls off and is screened over the frame: never past white, never added raw.
+  assert.ok(
+    flat(grading).includes(
+      "halo /= 1.0 + max(halo.r, max(halo.g, halo.b)); color = 1.0 - (1.0 - color) * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));",
+    ),
+  );
   assert.ok(grading.indexOf("uPrintTint * uPrint.x") < shoulder);
+  // The film's contrast takes nothing from black: what little light the deep shade has stays
+  // above it and rises with it, before the toe's lift. Out of film it turns about mid-grey.
+  const contrast = new Function(
+      "color",
+      "luma",
+      "uContrast",
+      "uLayerRelief",
+      "smoothstep",
+      "mix",
+      `return ${grading.match(/color = (color \* uContrast[^;]+);/)[1]};`,
+    ),
+    grade = (v, film = 1) =>
+      contrast(v, v, 1.06, film, glslSmoothstep, (a, b, t) => a * (1 - t) + b * t);
+  assert.equal(grade(0), 0);
+  let shade = 0;
+  for (let v = 0.004; v <= 1; v += 0.004) {
+    assert.ok(grade(v) > shade, `form kept at ${v.toFixed(3)}`);
+    shade = grade(v);
+  }
+  assert.ok(
+    Math.abs(grade(FILM_LOOK.print.shade) - ((FILM_LOOK.print.shade - 0.5) * 1.06 + 0.5)) < 1e-9,
+  );
+  assert.ok(Math.abs(grade(0.1, 0) - ((0.1 - 0.5) * 1.06 + 0.5)) < 1e-9);
   // The gate weave: up to its amount in CSS px, stepped at 24 frames a second, for the
   // scene to offset its camera's projection by; no pass resamples the finished frame.
   pipeline.resize(1600, 900);
@@ -1828,7 +2049,48 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   );
   assert.doesNotMatch(index, /setViewOffset/);
   // Film grain: in CSS-pixel cells, each channel a little apart, weighted toward the midtones.
-  assert.match(shader, /floor\(vUv \/ \(uCssTexel \* 1\.5\)\)/);
+  // Soft specks on a lattice turned off the screen's rows and columns, moved by a part of a
+  // cell each frame; four hashes a pixel, without a sine, serve all three channels.
+  const { cell, turn, gain } = FILM_LOOK.grain,
+    grainAt = shader.indexOf("vec2 g = vUv / (uCssTexel * "),
+    grain = shader.slice(grainAt, shader.indexOf("float gl = ", grainAt));
+  assert.ok(grain.startsWith(`vec2 g = vUv / (uCssTexel * ${cell});`));
+  assert.ok(turn > 20 && turn < 40 && gain > 1);
+  assert.match(grain, /\+ fract\(uGrainTime \* vec2\(0\.618034, 0\.414214\)\) \* 97\.0;/);
+  assert.equal(grain.match(/grainHash\(/g).length, 4);
+  assert.doesNotMatch(grain, /[^n]hash\(/i);
+  // The specks as the shader draws them, one CSS px a pixel: the step to the next pixel is as
+  // strong from every column and row of a 3 px period, where square cells left a grid.
+  const fract = (v) => v - Math.floor(v),
+    hash = (x, y) => {
+      const q = [x, y, x].map((v) => fract(v * 0.1031)),
+        d = q[0] * (q[1] + 33.33) + q[1] * (q[2] + 33.33) + q[2] * (q[0] + 33.33);
+      return fract((q[0] + q[1] + 2 * d) * (q[2] + d));
+    },
+    c = Math.cos((turn * Math.PI) / 180),
+    s = Math.sin((turn * Math.PI) / 180),
+    speck = (px, py) => {
+      const u = (px + 0.5) / cell,
+        v = (py + 0.5) / cell,
+        x = c * u - s * v + 12.3,
+        y = s * u + c * v + 45.6,
+        [i, j] = [Math.floor(x), Math.floor(y)],
+        [f, g] = [x - i, y - j].map((t) => t * t * (3 - 2 * t));
+      return (
+        (hash(i, j) * (1 - f) + hash(i + 1, j) * f) * (1 - g) +
+        (hash(i, j + 1) * (1 - f) + hash(i + 1, j + 1) * f) * g
+      );
+    };
+  for (const [dx, dy] of [
+    [1, 0],
+    [0, 1],
+  ]) {
+    const steps = [0, 0, 0];
+    for (let y = 0; y < 180; y++)
+      for (let x = 0; x < 180; x++)
+        steps[dx ? x % 3 : y % 3] += Math.abs(speck(x + dx, y + dy) - speck(x, y));
+    assert.ok(Math.min(...steps) > 0.9 * Math.max(...steps), "no grid of cells");
+  }
   assert.match(shader, /mix\(0\.25, 1\.0, 4\.0 \* gl \* \(1\.0 - gl\)\)/);
   // No canvas tooth over the sky: a woven one, fixed to the screen, read as a grid.
   assert.doesNotMatch(shader, /weft|warp/);

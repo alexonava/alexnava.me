@@ -183,6 +183,7 @@ export const DIRECTED_SHOTS = {
         },
         mist: { color: [0.23, 0.26, 0.335], amount: 0.8 },
         gloss: { film: 0.65, gain: 1, cool: 0 },
+        soft: true,
         shadow: [12, 30],
         // After the rain water stands on the plain in its low spots (the owner's ask of
         // 2026-10-23, "more reflection on the dirt", B Rain pools; mud-ground.js SLATE_LOOK.pools).
@@ -336,7 +337,7 @@ export const DIRECTED_SHOTS = {
       focus: { width: 0.3, depth: [-0.1, 0.32] },
       margin: 0.91,
       anchor: [0.52, 0.64],
-      ground: AFTER_RAIN,
+      ground: { ...AFTER_RAIN, soft: true },
       portrait: {
         focus: { width: 0.25, depth: [-0.1, 0.32] },
         anchor: [0.55, 0.66],
@@ -384,6 +385,17 @@ export function letterboxShare(width, height) {
     return 0;
   const share = (height - width / LETTERBOX.ratio) / (2 * height);
   return share > 0.02 ? share : 0;
+}
+// Where a shot's own sun (`sun`) stands on screen: its world direction from the camera as
+// the shot opens, and how far off (SHOT_SUN_REACH: the disc about 3 degrees across). The key
+// always comes from `sun.at`; a sun near the frame's top may draw its star a little apart from
+// it (`sun.star`: `at` and `reach`), whole under the bars, and, where a bar deeper than
+// `bar` (a share of the height) would cut it, wholly behind the bar (`under`).
+export const SHOT_SUN_REACH = 118;
+export function shotStar(sun, bar = 0) {
+  const star = sun?.star;
+  if (!star) return { at: sun.at, reach: SHOT_SUN_REACH };
+  return { at: bar > star.bar ? star.under : star.at, reach: star.reach };
 }
 // Stacked layouts from this width (portrait tablets, and squares up to 1024px wide)
 // may take a shot's `tablet` variant over its portrait one: their frame is wider than
