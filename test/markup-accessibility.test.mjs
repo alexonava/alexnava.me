@@ -769,7 +769,8 @@ test("landmarks and heading levels describe the page structure", async () => {
 
 test("social previews describe the share image", async () => {
   const html = flatHtml(await readIndexHtml());
-  const alt = "Alex Nava — moonlit cliff shelves, an open bay and sea stacks";
+  const alt =
+    "Alex Nava — a low sun over the sea, its path on the water, sea stacks and dark cliffs";
   assert.ok(html.includes(`<meta property="og:image:alt" content="${alt}" />`));
   assert.ok(html.includes(`<meta name="twitter:image:alt" content="${alt}" />`));
 });
