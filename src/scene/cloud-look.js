@@ -62,7 +62,12 @@ return texture2D(uCloudMap,cu);
 `;
 // The camera's white on the star in these looks (solar-body.js SOLAR_LOOK.white): a pale gold
 // disc, so among real clouds it never reads as a moon.
-export const LOOK_SUN_WHITE = Object.freeze([1.7, 0.55, 0.26]);
+// `bloom` where the frame's bloom adds its own light to the disc, `plain` where none draws
+// (balanced and below), so every tier shows the same pale gold.
+export const LOOK_SUN_WHITE = Object.freeze({
+  bloom: Object.freeze([1.7, 0.55, 0.26]),
+  plain: Object.freeze([1.7, 0.7, 0.385]),
+});
 // The low suns' sky is nearly clear in these looks: what it lends the rocks, the sand and the sea
 // (the captured environment only, night-environment.js) keeps the amber of its horizon.
 export const LOOK_LOW_FILL = `if(uLowFill>0.)col+=vec3(.5,.2,.085)*uLowFill*exp(-abs(direction.y)*3.);

@@ -462,6 +462,7 @@ const GROUND_WAIT_S = 6;
         parent: atmosphereSystem.root,
         camera,
         position: new Vector3(...WORLD.SUN_POSITION),
+        profile: state.profile,
       });
       subsystemRegistry.register(solarBody);
       // A shot's own sun (directed-shots.js `sun`: `at`, its world direction, and
