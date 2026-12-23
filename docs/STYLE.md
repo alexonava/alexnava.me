@@ -136,7 +136,7 @@ The rules for visual, motion and typographic changes. Read them before changing 
 
 ## Static images
 
-- The share card, `public/og.png`, is rendered from `tools/og-card.html` over `tools/og-card-backdrop.webp`: The broken coast at its fully loaded high-quality native move midpoint, selected on 2026-10-25 and redrawn on 2026-12-22 for the path-traced clouds, with every page layer but the canvas hidden. Its words (the name, the intro and alexnava.me), typography and branding retain the name's colour and existing layout. It must match the accepted live appearance: compare live views before refreshing either, and regenerate the card when the backdrop changes.
+- The share card, `public/og.png`, is rendered from `tools/og-card.html` over `tools/og-card-backdrop.webp`: The broken coast at its fully loaded high-quality native move midpoint, selected on 2026-10-25 and redrawn on 2026-12-23 for the path-traced clouds, with every page layer but the canvas hidden. Its words (the name, the intro and alexnava.me), typography and branding retain the name's colour and existing layout. It must match the accepted live appearance: compare live views before refreshing either, and regenerate the card when the backdrop changes.
 - The icons are the initials AN in the name's face and colour, Cormorant Garamond 700 in `#f7f1ea`, on the night (`#090b16`): the owner's pick, "lets go with initials AN". The favicons and the manifest's `any` icons round the tile's corners; the maskable icons and the Apple touch icon are full bleed, for launchers and iOS to crop, the maskable's initials smaller, inside the safe circle. The initials are outlines, so no icon needs the font ([Assets](ASSETS.md#icons-and-share-card)).
 
 ## Guardrails
