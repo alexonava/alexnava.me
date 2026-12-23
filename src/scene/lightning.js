@@ -13,11 +13,10 @@ import {
 // Lightning in the film's night storm, spooky October's (the owner's pick of the
 // storm effects, 2026-10-09: Bold, made more frequent twice; then calmed in the
 // owner's quiet cut of 2026-10-13: rarer, its bolts thinner and further off, its
-// cold flash on the subjects softer, so the gallery stays quiet): flashes that light the cloud banks from inside,
-// most of them sending down a bright, branching cold bolt behind the ranges, and a cold flash of light on
-// the subjects and the wet ground from the flash's side. No light, pass or
-// texture is added: the sky shell draws the banks' glow (estate-sky.js
-// FLASH_GLSL), one small mesh the bolt, and every film material adds the
+// cold flash on the subjects softer, so the gallery stays quiet): a cold flash of light on
+// the subjects and the wet ground from the flash's side, now and then with a bright,
+// branching cold bolt behind the ranges. No light, pass or
+// texture is added: one small mesh is the bolt, and every film material adds the
 // flash's light after its own lights (film-light.js FLASH_UNIFORMS and
 // flashHook(); the slate in mud-ground.js): light from the flash's side, a lift
 // of the sky's and the flat light, none of it behind the name, the intro or
@@ -32,19 +31,19 @@ import {
 // is 1 to 3 `pulses` (a rise over `attack`, then an exponential fall over
 // `decay`), `gap` apart, the later ones `echo` of the first. WCAG 2.3.1: never
 // more than `perSecond` (3) flashes in any second (each event's pulses are
-// capped there and events keep a second apart) and no full-frame white: the
-// glow stays in the banks about one point, under the grade's shoulder.
+// capped there and events keep a second apart) and no full-frame white.
 //
 // Where: events range from fair to full (`strength`, skewed low by `skew`) low over the ranges (`altitude`, degrees), at a random point across the
 // frame (`frame`, a share of its width) or, `side` of the time, `sideAngle`
-// degrees beyond its sides, lighting the subjects from there. A flash never centres over The watch's
-// reference banks (CLOUD_RESHAPE's wedge, whose protection also zeroes the glow
-// there) or within `textClear` of the clouds' text guard (it tries up to
-// `tries` places); a bolt keeps wholly clear of both.
-// - `sky`: the banks' glow: `radius` on the cloud plane (by strength), `gain` in
-//   the banks, `core` more in its hot centre (a third of the radius), `clear` on
-//   the clear sky, `thin` the share the banks' thin edges lose, `color`, `jitter` (degrees each pulse's centre wanders) and `about`,
-//   the reach (a share of the screen's smaller side) it eases off about Contact.
+// degrees beyond its sides, lighting the subjects from there. A flash never centres over the
+// sky beside The watch's name (`keepOut`) or within `textClear` of the clouds' text guard
+// (it tries up to `tries` places); a bolt keeps wholly clear of both.
+// - `keepOut`: that part of the sky on the plane x, z / (max(y, 0) + .24) * 1.1: azimuths
+//   (degrees) kept between `wedge`'s middle two values, easing out to its first and last,
+//   from `radius` out.
+// - `spread`: the degrees of azimuth a flash takes (by strength), `jitter` the degrees each
+//   pulse's centre wanders and `about` the reach (a share of the screen's smaller side) it
+//   keeps off Contact.
 // - `bolt`: a branching channel drawn procedurally (where `draw`), `chance` of
 //   the events, at least `strength`; from `top` (degrees) to `bottom`, below the ranges' crest,
 //   leaning up to `lean`, jagged by `rough` over `detail` halvings, with
@@ -53,7 +52,7 @@ import {
 //   at `leaderGlow` of its light until the first stroke; it keeps its size
 //   wherever it fits, at any of the flash's places and either lean, `textGap`
 //   (a share of the screen's smaller side) from the text and `cropGap` degrees
-//   of azimuth from the reference banks, and only then tries `fallback` shares
+//   of azimuth from the kept-out sky, and only then tries `fallback` shares
 //   of its height above the flash before going without), each stroke falls
 //   over `decay` and the channel keeps `afterglow` of the flash.
 // - `relight`: what a whole flash adds, eased off behind the text over `text`
@@ -62,12 +61,12 @@ import {
 //   view, behind the subjects), `hemisphere` and `ambient`, shares of those
 //   lights' own in its colour, `sky` and `water`, shares of the ground's sky light and
 //   water mirror, and `mist`, its light scattered in the drifting mist.
-// - `tiers`: per-tier overrides (balanced draws no bolt and a plain glow), and
+// - `tiers`: per-tier overrides (balanced draws no bolt), and
 //   `shots`: per-shot ones, by shot name (DIRECTED_SHOTS), over the tier's.
 // - `months`: the calendar months (1-12, by the visitor's own date when the scene
 //   starts) the storm comes in: spooky October only (the owner's call of
-//   2026-10-13), the maelstrom's (estate-sky.js CLOUD_VORTEX.months); any other month
-//   the night is still, with no flash or bolt, and the scene never fetches this chunk.
+//   2026-10-13; film-light.js STORM_MONTHS); any other month
+//   the evening is still, with no flash or bolt, and the scene never fetches this chunk.
 // - `cutFade`: seconds before a tour cut's capture over which a flash dims to nothing,
 //   so the dissolve's kept frame never holds one (the review of 2026-10-14).
 // - `forceAt`: a debug override for captures, empty in use: scene seconds (or
@@ -95,16 +94,13 @@ export const LIGHTNING = Object.freeze({
   sideAngle: Object.freeze([20, 80]),
   textClear: 0.3,
   tries: 12,
-  sky: Object.freeze({
-    radius: Object.freeze([0.5, 0.95]),
-    gain: 0.6,
-    core: 1.6,
-    clear: 0.4,
-    thin: 0.5,
-    color: Object.freeze([0.74, 0.83, 1]),
-    jitter: 2.5,
-    about: 0.2,
+  keepOut: Object.freeze({
+    wedge: Object.freeze([116, 122, 174, 184]),
+    radius: Object.freeze([0.85, 1.13]),
   }),
+  spread: Object.freeze([11.4, 21.66]),
+  jitter: 2.5,
+  about: 0.2,
   bolt: Object.freeze({
     draw: true,
     chance: 0.35,
@@ -139,10 +135,7 @@ export const LIGHTNING = Object.freeze({
     text: Object.freeze([0.25, 0.15]),
   }),
   tiers: Object.freeze({
-    balanced: Object.freeze({
-      bolt: Object.freeze({ draw: false, chance: 0 }),
-      sky: Object.freeze({ thin: 0 }),
-    }),
+    balanced: Object.freeze({ bolt: Object.freeze({ draw: false, chance: 0 }) }),
   }),
   // The watch looks up at least 15 degrees, so its flickers rise into its
   // frame (5-16 degrees fell below it).
@@ -306,19 +299,17 @@ export function lightningLevel(event, t, attack = LIGHTNING.attack) {
   return level;
 }
 
-// How much of a flash a sky direction (from the world origin, as the shell reads
-// it) keeps: 0 over The watch's reference banks (`reference`, estate-sky.js
-// FLASH_REFERENCE: its crop's azimuths from its radius out), 1 clear of them; the
-// glow is scaled by it.
-export function referenceKeep(direction, reference) {
+// How clear a sky direction (from the world origin) lies of the kept-out sky
+// (LIGHTNING.keepOut): 0 inside it, 1 clear of it.
+export function outsideKept(direction, { wedge, radius } = LIGHTNING.keepOut) {
   const lift = Math.max(direction.y, 0) + 0.24;
   const bx = (direction.x / lift) * 1.1,
     by = (direction.z / lift) * 1.1;
   const bl = Math.max(Math.hypot(bx, by), 0.001);
   let az = Math.atan2(by, bx + 1e-6) / DEG;
   if (az < 0) az += 360;
-  const [w0, w1, w2, w3] = reference.wedge,
-    [r0, r1] = reference.radius;
+  const [w0, w1, w2, w3] = wedge,
+    [r0, r1] = radius;
   return 1 - smoothstep(w0, w1, az) * (1 - smoothstep(w2, w3, az)) * smoothstep(r0, r1, bl);
 }
 
@@ -429,7 +420,7 @@ export function boltPath(config, seed, az, top, flip = 1) {
 // The bolt: segments as quads widened on screen to a fixed pixel width, drawn
 // at the far plane (behind the ranges, which cover its foot, and everything
 // else), blended by max so its joints never double, marking the star's layer in
-// alpha (depth-layers.js) so the grade's cel step and ink leave it whole.
+// alpha (depth-layers.js) so the grade leaves it whole.
 function createBolt(layer) {
   const vertices = BOLT_SEGMENTS * 4;
   const geometry = new BufferGeometry();
@@ -532,23 +523,21 @@ function writeBolt(mesh, segments) {
   mesh.geometry.setDrawRange(0, count * 6);
 }
 
-// The lightning subsystem. `sky` is the shell's uniforms (uFlash, uFlashGlow,
-// uFlashTone, uFlashCore), `rendering` lends its lights' film intensities (the
+// The lightning subsystem. `rendering` lends its lights' film intensities (the
 // sky and flat light the flash adds a share of, the cool fill's direction),
 // `textGuard` is the ground's text boxes (createSlateContacts(); index.js lends them
 // to the flash's materials, film-light.js lendFlashText()), `film()` whether the film
 // is on, `shot()` the shot on screen and `cutIn()` the seconds until the tour's next
 // capture (Infinity without one). `config` defaults to LIGHTNING. A lazy chunk, it
 // imports only Three.js: `lib` lends the entry's shared values it reads and writes,
-// by their names (depth-layers.js STAR_LAYER, estate-sky.js CLOUD_RESHAPE and
-// FLASH_REFERENCE, drifting-mist.js MIST_UNIFORMS, film-light.js FLASH_GROUND and
+// by their names (depth-layers.js STAR_LAYER, estate-sky.js CLOUD_TEXT_REACH,
+// drifting-mist.js MIST_UNIFORMS, film-light.js FLASH_GROUND and
 // FLASH_UNIFORMS).
 export function createLightning({
   lib,
   parent,
   camera,
   rendering,
-  sky,
   textGuard = null,
   film = () => true,
   shot = () => null,
@@ -558,16 +547,7 @@ export function createLightning({
   skyRadius = 130,
   date = new Date(),
 }) {
-  const {
-    STAR_LAYER,
-    CLOUD_RESHAPE,
-    FLASH_REFERENCE,
-    MIST_UNIFORMS,
-    FLASH_GROUND,
-    FLASH_UNIFORMS,
-  } = lib;
-  // The clouds' text guard's reach.
-  const cloudTextReach = CLOUD_RESHAPE.text[1];
+  const { STAR_LAYER, CLOUD_TEXT_REACH, MIST_UNIFORMS, FLASH_GROUND, FLASH_UNIFORMS } = lib;
   // In season, by the calendar month the scene starts in.
   const season = !config.months || config.months.includes(date.getMonth() + 1);
   let tier = profile.tier === "balanced" ? "balanced" : "high",
@@ -640,15 +620,15 @@ export function createLightning({
       return 1 - smoothstep(0, reach, Math.hypot(fx, fy));
     };
     return Math.max(
-      near(textGuard.slateText?.value, cloudTextReach),
-      near(textGuard.slateAbout?.value, settings.sky.about),
+      near(textGuard.slateText?.value, CLOUD_TEXT_REACH),
+      near(textGuard.slateAbout?.value, settings.about),
     );
   }
   // Whether a view ray keeps `centre` of a flash and the sky `spread` degrees
-  // of azimuth either side keeps any (referenceKeep()): clear of the crop.
-  function clearOfReference(az, alt, spread, centre) {
+  // of azimuth either side keeps any (outsideKept()).
+  function clearOfKept(az, alt, spread, centre) {
     const keep = (offset) =>
-      referenceKeep(shellDirection(skyDirection(az + offset, alt, view), shell), FLASH_REFERENCE);
+      outsideKept(shellDirection(skyDirection(az + offset, alt, view), shell), settings.keepOut);
     return keep(0) >= centre && keep(-spread) > 0 && keep(spread) > 0;
   }
   // Places an event when it first lights, from the camera then: its centre (a
@@ -662,10 +642,9 @@ export function createLightning({
     const strength01 = clamp01(
       (event.strength - settings.strength[0]) / (settings.strength[1] - settings.strength[0] || 1),
     );
-    const radius = lerp(settings.sky.radius, strength01);
-    const spread = Math.min(40, (radius / 2.5) * 57);
+    const spread = lerp(settings.spread, strength01);
     // Where the flash may centre: every place among `tries` that keeps clear of
-    // the reference banks and the text, in the order tried (one, if forced).
+    // the kept-out sky and the text, in the order tried (one, if forced).
     const places = [];
     if (force && Number.isFinite(force.u) && Number.isFinite(force.v)) {
       const [az, alt] = viewAzimuth(force.u, force.v);
@@ -680,7 +659,7 @@ export function createLightning({
           az = viewAzimuth(edge)[0] + (edge ? 1 : -1) * lerp(settings.sideAngle, r(slot + 2));
         }
         const alt = lerp(event.bolt ? settings.bolt.top : settings.altitude, r(slot + 3));
-        if (!clearOfReference(az, alt, spread / 2, 0.98)) continue;
+        if (!clearOfKept(az, alt, spread / 2, 0.98)) continue;
         const [su, sv] = screenOf(skyDirection(az, alt, view));
         if (textNear(clamp01(su), clamp01(sv)) > settings.textClear) continue;
         places.push([az, alt]);
@@ -692,15 +671,15 @@ export function createLightning({
       segments = null,
       share = null;
     // A bolt keeps its size where it fits: from its top down at each place in
-    // turn, leaning either way, wholly clear of the text and the reference
-    // banks; only where it fits at none does it try shorter ones (`fallback`,
+    // turn, leaning either way, wholly clear of the text and the kept-out
+    // sky; only where it fits at none does it try shorter ones (`fallback`,
     // shares of its height above the flash) before the flash goes without it.
     if (event.bolt && bolt && settings.bolt.draw) {
       const full = lerp(settings.bolt.top, r(91));
       const fits = (path) =>
         path.every(({ a, b }) =>
           [a, b].every(([az, alt]) => {
-            if (!clearOfReference(az, alt, settings.bolt.cropGap, 1e-6)) return false;
+            if (!clearOfKept(az, alt, settings.bolt.cropGap, 1e-6)) return false;
             const [su, sv] = screenOf(skyDirection(az, alt, view));
             return textDistance(su, sv) >= settings.bolt.textGap;
           }),
@@ -721,14 +700,13 @@ export function createLightning({
         }
     }
     // `share`: the share of its full height the bolt kept (debug state).
-    return { centre, radius, segments, share, shot: shot() };
+    return { centre, segments, share, shot: shot() };
   }
 
   // Every flash uniform back to none.
   function clear() {
     if (!lit) return;
     lit = false;
-    sky.uFlash.value.w = 0;
     FLASH_GROUND.babelFlash.value.x = 0;
     FLASH_GROUND.babelFlash.value.y = 0;
     FLASH_UNIFORMS.babelFlashLight.value.set(0, 0, 0, 0);
@@ -851,18 +829,14 @@ export function createLightning({
         da += w * p.jitter[0];
         dh += w * p.jitter[1];
       }
-      const jitter = weight > 0 ? (2 * local.sky.jitter) / weight : 0;
+      const jitter = weight > 0 ? (2 * local.jitter) / weight : 0;
       const centre = skyDirection(
         where.centre[0] + da * jitter,
         Math.max(1, where.centre[1] + 0.4 * dh * jitter),
         view,
       );
       const direction = shellDirection(centre, shell);
-      const { sky: glow, relight } = local;
-      sky.uFlash.value.set(direction.x, direction.y, direction.z, level);
-      sky.uFlashGlow.value.set(where.radius, glow.gain, glow.clear, glow.thin);
-      sky.uFlashTone.value.set(...glow.color, glow.about);
-      sky.uFlashCore.value = glow.core;
+      const { relight } = local;
       // The flash's light on the film's materials (film-light.js FLASH_UNIFORMS):
       // from its side for a flash off the lens's axis, so it lights the subjects'
       // near side from there; one in view, behind them, lights the faces we see

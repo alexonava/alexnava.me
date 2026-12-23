@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Scene } from "three";
+import { Scene, Vector3 } from "three";
 import {
   FALLS,
   FLOW_RMS,
@@ -209,6 +209,29 @@ test("the sea's fine ripples: smooth flow noise, a slope that never steepens tow
   assert.ok(fragment.includes("vec3 Rt=reflect(V,normalize(vec3(-gw.x,1.,-gw.y)));"));
   assert.equal(sea.material.uniforms.seaFine.value, 1);
   sea.material.dispose();
+});
+
+test("the open sea runs straight to the horizon, its air never past the horizon's own light", () => {
+  const air = { value: new Vector3(0.4, 0.3, 0.2) },
+    sea = createSea({
+      lib: { ...lib, HORIZON_AIR_UNIFORM: air },
+      clock: dripClock({ value: 0 }),
+      rendering: rendering(),
+    }),
+    { fragmentShader: fragment, vertexShader: vertex, uniforms } = sea.material;
+  // The swell dies away as the rim rises, so no crest steps the horizon.
+  assert.ok(vertex.includes("vec3 w=vec3(p.x,y0+sw*(1.-rim),p.y);"));
+  // The air is the horizon's own, shared with the shot's tone and never copied; a mix toward
+  // it can reach that light but not pass it.
+  assert.equal(uniforms.seaAir, air);
+  assert.match(fragment, /c=mix\(c,seaAir,[\d.]+\*\(1\.-exp\(-t\/[\d.]+\)\)\*\(1\.-[\d.]+\*b\)\);/);
+  assert.ok(SEA.air.amount < 1 && SEA.air.rock[0] < SEA.air.amount);
+  // The stacks' and the bay's water keeps its depth: little air within 300 units.
+  assert.ok(SEA.air.amount * (1 - Math.exp(-300 / SEA.air.distance)) < 0.06);
+  // Behind the text the mirror and the sun's road take one even shade, no knee of their own.
+  assert.ok(!/(refl|glit)=slateTextKnee\(/.test(fragment));
+  assert.equal((fragment.match(/(refl|glit)\*=1\.-0?\.35\*b;/g) || []).length, 2);
+  sea.dispose();
 });
 
 test("the flow noise is smooth: its gradient is exact and it has none of the value noise's flat lattice lines", () => {

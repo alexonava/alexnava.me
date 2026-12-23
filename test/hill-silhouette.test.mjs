@@ -36,7 +36,7 @@ import {
   sectorsInView,
   showRanges,
 } from "../src/scene/mountain-build.js";
-import { FILM_LIGHT } from "../src/scene/film-light.js";
+import { FILM_LIGHT, FILM_TONE_UNIFORM, HORIZON_AIR_UNIFORM } from "../src/scene/film-light.js";
 import { FILM_SKY_GLSL } from "../src/scene/estate-sky.js";
 import { createMountainGeometry, mountainCrests } from "./support/steps.mjs";
 
@@ -247,9 +247,9 @@ test("aForm carries each face's turn, lean and fold and the nearer ranges' skyli
   // The lean eases from the crest to the feet, and farther ranges lean less.
   assert.ok(form.getY(0) > form.getY(5 * n));
   assert.ok(form.getY(0) > form.getY(4 * perRange));
-  // The watch summit (150 degrees, far range) under the moon key (32, 28, 14):
+  // The watch summit (150 degrees, far range) under the moon key (32, 17.8, 14):
   // the flank turned toward it is lit, the other falls past the terminator.
-  const key = [32, 28, 14].map((value) => value / Math.hypot(32, 28, 14));
+  const key = [32, 17.8, 14].map((value) => value / Math.hypot(32, 17.8, 14));
   const facing = (row, degrees) => {
     const j = columnOf(degrees),
       v = 4 * perRange + row * n + j,
@@ -428,15 +428,17 @@ test("thin low strips part as layers without echoing their crest", () => {
   // slim: 1 on a far range that rises less than about half a degree above the
   // nearer skyline (aForm.w), 0 from about 2.2 degrees.
   assert.match(shader, /rise=crest-vF\.w, slim=far\*\(1\.-smoothstep\(\.6,2\.2,rise\)\)/);
-  // Stacked strips never echo as a second light-dark band under each crest: on a
-  // thin strip the valley mist fades smoothly over its lower two thirds (dark
-  // under its crest, misted at its foot, so the layers still part at every
-  // junction), and the lean's change with depth fades; no rim or ink is drawn
-  // about any crest (realistic ranges).
+  // Stacked strips never echo as a second light-dark band under each crest: the air
+  // between the ranges is level, thinning with height above eye level, and only
+  // eases in at the nearer skyline, in the horizon's own air as the shot shows it,
+  // never lighter than the sky; the lean's change with depth fades; no rim or ink
+  // is drawn about any crest (realistic ranges).
   assert.match(
     shader,
-    /float mist=\(1\.-smoothstep\(0\.,min\(\.9,mix\(\.6,\.65,slim\)\*max\(rise,\.05\)\),el-vF\.w\)\)\*far\*mix\(\.7,\.65,slim\);/,
+    /float mist=far\*0\.42\*exp\(-max\(el,0\.\)\/0\.9\)\*smoothstep\(0\.,0\.25,el-under\);\s*c=mix\(c,uAir\*min\(1\.,0\.97\*sL\/max\(dot\(uAir,W\),1e-4\)\),mist\);/,
   );
+  assert.equal(hill.mesh.material.uniforms.uAir, HORIZON_AIR_UNIFORM);
+  assert.equal(hill.mesh.material.uniforms.uTone, FILM_TONE_UNIFORM);
   assert.doesNotMatch(shader, /float cr=|c\+=cr\*/);
   assert.match(shader, /float lean=mix\(vF\.y,[^,]+,slim\)/);
   hill.dispose();
@@ -485,8 +487,8 @@ test("the rock body stays ordered by distance, below the sky and with a readable
       `vec3 c=(uLight.rgb*lit+vec3(.8117,.9991,1.5611)*uLight.w*${g(sky)}*(.6+.4*n.y))*ao*alb*${g(rock)};`,
     ),
   );
-  assert.ok(shader.includes("s=filmUntone(s);air=filmUntone(air);"));
-  assert.ok(shader.indexOf("s=filmUntone(s)") < shader.indexOf("float sL=max(dot(s,W),1e-4)"));
+  assert.ok(shader.includes("s=filmUntoneShot(s);air=filmUntoneShot(air);"));
+  assert.ok(shader.indexOf("s=filmUntoneShot(s)") < shader.indexOf("float sL=max(dot(s,W),1e-4)"));
   assert.ok(shader.includes(`c*=min(1.,${rockMax}*sL/max(dot(c,W),1e-4));`));
   assert.doesNotMatch(
     shader,
@@ -1056,9 +1058,9 @@ test("the mountain shader rides the camera, hazes toward the film sky and writes
     material.fragmentShader,
     /uniform vec4 uMist, uLight;[\s\S]*if\(uMist\.w>0\.\)\{[^}]*\}\s*gl_FragColor=vec4\(c,0\.3333\);\s*}$/,
   );
-  // Lit by the moon key (rendering's sun light, 32,28,14).
-  const key = [32, 28, 14].map((value) =>
-    (value / Math.hypot(32, 28, 14)).toFixed(3).replace(/^0/, ""),
+  // Lit by the moon key (rendering's sun light, 32,17.8,14).
+  const key = [32, 17.8, 14].map((value) =>
+    (value / Math.hypot(32, 17.8, 14)).toFixed(3).replace(/^0/, ""),
   );
   assert.ok(material.fragmentShader.includes(`K=vec3(${key.join(",")})`));
   // Every polar noise is periodic around the ring (P = 360 x its frequency), so

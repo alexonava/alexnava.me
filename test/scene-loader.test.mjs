@@ -804,15 +804,15 @@ test("the star is the scene's own: its clipped disc and its glow; the lens's gho
   // in; the loading line draws no lens of its own.
   assert.ok(LENS_FX.flare.on);
   assert.doesNotMatch(styles, /scene-star__(?:streak|haze|ghost|burst|flare)/);
-  // A clipped, white-hot disc a little warm and flat to its limb, and a glow that runs on from
-  // it at its own light past the limb (its box's 40%), then falls away through gold to nothing.
+  // A clipped, pale gold disc flat to its limb, and a glow that runs on from
+  // it at its own light past the limb (its box's 40%), then falls away through rose gold to nothing.
   assert.match(
     cssRule(styles, ".scene-star > .scene-star__disc"),
-    /background: rgb\(252, 251, 244\);/,
+    /background: rgb\(255, 237, 193\);/,
   );
   const glow = cssRule(styles, ".scene-star > .scene-star__glow");
-  assert.match(glow, /rgba\(255, 254, 247, 0\.99\) 40%/);
-  assert.match(glow, /rgba\(255, 140, 80, 0\) 100%/);
+  assert.match(glow, /rgba\(255, 233, 185, 0\.99\) 40%/);
+  assert.match(glow, /rgba\(255, 150, 132, 0\) 100%/);
   // With both parts in place, the reported star shows.
   const h = createHarness();
   h.sceneLoader.begin({ tier: "high" });

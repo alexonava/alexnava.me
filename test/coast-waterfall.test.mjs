@@ -482,12 +482,17 @@ test("mist renders at its full rising trajectory while drops retain both shutter
   const falls = createFalls({ lib, clock: { uniform: { value: 0 }, tick: () => 0 }, drop, height });
   try {
     const shader = falls.splash.material.vertexShader,
-      branches = shader.match(/if\(mist<\.5\)\{([\s\S]*?)\}else\{([\s\S]*?)\}\s*vMist/),
+      branches = shader.match(/if\(mist<\.5\)\{(\n[\s\S]*?)\}else\{([\s\S]*?)\}\s*vMist/),
       ballistic = shader.match(/vec3 splashDrop\([^)]*\)\{([^}]+)\}/)?.[1],
       midpoint = shader.match(/gl_Position=mix\(c0,c1,([^;]+)\);/)?.[1];
     assert.ok(branches && ballistic && midpoint);
-    const shutter = Number(branches[1].match(/age\+([\d.]+)\)/)?.[1]);
-    assert.ok(Math.abs(shutter - FALLS.splash.shutter) < 1e-4, "the delivered film shutter");
+    const exposure = branches[1]
+      .match(/age\+([\d.]+)\*\(1\.-[\d.]+\*coastStudy\)\*mix\(([\d.]+),1\.,r2\)\)/)
+      ?.slice(1);
+    assert.ok(exposure, "each drop streaks over its own share of the shutter");
+    assert.ok(Math.abs(exposure[0] - FALLS.splash.shutter) < 1e-4, "the delivered film shutter");
+    // (r2 is held at 0.5 below.)
+    const shutter = (exposure[0] * (1 + +exposure[1])) / 2;
     // Run the delivered shader's vertical trajectory and endpoint assignments.
     // X/z do not affect this orthographic projection; GLSL vector assignments
     // copy values, so the tiny scalar evaluator must copy p as well.
@@ -516,8 +521,9 @@ test("mist renders at its full rising trajectory while drops retain both shutter
           "r3",
           "splashDrop",
           "mix",
+          "coastStudy",
           `let p={...position},p1={...p};${scalar(body)}return {p,p1,drawn:mix(p.y,p1.y,${midpoint})};`,
-        )({ y: SEA.level + 0.1 }, null, age, 0.5, 0.5, splashDrop, mix);
+        )({ y: SEA.level + 0.1 }, null, age, 0.5, 0.5, splashDrop, mix, 0);
       };
     for (const age of [0.1, 1, 2]) {
       const { p, p1, drawn } = sample(true, age),
@@ -542,6 +548,74 @@ test("mist renders at its full rising trajectory while drops retain both shutter
       assert.notEqual(p1.y, p.y, "drops still span the film shutter's ballistic travel");
       assert.equal(drawn, mix(p.y, p1.y, 0.5));
     }
+  } finally {
+    falls.dispose();
+  }
+});
+
+test("the splash goes up in shared bursts under one torn veil, with today's counts on every tier", () => {
+  const rendering = { tier: "high" },
+    falls = createFalls({
+      lib,
+      clock: { uniform: { value: 0 }, tick: () => 0 },
+      drop,
+      height,
+      rendering,
+    }),
+    { geometry, material } = falls.splash,
+    seeds = geometry.attributes.aSeed,
+    p = geometry.attributes.position,
+    { drops, mist, bursts, line } = FALLS.splash,
+    [hx, hz] = drop.heading,
+    [px, pz, radius] = falls.plunge;
+  try {
+    assert.deepEqual(
+      [drops, mist],
+      [
+        [3200, 1100],
+        [260, 100],
+      ],
+    );
+    assert.equal(seeds.count, drops[0] + mist[0]);
+    const beats = new Map();
+    let onLine = 0,
+      puffs = 0;
+    for (let i = 0; i < seeds.count; i++) {
+      const outward = (p.getX(i) - px) * hx + (p.getZ(i) - pz) * hz;
+      if (seeds.getW(i) > 0) {
+        puffs++;
+        if (seeds.getW(i) === 1) {
+          onLine++;
+          assert.ok(Math.abs(outward) <= 0.12 * radius + 1e-4, "born where the sheet strikes");
+        }
+        continue;
+      }
+      const along = -(p.getX(i) - px) * hz + (p.getZ(i) - pz) * hx,
+        beat = beats.get(seeds.getY(i)) ?? [];
+      beat.push(along / radius);
+      beats.set(seeds.getY(i), beat);
+    }
+    assert.equal(puffs, mist[0]);
+    assert.ok(
+      Math.abs(onLine / puffs - line) < 0.08,
+      `share on the landing line: ${onLine / puffs}`,
+    );
+    assert.equal(beats.size, bursts, "each burst's drops share one beat");
+    for (const places of beats.values())
+      assert.ok(Math.max(...places) - Math.min(...places) < 0.45, "and one place on the line");
+    assert.match(material.vertexShader, /if\(mist<\.5\)\{float beat=/);
+    // The noise that tears the mist is the high tier's alone; balanced draws its share.
+    const renderer = { getDrawingBufferSize: (v) => v.set(1600, 900) };
+    for (const [tier, tear, count] of [
+      ["high", 1, drops[0] + mist[0]],
+      ["balanced", 0, drops[1] + mist[1]],
+    ]) {
+      rendering.tier = tier;
+      falls.splash.onBeforeRender(renderer);
+      assert.equal(material.uniforms.splashTear.value, tear);
+      assert.equal(geometry.drawRange.count, count);
+    }
+    assert.match(material.fragmentShader, /if\(vMist>\.5&&splashTear>\.5\)\{[^}]*shape\*=/);
   } finally {
     falls.dispose();
   }

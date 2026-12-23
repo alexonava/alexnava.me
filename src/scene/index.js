@@ -7,6 +7,7 @@ import {
   resolveDirectedShot,
   measureShot,
   measureShotSteps,
+  shotStar,
 } from "./directed-shots.js";
 import { readTourInterval, createCameraTour, TOUR_IDLE, TOUR_TRANSITION } from "./camera-tour.js";
 import { createFilmScene } from "./film-scene.js";
@@ -24,10 +25,12 @@ import {
   COAST_MOOD,
   GLINT_MOOD,
   GRASS_MOOD,
+  GROWTH_SHOT,
   FLASH_GROUND,
   FLASH_UNIFORMS,
   LANTERN_MOOD,
   STONE_MOOD,
+  STORM_MONTHS,
   lendFlashText,
   shotLight,
   shotLook,
@@ -64,7 +67,12 @@ import {
 } from "three";
 import { createArchitectureAssetController, loadArchitectureAsset } from "./architecture-assets.js";
 import { createLanternMount } from "./lantern.js";
-import { createTreeArchitecture, prepareArchitecture } from "./architecture.js";
+import {
+  advanceTreeBreeze,
+  createTreeArchitecture,
+  prepareArchitecture,
+  setTreeBreezeTier,
+} from "./architecture.js";
 import { createSceneAtmosphere } from "./atmosphere.js";
 import { createSceneEnvironment } from "./environment.js";
 import {
@@ -76,15 +84,7 @@ import {
   setMistShot,
   setMistTier,
 } from "./drifting-mist.js";
-import {
-  CLOUD_RESHAPE,
-  CLOUD_VORTEX,
-  cloudVortexCenter,
-  cloudVortexInSeason,
-  cloudVortexPresent,
-  createEstateSkyMaterial,
-  FLASH_REFERENCE,
-} from "./estate-sky.js";
+import { CLOUD_TEXT_REACH, createEstateSkyMaterial } from "./estate-sky.js";
 import { STAR_LAYER } from "./depth-layers.js";
 import { createPerfReadout } from "./perf-readout.js";
 import { createSceneRendering } from "./rendering.js";
@@ -256,7 +256,7 @@ const GROUND_WAIT_S = 6;
         fillIntensity: state.profile.lighting.fillIntensity ?? 0.46,
         directionalPosition: {
           x: 32,
-          y: 28,
+          y: 17.8,
           z: 14,
         },
       },
@@ -267,9 +267,6 @@ const GROUND_WAIT_S = 6;
         sunDirection: new Vector3(...WORLD.SUN_DIRECTION).normalize(),
         sunColor: 0xdfb882,
         shellOpacity: 0.52,
-        // The star and the shell's radius place the cloud vortex's eye (estate-sky.js).
-        starPosition: WORLD.SUN_POSITION,
-        skyRadius: WORLD.SKY_DOME_RADIUS,
       };
     const subsystemRegistry = createSceneSubsystemRegistry();
     const rendering = createSceneRendering({
@@ -279,6 +276,8 @@ const GROUND_WAIT_S = 6;
       container,
       debugShaders: qualityControls.debug,
       height: window.innerHeight,
+      // The lean path is the device's, not the high profile's the renderer is built with.
+      lean: qualityState.getProfile(qualityState.initialTier).lean === true,
       lighting: lightingConfig,
       onInvalidate() {
         invalidateContent();
@@ -417,14 +416,12 @@ const GROUND_WAIT_S = 6;
       });
       subsystemRegistry.register(atmosphereSystem);
       applyActiveQualityProfile(qualityState.getProfile(), "initial");
-      // Spooky October's storm, the lightning and the maelstrom, comes by the
-      // visitor's own calendar month when the scene starts (lightning.js
-      // LIGHTNING.months, estate-sky.js CLOUD_VORTEX.months).
+      // Spooky October's lightning comes by the visitor's own calendar month when the scene
+      // starts (film-light.js STORM_MONTHS).
       const sceneDate = new Date();
-      const vortexSeason = cloudVortexInSeason(sceneDate);
       // The slate's contact darkening (tree roots, lantern, rocks) and detail map
       // slot: uniforms, so rocks arriving or shadows switching never recompile.
-      // Its text boxes also guard the sky's cloud banks.
+      // Its text boxes also guard the sky's clouds.
       const groundContacts = createSlateContacts(estateContacts());
       // The lite ground reads its value noise from a baked map (noise-map.js, a lazy chunk),
       // which lands during The watch, the opening of every lite startup.
@@ -442,12 +439,9 @@ const GROUND_WAIT_S = 6;
         createEstateSkyMaterial(skyConfig, groundContacts),
       );
       // Last of the opaque layer, at the far plane (estate-sky.js): the ground, tree and
-      // water cover most of the frame, so the cloud field shades only the open sky.
+      // water cover most of the frame, so the clouds shade only the open sky.
       skyShell.renderOrder = 1000;
       skyShell.material.depthWrite = false;
-      // Until a shot takes it, and always out of season, the maelstrom's reach stays
-      // below 0: none of it (estate-sky.js).
-      skyShell.material.uniforms.uVortex.value.z = -1;
       atmosphereSystem.root.add(skyShell);
       atmosphereSystem.setSkyMaterial(skyShell.material);
       // The film's environment is captured from this shell's film sky.
@@ -458,27 +452,34 @@ const GROUND_WAIT_S = 6;
         parent: atmosphereSystem.root,
         camera,
         position: new Vector3(...WORLD.SUN_POSITION),
+        profile: state.profile,
       });
       subsystemRegistry.register(solarBody);
       // A shot's own sun (directed-shots.js `sun`: `at`, its world direction, and
-      // `plate`, its lit cel sky): the star stands in it, SHOT_SUN_REACH from the camera
-      // as the shot opens; the key turns to come from it and warms (rendering.js
-      // setShotSun()); the sky takes its plate (cloud-plate.js); the mist's lights follow,
-      // and the mirrors' environment is drawn again with all of it. null restores the moon
-      // and the star's own place (world.js SUN_POSITION).
-      const SHOT_SUN_REACH = 118;
+      // `plate`, the sky's plate lit from there): the star stands in it, where shotStar() puts it
+      // from the camera as the shot opens (`bar`: the letterbox bar's share); the key turns to
+      // come from it and warms (rendering.js setShotSun()); the sky takes its plate
+      // (cloud-plate.js); the mist's lights follow, and the mirrors' environment is drawn again
+      // with all of it. null restores the moon and the star's own place (world.js SUN_POSITION).
+      // The watch has a plate too, lit by the star where it stands, and the others share one.
+      const shotPlate = (sun) =>
+        sun?.plate ?? (cinematic.shot?.name === "The watch" ? "watch" : "moon");
+      const plateEye = new Vector3();
+      const followSun = () =>
+        atmosphereSystem.followSun(camera.getWorldPosition(plateEye), solarBody.root.position);
       let growthRoot = null;
       const sunEye = new Vector3(),
         sunAt = new Vector3();
       let starShot = null,
         environmentDirty = false;
-      function commitShotSky(sun) {
+      function commitShotSky(sun, bar) {
         let changed = rendering.setShotSun(sun);
         if (sun?.at) {
+          const { at, reach } = shotStar(sun, bar);
           camera.updateMatrixWorld();
           solarBody.root.position
             .copy(camera.getWorldPosition(sunEye))
-            .addScaledVector(sunAt.set(...sun.at).normalize(), SHOT_SUN_REACH);
+            .addScaledVector(sunAt.set(...at).normalize(), reach);
           starShot = sun;
         } else if (starShot) {
           solarBody.root.position.set(...WORLD.SUN_POSITION);
@@ -486,29 +487,29 @@ const GROUND_WAIT_S = 6;
         }
         if (changed || sun?.at)
           setMistLights(sun?.at ?? WORLD.SUN_DIRECTION, solarBody.root.position.toArray());
-        if (atmosphereSystem.commitSky(sun?.plate ?? "moon")) changed = true;
+        if (atmosphereSystem.commitSky(shotPlate(sun))) changed = true;
+        followSun();
         if (changed) {
           if (canvasShown) rendering.refreshEnvironment();
           else environmentDirty = true;
         }
       }
-      // The film storm's lightning (lightning.js): flashes in the shell's banks, now and
-      // then a far bolt in the sky, and the flash on the lights, on its own clock and only
-      // in film. A lazy chunk, fetched only in its season (the maelstrom's); it borrows
-      // the entry's shared values (`lib`). The flash's text boxes are lent now, before any
-      // film material links. The chunk takes the current quality and size; landing before
-      // the opening's warm-up, its bolt's program links in that one, else in its own.
+      // The film storm's lightning (lightning.js): now and then a far bolt in the sky, and the
+      // flash on the subjects, the ground and the mist, on its own clock and only in film. A lazy
+      // chunk, fetched only in its season; it borrows the entry's shared values (`lib`). The
+      // flash's text boxes are lent now, before any film material links. The chunk takes the
+      // current quality and size; landing before the opening's warm-up, its bolt's program links
+      // in that one, else in its own.
       lendFlashText(groundContacts);
       let storm = null;
-      if (vortexSeason)
+      if (STORM_MONTHS.includes(sceneDate.getMonth() + 1))
         import("./lightning.js")
           .then(({ createLightning }) => {
             if (runtimeDisposed) return;
             const lightning = createLightning({
               lib: {
                 STAR_LAYER,
-                CLOUD_RESHAPE,
-                FLASH_REFERENCE,
+                CLOUD_TEXT_REACH,
                 MIST_UNIFORMS,
                 FLASH_GROUND,
                 FLASH_UNIFORMS,
@@ -516,7 +517,6 @@ const GROUND_WAIT_S = 6;
               parent: atmosphereSystem.root,
               camera,
               rendering,
-              sky: skyShell.material.uniforms,
               textGuard: groundContacts,
               film: () => filmActive,
               shot: () => shotOnScreen()?.name ?? null,
@@ -542,12 +542,15 @@ const GROUND_WAIT_S = 6;
       subsystemRegistry.register({
         applyQuality(profile) {
           setMistTier(liteGround ? "lean" : profile?.tier);
+          setTreeBreezeTier(profile?.lean ? "lean" : profile?.tier);
         },
         update(frame) {
           advanceMist(frame);
+          advanceTreeBreeze(frame);
         },
       });
       setMistTier(liteGround ? "lean" : state.profile?.tier);
+      setTreeBreezeTier(state.profile?.lean ? "lean" : state.profile?.tier);
       const environmentSystem = createSceneEnvironment({
         groundHeight,
         parent: sceneRoot,
@@ -580,7 +583,7 @@ const GROUND_WAIT_S = 6;
       // the email and LinkedIn), on the canvas, in its UV (y up), where
       // the ground's water eases off (mud-ground.js SLATE_WATER.text), and
       // beside the footer the bark's lantern highlights pass the same knee (the
-      // tree takes these uniforms); the sky's reshaped banks ease out behind the
+      // tree takes these uniforms); the sky's clouds ease their tone behind the
       // name and intro too (estate-sky.js); measured on resize, on font loads,
       // every 30th frame and when the links show or hide. While the walk hides
       // the page there is no text to guard.
@@ -1299,10 +1302,7 @@ const GROUND_WAIT_S = 6;
       window.addEventListener("resize", onWindowResize);
       window.addEventListener("scroll", onWindowScroll, { passive: true });
       resizeController.update({ force: true });
-      let vortexShot = null,
-        vortexFit = null,
-        vortexHere = false;
-      const vortexEye = new Vector3();
+      let shownShot = null;
       let debugRenderFrameCount = 0,
         groundTextFrames = 0,
         groundTextStale = false;
@@ -1488,45 +1488,23 @@ const GROUND_WAIT_S = 6;
           environmentRoot.visible = showEnvironment;
           rendering.invalidateShadows();
         }
-        // The cloud vortex's eye sits where this lens sees the star, set on each cut and
-        // each refit (a resize; estate-sky.js CLOUD_VORTEX), so it stays about the star.
         // The shot on screen's own sun (directed-shots.js `sun`), or the moon: changed only
         // here, where it cannot show (hidden preparation and cuts), by commitShotSky().
         const shotSun = cinematicApplied ? (cinematic.shot?.sun ?? null) : null;
-        if (!canvasShown) commitShotSky(shotSun);
-        if (cinematicApplied && (cinematic.shot !== vortexShot || cinematic.frame !== vortexFit)) {
-          // Each shot takes the maelstrom whole or not at all as it opens, by the sky's drift
-          // clock (estate-sky.js CLOUD_VORTEX.life): it is never seen forming; a refit keeps it.
-          if (cinematic.shot !== vortexShot) {
-            commitShotSky(shotSun);
-            // Every shot but The watch shows the ground: its grass is whole by now, since the
-            // film's ground lands on it, unless this cut stopped waiting for that ground
-            // (GROUND_WAIT_S) or a script stepped here.
-            if (cinematic.current !== "watch") environmentSystem.finishFilmDetail();
-            // The plain's grass stands only in a shot that asks for it (directed-shots.js
-            // `growth`: Lantern study), as in the owner's Artistic set (2026-10-27).
-            growthRoot ??= homeScene.getObjectByName("estate-ground-growth") ?? null;
-            if (growthRoot) growthRoot.visible = !filmActive || Boolean(cinematic.shot?.growth);
-            vortexHere =
-              vortexSeason &&
-              !state.profile.lean &&
-              cloudVortexPresent(skyShell.material.uniforms.uTime.value);
-          }
-          vortexShot = cinematic.shot;
-          vortexFit = cinematic.frame;
-          camera.updateMatrixWorld();
-          cloudVortexCenter(
-            camera.getWorldPosition(vortexEye),
-            solarBody.root.position.toArray(),
-            WORLD.SKY_DOME_RADIUS,
-            skyShell.material.uniforms.uVortex.value,
-          );
-          if (!vortexHere) skyShell.material.uniforms.uVortex.value.z = -1;
-          skyShell.material.uniforms.uVortex.value.w = CLOUD_VORTEX.guardShots.includes(
-            vortexShot?.name,
-          )
-            ? 1
-            : 0;
+        if (!canvasShown) commitShotSky(shotSun, letterboxShare(width, height));
+        if (cinematicApplied && cinematic.shot !== shownShot) {
+          commitShotSky(shotSun, letterboxShare(width, height));
+          // Every shot but The watch shows the ground: its grass is whole by now, since the
+          // film's ground lands on it, unless this cut stopped waiting for that ground
+          // (GROUND_WAIT_S) or a script stepped here.
+          if (cinematic.current !== "watch") environmentSystem.finishFilmDetail();
+          // The plain's grass stands only in a shot that asks for it (directed-shots.js
+          // `growth`: Lantern study), as in the owner's Artistic set (2026-10-27).
+          growthRoot ??= homeScene.getObjectByName("estate-ground-growth") ?? null;
+          const growthShown = !filmActive || Boolean(cinematic.shot?.growth);
+          if (growthRoot) growthRoot.visible = growthShown;
+          GROWTH_SHOT.value = growthShown ? 1 : 0;
+          shownShot = cinematic.shot;
         }
         // The shot's light mood.
         {
@@ -1581,7 +1559,7 @@ const GROUND_WAIT_S = 6;
         }
         // The lens follows its sources on screen (LENS_FX): the star, the lantern's
         // flame in the shots that look at it, and the rect it keeps whole (The
-        // watch's reference banks on desktop landscape frames). They change with the shot.
+        // watch's upper-left sky on desktop landscape frames). They change with the shot.
         {
           const shot = filmActive && cinematicApplied ? cinematic.shot : null,
             flame = shot && treeArchitecture?.light && LENS_FX.heat.flameShots.includes(shot.name),
@@ -1659,6 +1637,7 @@ const GROUND_WAIT_S = 6;
             !walking && width < 900 && isStackedLayout(width, height) && cinematic.shot?.arc === 2,
             (cinematicArea?.top || 200) / height,
           );
+        followSun();
         if (qualityDebug)
           qualityDebug.cinematic = {
             tour: cameraTour ? { ...cameraTour.state, transition: { ...transition } } : null,
@@ -1698,7 +1677,7 @@ const GROUND_WAIT_S = 6;
               profile: state.profile,
               nextShot: cameraTour?.nextShot?.name,
               tree: opening.view === "tree",
-              plate: cinematic.shot?.sun?.plate,
+              plate: shotPlate(cinematic.shot?.sun),
             };
             openingPresentation
               .prepare(
@@ -1851,7 +1830,7 @@ const GROUND_WAIT_S = 6;
           // Close openings already settled their rocks and material maps. Other
           // openings retain the deferred path; later data publishes at cuts.
           rockScatter.setRevealed();
-          atmosphereSystem.setRevealed(opening.view === "watch");
+          atmosphereSystem.setRevealed();
           // A visitor already holding the scene may receive no following frame.
           // Start optional data here; its decode requests one refinement frame.
           groundTextures.update?.({ revealed: true });

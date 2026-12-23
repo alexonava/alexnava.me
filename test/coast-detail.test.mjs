@@ -12,6 +12,7 @@ import {
   COAST_DETAIL,
   COAST_MATERIAL_URL,
   createCoastDetail,
+  createStackLight,
   loadCoastImage,
 } from "../src/scene/coast-detail.js";
 
@@ -375,4 +376,39 @@ test("a low startup tier never fetches the optional data map", async () => {
   await tick();
   assert.equal(loads, 0);
   r.controller.dispose();
+});
+
+test("the rock light field loads after reveal, binds on a cut and releases exactly once", async () => {
+  let calls = 0,
+    reset = 0,
+    texture;
+  const owner = createStackLight({
+    tier: "balanced",
+    loadImage: async (url, { maxBytes }) => {
+      calls++;
+      assert.equal(url, "/images/materials/stack-light-512.webp");
+      assert.equal(maxBytes, 48 * 1024);
+      return image(512, 512);
+    },
+    apply(value) {
+      texture = value;
+    },
+    reset() {
+      reset++;
+    },
+  });
+  owner.setActive(true);
+  owner.take({ revealed: false });
+  await tick();
+  assert.equal(calls, 0);
+  owner.take({ revealed: true });
+  await tick();
+  assert.equal(calls, 1);
+  assert.equal(owner.take({ running: true }), false);
+  assert.equal(texture, undefined);
+  assert.equal(owner.take({ cut: true }), true);
+  assert.equal(texture.colorSpace, NoColorSpace);
+  owner.dispose();
+  owner.dispose();
+  assert.equal(reset, 1);
 });

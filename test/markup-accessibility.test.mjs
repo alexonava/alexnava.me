@@ -139,7 +139,15 @@ test("the walk fades the page off the canvas and back, keeping every box's layou
   assert.match(hidden, /transition:\s*opacity 420ms ease,\s*visibility 0s linear 420ms;/);
   // Visibility, never display: the tour's safe area measures the hidden boxes.
   for (const { selector, body } of cssRules(styles, (list) => list.includes("scene-walk")))
-    assert.doesNotMatch(`${selector}{${body}`, /display|scene-canvas|scene-shell\s*>/, selector);
+    assert.doesNotMatch(
+      `${selector}{${body}`,
+      /display|scene-canvas(?!::after)|scene-shell\s*>/,
+      selector,
+    );
+  // Contact's shade over the picture's foot goes with the page, over the same time.
+  const bare = "body.scene-walk-hidden .scene-canvas::after";
+  assert.match(cssRule(styles, bare), /opacity:\s*0;/);
+  assert.match(cssRule(styles, ".scene-canvas::after"), /transition:\s*opacity 420ms ease;/);
 });
 
 test("the canvas keeps one 480ms fade over the title card, and the loading line finishes within it", async () => {
@@ -325,7 +333,7 @@ test("the title card's night sky is two tiling star layers drawn in CSS, with no
   }
 });
 
-test("a faint, zero-mean grain dithers the title card and fades with the reveal", async () => {
+test("a faint, zero-mean grain dithers the title card, with the vignette it lies in", async () => {
   const styles = await readStyles();
   const grain = cssRule(styles, ".scene-vignette::before");
   assert.match(grain, /position:\s*absolute;/);
@@ -371,16 +379,29 @@ test("a faint, zero-mean grain dithers the title card and fades with the reveal"
   );
   // Faint: even at the noise's extremes a speck moves the night by a few codes.
   assert.ok((kLight / 2) * (255 - darkest) <= 6 && (kDark / 2) * lightest <= 7);
-  // Gone with the canvas's own 480ms fade, at once for reduced motion, and
-  // never in forced colours or increased contrast.
+  // It belongs to the vignette, which takes it away at the reveal (the next test), and is
+  // never drawn in forced colours or increased contrast.
+  assert.doesNotMatch(grain, /transition/);
+  assert.match(
+    mediaBlock(styles, "(forced-colors: active), (prefers-contrast: more)"),
+    /\.scene-vignette::before\s*\{\s*display:\s*none;/,
+  );
+});
+
+test("the title card's veil leaves the live film with the canvas's fade and returns without it", async () => {
+  const styles = await readStyles();
+  const veil = cssRule(styles, ".scene-vignette");
   const canvasFade = cssRule(styles, ".scene-canvas").match(/transition:\s*opacity (\d+ms) /)[1];
-  assert.match(grain, new RegExp(`transition:\\s*opacity ${canvasFade} ease-out;`));
+  assert.match(veil, new RegExp(`transition:\\s*opacity ${canvasFade} ease-out;`));
+  // At rest it shows (the title card, the 404 and the paths without a scene): only the live
+  // canvas's own state hides it, so losing is-ready brings it back.
+  assert.doesNotMatch(veil, /opacity:\s*0/);
+  assert.match(
+    cssRule(styles, ".scene-canvas.is-ready + .scene-vignette"),
+    /^\s*opacity:\s*0;\s*$/,
+  );
   // A sibling selector (the vignette follows the canvas), so browsers without
   // :has() fade it too.
-  assert.match(
-    cssRule(styles, ".scene-canvas.is-ready + .scene-vignette::before"),
-    /opacity:\s*0;/,
-  );
   assert.match(
     flatHtml(await readIndexHtml()),
     /<div id="home-scene" class="scene-canvas"><\/div>\s*<div class="scene-vignette"><\/div>/,
@@ -388,11 +409,7 @@ test("a faint, zero-mean grain dithers the title card and fades with the reveal"
   assert.doesNotMatch(styles, /:has\(/);
   assert.match(
     mediaBlock(styles, "(prefers-reduced-motion: reduce)"),
-    /\.scene-vignette::before\s*\{\s*transition:\s*none;/,
-  );
-  assert.match(
-    mediaBlock(styles, "(forced-colors: active), (prefers-contrast: more)"),
-    /\.scene-vignette::before\s*\{\s*display:\s*none;/,
+    /\.scene-vignette\s*\{\s*transition:\s*none;/,
   );
 });
 
@@ -752,7 +769,8 @@ test("landmarks and heading levels describe the page structure", async () => {
 
 test("social previews describe the share image", async () => {
   const html = flatHtml(await readIndexHtml());
-  const alt = "Alex Nava — moonlit cliff shelves, an open bay and sea stacks";
+  const alt =
+    "Alex Nava — a low sun over the sea, its path on the water, sea stacks and dark cliffs";
   assert.ok(html.includes(`<meta property="og:image:alt" content="${alt}" />`));
   assert.ok(html.includes(`<meta name="twitter:image:alt" content="${alt}" />`));
 });
@@ -881,6 +899,20 @@ test("Contact and its links take the name's colour over edgeless text scrims of 
   const links = cssRule(styles, ".site-footer__links::before");
   assert.ok(Number(links.match(/width:\s*calc\(100% \+ (\d+)px\);/)[1]) >= 2 * 28);
   assert.ok(Number(links.match(/height:\s*calc\(100% \+ (\d+)px\);/)[1]) >= 44);
+  // Where the film has no bars for the footer to stand on, the picture's foot falls off in
+  // shade under it, over the live canvas only (the host's own pseudo-element), and the ovals
+  // widen; neither draws an edge.
+  const barless = mediaBlock(
+    styles,
+    "(orientation: portrait), (max-width: 999px), (max-height: 500px), (min-aspect-ratio: 2/1)",
+  );
+  const foot = cssRule(barless, ".scene-canvas::after");
+  assert.match(foot, /pointer-events:\s*none;/);
+  assert.match(foot, /linear-gradient\(\s*180deg,\s*rgba\(7, 10, 18, 0\) 0,/);
+  assert.match(foot, /height:\s*calc\(var\(--foot\) \+ 100lvh - 100svh\);/);
+  for (const selector of [".site-footer__contact::before", ".site-footer__links::before"])
+    assert.match(cssRule(barless, selector), /closest-side,[\s\S]*rgba\(7, 10, 18, 0\) 100%\s*\);/);
+  assert.match(cssRule(barless, ".site-footer__links"), /justify-self:\s*start;/);
   // Forced colours drop them with the other scrims; reduced transparency keeps
   // them with the hero's, as all keep text legible.
   assert.match(

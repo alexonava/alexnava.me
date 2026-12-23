@@ -29,7 +29,7 @@
     // along the moon key (index.js directionalPosition; hill-silhouette.test
     // holds them parallel) but is a separate constant: changing it does not
     // move the light.
-    SUN_DIRECTION: Object.freeze([32, 28, 14]),
+    SUN_DIRECTION: Object.freeze([32, 17.8, 14]),
     // A lateral, cool back-fill models the tree and the rocks against the night
     // sky without flattening the warm key light on their lit faces.
     // mud-ground.js MOON_LIGHTS restates it (ground.test holds them equal).

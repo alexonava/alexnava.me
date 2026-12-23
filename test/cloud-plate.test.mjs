@@ -9,11 +9,11 @@ import {
   createCloudPlate,
   loadCloudPlateTexture,
 } from "../src/scene/cloud-plate.js";
-import { cloudFieldGLSL, createEstateSkyMaterial } from "../src/scene/estate-sky.js";
+import { CLOUD_GLSL, PLATE_WINDOWS, plateWarp } from "../src/scene/clouds.js";
 
 const uniforms = () => ({ uCloudMap: { value: null }, uCloudMix: { value: 0 } });
-// The moon's plate alone, for the owner's single-plate lifecycle.
-const moonOnly = { moon: "/moon.webp" };
+// The opening's plate alone, for the owner's single-plate lifecycle.
+const openingOnly = { watch: "/watch.webp" };
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((a, b) => {
@@ -36,7 +36,7 @@ test("cloud preparation is deduplicated and waits for a cut, including quality c
   let calls = 0;
   const owner = createCloudPlate({
     uniforms: target,
-    urls: moonOnly,
+    urls: openingOnly,
     load: () => {
       calls++;
       return pending.promise;
@@ -78,7 +78,7 @@ test("sky replacement restores borrowed uniforms and never frees a borrowed text
   first.uCloudMix.value = 0.25;
   const owner = createCloudPlate({
     uniforms: first,
-    urls: moonOnly,
+    urls: openingOnly,
     load: async () => owned.texture,
   });
   await owner.prepare();
@@ -118,17 +118,19 @@ test("the startup asset tier pins one sky set through quality changes and priori
     },
   });
   await owner.prepare();
-  assert.deepEqual(calls, ["/balanced/moon"]);
+  assert.deepEqual(calls, ["/balanced/watch"]);
   owner.setEnabled(false);
   owner.setEnabled(true);
   await owner.prepare();
-  await owner.startBackground(true);
+  await owner.startBackground();
   assert.deepEqual(
     calls,
-    ["moon", "broken-coast", "close-up", "root-and-lantern"].map((key) => `/balanced/${key}`),
+    ["watch", "moon", "broken-coast", "close-up", "root-and-lantern"].map(
+      (key) => `/balanced/${key}`,
+    ),
   );
   await owner.startBackground();
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
   owner.dispose();
   for (const t of owned) assert.deepEqual(t.counts, { disposed: 1, closed: 1 });
 });
@@ -149,7 +151,7 @@ test("one stalled optional plate settles promptly and cannot poison later shots"
     cancelTimeout() {},
     load: (key, signal) => {
       calls.push(key);
-      if (key === "moon") return pending.promise; // a decoder that ignores abort
+      if (key === "watch") return pending.promise; // a decoder that ignores abort
       assert.equal(signal.aborted, false, "each plate owns its cancellation");
       const t = ownedTexture();
       rest.push(t);
@@ -165,7 +167,7 @@ test("one stalled optional plate settles promptly and cannot poison later shots"
   pending.resolve(late.texture);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(late.counts, { disposed: 1, closed: 1 });
-  assert.equal(owner.loaded.includes("moon"), false);
+  assert.equal(owner.loaded.includes("watch"), false);
   owner.dispose();
   for (const t of rest) assert.deepEqual(t.counts, { disposed: 1, closed: 1 });
 });
@@ -191,7 +193,7 @@ test("balanced decoding rejects oversized and malformed images and closes them",
   }
 });
 
-test("the moon's plate settles preparation; each shot's sun plate follows and shows only from a cut", async () => {
+test("The watch's plate settles preparation; the others follow and show only from a cut", async () => {
   const target = uniforms(),
     owned = Object.fromEntries(CLOUD_PLATES.map((key) => [key, ownedTexture()])),
     gates = Object.fromEntries(CLOUD_PLATES.map((key) => [key, deferred()])),
@@ -208,18 +210,18 @@ test("the moon's plate settles preparation; each shot's sun plate follows and sh
   });
   const preparing = owner.prepare();
   await Promise.resolve();
-  assert.deepEqual(order, ["moon"], "the moon's plate first, alone");
-  gates.moon.resolve();
+  assert.deepEqual(order, ["watch"], "the opening's plate first, alone");
+  gates.watch.resolve();
   assert.equal(await preparing, true);
   assert.equal(owner.status, "ready");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(order, ["moon"], "later shots wait until the real reveal");
+  assert.deepEqual(order, ["watch"], "later shots wait until the real reveal");
   const background = owner.startBackground();
   assert.equal(owner.startBackground(), background, "background work is deduplicated");
-  // A sun shot cut before its plate arrives shows the moon's.
+  // A shot cut before its plate arrives, or the shared one, keeps The watch's.
   assert.equal(owner.commit("close-up"), true);
-  assert.equal(owner.shown, "moon");
-  assert.equal(target.uCloudMap.value, owned.moon.texture);
+  assert.equal(owner.shown, "watch");
+  assert.equal(target.uCloudMap.value, owned.watch.texture);
   for (const key of CLOUD_PLATES.slice(1)) {
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(order.at(-1), key, "one at a time, in order");
@@ -227,12 +229,12 @@ test("the moon's plate settles preparation; each shot's sun plate follows and sh
   }
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(owner.loaded, CLOUD_PLATES);
-  assert.equal(target.uCloudMap.value, owned.moon.texture, "a loaded plate waits for its cut");
+  assert.equal(target.uCloudMap.value, owned.watch.texture, "a loaded plate waits for its cut");
   assert.equal(owner.commit("close-up"), true);
   assert.equal(owner.shown, "close-up");
   assert.equal(target.uCloudMap.value, owned["close-up"].texture);
   assert.equal(owner.commit("close-up"), false);
-  assert.equal(owner.commit("unknown"), true, "an unknown plate is the moon's");
+  assert.equal(owner.commit("unknown"), true, "an unknown plate is the shared one");
   assert.equal(owner.shown, "moon");
   owner.dispose();
   for (const key of CLOUD_PLATES) assert.deepEqual(owned[key].counts, { disposed: 1, closed: 1 });
@@ -245,7 +247,7 @@ test("a decode completing after cancellation is released without rebinding the s
   let signal;
   const owner = createCloudPlate({
     uniforms: target,
-    urls: moonOnly,
+    urls: openingOnly,
     load: (_url, next) => {
       signal = next;
       return pending.promise;
@@ -271,7 +273,7 @@ test("failure and the bounded timeout retain the procedural fallback without ret
   const target = uniforms();
   const owner = createCloudPlate({
     uniforms: target,
-    urls: moonOnly,
+    urls: openingOnly,
     scheduleTimeout(task, ms) {
       expire = task;
       delay = ms;
@@ -385,93 +387,75 @@ test("the opening's plate takes the page's early request once, and stops one for
   }
 });
 
-test("the emitted cloud mask stays bounded and vanishes at the horizon, with no seam to fade", () => {
-  const expression = cloudFieldGLSL()
-    .match(/cp\.a=([^;]+);/)[1]
-    .replaceAll("cp.a", "alpha")
-    .replaceAll("vd", "storm")
-    .replaceAll("min(", "Math.min(");
-  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-  const smoothstep = (a, b, x) => {
-    const t = clamp((x - a) / (b - a), 0, 1);
-    return t * t * (3 - 2 * t);
-  };
-  const mask = new Function(
-    "alpha",
-    "storm",
-    "u",
-    "horizonFade",
-    "uClouds",
-    "cloudText",
-    "clamp",
-    "smoothstep",
-    `return ${expression}`,
+// The emitted projection (CLOUD_GLSL cloudPlate()), run as JavaScript for one plate's window.
+function projection(key, turned = 0) {
+  const { turn, rise, top } = plateWarp(key),
+    vec = ([x, y, z, w]) => ({ x, y, z, w });
+  const body = CLOUD_GLSL.match(/vec4 cloudPlate\(vec3 view\)\{\n([^]*?)#if/)[1]
+    .replace(/vec2 cu=vec2\(([^;]+)\);/, "return [$1];")
+    .replace(/\bfloat /g, "let ");
+  const run = new Function(
+    ...["view", "uPlateTurn", "uPlateAz", "uPlateAlt", "uPlateTop"],
+    ...["fract", "atan", "asin", "abs", "clamp"],
+    body,
   );
-  assert.doesNotMatch(expression, /u|cu.x/, "the plate wraps all the way round");
-  for (const alpha of [-0.2, 0, 0.2, 0.7, 1, 1.2])
-    for (const storm of [-1, -0.2, 0, 0.5, 1])
-      for (const u of [0, 0.5, 1])
-        for (const horizon of [0, 0.5, 1])
-          for (const clouds of [0, 0.5, 1])
-            for (const text of [0, 0.5, 1]) {
-              const value = mask(alpha, storm, u, horizon, clouds, text, clamp, smoothstep);
-              assert.ok(Number.isFinite(value) && value >= 0 && value <= 1);
-              if (horizon === 0 || clouds === 0) assert.equal(value, 0);
-            }
+  return (view) =>
+    run(
+      ...[vec(view), turned, vec(turn), vec(rise), vec(top)],
+      (x) => x - Math.floor(x),
+      // GLSL atan(0, 0) is undefined; JavaScript's defined zero must not hide that case.
+      (y, x) => (x === 0 && y === 0 ? NaN : Math.atan2(y, x)),
+      ...[Math.asin, Math.abs, (x, a, b) => Math.min(b, Math.max(a, x))],
+    );
+}
+
+test("the emitted plate projection is finite at the zenith and stays on the plate at any turn", () => {
+  for (const key of CLOUD_PLATES)
+    for (const turned of [0, 0.017, -3, 3.1, 40]) {
+      const project = projection(key, turned);
+      for (const [x, z] of [
+        [0, 0],
+        [0, 1],
+        [0, -1],
+        [1, 0],
+        [-1, 0],
+        [-1e-6, 0],
+        [1e-12, -1e-12],
+      ])
+        for (const y of [-1, -1e-6, 0, 0.5, 1, 1 + 1e-6]) {
+          const uv = project([x, y, z]);
+          assert.ok(
+            uv.every((v) => v >= -1e-6 && v <= 1 + 1e-6),
+            `${key} turned ${turned} at ${x},${y},${z}: ${uv}`,
+          );
+        }
+    }
 });
 
-test("the emitted plate projection is finite at the zenith and across long-running drift", () => {
-  const field = cloudFieldGLSL();
-  const azimuth = field
-    .match(/float ca=([^;]+);/)[1]
-    .replace(/dot\(bv?,bv?\)/g, "(x*x+z*z)")
-    .replace(/\bbv?\.x/g, "x")
-    .replace(/\bbv?\.y/g, "z");
-  const source = field.match(/vec2 cu=vec2\(([^;]+)\);/)[1];
-  let depth = 0,
-    split = -1;
-  for (let i = 0; i < source.length; i++) {
-    if (source[i] === "(") depth++;
-    if (source[i] === ")") depth--;
-    if (source[i] === "," && depth === 0) {
-      split = i;
-      break;
-    }
+test("each plate's fine window lies where its shot looks, and its sun where the plate drew it", () => {
+  for (const key of CLOUD_PLATES) {
+    const { az, half, share, alt, band, sun } = PLATE_WINDOWS[key];
+    const at = (azimuth, altitude, turned) => {
+      const a = (azimuth * Math.PI) / 180,
+        e = (altitude * Math.PI) / 180;
+      return projection(
+        key,
+        turned,
+      )([Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a)]);
+    };
+    const near = (value, want) => assert.ok(Math.abs(value - want) < 1e-6, `${key}: ${value}`);
+    near(at(az, 10)[0], 0.5);
+    near(at(az + half, 10)[0], 0.5 + share / 2);
+    near(at(az - half, 10)[0], 0.5 - share / 2);
+    // v runs down from the zenith: the horizon at the file's bottom row.
+    near(at(az, 0)[1], 1);
+    near(at(az, alt[1])[1], 1 - band[0] - band[1]);
+    if (sun === undefined) continue;
+    // Turned to a star elsewhere, that direction shows the sun's own column.
+    const [u] = at(sun, 10);
+    assert.ok(u > 0 && u < 1);
+    near(at(sun + 7, 10, (7 * Math.PI) / 180)[0], u);
   }
-  assert.ok(split > 0);
-  const expression = [source.slice(0, split), source.slice(split + 1)].map((value) =>
-    value.replace(/\bbv?\.x/g, "x").replace(/\bbv?\.y/g, "z"),
-  );
-  const project = new Function(
-    "x",
-    "z",
-    "hzS",
-    "T",
-    "fract",
-    "atan",
-    "asin",
-    "clamp",
-    `const ca=${azimuth}; return [${expression.join(",")}];`,
-  );
-  const fract = (x) => x - Math.floor(x),
-    clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-  // GLSL atan(0, 0) is undefined; JavaScript's defined zero must not hide that case.
-  const atan = (y, x) => (x === 0 && y === 0 ? NaN : Math.atan2(y, x));
-  for (const [x, z] of [
-    [0, 0],
-    [0, 1],
-    [0, -1],
-    [1, 0],
-    [-1, 0],
-    [-1e-6, 0],
-    [1e-12, -1e-12],
-  ])
-    for (const height of [-1e-6, 0, 0.5, 1, 1 + 1e-6])
-      for (const time of [0, 1 / 120, 60, 1e6]) {
-        const uv = project(x, z, height, time, fract, atan, Math.asin, clamp);
-        assert.ok(uv.every(Number.isFinite));
-        assert.ok(uv[0] >= 0 && uv[0] < 1);
-      }
 });
 
 test("the shipped plates have a real alpha channel and stay within their delivery and decode budgets", async () => {
@@ -481,7 +465,7 @@ test("the shipped plates have a real alpha channel and stay within their deliver
     for (const key of CLOUD_PLATES) {
       const data = await readFile(
         new URL(
-          `../images/materials/cel-sky-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
+          `../images/materials/cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
           import.meta.url,
         ),
       );
@@ -497,25 +481,23 @@ test("the shipped plates have a real alpha channel and stay within their deliver
           extended = data.subarray(offset + 8, offset + 8 + size);
         offset += 8 + size + (size % 2);
       }
-      assert.ok(extended && extended[0] & 16, `${key}: RGBA, not a painted black background`);
+      assert.ok(extended && extended[0] & 16, `${key}: RGBA, the sky behind the clouds clear`);
       const width = extended.readUIntLE(4, 3) + 1,
         height = extended.readUIntLE(7, 3) + 1;
-      // Once round the sky: four times as wide as tall.
-      assert.equal(width, height * 4, key);
       assert.ok(width * height <= limits.pixels, key);
+      assert.ok(width <= (tier === "balanced" ? 2048 : 4096), key);
     }
-    // The owner's sky budget of 2026-10-27: about 2 MB for all of them.
-    assert.ok(total <= (tier === "balanced" ? 768 * 1024 : 2 * 1024 * 1024), `${total} bytes`);
+    // The sky's own budget, all five plates (docs/ASSETS.md).
+    assert.ok(total <= (tier === "balanced" ? 256 * 1024 : 640 * 1024), `${total} bytes`);
   }
 });
 
 test("the plate is read with seam-free gradients where its u wraps, and plainly on WebGL1", () => {
-  const field = cloudFieldGLSL();
-  const read = field.match(/#if __VERSION__>=300\n([\s\S]*?)#else\n([\s\S]*?)#endif/);
+  const read = CLOUD_GLSL.match(/#if __VERSION__>=300\n([\s\S]*?)#else\n([\s\S]*?)#endif/);
   assert.ok(read, "the plate read is split by GLSL version");
-  assert.match(read[1], /cuW=vec2\(fract\(cu\.x\+\.5\)-\.5,cu\.y\)/);
-  assert.match(read[1], /cp=textureGrad\(uCloudMap,cu,gX,gY\);/);
-  assert.equal(read[2].trim(), "cp=texture2D(uCloudMap,cu);");
+  assert.match(read[1], /w=vec2\(fract\(cu\.x\+\.5\),cu\.y\)/);
+  assert.match(read[1], /return textureGrad\(uCloudMap,cu,gX,gY\);/);
+  assert.equal(read[2].trim(), "return texture2D(uCloudMap,cu);");
   // The smaller of the two u gradients is the true one: at the wrap the plain u jumps by
   // about 1 across a pixel while the half-turned u stays smooth, and elsewhere they agree.
   const pick = (plain, turned) => (Math.abs(turned) < Math.abs(plain) ? turned : plain);
@@ -526,7 +508,7 @@ test("the plate is read with seam-free gradients where its u wraps, and plainly 
     [0.499, 0.501],
   ]) {
     const plain = b - a;
-    const turned = fract(b + 0.5) - 0.5 - (fract(a + 0.5) - 0.5);
+    const turned = fract(b + 0.5) - fract(a + 0.5);
     assert.ok(Math.abs(pick(plain, turned) - 0.002) < 1e-9);
   }
 });

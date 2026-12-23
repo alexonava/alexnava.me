@@ -1,3 +1,4 @@
+import { STACK_SCULPT } from "./stack-sculpt.js";
 import { Box3, BufferAttribute, BufferGeometry, Group, Mesh, Sphere, Vector3 } from "three";
 import { COAST_ALBEDO } from "./coast-detail.js";
 import {
@@ -6,7 +7,10 @@ import {
   coastLand,
   coastPlane,
   coastGeometrySteps,
+  COAST,
+  COAST_PACE,
   COAST_SHOTS,
+  coastPace,
   coastShot,
   createCliff,
   createFalls,
@@ -1141,9 +1145,9 @@ export function riverCarve(x, z, base, foot) {
 }
 
 // The moon key light's direction (toward it), as rendering.js places it
-// (index.js directionalPosition 32, 28, 14 over its target): the direction
+// (index.js directionalPosition 32, 17.8, 14 over its target): the direction
 // ROOT_SHADE's key occlusion is baked along.
-export const KEY_LIGHT = Object.freeze([32, 28, 14].map((v, _, all) => v / Math.hypot(...all)));
+export const KEY_LIGHT = Object.freeze([32, 17.8, 14].map((v, _, all) => v / Math.hypot(...all)));
 
 // Entry lips where the sunk roots leave the soil, measured on both authored
 // tree variants (tools/bake-root-shade.mjs): where a root's underside lies
@@ -1183,8 +1187,8 @@ export const ROOT_SHADE = Object.freeze({
     "000000000000000000000000000000000",
     "000000000000001233210000000000000",
     "0000000000001368aa741000000000000",
-    "00000000000027elnlf83100000000000",
-    "0000000000113amxBwmb6321000000000",
+    "00000000000027flnle73100000000000",
+    "0000000000113amxBwlb6321000000000",
     "0000000001225bnBIDrf9643100000000",
     "0000001112347bkyHFvkeb85310000000",
     "000001123469belwFFyqlie9521000000",
@@ -1214,34 +1218,34 @@ export const ROOT_SHADE = Object.freeze({
   ].join(""),
   key: [
     "000000000000000000000000000000000",
-    "000000000000000111000000000000000",
-    "000000000000024896310000000000000",
-    "00000000000015bhic510000000000000",
-    "0000000000003aktrh710000000000000",
-    "0000000000015fsBxk821100000000000",
-    "000000000125bnAHBnb65310000000000",
-    "00000001237eozKMEpfdb720000000000",
-    "000001248dktDNTRGsmnkb30000000000",
-    "0000000018juHUYTIywxrf51000000000",
-    "0000000000boCPZUMGHIAma3100000000",
-    "00000000007lzNZVRPRRIwlc642100000",
-    "00000000006kzN-YVVXXSHyqjd7410000",
-    "00000000007lzN_-YXWWVSMFzria41000",
-    "0000000000boCP_-YUPNOQQNKDsg62000",
-    "0000000009jvHU_-XPHBBDEFFCuh72000",
-    "000000019jtDO-_ZVNCuqpppqqlc51000",
-    "000027cfktDNXYYYUNEwqlgcbba620000",
-    "000013bqxENXWTSUUQKDwqia533110000",
-    "0000015ixNXYTNJLQSQJCvmd510000000",
-    "0000003csHVYSKBAFNRNDume620000000",
-    "00000019pEULFAwoszEKEsia510000000",
-    "00000018oDJAsmjfgmrzEsf7310000000",
-    "00000029oEzpg95558foytg6200000000",
-    "0000003apzpf5000004eppf6100000000",
-    "0000014cnrf500000006hhb5100000000",
-    "0000014ahk80000000017862000000000",
-    "000001258930000000002221000000000",
-    "000000122220000000000000000000000",
+    "000000000000011221000000000000000",
+    "00000000000025adc7200000000000000",
+    "0000000000015clqmc410000000000000",
+    "000000000124bnyCug510000000000000",
+    "00000012468dmAKKyj721000000000000",
+    "00000248ekotBMSPCmb63100000000000",
+    "000015clswEIPUWREske8300000000000",
+    "00014ccceksDOZYRHyuoe510000000000",
+    "0001600018juHUYSLHFxj710000000000",
+    "0003000000boCPZWSQOEpd63110000000",
+    "00100000007lzN-ZXWULzpib742100000",
+    "00000000006kzN-ZXWWSLExrkd7410000",
+    "00000000007lzNZVRPQSSQNGzria41000",
+    "0000000000boCPYSKFFILOPNJDsg62000",
+    "0000000009jvHUYRHAxwxBDEECuh72000",
+    "000000019jtDO-YSKCwrnnnopplc51000",
+    "00009ccfktDNUWXUOHztnjebab9620000",
+    "0003aqqsxENPMORUSMFytoh9532110000",
+    "00015hwGKQVOHFJPTRMFytlc510000000",
+    "00002apFUZYSJBAFLNRKBtld620000000",
+    "000016jzOYULFAuuxzEKDrha510000000",
+    "000003dtJTJAsmjijmrzFsf7310000000",
+    "0000029pEJzpg95558foyug6200000000",
+    "0000017mCzpf5000004epsg6100000000",
+    "0000016hvrf500000006jjc5100000000",
+    "0000014ckl80000000019962000000000",
+    "000001269b30000000002321000000000",
+    "000000122320000000000000000000000",
     "000000000000000000000000000000000",
     "000000000000000000000000000000000",
     "000000000000000000000000000000000",
@@ -1855,9 +1859,18 @@ sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, slateSoilTone, mix(${glsl
 export const PUDDLE_MIRROR = Object.freeze({
   // The sky in the water, times its own radiance: the water's Fresnel alone dims it.
   sky: 1,
+  // The lowest a ripple turns the mirrored ray, as a share of the level water's own.
+  lowest: 0.65,
   undulation: 0.006,
   undulationFade: Object.freeze([12, 34]),
   imageSoft: 0.45,
+  // In a shot with soft water edges shallow water blurs the mirrored sky by `rough`, and its shore is
+  // mud-ground.js SLATE_LOOK.soft's (`shore`, `footprint`: restated).
+  soft: Object.freeze({
+    rough: 0.25,
+    shore: Object.freeze([-0.25, 0.3]),
+    footprint: 1.75,
+  }),
   ggxKeep: 0.22,
   knee: 0.5,
   f0: 0.02,
@@ -2082,7 +2095,10 @@ export const RIVER_RIPPLE = Object.freeze({
 // The river's current noise: the rapids' smooth flow noise where the river has
 // its falls (turning on the drips' clock), else the slate's value noise.
 const RIVER_NOISE = RAPIDS_AT ? "slateRpF" : "slateNoiseD",
-  RIVER_TURN = (rate) => (RAPIDS_AT ? `, slateFlow*${glsl(rate)}` : "");
+  RIVER_TURN = (rate) =>
+    RAPIDS_AT
+      ? `, slateFlow*(${glsl(rate)}+${glsl(+(rate * (1 / COAST_PACE - 1)).toFixed(4))}*slateCoastStudy)`
+      : "";
 // The streams' current (STREAMS.current), on the same octaves' terms.
 const SC = STREAMS.current;
 // The puddles that lie on dune slopes keep the ground's height in the mirror:
@@ -2153,6 +2169,10 @@ if (slateWater > 0.0) {
     if (slateRiverR < 1.1) {
       vec2 slateFU = vec2(slateRiverQ.y+slateFlow*${glsl(RIVER_CHANNEL.speed)}, slateRiverQ.z);
       float slateFP = slatePx*slateView/max(abs(dot(normal, normalize(vViewPosition))), .3);
+      // Where the view runs low along the river, lower than that allows for, the ripples fade by the ground a pixel
+      // really covers, their lost tilt blurring the mirror instead: sheen, never hatching. The glints keep their own reach.
+      float slateFPG = slateFP;
+      { slateFP = max(slateFP, 1.5*length(fwidth(vMudWorld.xz))); slateRoughT = .6*(1.0-smoothstep(1.5, 6.0, ${glsl(1 / RIVER_RIPPLE.fine[1])}/slateFP)); }
       // Smooth flow noise (no lattice lines for the mirror to rule into streaks), turning as it
       // drifts, about as long as wide; in broad boils and slicks the current calms or roughens.
       vec3 slateF1 = ${RIVER_NOISE}(slateFU*${glslVec(...RIVER_RIPPLE.coarse)}${RIVER_TURN(0.25)}), slateF2 = ${RIVER_NOISE}(slateFU*${glslVec(...RIVER_RIPPLE.fine)}+13.0${RIVER_TURN(0.4)});
@@ -2163,7 +2183,7 @@ if (slateWater > 0.0) {
       vec2 slateFX = vec2(-slateRiverDir.y, slateRiverDir.x);
       // The glints' ripples (LANTERN_GLINT): the current's finest, tumbling with it; resolved where they span a few pixels.
       vec3 slateGlR = ${RIVER_NOISE}(slateFU*${glslVec(...LANTERN_GLINT.cells)}+41.0${RIVER_TURN(0.9)});
-      slateGR = smoothstep(1.5, 3.0, ${glsl(+(1 / LANTERN_GLINT.cells[0]).toFixed(4))}/slateFP);
+      slateGR = smoothstep(1.5, 3.0, ${glsl(+(1 / LANTERN_GLINT.cells[0]).toFixed(4))}/slateFPG);
       slateGG = (slateRiverDir*slateGlR.y+slateFX*slateGlR.z)*${glsl(+(LANTERN_GLINT.slope / FLOW_RMS).toFixed(5))}*(1.0-smoothstep(.8, 1.1, slateRiverR));
       float slateFS = 1.0-smoothstep(.8, 1.1, slateRiverR);
       slateGC = (slateRiverDir*slateFG.x+slateFX*slateFG.y)*slateFS*mix(1.,3.,vSlateRiverSurface.x);
@@ -2212,6 +2232,11 @@ ${
     slateNG = normalize(vec3(-slateG.x-slateGG.x, 1.0, -slateG.y-slateGG.y));
   }
   vec3 slateR = reflect(-slateV, slateN), slateRI = reflect(-slateV, slateNI);
+  // Off a ripple's far side low rays would point into the water, where the sky's capture is only dark ground: they meet
+  // the next ripple and leave upward. (Elsewhere than the coast no ray leaves lower than M.lowest of the level water's,
+  // eased; under the lens those faces drew as black blobs.)
+  if (slateCoastStudy > .5) slateR.y = abs(slateR.y);
+  else { float slateLow = ${glsl(M.lowest)}*slateV.y, slateLD = slateR.y-slateLow; slateR.y = slateLow+.5*(slateLD+sqrt(slateLD*slateLD+.01*slateV.y*slateV.y)); }
   float slateF = ${glsl(M.f0)}+${glsl(1 - M.f0)}*pow(1.0-saturate(dot(slateN, slateV)), 5.0), slateRA = max(dot(slateR.xz, slateR.xz), 1e-4), slateRAI = max(dot(slateRI.xz, slateRI.xz), 1e-4);
   // The lantern, found by its light's world position among the point lights.
   vec3 slateLamp = vec3(0.0), slateLampW = vec3(0.0);
@@ -2234,11 +2259,14 @@ ${
   #ifdef USE_ENVMAP
   float slateEnvRough = ${glsl(RIVER_RIPPLE.rough)}*slateRough+${glsl(RIVER_RIPPLE.roughTilt)}*slateRoughT;
   if (slateCoastStudy > .5) slateEnvRough = max(slateEnvRough, (.25+.5*slateRoughT)*slateBrink);
+  slateEnvRough = max(slateEnvRough, ${glsl(M.soft.rough)}*slateSoft);
   vec3 slateSkyW = textureCubeUV(envMap, slateR, slateEnvRough).rgb*envMapIntensity*${glsl(M.sky)}*(babelFlash.y > 0.0 ? 1.0+babelFlash.y*(1.0-slateBehindText()) : 1.0);
   #else
   vec3 slateSkyW = mix(mix(${glslVec(...M.horizon)}, fogColor, smoothstep(0.0, .1, slateR.y)), ${glslVec(...M.zenith)}, smoothstep(.12, .6, slateR.y));
   slateSkyW *= 1.0+${glsl(2 * M.cloud)}*(slateNoise((slateP.xz+slateR.xz*(60.0/max(slateR.y, .05)))/45.0)-.5)*smoothstep(.02, .12, slateR.y);
   #endif
+  // In a soft shot the sky, as the water gives it back, stays under the sky itself (mud-ground.js SLATE_LOOK.soft.sky).
+  slateSkyW = slateSkyCalm(slateSkyW*slateF)/slateF;
   // The trunk and its root flare as a dark occluder.
   vec2 slateO = slateP.xz-${TRUNK_GLSL};
   float slateT = -dot(slateO, slateR.xz)/slateRA, slateTH = slateT*slateR.y, slateTD = length(slateO+slateT*slateR.xz), slateTrunk = 0.0;
@@ -2411,7 +2439,7 @@ slateFoam = max(slateFoam, slateRapid);
 slatePuddle *= 1.0-slateFoam;
 slateLanternPuddle *= 1.0-slateFoam;
 // The moving water softens the moon's shadow on it (mud-ground.js slateShadow()).
-slateShadowWater = slateLanternPuddle;
+slateShadowWater = max(slateLanternPuddle, slateSoft*slateWet);
 `;
 // The mirror's own drip clock (settleRoots() advances it), the live drip and
 // the flame's draught (settleRoots() sets both per draw of the ground).
@@ -2434,7 +2462,7 @@ export function shadeSlatePuddles(shader, coastStudy = { value: 0 }) {
     ["fragmentShader", "|#define STANDARD", PUDDLE_HEAD],
     // The continuous water level (depth above the detail map's floor).
     ["fragmentShader", "|float slatePuddle =", "float slateLevel;\n"],
-    ["fragmentShader", "float slatePuddle = smoothstep(-.04, .04, |", "slateLevel="],
+    ["fragmentShader", "float slatePuddle = slateShoreAt(|", "slateLevel="],
     // Only inside the puddle zones (slateZoneW: the level's zone term is
     // positive; beyond them nothing changes): a soft shore at least a couple
     // of pixels wide, a damp margin that follows the cracks, and the thin
@@ -2445,8 +2473,8 @@ export function shadeSlatePuddles(shader, coastStudy = { value: 0 }) {
     [
       "fragmentShader",
       "|float slateLanternPuddle =",
-      `float slateShore = fwidth(slateLevel), slatePx = length(fwidth(normalize(vViewPosition))), slateZoneW = smoothstep(0.0, .04, slateLevel+slateH);
-slatePuddle = mix(slatePuddle, smoothstep(${glsl(M.shore[0])}-slateShore, ${glsl(M.shore[1])}+slateShore, slateLevel)*(1.0-slateDry), slateZoneW);
+      `float slateShore = fwidth(slateLevel)*mix(1.0, ${glsl(M.soft.footprint)}, slateSoft), slatePx = length(fwidth(normalize(vViewPosition))), slateZoneW = smoothstep(0.0, .04, slateLevel+slateH);
+slatePuddle = mix(slatePuddle, smoothstep(mix(${glsl(M.shore[0])}, ${glsl(M.soft.shore[0])}, slateSoft)-slateShore, mix(${glsl(M.shore[1])}, ${glsl(M.soft.shore[1])}, slateSoft)+slateShore, slateLevel)*(1.0-slateDry), slateZoneW);
 float slateMargin = smoothstep(${glsl(M.margin[0])}-slateShore, ${glsl(M.margin[1])}, slateLevel)*(1.0-slateDry)*(1.0-slatePuddle)*slateZoneW, slateCoat = mix(1.0, smoothstep(0.0, ${glsl(M.coat)}, slateLevel), slateZoneW);
 float slateCapStream=0.,slateShoal=1.;
 if(vSlateRiverSurface.x>.5){slateShoal=1.-smoothstep(${STREAMS.confluence.map(glsl).join(",")},vSlateRiverSurface.y);slateCapStream=slateShoal*(1.-smoothstep(${STREAMS.bed.reach.map(glsl).join(",")},slateStreamR));slateDry=0.;slatePuddle=1.;slateLevel=mix(max(.06,vSlateRiverSurface.y),max(.06,slateLevel),slateCapStream);slateZoneW=1.;slateCoat=1.;slateMargin=0.;}
@@ -2483,7 +2511,9 @@ float riverCurrent=slateNoise(riverUV*vec2(.8,2.7))*.65+slateNoise(riverUV*vec2(
 float riverFP=max(.001,length(fwidth(vMudWorld.xz))),riverAA=1.-smoothstep(.18,.6,riverFP);
 float riverCrest=smoothstep(.56,.79,riverCurrent)*smoothstep(.3,.7,slateNoise(riverUV*vec2(.23,6.8)+7.))*riverAA;
 float riverBank=smoothstep(.7,1.,slateRiverR)*smoothstep(.36,.74,riverCurrent)*.24;
-diffuseColor.rgb=mix(vec3(.016,.035,.037),diffuseColor.rgb*.32,riverClear)*(1.+.48*(riverCurrent-.5));
+// In the coast's shots the wet edge wanders and its foam is thin and torn, never a run of pale patches.
+if(slateCoastStudy>.5)riverBank=smoothstep(.8,1.05,slateRiverR+.3*(riverCurrent-.5))*smoothstep(.45,.8,slateNoise(riverUV*vec2(3.1,9.)+11.))*.1;
+diffuseColor.rgb=mix(vec3(.031,.034,.023),diffuseColor.rgb*.32,riverClear)*(1.+.48*(riverCurrent-.5));
 diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.23,.23),max(riverBank,riverCrest*.2));
 roughnessFactor=.13+.045*riverCurrent;
 diffuseColor.rgb=mix(diffuseColor.rgb,slateStreamC,slateCapStream);roughnessFactor=mix(roughnessFactor,slateStreamRF,slateCapStream);
@@ -2561,20 +2591,43 @@ export const PLAIN_MUD = Object.freeze({
   amount: 0.9,
   flat: 0.8,
 });
-// The coast's bedrock (2026-10-27, "near the falls is more bedrock"): its band runs `band`
-// [near, far] in from the fault, wider than the coast maps' own, and wherever the maps are
-// not on it is dark layered stone: beds along the fault (`bed` apart), each its own tone
-// about `tone`, crossed by two sets of joints. It keeps `film` less of the plain's wet
-// film and is `rough` and `dry` (mud-ground.js, by the SLATE_ROCK_* defines). The cliff
-// shelf is drawn in the cliff's own stone (ocean.js CLIFF_STONE).
+// The coast's bedrock (2026-10-27, "near the falls is more bedrock"): it ends over `band` [near,
+// far] in from the fault, wider than the coast maps' own, along a line noise at three sizes
+// moves `ragged` units either way [by the shelf, inland, by this far in]. The distance is the
+// fault's own, and past `clear` [from, wholly by] never less than the way in from its mean line
+// less `line`, so a tear's narrow line draws no spoke of rock across the plain; nearer than that
+// the guard never acts, or it would bring mud to the shelf's own edge (coastRockLand()). shelf:
+// [its share of its tone under the high key, up to, wholly paled by, and that share under a low
+// sun]: as dark as the cliff's shelf where they meet. lit: [up to, none by] a shot's clearing
+// (mud-ground.js SLATE_LOOK), which the shelf does not take, leaves it alone. Wherever the maps are not on it is dark layered stone: beds along
+// the fault (`bed` apart), each its own tone about `tone`, crossed by two sets of joints. It
+// keeps `film` less of the plain's wet film and is `rough` and `dry` (mud-ground.js, by the
+// SLATE_ROCK_* defines). The cliff shelf is drawn in the cliff's own stone (ocean.js
+// CLIFF_STONE).
 export const COAST_ROCK = Object.freeze({
-  band: Object.freeze([10, 40]),
+  band: Object.freeze([24, 28]),
+  ragged: Object.freeze([1.5, 14, 22]),
+  shelf: Object.freeze([0.165, 13, 46, 0.27]),
+  lit: Object.freeze([14, 30]),
+  line: 9,
+  clear: Object.freeze([SHORE.shelf + 3, SHORE.shelf + 12]),
   tone: Object.freeze([0.07, 0.065, 0.062]),
   bed: 1.6,
   film: 0.85,
   rough: 0.9,
   dry: 0.8,
 });
+const ROCK_LINE = COAST.offset - COAST_ROCK.line;
+const ROCK_HEADING = [
+  Math.cos((COAST.bearing * Math.PI) / 180),
+  Math.sin((COAST.bearing * Math.PI) / 180),
+];
+// How far in the bedrock counts a point (world x/z), before its noise; shadeCoastBedrock() restates it.
+export function coastRockLand(x, z) {
+  const sea = coastDistance(x, z),
+    inland = Math.max(sea, ROCK_LINE - x * ROCK_HEADING[0] - z * ROCK_HEADING[1]);
+  return Math.max(0, sea + (inland - sea) * ease(...COAST_ROCK.clear, sea));
+}
 const PLAIN_MUD_GLSL = `
 {float mudBroad=slateNoise(vMudWorld.xz/23.), mudPatch=slateNoise(vMudWorld.xz/6.3);
 vec3 mudCol=${glslVec(...PLAIN_MUD.tone)}*(.86+.24*mudBroad)*(.93+.1*mudPatch);
@@ -2586,19 +2639,24 @@ export function shadeCoastBedrock(shader, uniforms) {
     [
       "fragmentShader",
       "|#define STANDARD",
-      `uniform sampler2D coastAlbedo, coastDetail;\nuniform float coastAlbedoOn, coastDetailOn;\n#define SLATE_MUD_FLAT ${glsl(PLAIN_MUD.flat)}\n#define SLATE_ROCK_FILM ${glsl(COAST_ROCK.film)}\n#define SLATE_ROCK_ROUGH ${glsl(COAST_ROCK.rough)}\n#define SLATE_ROCK_DRY ${glsl(COAST_ROCK.dry)}\n`,
+      `uniform sampler2D coastAlbedo, coastDetail;\nuniform float coastAlbedoOn, coastDetailOn;\n#define SLATE_MUD_FLAT ${glsl(PLAIN_MUD.flat)}\n#define SLATE_ROCK_FILM ${glsl(COAST_ROCK.film)}\n#define SLATE_ROCK_ROUGH ${glsl(COAST_ROCK.rough)}\n#define SLATE_ROCK_DRY ${glsl(COAST_ROCK.dry)}\n#define SLATE_ROCK_LIT slateBedrock*(1.-smoothstep(${glsl(COAST_ROCK.lit[0])},${glsl(COAST_ROCK.lit[1])},rockIn))\n`,
     ],
     [
       "fragmentShader",
       "diffuseColor *= sampledDiffuseColor;|",
       `
-float slateBedrock = 0.;
+float slateBedrock = 0., rockIn = 0.;
 vec3 slateRockXY = vec3(0.);
 // The rock's own tone (and below, its scans) only where it lies: elsewhere slateBedrock is 0.
-{float rockEdge=max(0.,seaCoast(vMudWorld.xz))+(slateNoise(vMudWorld.xz/${glsl(COAST_BEDROCK.cell)})-.5)*${glsl(COAST_BEDROCK.wobble)};
-slateBedrock=1.-smoothstep(${glsl(COAST_ROCK.band[0])},${glsl(COAST_ROCK.band[1])},rockEdge);
+// Never far up a tear's own line, where the fault's distance pinches into spokes.
+{float rockSea=seaCoast(vMudWorld.xz),rockLand=max(0.,mix(rockSea,max(rockSea,${glsl(ROCK_LINE)}-dot(vMudWorld.xz,${glslVec(...ROCK_HEADING)})),smoothstep(${glsl(COAST_ROCK.clear[0])},${glsl(COAST_ROCK.clear[1])},rockSea)));
+if(rockLand<${glsl(COAST_ROCK.band[1] + COAST_ROCK.ragged[1])}){
+float rockRag=.45*slateNoise(vMudWorld.xz/${glsl(COAST_BEDROCK.cell)})+.35*slateNoise(vMudWorld.xz/4.3+5.)+.2*slateNoise(vMudWorld.xz/1.4+9.)-.5;
+rockIn=rockLand+2.*rockRag*mix(${glsl(COAST_ROCK.ragged[0])},${glsl(COAST_ROCK.ragged[1])},smoothstep(8.,${glsl(COAST_ROCK.ragged[2])},rockLand));
+slateBedrock=1.-smoothstep(${glsl(COAST_ROCK.band[0])},${glsl(COAST_ROCK.band[1])},rockIn);
+slateShadowRock=(1.-smoothstep(16.,34.,rockLand))*(1.-smoothstep(.1,.5,babelKeyDir.y));}
 if(slateBedrock>0.){
-float rockC=seaCoast(vMudWorld.xz)+(slateNoise(vMudWorld.xz/7.)-.5)*3.;
+float rockC=rockSea+(slateNoise(vMudWorld.xz/7.)-.5)*3.;
 float rockBed=floor(rockC/${glsl(COAST_ROCK.bed)}), rockStrata=fract(sin(rockBed*12.9898)*43758.5453);
 float rockBedEdge=1.-smoothstep(.0,.12,min(fract(rockC/${glsl(COAST_ROCK.bed)}),1.-fract(rockC/${glsl(COAST_ROCK.bed)})));
 vec2 rockJ=vMudWorld.xz+(vec2(slateNoise(vMudWorld.xz/3.),slateNoise(vMudWorld.xz/3.+7.))-.5)*1.4;
@@ -2615,6 +2673,8 @@ vec3 rockScan=clamp(mix(texture2D(coastAlbedo,rockU).rgb,texture2D(coastAlbedo,r
 vec3 rockColour=vec3(.17,.1525,.1465)*mix(vec3(1.),rockScan,.6);
 diffuseColor.rgb=mix(diffuseColor.rgb,rockColour,slateBedrock*.9);
 }
+// Beside the cliff's shelf it is as dark as the shelf, paling inland.
+diffuseColor.rgb*=mix(1.,mix(mix(${glsl(COAST_ROCK.shelf[3])},${glsl(COAST_ROCK.shelf[0])},smoothstep(.1,.5,babelKeyDir.y)),1.,smoothstep(${glsl(COAST_ROCK.shelf[1])},${glsl(COAST_ROCK.shelf[2])},rockIn)),slateBedrock);
 if(coastDetailOn>.5){
 // The second lookup's slope turned back into world x/z; the relief fades as a texel shrinks, as on the cliff.
 vec2 rockPx=fwidth(vMudWorld.xz);
@@ -2667,13 +2727,14 @@ export function shadeSlateGround(
 // pause: the flame's own holds), and starts in a calm gap. A gap
 // of a quarter second or more between drawn frames (a hold just ended, a
 // hidden page, a lost context) adds nothing, so nothing jumps on resuming.
-export function dripClock(uniform = RIPPLE_TIME, held = () => false) {
+// rate: how fast it runs, a share of real time, read each frame (coastPace()).
+export function dripClock(uniform = RIPPLE_TIME, held = () => false, rate = () => 1) {
   let last = null;
   return {
     uniform,
     tick(now) {
       if (last !== null && !held() && now - last < 250)
-        uniform.value += Math.min(0.1, Math.max(0, (now - last) / 1000));
+        uniform.value += Math.min(0.1, Math.max(0, (now - last) / 1000)) * rate();
       last = now;
       return uniform.value;
     },
@@ -3572,7 +3633,7 @@ function fallenLeaf(at, length, width, cup, curl, rise, rgb, triangle) {
 // The fine litter (LITTER.fine), appended through `triangle(a, b, c, rgb)`:
 // leaves, clods and grit interleaved, so a draw range cut thins all three.
 // A loose grain's burial is independent of the placement random stream.
-// Keep 40–85% of its original height exposed, with the lower ring in soil.
+// Keep 40â€“85% of its original height exposed, with the lower ring in soil.
 export function loosePebbleBurial(x, z, kind = 0) {
   let hash =
     Math.imul(Math.floor(x * 4096), 374761393) ^
@@ -4613,7 +4674,9 @@ export function settleRoots(
     tour.transition.cut ||
     tour.waiting === true ||
     (parallel && early());
-  const clock = dripClock(RIPPLE_TIME, motionHeld()),
+  // The river and the sea keep one pace, so the falls' run and the river stay joined.
+  const pace = () => coastPace(lib?.COAST_MOOD);
+  const clock = dripClock(RIPPLE_TIME, motionHeld(), pace),
     keyWorld = new Vector3(),
     keyTarget = new Vector3();
   const lampAt = new Vector3(),
@@ -4717,7 +4780,7 @@ export function settleRoots(
   // programs link with the slate's shading (link()) and they land with it
   // (commit(), unseen), the ranges past the fault sinking then
   // (hill-silhouette.js SEA_SINK); all of it goes with the terrain.
-  const seaClock = dripClock(SEA_TIME, motionHeld()),
+  const seaClock = dripClock(SEA_TIME, motionHeld(), pace),
     drop = riverFalls(RIVER_LINE),
     seaside = lib && rendering?.homeScene && ground.parent;
   // The river pours off the cliff where it meets the fault (ocean.js riverFalls()).
@@ -6208,6 +6271,36 @@ export function* tuckUnderShelf(geometry, cliff, margin = 0.06) {
   return settled;
 }
 
+// Packed in the lazy terrain chunk. The two main remnants share a waterline
+// with the analytic masks, but their actual windows and ledges are open mesh.
+export function* sculptSteps(positions, attrs, normals) {
+  const raw = atob(STACK_SCULPT);
+  const u16 = (i) => raw.charCodeAt(i) + 256 * raw.charCodeAt(i + 1);
+  const end = 2 + u16(0) * 7;
+  const a = new Vector3(),
+    b = new Vector3(),
+    c = new Vector3();
+  function corner(dst, off) {
+    const i = 2 + u16(off) * 7;
+    dst.set(72 + u16(i) / 512, -20 + u16(i + 2) / 2048, 80 + u16(i + 4) / 512);
+    positions.push(dst.x, dst.y, dst.z);
+    // The integral part distinguishes these faces from the other stacks.
+    attrs.push(
+      2 * (dst.x * 0.83 - dst.z * 0.55),
+      (raw.charCodeAt(i + 6) & 128 ? 5 : 3) + (raw.charCodeAt(i + 6) & 127) / 127,
+      dst.y + 12,
+    );
+  }
+  for (let i = end; i < raw.length; i += 6) {
+    corner(a, i);
+    corner(b, i + 2);
+    corner(c, i + 4);
+    b.sub(a).cross(c.sub(a)).normalize();
+    for (let j = 0; j < 3; j++) normals.push(b.x, b.y, b.z);
+    if ((i - end) % 576 === 0) yield;
+  }
+}
+
 // The film terrain. Given the scene's rendering, it builds in slices
 // (inSlices()) and resolves only where the new ground cannot show mid-shot
 // (unseen()); without it (tests), it builds at once. cancelled: the film scene
@@ -6234,6 +6327,7 @@ function* preparedEarthSteps(groundHeight, EARTH, rendering) {
       geometry.userData.riverCoastHeight ?? filmHeight(groundHeight, true),
       tier,
       riverFalls(RIVER_LINE),
+      sculptSteps,
     );
     yield* tuckUnderShelf(geometry, prepared.cliff);
     prepared.tier = tier;

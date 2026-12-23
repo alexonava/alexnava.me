@@ -17,7 +17,7 @@ export const FLAME = Object.freeze({
   height: 0.3, // at rest; the draught scales it within about [.78, 1.03]
   top: 0.79, // base + height
   halfWidth: 0.047,
-  center: 0.595, // base + .35 height: the bright band, origin of the cage near field
+  center: 0.595, // base + .35 height: the bright band
   globe: Object.freeze({ bottom: 0.452, top: 1.142, radius: 0.335 }),
   // Linear radiance before the draught glow and the fire gain.
   color: Object.freeze({
@@ -37,13 +37,12 @@ const GLASS = {
   glare: 0.05,
   transmission: 0.92,
   roughness: 0.1,
+  environment: 0.7,
 };
 // A globe triangle has every corner in y (.44, 1.175) within r .335 of the axis (the rim ring
 // shares the cup's .443-.447 vertices) and its centroid in y (.452, 1.142): exactly the 266
 // emission-mask triangles of the supplied GLB plus two slivers under the finial.
 const SHELL = { low: 0.44, high: 1.175 };
-// Where the practical light is absent the near field matches nothing.
-const NO_LIGHT = 1e4;
 
 const n = (value) => {
   const text = (+value).toFixed(4).replace(/0+$/, "");
@@ -82,7 +81,6 @@ uniform float lanternTime;
 uniform vec3 lanternEye;
 uniform vec4 lanternFlicker;
 uniform float lanternBloom;
-uniform vec3 lanternLight;
 varying vec3 vLanternPoint;
 #define LANTERN_AXIS vec2(${vec(FLAME.axis)})
 #define FLAME_BASE ${n(FLAME.base)}
@@ -98,7 +96,6 @@ float lanternNoise(vec2 p) {
   return mix(mix(n.x, n.y, f.x), mix(n.z, n.w, f.x), f.y);
 }
 // The globe's shell: between the burner cup and the finial, inside its radius.
-// Taking it over the emission mask removes the mask's UV-island seams.
 float lanternBulb(vec3 p) {
   return smoothstep(${n(FLAME.globe.bottom)}, ${n(FLAME.globe.bottom + 0.01)}, p.y) * (1. - smoothstep(${n(FLAME.globe.top - 0.014)}, ${n(FLAME.globe.top)}, p.y))
     * (1. - smoothstep(${n(FLAME.globe.radius - 0.02)}, ${n(FLAME.globe.radius)}, length(p.xz - LANTERN_AXIS)));
@@ -160,8 +157,9 @@ vec3 lanternRim(float facing, float y) {
 // the see-through blend below needs to keep the subject's depth-layer code.
 const EMISSION = (glass) => `#include <emissivemap_fragment>
 #ifdef USE_EMISSIVEMAP
-float lanternMask = emissiveColor.r;
-lanternMask = max(smoothstep(.08, .4, lanternMask), lanternBulb(vLanternPoint));${glass ? "\nlanternMask = 1.;\ndiffuseColor.a = 1.;" : ""}
+float lanternMask = ${glass ? "1.;\ndiffuseColor.a = 1." : "lanternBulb(vLanternPoint)"};
+// The flame's light on the iron, path-traced, breathing with the draught.
+totalEmissiveRadiance *= lanternFlicker.x;
 // Clear glass: no diffuse, smooth dielectric, geometric normal (crisp glints).
 diffuseColor.rgb *= 1. - lanternMask;
 roughnessFactor = mix(roughnessFactor, ${n(GLASS.roughness)}, lanternMask);
@@ -170,41 +168,18 @@ metalnessFactor = mix(metalnessFactor, 0., lanternMask);
 normal = normalize(mix(normal, normalize(vNormal) * faceDirection, lanternMask));
 #endif
 if (lanternMask > .001) {
-  totalEmissiveRadiance = lanternFire(vLanternPoint) * lanternMask;
-  totalEmissiveRadiance += lanternRim(dot(normal, normalize(vViewPosition)), vLanternPoint.y) * lanternMask;
+  totalEmissiveRadiance = mix(totalEmissiveRadiance, lanternFire(vLanternPoint)
+    + lanternRim(dot(normal, normalize(vViewPosition)), vLanternPoint.y), lanternMask);
 }
 #endif`;
 
-// Near field: the practical light sits a hand's width from the cage, so its
-// falloff there is steep. Its own contribution is rescaled by distance from
-// the flame: frames at flame height keep it, the cap and the foot dim. The
-// light is recognised by position: lanternLight is its world position, taken
-// to view space by the same viewMatrix Three applies for pointLights[], so the
-// match needs no prop-scale distance (the slack only absorbs float
-// precision) and the draught factor carries through.
-const NEAR_FIELD = `#include <lights_fragment_end>
-#if defined( USE_EMISSIVEMAP ) && NUM_POINT_LIGHTS > 0
-{
-  vec3 lanternLightView = (viewMatrix * vec4(lanternLight, 1.)).xyz;
-  float lanternMatch = .02 + .004 * length(lanternLightView);
-  vec3 lanternOffset = vLanternPoint - vec3(${n(FLAME.axis[0])}, ${n(FLAME.center)}, ${n(FLAME.axis[1])});
-  float lanternNearGain = clamp(.2164 / (dot(lanternOffset, lanternOffset) + .04), .4, 1.25) - 1.;
-  ReflectedLight lanternNear = ReflectedLight(vec3(0.), vec3(0.), vec3(0.), vec3(0.));
-  PointLight lanternPoint;
-  IncidentLight lanternDirect;
-  #pragma unroll_loop_start
-  for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
-    lanternPoint = pointLights[ i ];
-    if ( distance( lanternPoint.position, lanternLightView ) < lanternMatch ) {
-      getPointLightInfo( lanternPoint, geometryPosition, lanternDirect );
-      RE_Direct( lanternDirect, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, lanternNear );
-    }
-  }
-  #pragma unroll_loop_end
-  reflectedLight.directDiffuse += lanternNearGain * (1. - lanternMask) * lanternNear.directDiffuse;
-  reflectedLight.directSpecular += lanternNearGain * (1. - lanternMask) * lanternNear.directSpecular;
-}
-#endif`;
+// The iron takes no live light: all of it is path-traced offline into the model's two pictures, as
+// the lantern shots see it. The base colour holds the evening's light on the iron in scene light
+// (sky, sand, sun and bounce, shine included), the emission the flame's (its strength: the scene
+// extras' ironGain, set as emissiveIntensity by lantern.js), which breathes with the draught.
+// `evening` scales the first against the page: the one number to settle there.
+export const IRON = Object.freeze({ evening: 1 });
+const IRON_LIGHT = `reflectedLight.indirectDiffuse = ${n(IRON.evening)} * diffuseColor.rgb;`;
 
 // Glass pass: emission added over 92% transmission, alpha kept at 1 (subject
 // layer code). Literal three constants keep this chunk from growing the
@@ -235,10 +210,7 @@ export function createLanternFlame({ root, camera }) {
   const time = { value: 0 },
     eye = { value: new Vector3(0, 1, 6) },
     flicker = { value: [1, 1, 0, 0] };
-  const bloom = { value: 1 },
-    lamp = { value: new Vector3(0, NO_LIGHT, 0) },
-    probe = new Vector3();
-  const center = new Vector3();
+  const bloom = { value: 1 };
   const records = new Map(),
     glasses = new Map(),
     globes = [];
@@ -257,7 +229,6 @@ export function createLanternFlame({ root, camera }) {
         lanternEye: eye,
         lanternFlicker: flicker,
         lanternBloom: bloom,
-        lanternLight: lamp,
       });
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nvarying vec3 vLanternPoint;")
@@ -265,22 +236,22 @@ export function createLanternFlame({ root, camera }) {
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", "#include <common>\n" + FLAME_GLSL)
         .replace("#include <emissivemap_fragment>", EMISSION(glass));
-      // Glass pixels carry mask 1, where the near field adds nothing.
       if (!glass)
-        shader.fragmentShader = shader.fragmentShader.replace(
-          "#include <lights_fragment_end>",
-          NEAR_FIELD,
-        );
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <lights_fragment_begin>", IRON_LIGHT)
+          .replace("#include <lights_fragment_maps>", "")
+          .replace("#include <lights_fragment_end>", "");
     };
   function glassFor(material) {
     let glass = glasses.get(material);
     if (!glass) {
       const { before, key } = records.get(material);
       glass = Object.assign(material.clone(), GLASS_BLEND);
+      glass.envMapIntensity = GLASS.environment;
       glass.name = `${material.name || "lantern"} glass`;
       glass.onBeforeCompile = hook(before, true);
       glass.customProgramCacheKey = function () {
-        return key.call(this) + "|lantern-flame-v3|lantern-glass";
+        return key.call(this) + "|lantern-flame-v5|lantern-glass";
       };
       glasses.set(material, glass);
     }
@@ -333,23 +304,6 @@ export function createLanternFlame({ root, camera }) {
     mesh.material = materials;
     globes.push({ mesh, geometry, index, material, materials, original });
   }
-  // The mount parents the practical light beside this root: the point light
-  // there nearest the flame feeds lanternLight (world). Detached, none matches.
-  function locateLight() {
-    const parent = root.parent;
-    let best = Infinity;
-    lamp.value.set(0, NO_LIGHT, 0);
-    if (!parent) return;
-    root.localToWorld(center.set(FLAME.axis[0], FLAME.center, FLAME.axis[1]));
-    for (const child of parent.children) {
-      if (!child.isPointLight) continue;
-      const distance = child.getWorldPosition(probe).distanceToSquared(center);
-      if (distance < best) {
-        best = distance;
-        lamp.value.copy(probe);
-      }
-    }
-  }
   const dispose = () => {
     if (disposed) return false;
     disposed = true;
@@ -387,7 +341,7 @@ export function createLanternFlame({ root, camera }) {
         records.set(material, { before, key });
         material.onBeforeCompile = hook(before, false);
         material.customProgramCacheKey = function () {
-          return key.call(this) + "|lantern-flame-v3";
+          return key.call(this) + "|lantern-flame-v5";
         };
         material.needsUpdate = true;
       }
@@ -422,7 +376,6 @@ export function createLanternFlame({ root, camera }) {
       )
         ? 1
         : 0;
-      locateLight();
       // One draught drives the flame shape, the glass light and (through the
       // returned glow) the practical light, which the tree clamps to [.88, 1.12].
       return lanternDraught(time.value, flicker.value)[0];

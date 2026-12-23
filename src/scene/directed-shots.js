@@ -9,8 +9,8 @@ import { Box3, Vector3 } from "three";
 // background milky theme, with bigger than life close up scenes… one cohesive idea"): the
 // tour alternates the sky over the watch and the tree by the water. The watch (GIANT, below)
 // stands its lens low on the terrace and looks up, so on desktops the horizon, the plain and
-// the ranges fall below the name and the painted banks fill the frame behind it, the star and
-// its maelstrom whole beside the name, and travels a dolly zoom as the gaze lifts; no lens
+// the ranges fall below the name and the clouds fill the frame behind it, the star
+// whole beside the name, and travels a dolly zoom as the gaze lifts; no lens
 // softens the sky. The lookout it was framed around is gone (the owner's call of 2026-10-20:
 // "leave the tower out going forward"); it frames that lookout's stored outline
 // (opening-star.js watchMeasure()), so the sky keeps the composition picked with it. The
@@ -45,7 +45,7 @@ const AFTER_RAIN = Object.freeze({
 // Portrait on upright and squat screens: the tree on the lower third, open sky above it, at
 // its own size (no tilt) and pushed in without the sideways truck. The tall frame reaches
 // high into the sky, clear at the base's -72 degrees ("for this one the sky cannot be
-// seen"), so it turns toward the banks (the owner's pick of 2026-10-14, -38, then -40).
+// seen"), so it turns toward the clouds (the owner's pick of 2026-10-14, -38, then -40).
 const PORTRAIT_UPRIGHT = Object.freeze({
   move: Object.freeze({
     dolly: Object.freeze([1.06, 0.94]),
@@ -94,7 +94,7 @@ export const DIRECTED_SHOTS = {
     {
       name: "The watch",
       // The opener: the sky over the terrace, facing the star from the east (164 degrees), the
-      // star and its maelstrom whole right of the frame's middle, the name in the open sky on
+      // star whole right of the frame's middle, the name in the open sky on
       // its left. Its region, focus, height and target height select the stored outline it
       // frames (opening-outline-key.js), the lookout's cab and upper legs, from the foot of
       // its legs. Its flourish is the dolly zoom (46 to 36 degrees on desktops, the owner's
@@ -145,7 +145,7 @@ export const DIRECTED_SHOTS = {
       // foot, leading into Lantern study.
       // Lit as the owner's Artistic set (2026-10-27, v3), toward Graphics.
       light: { key: 2.6, fill: 0.3, lantern: 1.2 },
-      look: { tone: [1.6, 2, 0.3], ambient: 0.3, hemisphere: 0.4 },
+      look: { tone: [1.6, 1.85, 0.3], ambient: 0.32, hemisphere: 0.5 },
       move: { truck: [-0.07, 0.07], crane: [0, 0.13], dolly: [1.05, 0.92], ease: 0.6 },
       // Low (0.12), so the plain ahead is foreshortened under the ranges, and
       // calmed: the near slate burned down, its texture and glints quietened
@@ -183,6 +183,7 @@ export const DIRECTED_SHOTS = {
         },
         mist: { color: [0.23, 0.26, 0.335], amount: 0.8 },
         gloss: { film: 0.65, gain: 1, cool: 0 },
+        soft: true,
         shadow: [12, 30],
         // After the rain water stands on the plain in its low spots (the owner's ask of
         // 2026-10-23, "more reflection on the dirt", B Rain pools; mud-ground.js SLATE_LOOK.pools).
@@ -260,7 +261,7 @@ export const DIRECTED_SHOTS = {
       light: { key: 2.8, fill: 2.9, glintText: 1 },
       look: { tone: [1.9, 1.95, 0.3], ambient: 0.7, hemisphere: 0.9 },
       // Its own sun (the owner's pick of 2026-10-27, "use the sun instead"): low behind the
-      // crown's right, the key coming from it, the cel sky lit from there (rendering.js
+      // crown's right, the key coming from it, the clouds lit from there (rendering.js
       // setShotSun(), cloud-plate.js).
       sun: { at: [0.9, 0.35, 0.16], plate: "close-up" },
       // The low sun catches the branches from the lens's side (the owner's reference of
@@ -322,7 +323,8 @@ export const DIRECTED_SHOTS = {
       light: { key: 2.2, fill: 0.35, lantern: 1.4, grassInside: 1, glintText: 1 },
       // Its own sun (2026-10-27): setting over the river behind the trunk.
       sun: { at: [0.699, 0.085, 0.71], plate: "root-and-lantern" },
-      lens: { blur: 6, near: 0.35 },
+      look: { tone: [1.3, 1.7, 0.3], ambient: 0.38, hemisphere: 0.55 },
+      lens: { blur: 3, near: 0.35 },
       // Round from the -115° axis, so the trunk stands right of centre and
       // the lantern on the right third, the plain behind the name; the aim
       // sits low, which keeps the ranges under the top edge's open band.
@@ -336,7 +338,7 @@ export const DIRECTED_SHOTS = {
       focus: { width: 0.3, depth: [-0.1, 0.32] },
       margin: 0.91,
       anchor: [0.52, 0.64],
-      ground: AFTER_RAIN,
+      ground: { ...AFTER_RAIN, soft: true },
       portrait: {
         focus: { width: 0.25, depth: [-0.1, 0.32] },
         anchor: [0.55, 0.66],
@@ -384,6 +386,17 @@ export function letterboxShare(width, height) {
     return 0;
   const share = (height - width / LETTERBOX.ratio) / (2 * height);
   return share > 0.02 ? share : 0;
+}
+// Where a shot's own sun (`sun`) stands on screen: its world direction from the camera as
+// the shot opens, and how far off (SHOT_SUN_REACH: the disc about 3 degrees across). The key
+// always comes from `sun.at`; a sun near the frame's top may draw its star a little apart from
+// it (`sun.star`: `at` and `reach`), whole under the bars, and, where a bar deeper than
+// `bar` (a share of the height) would cut it, wholly behind the bar (`under`).
+export const SHOT_SUN_REACH = 118;
+export function shotStar(sun, bar = 0) {
+  const star = sun?.star;
+  if (!star) return { at: sun.at, reach: SHOT_SUN_REACH };
+  return { at: bar > star.bar ? star.under : star.at, reach: star.reach };
 }
 // Stacked layouts from this width (portrait tablets, and squares up to 1024px wide)
 // may take a shot's `tablet` variant over its portrait one: their frame is wider than

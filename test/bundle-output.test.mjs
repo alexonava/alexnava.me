@@ -202,6 +202,22 @@ test("model and task preparation, optional effects, the lite ground's noise, Oct
     "scene.walk",
   ]);
   const statics = [...loaded.values()].join("\n");
+  const sculpt = (
+    await readFile(path.join(projectRoot, "src/scene/stack-sculpt.js"), "utf8")
+  ).match(/"([A-Za-z0-9+/=]{80,})"/)[1];
+  assert.equal(Buffer.from(sculpt, "base64").length, 80748);
+  assert.ok(!statics.includes(sculpt.slice(0, 100)));
+  assert.ok(
+    (
+      await readFile(
+        path.join(
+          scriptsDir,
+          lazy.find((file) => file.startsWith("scene.terrain-build.")),
+        ),
+        "utf8",
+      )
+    ).includes(sculpt),
+  );
   const threeMarker = "Multiple instances of Three.js being imported";
   assert.equal(statics.split(threeMarker).length - 1, 1, "Three.js ships exactly once");
   // A statically imported chunk evaluates before the entry's ordered imports
@@ -360,7 +376,7 @@ test("the UI names exactly the scene entry's static chunks and every opening's l
   for (const name of [entry, ...lazy])
     if (!opening.includes(name)) assert.ok(!app.includes(name), `${name} is named by the UI`);
   // The plate each tier opens under is a published file.
-  const plates = [...new Set(app.match(/\/images\/materials\/cel-sky-[\w.-]+\.webp/g) ?? [])];
+  const plates = [...new Set(app.match(/\/images\/materials\/cloud-[\w.-]+\.webp/g) ?? [])];
   assert.deepEqual(
     plates
       .map((url) =>
@@ -370,7 +386,7 @@ test("the UI names exactly the scene entry's static chunks and every opening's l
           .pop(),
       )
       .sort(),
-    ["cel-sky-moon", "cel-sky-moon-balanced"],
+    ["cloud-watch", "cloud-watch-balanced"],
   );
   for (const url of plates) await access(path.join(path.dirname(scriptsDir), url));
   assert.match(app, /modulepreload/);
@@ -405,14 +421,14 @@ test("Three.js does not leak into the UI bundle", async () => {
   assert.doesNotMatch(text, /gl_Position/, "app bundle contains Three.js GLSL");
 });
 
-test("the scene requests only slate maps and the three maps in their lazy owners", async () => {
+test("the scene requests only slate maps and the optional maps in their lazy owners", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const scene = await readSceneStatic();
   // The UI requests one map early: the sky plate each tier opens under.
   const early = app.match(/images\/materials\/[\w-]+/g) ?? [];
   assert.deepEqual([...new Set(early)].sort(), [
-    "images/materials/cel-sky-moon",
-    "images/materials/cel-sky-moon-balanced",
+    "images/materials/cloud-watch",
+    "images/materials/cloud-watch-balanced",
   ]);
   assert.match(scene, /images\/materials\/slate-/);
   const materials = await readdir(path.join(projectRoot, "images", "materials"));
@@ -420,14 +436,14 @@ test("the scene requests only slate maps and the three maps in their lazy owners
     materials.every(
       (name) =>
         name.startsWith("slate-") ||
-        /^(?:coast-(?:detail-256|albedo-512)|cel-sky-[\w-]+)\.webp$/.test(name),
+        /^(?:coast-(?:detail-256|albedo-512)|stack-light-512|cloud-[\w-]+)\.webp$/.test(name),
     ),
     materials.join(", "),
   );
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:slate-[\w-]+|coast-detail-256|coast-albedo-512|cel-sky-[\w-]+)\.[a-f0-9]{8}\.webp$/.test(
+      /^(?:slate-[\w-]+|coast-detail-256|coast-albedo-512|stack-light-512|cloud-[\w-]+)\.[a-f0-9]{8}\.webp$/.test(
         name,
       ),
     ),
@@ -437,10 +453,11 @@ test("the scene requests only slate maps and the three maps in their lazy owners
 
 for (const [file, budget, owner] of [
   ["coast-detail-256.webp", 48 * 1024, "scene.terrain-build."],
+  ["stack-light-512.webp", 48 * 1024, "scene.terrain-build."],
   ["coast-albedo-512.webp", 96 * 1024, "scene.terrain-build."],
-  ...["moon", "close-up", "root-and-lantern", "broken-coast"].flatMap((key) => [
-    [`cel-sky-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
-    [`cel-sky-${key}-balanced.webp`, 224 * 1024, "scene.cloud-plate."],
+  ...["watch", "moon", "broken-coast", "close-up", "root-and-lantern"].flatMap((key) => [
+    [`cloud-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
+    [`cloud-${key}-balanced.webp`, 224 * 1024, "scene.cloud-plate."],
   ]),
 ])
   test(`${file} is fingerprinted and, in the scene, named only in its lazy owner`, async () => {
@@ -461,7 +478,7 @@ for (const [file, budget, owner] of [
       );
     for (const text of loaded.values()) assert.ok(!text.includes(file.slice(0, -5)));
     // The opening's plate alone is also named by the UI, which requests it early.
-    const opening = file.startsWith("cel-sky-moon");
+    const opening = file.startsWith("cloud-watch");
     const app = await readFile(await findHashedScript("app"), "utf8");
     assert.equal(app.includes(opening ? url : file.slice(0, -5)), opening);
   });
@@ -794,7 +811,7 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
 
 test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
   // A live scene downloads the tree, lantern, both rocks, the three
-  // massifs, the slate maps its tier requests, both optional coastal maps and four sky plates.
+  // massifs, the slate maps its tier requests, both optional coastal maps and five sky plates.
   // Photographic materials have an explicit aggregate allowance; deferring
   // their requests never removes them from this full-scene accounting.
   for (const [tier, budget] of [
@@ -815,9 +832,10 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
     for (const file of [
       ...slateMaps(tier),
       "coast-detail-256.webp",
+      "stack-light-512.webp",
       "coast-albedo-512.webp",
-      ...["moon", "close-up", "root-and-lantern", "broken-coast"].map(
-        (key) => `cel-sky-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
+      ...["watch", "moon", "close-up", "root-and-lantern", "broken-coast"].map(
+        (key) => `cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
       ),
     ])
       total += (await stat(path.join(projectRoot, "images", "materials", file))).size;

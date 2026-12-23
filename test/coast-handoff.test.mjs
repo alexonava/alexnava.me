@@ -111,12 +111,7 @@ for (const tier of ["high", "balanced"])
         stacksFreed = disposalCount(stacks);
       assert.equal(record.tier, tier, "startup asset tier wins over the adaptive profile");
       assert.ok(cliff.isBufferGeometry && stacks.isBufferGeometry);
-      assert.equal(
-        stacks.attributes.position.count,
-        coastGeometrySettings(tier).stacks.list.length *
-          coastGeometrySettings(tier).stacks.sides *
-          (coastGeometrySettings(tier).stacks.rings * 6 + 3),
-      );
+      assert.equal(stacks.attributes.position.count, 8700 * 3, "both tiers use the full sculpt");
       assert.deepEqual(
         rendering.homeScene.children,
         [],

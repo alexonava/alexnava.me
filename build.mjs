@@ -69,7 +69,7 @@ export function isFingerprintedSource(file) {
   return (
     /^fonts\/[^/]+\.woff2$/.test(path) ||
     /^images\/architecture\/[^/]+\.glb$/.test(path) ||
-    /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|cel-sky-[\w-]+)\.webp$/.test(
+    /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|stack-light-512|cloud-[\w-]+)\.webp$/.test(
       path,
     ) ||
     /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path)
@@ -171,7 +171,7 @@ async function fontAssetManifest() {
 }
 
 // The sky's plates, by key (src/scene/cloud-plate.js CLOUD_PLATES restates them).
-const CLOUD_PLATE_KEYS = ["moon", "close-up", "root-and-lantern", "broken-coast"];
+const CLOUD_PLATE_KEYS = ["watch", "moon", "broken-coast", "close-up", "root-and-lantern"];
 // The film slate's maps (images/materials/slate-*.webp) are hashed too:
 // { source name: hashed URL }, which the scene entry reads (stone-detail.js).
 const SLATE_MAPS = [
@@ -199,6 +199,7 @@ async function materialAssetManifest() {
   const coast = {};
   for (const [key, name] of [
     ["coastUrl", "coast-detail-256.webp"],
+    ["stackLightUrl", "stack-light-512.webp"],
     ["coastAlbedoUrl", "coast-albedo-512.webp"],
   ]) {
     const bytes = await readFile(join(__dirname, "images", "materials", name)),
@@ -206,12 +207,11 @@ async function materialAssetManifest() {
     files.push({ hashedName, bytes });
     coast[key] = `/images/materials/${hashedName}`;
   }
-  // The sky's plates (cloud-plate.js CLOUD_PLATES): the moonlit one and one per shot's sun.
   const cloudPlateUrls = {};
   for (const tier of ["high", "balanced"]) {
     cloudPlateUrls[tier] = {};
     for (const key of CLOUD_PLATE_KEYS) {
-      const name = `cel-sky-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
+      const name = `cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
         bytes = await readFile(join(__dirname, "images", "materials", name)),
         hashedName = name.replace(".webp", `.${sha8(bytes)}.webp`);
       files.push({ hashedName, bytes });
@@ -339,6 +339,7 @@ async function buildScriptBundle(
           __BABEL_ARCHITECTURE_URLS__: JSON.stringify(JSON.stringify(urls)),
           __BABEL_MATERIAL_URLS__: JSON.stringify(JSON.stringify(materials.urls)),
           __BABEL_COAST_MATERIAL_URL__: JSON.stringify(materials.coastUrl),
+          __BABEL_STACK_LIGHT_URL__: JSON.stringify(materials.stackLightUrl),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
         }
@@ -354,7 +355,10 @@ async function buildScriptBundle(
           // The sky plate each tier opens under (src/scene/cloud-plate.js).
           __BABEL_SKY_PREFETCH_URLS__: JSON.stringify(
             Object.fromEntries(
-              Object.entries(materials.cloudPlateUrls).map(([tier, plates]) => [tier, plates.moon]),
+              Object.entries(materials.cloudPlateUrls).map(([tier, plates]) => [
+                tier,
+                plates.watch,
+              ]),
             ),
           ),
           __BABEL_WEBGL_PROBE_URL__: JSON.stringify(webglProbeUrl ?? ""),

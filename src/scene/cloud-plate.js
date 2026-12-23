@@ -7,11 +7,18 @@ import {
   Texture,
 } from "three";
 
-// The sky's plates: the cel sky's own banks, lit in volume and baked all the way round
-// (u = azimuth / 2pi), one lit by the moon and one for each shot that shows its own sun
-// (directed-shots.js `sun.plate`). The moon's loads first; the suns' follow in the
-// background, each only ever shown from a cut.
-export const CLOUD_PLATES = Object.freeze(["moon", "close-up", "root-and-lantern", "broken-coast"]);
+// The sky's plates by key (clouds.js PLATE_WINDOWS; build.mjs restates them), in the order the
+// tour shows them: The watch's, which opens it, the one every shot without a sun of its own
+// shares (`moon`, lit from the shared key's direction), and one for each shot that shows its
+// own sun (directed-shots.js, ocean.js `sun.plate`). The first loads for the opening; the
+// others follow in the background, each only ever shown from a cut.
+export const CLOUD_PLATES = Object.freeze([
+  "watch",
+  "moon",
+  "broken-coast",
+  "close-up",
+  "root-and-lantern",
+]);
 export const CLOUD_PLATE_LIMITS = Object.freeze({
   bytes: 640 * 1024,
   pixels: 4096 * 1024,
@@ -31,7 +38,7 @@ const defaultUrls =
           Object.fromEntries(
             CLOUD_PLATES.map((key) => [
               key,
-              `/images/materials/cel-sky-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
+              `/images/materials/cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
             ]),
           ),
         ]),
@@ -93,7 +100,7 @@ export async function loadCloudPlateTexture(
   // The artistic sky is display-referred, like filmSky(), outside the surface tone curve.
   texture.colorSpace = NoColorSpace;
   texture.flipY = false;
-  // All the way round: it wraps at its seam; never past the zenith or the horizon.
+  // All the way round: it wraps at its seam, never past the zenith or the horizon.
   texture.wrapS = RepeatWrapping;
   texture.wrapT = ClampToEdgeWrapping;
   texture.magFilter = LinearFilter;
@@ -190,8 +197,8 @@ export function createCloudPlate({
       if (pending) return pending;
       if (disposed || state !== "idle") return Promise.resolve(!disposed && state === "ready");
       state = "loading";
-      // Only the opening's shared plate belongs to the preparation path.
-      pending = loadOne("moon").then((ok) => {
+      // Only The watch's plate, which opens the tour, belongs to the preparation path.
+      pending = loadOne(CLOUD_PLATES[0]).then((ok) => {
         if (disposed) return false;
         state = ok ? "ready" : "failed";
         pending = null;
@@ -199,15 +206,23 @@ export function createCloudPlate({
       });
       return pending;
     },
-    startBackground(watchOpening = false) {
+    // An opening on another shot than The watch asks for its own plate before the reveal. The
+    // watch's is prepare()'s alone: asked for again after it failed, it would hold the opening
+    // for a second deadline.
+    want(key) {
+      if (disposed || key === CLOUD_PLATES[0] || textures.has(key) || !selectedUrls[key])
+        return Promise.resolve(false);
+      return loadOne(key);
+    },
+    startBackground() {
       if (disposed) return Promise.resolve();
-      const order = watchOpening
-        ? ["broken-coast", "close-up", "root-and-lantern"]
-        : CLOUD_PLATES.slice(1);
       return (background ||= (pending ?? Promise.resolve()).then(() =>
-        order
+        CLOUD_PLATES.slice(1)
           .filter((key) => selectedUrls[key])
-          .reduce((chain, key) => chain.then(() => !disposed && loadOne(key)), Promise.resolve()),
+          .reduce(
+            (chain, key) => chain.then(() => !disposed && !textures.has(key) && loadOne(key)),
+            Promise.resolve(),
+          ),
       ));
     },
     setEnabled(value) {
@@ -218,11 +233,12 @@ export function createCloudPlate({
         shown = null;
       }
     },
-    // Puts `key`'s plate on the sky (the moon's while a sun's has not loaded). Called only
-    // where a change cannot show: hidden preparation and tour cuts. Returns whether it changed.
+    // Puts `key`'s plate on the sky (the shared one while it has not loaded, else The watch's).
+    // Called only where a change cannot show: hidden preparation and tour cuts. Returns whether
+    // it changed.
     commit(key = "moon") {
       if (disposed || !enabled || !target) return false;
-      const want = textures.has(key) ? key : "moon";
+      const want = textures.has(key) ? key : textures.has("moon") ? "moon" : CLOUD_PLATES[0];
       const texture = textures.get(want);
       if (!texture || (shown === want && target.uCloudMix.value === 1)) return false;
       target.uCloudMap.value = texture;

@@ -8,7 +8,7 @@ import {
   SrcAlphaFactor,
   ZeroFactor,
 } from "three";
-import { celestialTier } from "./solar-body.js";
+import { cloudDrift, PLATE_WINDOWS, plateWarp } from "./clouds.js";
 
 export function createSceneAtmosphere({ parent, profile, assetTier = profile?.tier ?? "high" }) {
   const root = new Group();
@@ -16,9 +16,9 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
 
   let skyMaterial = null;
   let disposed = false;
-  let skyTier = celestialTier(profile),
-    lean = Boolean(profile?.lean);
   let film = false;
+  // The clouds' clock (seconds of scene time; it holds under reduced motion).
+  let clock = 0;
   let cloudOwner = null,
     cloudPending = null;
 
@@ -45,12 +45,24 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
     return cloudPending;
   }
 
-  function applySkyQuality() {
-    const layers = skyMaterial?.uniforms.uNebulaLayers;
-    // The lean path (quality.js) draws one nebula layer.
-    if (layers) layers.value = film ? (lean ? 1 : skyTier === "balanced" ? 2 : 3) : 0;
+  function applyClouds() {
     cloudOwner?.setEnabled(film);
     prepareClouds();
+  }
+
+  // Shows a plate with its own window and horizon's fill (clouds.js PLATE_WINDOWS).
+  function commitPlate(key) {
+    const changed = cloudOwner?.commit(key) ?? false,
+      shown = cloudOwner?.shown;
+    if (shown) {
+      const u = skyMaterial.uniforms,
+        { turn, rise, top } = plateWarp(shown);
+      u.uPlateAz.value.set(...turn);
+      u.uPlateAlt.value.set(...rise);
+      u.uPlateTop.value.set(...top);
+      u.uHorizonFill.value = PLATE_WINDOWS[shown].fill ?? 0;
+    }
+    return changed;
   }
 
   // In film a normal or additive overlay under this root blends its colour as
@@ -85,54 +97,61 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
   return {
     lifecycleOrder: 30,
     root,
-    // The plate for the shot on screen (cloud-plate.js): its own sun's, else the moon's.
-    commitSky(plate = "moon") {
-      return cloudOwner?.commit(plate) ?? false;
-    },
-    async prepareOpening(plate = "moon") {
+    // The plate for the shot on screen (cloud-plate.js), or the shared one until it is here.
+    commitSky: commitPlate,
+    async prepareOpening(plate) {
       await prepareClouds();
-      return cloudOwner?.commit(plate) ?? false;
+      await cloudOwner?.want(plate);
+      return commitPlate(plate);
     },
-    setRevealed(watchOpening = false) {
-      cloudOwner?.startBackground(watchOpening);
+    setRevealed() {
+      cloudOwner?.startBackground();
     },
-    applyQuality(nextProfile = {}) {
-      if (disposed) return false;
-      skyTier = celestialTier(nextProfile);
-      lean = Boolean(nextProfile?.lean);
-      applySkyQuality();
-      return true;
+    // Each frame, and on a cut: the clouds drift, and a plate that shows its sun turns with the
+    // star, both as far off as each other. `eye` and `star`: their world positions.
+    followSun(eye, star) {
+      const u = skyMaterial?.uniforms;
+      if (!u) return;
+      const sun = PLATE_WINDOWS[cloudOwner?.shown]?.sun,
+        drift = cloudDrift(clock);
+      if (sun === undefined) {
+        u.uPlateTurn.value = drift;
+        u.uPlateSun.value.w = 0;
+        return;
+      }
+      const x = star.x - eye.x,
+        y = star.y - eye.y,
+        z = star.z - eye.z,
+        reach = Math.hypot(x, y, z),
+        turn = Math.atan2(z, x) - (sun * Math.PI) / 180 + drift;
+      u.uPlateSun.value.set(x / reach, y / reach, z / reach, 1);
+      u.uPlateTurn.value = Math.atan2(Math.sin(turn), Math.cos(turn));
     },
     dispose() {
       if (disposed) return false;
       disposed = true;
       cloudOwner?.dispose();
       root.visible = false;
-      if (skyMaterial?.uniforms.uNebulaLayers) skyMaterial.uniforms.uNebulaLayers.value = 0;
       skyMaterial = null;
       return true;
     },
     setSkyMaterial(material) {
       if (disposed) return false;
-      if (skyMaterial !== material && skyMaterial?.uniforms.uNebulaLayers) {
-        skyMaterial.uniforms.uNebulaLayers.value = 0;
-      }
       skyMaterial = material;
       cloudOwner?.setTarget(material?.uniforms);
-      applySkyQuality();
+      applyClouds();
       return true;
     },
     setFilmTreatment(active) {
       if (disposed) return false;
       film = Boolean(active);
-      applySkyQuality();
+      applyClouds();
       applyOverlayBlending();
       return true;
     },
     update({ elapsedSeconds = 0, reducedMotion = false } = {}) {
       if (disposed) return false;
-      if (!reducedMotion && skyMaterial?.uniforms.uTime)
-        skyMaterial.uniforms.uTime.value = elapsedSeconds;
+      if (!reducedMotion) clock = elapsedSeconds;
       return true;
     },
   };

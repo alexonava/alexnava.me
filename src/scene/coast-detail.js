@@ -98,6 +98,20 @@ export function createCoastAlbedo(options = {}) {
   });
 }
 
+// Directional lighting baked from the fine sculpt. It is independent of both
+// tiling scans and an unavailable image leaves the vertex occlusion intact.
+export function createStackLight(options = {}) {
+  return createCoastMaterial({
+    ...options,
+    url:
+      typeof __BABEL_STACK_LIGHT_URL__ !== "undefined"
+        ? __BABEL_STACK_LIGHT_URL__
+        : "/images/materials/stack-light-512.webp",
+    settings: { size: 512, maxBytes: 48 * 1024, timeoutMs: 8000 },
+    colorSpace: NoColorSpace,
+  });
+}
+
 function createCoastMaterial({
   url,
   settings,

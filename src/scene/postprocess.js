@@ -38,16 +38,19 @@ void main() {
 // go for a motion picture film look"), in film only; each part switches off with its `on`.
 // - `halation`: the warm glow film stock bleeds about bright lights (the star, the
 //   lantern's flame): the bloom's own light (its composite, already drawn on high; no pass
-//   of its own) added again in `color` times `strength`, only as far as that light is
-//   warm: its red's lead over its blue, as a share of its red, eases in across `warm`, so
-//   cool moon glints and moonlit bark keep their colour (the review of 2026-10-14). None
-//   where bloom is off (balanced).
+//   of its own) laid over the frame again in `color` times `strength`, only as far as that
+//   light is warm: its red's lead over its blue, as a share of its red, eases in across
+//   `warm`, so cool moon glints and moonlit bark keep their colour (the review of
+//   2026-10-14). It rolls off as a second exposure does (its light over one more than its
+//   brightest channel, then screened), so it warms what lies under it and never burns it
+//   out. None where bloom is off (balanced).
 // - `print`: a print film's toe, the blacks lifted `lift` toward `tint` (cool, milky)
-//   below `toe` graded luma, and the grade's split tone a little stronger in film
+//   below `toe` graded luma, over a contrast that eases off below `shade` luma, so the deep
+//   shade keeps its form instead of clipping, and the grade's split tone a little stronger in film
 //   (`cool` shadows, `warm` highlights).
 // - `grain`: `strength` at mid-grey, weighted toward the midtones (`floor` of it in the
-//   deep shade and the highlights), in cells `cell` CSS px across, each channel `chroma`
-//   apart; at 24 frames a second and held with the scene.
+//   deep shade and the highlights), in soft specks `cell` CSS px across on a lattice turned `turn`
+//   degrees, each channel `chroma` apart, times `gain` (what the softening takes); plain cells on the lean path; at 24 frames a second and held with the scene.
 // - `weave`: the frame drifts up to `amount` CSS px on a slow wander, stepped at 24 frames
 //   a second, as film running through a gate; the bars, the text band and the page's
 //   text stay put, and it holds whenever the grain does.
@@ -60,13 +63,22 @@ export const FILM_LOOK = Object.freeze({
   }),
   print: Object.freeze({
     on: 1,
-    lift: 0.022,
+    lift: 0.016,
     toe: 0.12,
+    shade: 0.25,
     tint: Object.freeze([0.8, 0.92, 1.2]),
     cool: 0.2,
     warm: 0.15,
   }),
-  grain: Object.freeze({ on: 1, strength: 0.03, floor: 0.25, cell: 1.5, chroma: 0.35 }),
+  grain: Object.freeze({
+    on: 1,
+    strength: 0.03,
+    floor: 0.25,
+    cell: 1.5,
+    chroma: 0.35,
+    turn: 31,
+    gain: 1.35,
+  }),
   weave: Object.freeze({ on: 1, amount: 0.35 }),
 });
 
@@ -138,7 +150,9 @@ void main() {
   vec3 color = mix(texel.rgb, filmTone(texel.rgb), scene);
   float luma = dot(color, vec3(0.299, 0.587, 0.114));
 
-  color = (color - 0.5) * uContrast + 0.5;
+  // Contrast about mid-grey. In film it eases off toward black (FILM_LOOK.print.shade), so it
+  // takes nothing from the deep shade and the print's toe holds its form.
+  color = color * uContrast - 0.5 * (uContrast - 1.0) * mix(1.0, smoothstep(0.0, ${FILM_LOOK.print.shade.toFixed(3)}, luma), uLayerRelief);
 
   vec3 shadowLift = vec3(0.045, 0.055, 0.09);
   vec3 coolShadow = color * vec3(0.88, 0.94, 1.09);
@@ -177,7 +191,9 @@ void main() {
   }
   if (uHalation != vec3(0.0)) {
   vec3 halo = texture2D(tHalation, vUv).rgb;
-  color += halo * uHalation * smoothstep(${FILM_LOOK.halation.warm[0].toFixed(3)}, ${FILM_LOOK.halation.warm[1].toFixed(3)}, (halo.r - halo.b) / max(halo.r, 1e-4));
+  float warm = smoothstep(${FILM_LOOK.halation.warm[0].toFixed(3)}, ${FILM_LOOK.halation.warm[1].toFixed(3)}, (halo.r - halo.b) / max(halo.r, 1e-4));
+  halo /= 1.0 + max(halo.r, max(halo.g, halo.b));
+  color = 1.0 - (1.0 - color) * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));
   }
   color += uPrintTint * uPrint.x * (1.0 - smoothstep(0.0, uPrint.y, dot(color, vec3(0.299, 0.587, 0.114))));
   vec3 over = max(color - 0.75, 0.0);
@@ -192,18 +208,20 @@ void main() {
 // layer (depth-layers.js) into the scene target's alpha, which bloom, grading
 // and the kept frame preserve. Each pixel waits for the later of its outgoing
 // and incoming layers, start = 3 * step * code, then dissolves over `window`
-// of the progress: sky, mountains, ground, subject. 3 * step + window = 1, so
+// of the progress: sky, mountains, ground, subject, each a little after the one
+// behind it, so mid-way both pictures read whole. 3 * step + window = 1, so
 // the subject settles as the transition ends. A layer's code is the maximum over
 // a 5-tap cross, so anti-aliased edges travel with the nearer layer. Every
 // weight stays in 0..1, a mix of two frames, so no frame can go black.
-export const LAYER_STAGGER = Object.freeze({ step: 0.2, window: 0.4 });
+export const LAYER_STAGGER = Object.freeze({ step: 0.08, window: 0.76 });
 
 // The dissolve as a wash of paint: within its layer's window each pixel takes its turn
 // from a soft field of long patches laid along a brush's direction (`angle` degrees;
 // `stretch`: the patches' frequency [along, across] the screen's height, a finer
 // `detail` share at `fine` times it), with a slight `sweep` across the frame, so the
 // incoming shot bleeds in through brush-like strokes rather than evenly; a pixel
-// turns over `edge` of the window, softly. Every turn ends by the window's end, so the
+// turns over `edge` of the window, softly; the strokes ease in over `star` [none, full] radii
+// of the incoming star, whose glow turns as one. Every turn ends by the window's end, so the
 // sky still settles within its layer's window. Only bare sky in both frames takes
 // these strokes; mountains, ground and subjects dissolve evenly. `on`: 0 dissolves
 // every layer evenly.
@@ -214,7 +232,8 @@ export const DISSOLVE_BRUSH = Object.freeze({
   detail: 0.35,
   fine: 2.6,
   sweep: 0.25,
-  edge: 0.4,
+  edge: 0.75,
+  star: Object.freeze([3, 9]),
 });
 
 // The dissolve's mask, softened (the review of 2026-10-14: each cut first showed the
@@ -230,7 +249,10 @@ export const DISSOLVE_BRUSH = Object.freeze({
 // of the progress, as the rest of that frame does (the owner's note of 2026-11-02: the sun
 // left before the camera), into that frame's own sky about it (`ring` radii out, along its
 // ray) while the incoming shot comes in under it; nothing of the incoming shot shows early through it. The incoming star
-// turns as one when the outgoing frame's nearest layer over its disc turns. `on`: 0 keeps the hard mask.
+// turns as one when the outgoing frame's nearest layer over its disc turns, whole by `arrive` of
+// that turn, so it lights the frame it enters and never hangs there as a flat grey disc. Only the disc does
+// (`disc` [whole within, none by], in radii): its glow comes with the sky about it, or it would
+// stand on the old sky as a ring. `on`: 0 keeps the hard mask.
 export const DISSOLVE_SOFT = Object.freeze({
   on: 1,
   radius: 0.03,
@@ -238,6 +260,8 @@ export const DISSOLVE_SOFT = Object.freeze({
   wash: Object.freeze([0.15, 0.6]),
   foot: Object.freeze([2, 3]),
   ring: 3.3,
+  arrive: 0.6,
+  disc: Object.freeze([1.1, 2.2]),
   leave: Object.freeze([0.2, 0.9]),
 });
 
@@ -248,8 +272,18 @@ export const LENS_NEAR = 1.5;
 // The text's knee (golden hour, 2026-10-27): behind the name and intro, out to `reach` of the
 // screen's smaller side, the finished frame's light (linear luminance) passes `knee` softly
 // toward `cap`, so no sunlit sky, cloud, ground or water behind them reads brighter than the
-// light text keeps 5:1 over (#f7f1ea, about 0.89: 0.138 at most). Darker frames pass unchanged.
-export const TEXT_KNEE = Object.freeze({ knee: 0.12, cap: 0.138, reach: 0.14 });
+// light text keeps 5:1 over (#f7f1ea, 0.886: 0.137 as sRGB measures it; `cap` a little under, since a 2.2 power reads warm
+// tones up to 0.002 dark). Darker frames pass unchanged,
+// and the long reach eases it out as a gradual shade, with no edge to a patch. The star is the
+// whitest thing in the frame: past `near` (the guard's own reach) the shade leaves it alone,
+// coming back from `star` [none, whole] of its radii out.
+export const TEXT_KNEE = Object.freeze({
+  knee: 0.12,
+  cap: 0.132,
+  near: 0.14,
+  reach: 0.3,
+  star: Object.freeze([2, 5]),
+});
 // The lens (the owner's pick of the Eye breakdown, 2026-10-09), all of it in the
 // final pass, in film only; each part switches off with its `on`.
 export const LENS_FX = Object.freeze({
@@ -281,7 +315,7 @@ export const LENS_FX = Object.freeze({
   // ghosts of "the lens flare that's in C", the brightest of the three tried, at twice their
   // strength, "make the lens glare a bit stronger", and no rays: "just a tight ball of
   // brightness"), only while the star is in frame: the aureole's far part, past where the star
-  // draws it (solar-body.js SOLAR_LOOK, from its `near` on), over the clouds' cel step; and
+  // draws it (solar-body.js SOLAR_LOOK, from its `near` on); and
   // ghosts along the line from the star through the frame's centre, shaped as the aperture (six
   // blades turned `angle` radians) and a little brighter at the rim: [t along it (1 at the
   // centre), radius in frame heights, r, g, b, strength]. Its light adds as light does to film,
@@ -299,7 +333,7 @@ export const LENS_FX = Object.freeze({
   // None of it reaches the text: it eases out over `text[0]` of the screen's
   // smaller side about the name and intro, and `text[1]` about Contact.
   text: Object.freeze([0.1, 0.05]),
-  // Nor do the heat and the fringes reach The watch's reference banks (STYLE.md, Sky) on
+  // Nor do the heat and the fringes reach The watch's upper-left sky on
   // desktop landscape frames: the frame's share [x0, y0, x1, y1] from its top-left corner, kept
   // whole, with the lens easing in over `keepSoft` frame heights beyond it. The flare's light
   // crosses them (the owner's call of 2026-10-25, "Ghosts on desktops too"). Looking up toward
@@ -447,6 +481,10 @@ ${LENS_FLARE.ghosts.length ? "  vec2 g, e;\n" : ""}${LENS_FLARE.ghosts
     : ""
 }`;
 
+// The grain lattice's turn (FILM_LOOK.grain.turn): its cosine and sine.
+const GRAIN_TURN = [Math.cos, Math.sin].map((f) =>
+  lensNumber(Number(f((FILM_LOOK.grain.turn * Math.PI) / 180).toFixed(5))),
+);
 const VIGNETTE_GRAIN_SHADER = {
   name: "BabelVignetteGrainShader",
   uniforms: {
@@ -542,8 +580,24 @@ vec4 lensSample(sampler2D map, vec2 uv) {
   return texture2D(map, uv);
 #endif
 }
+// Resolve narrow silhouettes in the existing lens pass. Four fractional taps
+// cover both sides of a missed twig. Preserve the centre layer for the cut.
+vec4 phoneEdge(sampler2D map, vec2 uv, vec4 centre) {
+#ifdef LENS_LOD0
+  if (max(uCssTexel.x, uCssTexel.y) > 1.0 / 510.0) {
+    vec2 d = uCssTexel * 0.43;
+    vec4 a = lensSample(map, uv + d), b = lensSample(map, uv - d);
+    vec4 c = lensSample(map, uv + vec2(d.x, -d.y)), e = lensSample(map, uv - vec2(d.x, -d.y));
+    float span = max(max(a.a,b.a),max(c.a,e.a))-min(min(a.a,b.a),min(c.a,e.a));
+    vec3 mean = (a.rgb+b.rgb+c.rgb+e.rgb)*0.25;
+    float edge = max(span, abs(dot(centre.rgb-mean, vec3(.2126,.7152,.0722))));
+    centre.rgb = mix(centre.rgb, mean, 0.70*smoothstep(.04,.22,edge));
+  }
+#endif
+  return centre;
+}
 vec4 lensBlur(sampler2D map, vec2 uv, float radius, float nearCap, vec3 ground) {
-  vec4 centre = lensSample(map, uv);
+  vec4 centre = phoneEdge(map, uv, lensSample(map, uv));
   if (radius <= 0.0) return centre;
   if (centre.a > 0.5) {
     float depth = max(dot(ground, vec3(uv, 1.0)), 0.0);
@@ -570,6 +624,13 @@ vec4 lensBlur(sampler2D map, vec2 uv, float radius, float nearCap, vec3 ground) 
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+// The film grain's hash, without a sine: a card's sine is too coarse this far from zero and
+// weaves a faint pattern through soft grain.
+float grainHash(vec2 p) {
+  vec3 q = fract(p.xyx * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
 }
 
 ${
@@ -666,6 +727,9 @@ void main() {
           ? /* glsl */ `
       // The sky's wash; a nearer layer in either frame keeps an even dissolve.
       float brush = 1.0 - smoothstep(0.0, 0.006, max(nearPrev, nearNow));
+      // About the incoming star the sky turns evenly with it, so its glow never stands as a disc
+      // on strokes that turn before or after it.
+      if (uStar.w > 0.0) brush *= smoothstep(${lensNumber(DISSOLVE_BRUSH.star[0])}, ${lensNumber(DISSOLVE_BRUSH.star[1])}, length((vUv - uStar.xy) * lensAspect()) / uStar.z);
       start += span * (1.0 - ${lensNumber(DISSOLVE_BRUSH.edge)}) * brushTurn(vUv) * brush;
       span *= mix(1.0, ${lensNumber(DISSOLVE_BRUSH.edge)}, brush);`
           : ""
@@ -696,8 +760,8 @@ void main() {
         }
       }
       if (uStar.w > 0.0) {
-        float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.foot[0])}, ${lensNumber(DISSOLVE_SOFT.foot[1])}, length((vUv - uStar.xy) * aspect) / uStar.z)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tDiffuse, vUv).a));
-        turnNow = starTurn(tPrev, uPrevOrigin + (uStar.xy - uPrevOrigin) * uPrevScale, uStar.z * uPrevScale, aspect);
+        float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.disc[0])}, ${lensNumber(DISSOLVE_SOFT.disc[1])}, length((vUv - uStar.xy) * aspect) / uStar.z)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tDiffuse, vUv).a));
+        turnNow = smoothstep(0.0, ${lensNumber(DISSOLVE_SOFT.arrive)}, starTurn(tPrev, uPrevOrigin + (uStar.xy - uPrevOrigin) * uPrevScale, uStar.z * uPrevScale, aspect));
         w = mix(w, turnNow, foot);
       }
     }`
@@ -726,9 +790,21 @@ void main() {
 
   if (uGrainEnabled == 1) {
     if (uLayered > 0.5) {
-      // Film grain (FILM_LOOK.grain): fine cells, each channel a little apart, strongest in the midtones.
-      vec2 g = floor(vUv / (uCssTexel * ${lensNumber(FILM_LOOK.grain.cell)})) + floor(fract(uGrainTime * vec2(0.618034, 0.414214)) * 97.0);
-      vec3 grain = vec3(hash(g) - 0.5) + ${lensNumber(FILM_LOOK.grain.chroma)} * (vec3(hash(g + 17.0), hash(g + 31.0), hash(g + 47.0)) - 0.5);
+      // Film grain (FILM_LOOK.grain): soft specks on a turned lattice that lands somewhere new each
+      // frame, so no row or column of cells shows; each channel a little apart (from the same
+      // four hashes), strongest in the midtones. The lean path draws plain cells.
+      #ifdef LEAN_GRAIN
+      vec2 cells = floor(vUv / (uCssTexel * ${lensNumber(FILM_LOOK.grain.cell)})) + floor(fract(uGrainTime * vec2(0.618034, 0.414214)) * 97.0);
+      vec3 grain = vec3(hash(cells) - 0.5) + ${lensNumber(FILM_LOOK.grain.chroma)} * (vec3(hash(cells + 17.0), hash(cells + 31.0), hash(cells + 47.0)) - 0.5);
+      #else
+      vec2 g = vUv / (uCssTexel * ${lensNumber(FILM_LOOK.grain.cell)});
+      g = vec2(${GRAIN_TURN[0]} * g.x - ${GRAIN_TURN[1]} * g.y, ${GRAIN_TURN[1]} * g.x + ${GRAIN_TURN[0]} * g.y) + fract(uGrainTime * vec2(0.618034, 0.414214)) * 97.0;
+      vec2 gi = floor(g), gf = g - gi;
+      gf *= gf * (3.0 - 2.0 * gf);
+      vec4 corners = vec4(grainHash(gi), grainHash(gi + vec2(1.0, 0.0)), grainHash(gi + vec2(0.0, 1.0)), grainHash(gi + 1.0)),
+        near = vec4((1.0 - gf.x) * (1.0 - gf.y), gf.x * (1.0 - gf.y), (1.0 - gf.x) * gf.y, gf.x * gf.y);
+      vec3 grain = ${lensNumber(FILM_LOOK.grain.gain)} * (vec3(dot(corners, near) - 0.5) + ${lensNumber(FILM_LOOK.grain.chroma)} * (vec3(dot(fract(corners * 17.0), near), dot(fract(corners * 31.0), near), dot(fract(corners * 47.0), near)) - 0.5));
+      #endif
       float gl = clamp(dot(color, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
       color += grain * uGrainStrength * mix(${lensNumber(FILM_LOOK.grain.floor)}, 1.0, 4.0 * gl * (1.0 - gl));
     } else {
@@ -741,6 +817,13 @@ void main() {
     // The text's knee (TEXT_KNEE), on the frame as shown.
     float behind = lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.reach)});
     if (behind > 0.0) {
+      // The long shade keeps off each frame's star, going with that star's own turn.
+      float off = uStar.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((vUv - uStar.xy) * lensAspect()) / uStar.z) : 1.0;
+      if (uProgress < 1.0) {
+        float offPrev = uStarPrev.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((prevUv - uStarPrev.xy) * lensAspect()) / uStarPrev.z) : 1.0;
+        off = mix(1.0, off, turnNow) * mix(offPrev, 1.0, turnPrev);
+      }
+      behind = max(behind * off, lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.near)}));
       float L = dot(pow(max(color, 0.0), vec3(2.2)), vec3(.2126, .7152, .0722));
       float k = ${lensNumber(TEXT_KNEE.knee)}, span = ${lensNumber(TEXT_KNEE.cap - TEXT_KNEE.knee)};
       float T = L < k ? L : k + span * (1.0 - exp(-(L - k) / span));
@@ -863,15 +946,24 @@ class SceneRenderPass extends RenderPass {
 const BLOOM_LIT =
   ((FILM_TONE.mid * 0.787) / 0.213) ** (1 / FILM_TONE.contrast) / filmExposure() / 0.9;
 
+// Only lights glow. The sky and its star give the bloom their light as shown. The
+// mountains and the ground's layer (soil, sea, cliffs, falls) give it none, however hard the
+// sun strikes them: what they send back is a surface's light, and film rolls it off. The
+// subject's layer holds the lantern beside the bark, so it gives what passes the threshold, no
+// pixel more than `subject` times it: the lamp keeps a soft glow about it, and a hot texel
+// never spreads as a blob.
+export const BLOOM_LIGHTS = Object.freeze({ threshold: 0.9, subject: 3 });
+
 function createBloomPass(renderer, size) {
-  const bloomPass = new UnrealBloomPass(size, 0.18, 0.45, 0.9);
-  // Bloom finds the bright lights: the lit layers' (codes from .2) scene light
-  // against its threshold as the tone curve shows it (BLOOM_LIT: the scene light
-  // shown at .9, over .9), so moonlit ground never glows; the painted sky's as shown.
+  const bloomPass = new UnrealBloomPass(size, 0.18, 0.45, BLOOM_LIGHTS.threshold);
+  // The lit layers' (codes from .2) scene light meets the threshold as the tone curve shows
+  // it (BLOOM_LIT: the scene light shown at .9, over .9); the sky's as shown.
   bloomPass.materialHighPassFilter.fragmentShader =
     bloomPass.materialHighPassFilter.fragmentShader.replace(
       "float v = dot( texel.xyz, luma );",
-      `float v = dot( texel.xyz, luma ) / mix( 1.0, ${BLOOM_LIT.toFixed(3)}, smoothstep( 0.17, 0.25, texel.a ) );`,
+      `float lit = smoothstep( 0.17, 0.25, texel.a );
+			float v = dot( texel.xyz, luma ) / mix( 1.0, ${BLOOM_LIT.toFixed(3)}, lit );
+			texel.rgb *= mix( 1.0, smoothstep( 0.85, 0.95, texel.a ) * min( 1.0, ${(BLOOM_LIGHTS.threshold * BLOOM_LIGHTS.subject).toFixed(3)} / max( v, 1e-4 ) ), lit );`,
     );
   // Bloom adds light, not depth: in film its composite keeps the layer codes.
   Object.assign(bloomPass.blendMaterial, {
@@ -891,7 +983,8 @@ function createBloomPass(renderer, size) {
 }
 
 // options.bloom: whether any profile the pipeline takes can bloom (index.js: the
-// startup tier's, which the governor never climbs above); the given profile's by default.
+// startup tier's, which the governor never climbs above); options.lean: whether the device takes
+// the lean path; the given profile's by default.
 export function createPostprocessPipeline(renderer, scene, camera, qualityProfile, options = {}) {
   const composer = new EffectComposer(renderer);
   const renderPass = new SceneRenderPass(scene, camera);
@@ -914,6 +1007,8 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     renderer.extensions?.has?.("EXT_shader_texture_lod") === true
   )
     vignetteGrainPass.material.defines.LENS_LOD0 = 1;
+  // The lean path keeps the plain grain: the soft specks cost its GPU a quarter of a millisecond more.
+  if (options.lean ?? qualityProfile?.lean) vignetteGrainPass.material.defines.LEAN_GRAIN = 1;
   const matchMedia = options.matchMedia || globalThis.window?.matchMedia?.bind(globalThis.window);
   const onInvalidate = typeof options.onInvalidate === "function" ? options.onInvalidate : () => {};
   const transparencyQuery = matchMedia?.("(prefers-reduced-transparency: reduce)");

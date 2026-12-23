@@ -11,9 +11,11 @@
       --force-device-scale-factor=1 --window-size=1200,630 --virtual-time-budget=3000
       --user-data-dir=<scratch>\edge-profile --screenshot=<scratch>\og-raw.png
       file:///<repo>/tools/og-card.html
-    magick <scratch>\og-raw.png -alpha off -kmeans 224 -unique-colors <scratch>\og-pal.png
-    magick <scratch>\og-raw.png -alpha off -dither FloydSteinberg -define dither:diffusion-amount=92%
+    magick <scratch>\og-raw.png -alpha off -kmeans 223 -unique-colors
+      ( <scratch>\og-raw.png -alpha off -crop 1x1+815+77 +repage ) +append <scratch>\og-pal.png
+    magick <scratch>\og-raw.png -alpha off -dither FloydSteinberg -define dither:diffusion-amount=56%
       -remap <scratch>\og-pal.png -strip -define png:compression-level=9 PNG8:public/og.png
+  The palette's last colour is the sun's own core (the 1x1 crop), or the dither speckles it.
   The dither hides the palette's banding in the night's gradients: use the largest amount that
   keeps the file under 300 KB (the size does not grow evenly with the amount, so try the neighbours). test/hosting.test.mjs
   holds public/og.png opaque, exactly 1200x630 and at most 300 KB, and index.html's og:image and

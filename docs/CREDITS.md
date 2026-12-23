@@ -76,10 +76,10 @@ normal map.
 
 The tree ships at 39,827 (high) and 26,025 (balanced) triangles, with
 `KHR_mesh_quantization` geometry and embedded WebP colour, metal-roughness and
-normal maps. The lantern ships at 3,000 triangles on both tiers, with float
-positions, quantized normals and texture coordinates, and embedded colour,
-metal-roughness, normal and emission maps: WebP at 512 on balanced; on high,
-WebP at 2048 except the normal map, an embedded 2048 JPEG.
+normal maps. The lantern in the site was rebuilt in code and in Blender inside
+the supplied lantern's outline and height: 5,842 triangles on both tiers, with
+quantized geometry and two embedded WebP maps of path-traced light: the
+evening's on the iron (1024 on high, 512 on balanced) and the flame's (512).
 
 The stand-in lantern, the iron post lantern the scene shows until the
 supplied lantern commits and keeps if it fails, is built in code
@@ -91,10 +91,11 @@ its luminous centre, which place a Lantern study opening's loading light.
 `tools/bake-lantern-outline.mjs` derives it from the delivered GLBs.
 
 The delivered tree also contains a local geometry repair on both tiers: added
-volume at a small tree fork. `tools/repair-landmark-geometry.py` reproduces these from the
+volume at a small tree fork, and the crown's loose twigs seated on its limbs with
+its loose crumbs folded away. `tools/repair-landmark-geometry.py` reproduces these from the
 SHA-pinned original GLBs with local NumPy. Topology, UVs, embedded artwork,
 file sizes, AABBs, roots and ground contacts remain exact; positions and their
-affected surface frames change only within the bounded neighborhoods. No new
+affected surface frames change only within the fork and those pieces. No new
 model generation or broad remeshing is involved.
 
 ## Supplied Meshy rocks
@@ -223,3 +224,5 @@ only after the watch commits, so visitors never see the ring.
 ## Close soil roughness
 
 The optional `slate-soil-roughness-512.webp` derives from the existing CC0 Poly Haven [Dirt](https://polyhaven.com/a/dirt) roughness source by Charlotte Baglioni. Its original 1024px 16-bit PNG has SHA-256 `29f68a8972f1e69cf47e67924efe469350f953a5f707f63633a9c36cd7c63f6a`. `tools/bake-soil-roughness.py` checks that source, divides by 65535 before float Lanczos filtering, and encodes 512px grayscale WebP at quality 78/method 6. The delivered 3,042-byte tile has SHA-256 `1bfd73de6b856c482275fa572e7b3f360e46c06d1fbd2532481577fe8370ae3d`. The source remains in the private `Assets/Materials/PolyHaven-Dirt` archive. Pillow is used only for authoring; the site downloads only the final WebP.
+
+The sea stack meshes and the projected stack light field are original work derived from the site’s own procedural coastline. They use the existing coastal material tiles credited above.

@@ -17,11 +17,18 @@ import {
   createTreeArchitecture,
   materialFor,
   applyFilmGrade,
+  BARK_EDGE,
+  BARK_EDGE_KNEE,
+  BARK_EDGE_ROUGHNESS,
   BARK_TEXT_GLINT,
   BARK_TEXT_LIGHTS,
   ENVIRONMENT_ROLES,
   ROCK_TEXT_LIGHTS,
   LANTERN_REACH,
+  TREE_BREEZE,
+  TREE_SWAY,
+  advanceTreeBreeze,
+  setTreeBreezeTier,
   FILM_GRADES,
   FLAME_STREAK,
   WET_BARK,
@@ -189,12 +196,77 @@ function sourceAsset(mapped) {
 function materialShader(material) {
   const shader = {
     uniforms: {},
-    vertexShader: "#include <common>\n#include <begin_vertex>",
-    fragmentShader: "#include <common>\n#include <roughnessmap_fragment>\n#include <map_fragment>",
+    vertexShader:
+      "#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <worldpos_vertex>",
+    fragmentShader:
+      "#include <common>\n#include <roughnessmap_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_physical_fragment>\n#include <lights_fragment_end>",
   };
   material.onBeforeCompile(shader);
   return shader;
 }
+
+test("the crown moves in a light breeze that pauses with the visitor, and its shadows rest", () => {
+  const source = sourceAsset(false),
+    tree = materialShader(materialFor(source, 1, "tree")),
+    rock = materialShader(materialFor(source, 1, "rock")),
+    vertex = tree.vertexShader;
+  // One set of phases for every tree program; the stones take none.
+  assert.equal(tree.uniforms.babelBreeze, TREE_BREEZE);
+  assert.doesNotMatch(rock.vertexShader, /babelBreeze/);
+  // Only the projected place moves: what the shadow map is read by is back at rest.
+  const moved = vertex.indexOf("transformed.xz +="),
+    projected = vertex.indexOf("#include <project_vertex>"),
+    rested = vertex.indexOf("transformed = babelRest;");
+  assert.ok(moved > 0 && moved < projected && projected < rested);
+  assert.ok(rested < vertex.indexOf("#include <worldpos_vertex>"));
+  // The roots, the trunk's foot and the wet and mossy bands stand still.
+  assert.ok(
+    vertex.includes(
+      `smoothstep(${TREE_SWAY.from.toFixed(1)}, ${TREE_SWAY.full.toFixed(1)}, position.y)`,
+    ),
+  );
+  assert.ok(TREE_SWAY.from > ROOT_MOSS.band[3]);
+  // Its clock holds for reduced motion and a pause, steps at most 0.1 s, and starts at rest.
+  setTreeBreezeTier("high");
+  const start = advanceTreeBreeze({ deltaSeconds: 5, reducedMotion: true });
+  assert.equal(start, 0);
+  assert.equal(TREE_BREEZE.value.z, 0, "as modelled until it runs");
+  assert.equal(advanceTreeBreeze({ deltaSeconds: 5, motionPaused: true }), 0);
+  assert.ok(Math.abs(advanceTreeBreeze({ deltaSeconds: 5 }) - 0.1) < 1e-9);
+  let limb = 0,
+    last = TREE_BREEZE.value.z;
+  for (let i = 0; i < 600; i++) {
+    advanceTreeBreeze({ deltaSeconds: 1 / 30 });
+    assert.ok(Math.abs(TREE_BREEZE.value.z - last) < 0.01, "it swells, never jumps");
+    last = TREE_BREEZE.value.z;
+    limb = Math.max(limb, last);
+  }
+  assert.ok(limb > 0.9 * TREE_SWAY.limb[0] && limb <= TREE_SWAY.limb[0]);
+  assert.ok(TREE_BREEZE.value.w > 0);
+  // Balanced moves the limbs alone; the lean path keeps the crown still. A tier that changes in
+  // mid-swing settles over a couple of seconds, never in a step, and holds with the breeze's clock.
+  const settle = (tier, seconds = TREE_SWAY.settle + 0.2) => {
+    setTreeBreezeTier(tier);
+    for (let t = 0; t < seconds; t += 1 / 30) {
+      const { z, w } = TREE_BREEZE.value;
+      advanceTreeBreeze({ deltaSeconds: 1 / 30 });
+      assert.ok(Math.abs(TREE_BREEZE.value.z - z) < 0.01, `${tier}: the limbs ease`);
+      assert.ok(Math.abs(TREE_BREEZE.value.w - w) < 0.01, `${tier}: the twigs ease`);
+    }
+  };
+  settle("lean", 0.5);
+  const midway = TREE_BREEZE.value.z;
+  assert.ok(midway > 0 && midway < last);
+  advanceTreeBreeze({ deltaSeconds: 1, motionPaused: true });
+  assert.equal(TREE_BREEZE.value.z, midway, "held with the pause");
+  settle("lean");
+  assert.equal(TREE_BREEZE.value.z, 0);
+  settle("balanced");
+  assert.ok(TREE_BREEZE.value.z > 0 && TREE_BREEZE.value.w === 0);
+  settle("high");
+  assert.ok(TREE_BREEZE.value.w > 0);
+  source.resources.forEach((resource) => resource.dispose());
+});
 
 test("non-lantern subjects cannot inherit self-illumination from supplied materials", () => {
   for (const role of ["tree", "rock"]) {
@@ -433,6 +505,22 @@ test("the bare tree takes no procedural film extras and the rocks darken above t
   assert.ok(ROOT_MOSS.band[0] >= WET_BARK.mud[0] && ROOT_MOSS.band[3] > ROOT_MOSS.band[2]);
   const [r, g, b] = ROOT_MOSS.tone;
   assert.ok(g > r && g > b && (g - Math.min(r, b)) / g < 0.5, "a dull grey-green");
+  // Its edges against the light: a turning normal widens the highlight, never past
+  // fully rough, and the direct highlight alone rolls off, toward the wood's warmth.
+  const bark = treeShader.fragmentShader,
+    normals = bark.indexOf("#include <normal_fragment_maps>");
+  assert.ok(normals > 0 && bark.indexOf(BARK_EDGE_ROUGHNESS) > normals);
+  assert.ok(
+    bark.indexOf(BARK_EDGE_ROUGHNESS) < bark.indexOf("#include <lights_physical_fragment>"),
+  );
+  assert.ok(bark.indexOf(BARK_EDGE_KNEE) > bark.indexOf("#include <lights_fragment_end>"));
+  assert.match(
+    bark,
+    /reflectedLight\.directDiffuse \/= 1.0 \+ babelFilm \* max\(woodPeak - 0.24, 0.0\)/,
+  );
+  assert.match(BARK_EDGE_ROUGHNESS, /min\(roughnessFactor,1\.\)/);
+  assert.doesNotMatch(BARK_EDGE_KNEE, /Diffuse|indirect|geometryViewDir/);
+  assert.ok(BARK_EDGE.warm[0] === 1 && BARK_EDGE.warm[1] > BARK_EDGE.warm[2]);
   tree.dispose();
   source.resources.forEach((resource) => resource.dispose());
   const stone = sourceAsset(false),

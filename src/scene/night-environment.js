@@ -10,13 +10,13 @@ import {
   Scene,
   SphereGeometry,
   Vector3,
-  Vector4,
   WebGLRenderTarget,
 } from "three";
 import { FILM_UNTONE_GLSL } from "./film-light.js";
+import { HORIZON_FILL } from "./clouds.js";
 
 // The film's night sky as an environment map: the sky shell's own film sky and
-// cloud banks, drawn once into a prefiltered cube (PMREM) when the film starts
+// clouds, drawn once into a prefiltered cube (PMREM) when the film starts
 // (and again after a lost context), never per frame. Its colours are the sky as
 // the frame shows it (the shell's opacity applied), so a mirror in it is never
 // brighter than the sky it reflects. Below the clouds it adds what the shell
@@ -29,7 +29,7 @@ import { FILM_UNTONE_GLSL } from "./film-light.js";
 export const NIGHT_SKY = Object.freeze({
   // The moon's glow, [gain, falloff exponent] pairs about the key's direction.
   moon: Object.freeze({
-    color: Object.freeze([0.8, 0.83, 0.9]),
+    color: Object.freeze([1, 0.76, 0.48]),
     halo: Object.freeze([0.12, 48]),
     glow: Object.freeze([0.045, 5]),
   }),
@@ -37,14 +37,20 @@ export const NIGHT_SKY = Object.freeze({
   // as the frame shows them.
   ranges: Object.freeze({
     crest: Object.freeze([0.028, 0.05]),
-    tone: Object.freeze([0.07, 0.078, 0.098]),
+    tone: Object.freeze([0.28, 0.2, 0.19]),
   }),
-  ground: Object.freeze([0.04, 0.041, 0.047]),
-  layers: 3, // the cloud and nebula octaves (the high sky's)
+  ground: Object.freeze([0.26, 0.19, 0.14]),
 });
 
 const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
 const vec3 = (values) => `vec3(${values.map(glsl).join(",")})`;
+// The crest's own value noise.
+const NOISE_GLSL = `float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float noise(vec2 p) {
+vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+}`;
 // Added after the film sky (main's scope: `direction`, `col`), before the
 // shell's opacity, which the frame applies after it: so these divide by it.
 const ENVIRONMENT_GLSL = (shell) => {
@@ -60,6 +66,18 @@ col=filmUntone(col*${glsl(shell)})/${glsl(shell)};
 }
 `;
 };
+
+// The live sky's own uniforms, which atmosphere.js keeps to the plate on screen.
+const SHARED_SKY = [
+  "uCloudMap",
+  "uCloudMix",
+  "uPlateTurn",
+  "uPlateAz",
+  "uPlateAlt",
+  "uPlateTop",
+  "uPlateSun",
+  "uHorizonFill",
+];
 
 // Inserts text before the shell's output, with any whitespace where the
 // anchor has none (the published build compacts GLSL).
@@ -177,7 +195,7 @@ export function createNightEnvironment(
     const fragment = insertBefore(
       material.fragmentShader,
       "gl_FragColor=uFilm>.5?",
-      ENVIRONMENT_GLSL(shell),
+      ENVIRONMENT_GLSL(shell) + HORIZON_FILL,
     );
     if (!fragment) {
       material.dispose();
@@ -185,26 +203,19 @@ export function createNightEnvironment(
     }
     material.fragmentShader = fragment.replace(
       "void main()",
-      `uniform vec3 envKeyDirection;\n${FILM_UNTONE_GLSL}\nvoid main()`,
+      `uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n${NOISE_GLSL}\n${FILM_UNTONE_GLSL}\nvoid main()`,
     );
     // The cube's faces have no name or intro behind them: the clouds' text guard
     // reads an empty box, not the live one the clone shares. The capture keeps the
-    // sky as it stands, the cel plate on the shell included (cloud-plate.js), so water
-    // and wet ground mirror the banks above them; it is drawn again when a cut
-    // changes the plate (refresh()). Never a lightning flash (lightning.js), even one
-    // lit as it is taken.
+    // sky as it stands, the shot's plate with its window and turn (clouds.js), so water
+    // and wet ground mirror the clouds above them; it is drawn again when a cut
+    // changes the plate (refresh()).
     Object.assign(material.uniforms, {
       envKeyDirection: { value: key },
       slateText: { value: { x: 2, y: 2, z: -1, w: -1 } },
-      uCloudReshape: { value: 1 },
-      uCloudMap: sky.uniforms.uCloudMap ?? { value: null },
-      uCloudMix: sky.uniforms.uCloudMix ?? { value: 0 },
-      uFlash: { value: new Vector4(0, 1, 0, 0) },
     });
+    for (const name of SHARED_SKY) material.uniforms[name] = sky.uniforms[name];
     material.uniforms.uFilm.value = 1;
-    material.uniforms.uClouds.value = 1;
-    material.uniforms.uNebulaLayers.value = NIGHT_SKY.layers;
-    material.uniforms.uTime.value = 0;
     Object.assign(material, { side: BackSide, transparent: false, depthWrite: false });
     const geometry = new SphereGeometry(50, 64, 32),
       scene = new Scene();

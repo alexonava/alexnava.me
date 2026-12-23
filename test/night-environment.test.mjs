@@ -15,7 +15,7 @@ const skyMaterial = () =>
     skyTopColor: 0x181d2d,
     skyBottomColor: 0x4f4d55,
     skyGlowColor: 0xc0895d,
-    sunDirection: new Vector3(32, 28, 14).normalize(),
+    sunDirection: new Vector3(32, 17.8, 14).normalize(),
     sunColor: 0xdfb882,
     shellOpacity: 0.52,
   });
@@ -324,7 +324,7 @@ test("the real renderer's bounded poll snapshots programs instead of polling mut
 
 test("the environment is the film sky shell's own shader, with the moon's glow, the ranges and the ground", () => {
   const renderer = parallelRenderer(),
-    environment = createNightEnvironment(renderer, { keyDirection: [32, 28, 14] }),
+    environment = createNightEnvironment(renderer, { keyDirection: [32, 17.8, 14] }),
     sky = skyMaterial();
   const liveCloud = new Texture();
   let cloudDisposals = 0;
@@ -346,15 +346,20 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
   assert.notEqual(material, sky, "a clone: the live shell is never touched");
   assert.equal(material.side, BackSide);
   assert.equal(material.transparent, false);
-  // The film sky with its clouds and nebula at the high sky's octaves, still.
+  // The film sky with the plate on the shell: the same uniform objects, so a cut's plate, its
+  // window and its turn reach it on refresh().
   assert.equal(material.uniforms.uFilm.value, 1);
-  assert.equal(material.uniforms.uClouds.value, 1);
-  assert.equal(material.uniforms.uNebulaLayers.value, NIGHT_SKY.layers);
-  assert.equal(material.uniforms.uTime.value, 0);
-  // It mirrors the cel plate on the shell: the same uniforms, so a cut's plate change
-  // reaches it on refresh().
-  assert.equal(material.uniforms.uCloudMap, sky.uniforms.uCloudMap);
-  assert.equal(material.uniforms.uCloudMix, sky.uniforms.uCloudMix);
+  for (const name of [
+    "uCloudMap",
+    "uCloudMix",
+    "uPlateTurn",
+    "uPlateAz",
+    "uPlateAlt",
+    "uPlateTop",
+    "uPlateSun",
+    "uHorizonFill",
+  ])
+    assert.equal(material.uniforms[name], sky.uniforms[name], name);
   assert.equal(sky.uniforms.uCloudMap.value, liveCloud);
   assert.equal(sky.uniforms.uCloudMix.value, 1);
   assert.equal(sky.uniforms.uFilm.value, 0);
@@ -363,28 +368,28 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
   sky.uniforms.slateText.value.x = 0;
   assert.notEqual(material.uniforms.slateText, sky.uniforms.slateText);
   assert.deepEqual(material.uniforms.slateText.value, { x: 2, y: 2, z: -1, w: -1 });
-  // It lights the scene with the sky as it stands, reshaping included, never turning
-  // the live shell's weight.
-  assert.equal(material.uniforms.uCloudReshape.value, 1);
-  assert.notEqual(material.uniforms.uCloudReshape, sky.uniforms.uCloudReshape);
-  assert.equal(sky.uniforms.uCloudReshape.value, 1);
   // The additions sit after the film sky, before the shell's opacity, which they divide out.
   const fragment = material.fragmentShader;
-  assert.ok(fragment.includes(`uniform vec3 envKeyDirection;\n${FILM_UNTONE_GLSL}\nvoid main()`));
+  assert.ok(fragment.includes("uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n"));
+  assert.ok(fragment.includes(`${FILM_UNTONE_GLSL}\nvoid main()`));
   assert.ok(fragment.indexOf("float envKey=") < fragment.indexOf("gl_FragColor=uFilm>.5?"));
-  assert.ok(
-    fragment.indexOf("col=mix(col,cloudCol,cover*.94);") < fragment.indexOf("float envKey="),
-  );
+  assert.ok(fragment.indexOf("col=col*(1.-cp.a)+cp.rgb*") < fragment.indexOf("float envKey="));
   assert.match(fragment, /\/0\.52;/);
+  // The low suns' horizon fill is the capture's alone: the sky on screen never draws it.
+  assert.ok(fragment.includes("if(uHorizonFill>0.)col+="));
+  assert.ok(!sky.fragmentShader.includes("uHorizonFill"));
   // Last, the sky as shown goes back through the tone curve to the scene light
   // that shows as it (film-light.js filmUntone()): the lit layers' materials take
   // it in scene light, so a mirror in it shows the sky as the frame does.
-  assert.match(fragment, /col=filmUntone\(col\*0\.52\)\/0\.52;\s*\}\s*gl_FragColor=uFilm>\.5\?/);
+  assert.match(
+    fragment,
+    /col=filmUntone\(col\*0\.52\)\/0\.52;\s*\}\s*if\(uHorizonFill>0\.\)col\+=[^;]+;\s*gl_FragColor=uFilm>\.5\?/,
+  );
   const key = material.uniforms.envKeyDirection.value;
-  assert.ok(key.distanceTo(new Vector3(32, 28, 14).normalize()) < 1e-9);
+  assert.ok(key.distanceTo(new Vector3(32, 17.8, 14).normalize()) < 1e-9);
   // Below the horizon the dark ground, never the shell's pale horizon colour.
-  assert.ok(NIGHT_SKY.ground.every((value) => value < 0.06));
-  assert.ok(NIGHT_SKY.ranges.tone.every((value) => value < 0.12));
+  assert.deepEqual(NIGHT_SKY.ground, [0.26, 0.19, 0.14]);
+  assert.deepEqual(NIGHT_SKY.ranges.tone, [0.28, 0.2, 0.19]);
   sky.dispose();
   environment.dispose();
   assert.equal(cloudDisposals, 0, "the capture never frees the live artwork");
@@ -396,7 +401,7 @@ test("the published, compacted sky shader keeps the environment's anchor", async
     await readFile(new URL("../src/scene/estate-sky.js", import.meta.url), "utf8"),
   );
   assert.equal(source.split("gl_FragColor=uFilm>.5?").length - 1, 1);
-  assert.match(source, /col=mix\(col,cloudCol,cover\*\.94\);\s*\}\s*\}\s*gl_FragColor=uFilm>\.5\?/);
+  assert.match(source, /\$\{cloudsMain\(config\.shellOpacity\)\}\s*\}\s*gl_FragColor=uFilm>\.5\?/);
 });
 
 test("a capture that cannot draw fails once, quietly, and never retries", () => {

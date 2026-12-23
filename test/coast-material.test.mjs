@@ -26,7 +26,7 @@ test("the coastal owner binds independent optional colour and data maps on a cut
     freed = 0;
   globalThis.fetch = async (url) => {
     requests++;
-    return new Response(new Uint8Array([url.includes("albedo") ? 2 : 1]));
+    return new Response(new Uint8Array([url.includes("detail") ? 1 : 2]));
   };
   globalThis.createImageBitmap = async (blob) => {
     const size = new Uint8Array(await blob.arrayBuffer())[0] === 2 ? 512 : 256;
@@ -57,7 +57,8 @@ test("the coastal owner binds independent optional colour and data maps on a cut
     assert.equal(requests, 0, "preparation cannot start this optional download before reveal");
     coast.take({ revealed: true, running: true, cut: false });
     for (let i = 0; i < 8; i++) await tick();
-    assert.equal(requests, 2);
+    assert.equal(requests, 3);
+    assert.equal(uniforms.stackLightOn.value, 0);
     assert.equal(uniforms.coastDetailOn.value, 0, "decoded detail waits while a shot is visible");
     assert.equal(uniforms.coastAlbedoOn.value, 0);
     assert.equal(borrowed.coastAlbedo.value, null);
@@ -80,6 +81,17 @@ test("the coastal owner binds independent optional colour and data maps on a cut
       coast.material,
       "cliff and stacks share the same binding",
     );
+    assert.equal(uniforms.stackLightOn.value, 1);
+    assert.ok(
+      coast.material.fragmentShader.includes("vec4 P=vec4(vRock.x,vRock.y-7.5,vRock.z,1.);"),
+      "the baked light follows the mesh through the portrait composition lift",
+    );
+    assert.equal(uniforms.stackLight.value.colorSpace, NoColorSpace);
+    uniforms.stackLight.value.addEventListener("dispose", () => {
+      freed++;
+      assert.equal(uniforms.stackLight.value, null);
+      assert.equal(uniforms.stackLightOn.value, 0);
+    });
     texture.addEventListener("dispose", () => {
       freed++;
       assert.equal(uniforms.coastDetail.value, null);
@@ -107,19 +119,19 @@ test("the coastal owner binds independent optional colour and data maps on a cut
     assert.equal(uniforms.coastAlbedo.value, albedo);
     assert.equal(borrowed.coastAlbedo.value, albedo);
     assert.equal(borrowed.coastDetail.value, texture);
-    assert.equal(requests, 2, "reactivation reuses both startup maps");
+    assert.equal(requests, 3, "reactivation reuses all three maps");
   } finally {
     coast.dispose();
     globalThis.fetch = fetcher;
     globalThis.createImageBitmap = decoder;
   }
-  assert.equal(freed, 2);
-  assert.equal(closed, 2);
+  assert.equal(freed, 3);
+  assert.equal(closed, 3);
   assert.equal(groundFreed, 0, "the coastal owner never frees the borrowed ground material");
   ground.dispose();
 });
 
-for (const failed of ["albedo", "detail"])
+for (const failed of ["albedo", "detail", "stack-light"])
   test(`optional ${failed} failure does not suppress the other coastal map or retry on cuts`, async () => {
     const fetcher = globalThis.fetch,
       decoder = globalThis.createImageBitmap,
@@ -127,7 +139,7 @@ for (const failed of ["albedo", "detail"])
     globalThis.fetch = async (url) => {
       requests.push(url);
       if (url.includes(failed)) throw new Error("optional map failed");
-      return new Response(new Uint8Array([url.includes("albedo") ? 2 : 1]));
+      return new Response(new Uint8Array([url.includes("detail") ? 1 : 2]));
     };
     globalThis.createImageBitmap = async (blob) => {
       const size = new Uint8Array(await blob.arrayBuffer())[0] === 2 ? 512 : 256;
@@ -140,7 +152,8 @@ for (const failed of ["albedo", "detail"])
       coast.take({ revealed: true, running: true, cut: false });
       for (let i = 0; i < 8; i++) await tick();
       for (let i = 0; i < 4; i++) coast.take({ revealed: true, running: true, cut: true });
-      assert.equal(requests.length, 2);
+      assert.equal(requests.length, 3);
+      assert.equal(uniforms.stackLightOn.value, failed === "stack-light" ? 0 : 1);
       assert.equal(uniforms.coastDetailOn.value, failed === "detail" ? 0 : 1);
       assert.equal(uniforms.coastAlbedoOn.value, failed === "albedo" ? 0 : 1);
       coast.setActive(false);
@@ -149,7 +162,7 @@ for (const failed of ["albedo", "detail"])
       for (let i = 0; i < 2; i++) await tick();
       assert.equal(
         requests.length,
-        2,
+        3,
         "withdraw/reapply does not create optional network retry loops",
       );
     } finally {

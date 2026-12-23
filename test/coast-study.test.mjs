@@ -4,13 +4,15 @@ import { MeshStandardMaterial, Scene, ShaderLib } from "three";
 import { COAST_MOOD, shotLight } from "../src/scene/film-light.js";
 import { DIRECTED_SHOTS, resolveDirectedShot } from "../src/scene/directed-shots.js";
 import {
+  COAST_PACE,
   COAST_SHOTS,
+  coastPace,
   createCliff,
   createFalls,
   createSea,
   riverFalls,
 } from "../src/scene/ocean.js";
-import { RIVER_LINE, filmHeight, shadeSlateGround } from "../src/scene/terrain-build.js";
+import { RIVER_LINE, dripClock, filmHeight, shadeSlateGround } from "../src/scene/terrain-build.js";
 import { configureGroundShading } from "../src/scene/mud-ground.js";
 
 test("coastal study response belongs only to the three coast shots in every layout", () => {
@@ -157,4 +159,44 @@ test("coast materials borrow one cut-owned response without rebuilding physical 
   } finally {
     owners.forEach((owner) => owner.dispose());
   }
+});
+
+test("the coast's water runs at its own pace: exactly real time off the coast, and held as before", () => {
+  assert.ok(COAST_PACE > 0.5 && COAST_PACE <= 1, "slow enough for size, never slow motion");
+  assert.equal(coastPace({ value: 0 }), 1, "exactly 1 outside the coast's shots");
+  assert.equal(coastPace(undefined), 1);
+  assert.ok(Math.abs(coastPace({ value: 1 }) - COAST_PACE) < 1e-12);
+  const mood = { value: 0 },
+    river = { value: 0 },
+    sea = { value: 0 },
+    plain = { value: 0 };
+  let held = false;
+  const clocks = [river, sea].map((uniform) =>
+      dripClock(
+        uniform,
+        () => held,
+        () => coastPace(mood),
+      ),
+    ),
+    ordinary = dripClock(plain, () => held);
+  let now = 1000;
+  const run = (frames) => {
+    for (let i = 0; i < frames; i++) {
+      now += 16;
+      for (const clock of [...clocks, ordinary]) clock.tick(now);
+    }
+  };
+  run(60);
+  assert.equal(river.value, plain.value, "to the bit, frame for frame");
+  mood.value = 1;
+  const [from, real] = [river.value, plain.value];
+  run(60);
+  assert.ok(Math.abs((river.value - from) / (plain.value - real) - COAST_PACE) < 1e-9);
+  assert.equal(river.value, sea.value, "the river and the sea keep one time, so they stay joined");
+  // Reduced motion and a visitor's pause hold both.
+  held = true;
+  const frozen = river.value;
+  run(60);
+  assert.equal(river.value, frozen);
+  assert.equal(sea.value, frozen);
 });
