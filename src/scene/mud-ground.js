@@ -969,8 +969,9 @@ export const SLATE_LOOK = Object.freeze({
   // sky such ground mirrors, film and pools, stays under the sky it stands for (`sky`): it rolls off
   // toward that share of the horizon's light and is no redder than that share of its colour, so a
   // grazing mirror never outshines the sky, nor turns coral in the print's own roll toward white.
-  // The sun's glint rolls off over `glint` (SLATE_WET.glint elsewhere), on the light as it falls
-  // before the shadow (`slateSeen`), so a shadow's soft edge stays soft in it.
+  // The sun's glint rolls off over `glint` (SLATE_WET.glint elsewhere), and it and the water film's
+  // on the light as it falls before the shadow (`slateSeen`), so a shadow's soft edge stays soft in
+  // them: the film's knee is so low that the faintest share of the sun drew the edge as a line.
   soft: Object.freeze({
     patch: Object.freeze([0.32, 0.7]),
     shore: Object.freeze([-0.25, 0.3]),
@@ -1483,6 +1484,8 @@ const WATER_SKY = `#include <lights_fragment_maps>
       vec3 slateWaterSky = mix(getIBLRadiance(geometryViewDir, slateWaterN, mix(${glslNumber(WATER.roughness[0])}, ${glslNumber(WATER.roughness[1])}, slatePuddle))*mix(mix(${glslNumber(WATER.gain[0])}, slateGloss.y, slateGlossT)*mix(vec3(1.0), mix(${glslVec(SLATE_LOOK.gloss.warm)}, ${glslVec(SLATE_LOOK.gloss.tint)}, slateGloss.w), slateGlossT), vec3(${glslNumber(WATER.gain[1])}), slatePuddle), slateWaterBark, slateWaterVeil*slatePuddle);
       slateWaterSky *= 1.0+babelFlash.y*slateFlashAway;
       #endif`;
+// The sun's share a highlight's knee is held to, where the shot asks for soft ground.
+const SUN_SEEN = "mix(1.0, max(slateSeen, 1e-3), slateSoft)";
 // After the soil's own clamps: the water's mirror (water Fresnel, the film's
 // share or a puddle whole, fading with distance; slateSkyVis is the sky the
 // tree leaves open, terrain-build.js) and the lantern on the film, under its knee.
@@ -1493,7 +1496,7 @@ const WATER_AFTER_LIGHTS = `
       reflectedLight.indirectSpecular += slateWaterRefl;
       slateLampSpec *= ${glslNumber(WATER.lamp.gain)}*slateShow;
       slateMoonSpec *= ${glslNumber(WATER.moon.gain)}*slateShow;
-      reflectedLight.directSpecular += slateLampSpec/(1.0+dot(slateLampSpec, ${LUMA})/${glslNumber(WATER.lamp.knee)})+slateMoonSpec/(1.0+dot(slateMoonSpec, ${LUMA})/${glslNumber(WATER.moon.knee)});
+      reflectedLight.directSpecular += slateLampSpec/(1.0+dot(slateLampSpec, ${LUMA})/${glslNumber(WATER.lamp.knee)})+slateMoonSpec/(1.0+dot(slateMoonSpec, ${LUMA})/(${glslNumber(WATER.moon.knee)}*${SUN_SEEN}));
       #endif`;
 
 // The ground's material follows the film treatment rather than the published
@@ -1719,7 +1722,7 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
       reflectedLight.directSpecular *= mix(1.0, ${glslNumber(SLATE_WET.close.specular)}, slateMatte)*(1.0 + ${glslNumber(SLATE_WET.specular)}*slateWet)*(1.0 + ${glslNumber(SLATE_PUDDLES.specular)}*slatePuddle - ${glslNumber(SLATE_PUDDLES.specular - SLATE_PUDDLES.lantern.specular)}*slateLanternPuddle);
       reflectedLight.directSpecular /= 1.0 + 2.5*dot(reflectedLight.directSpecular,vec3(.2126,.7152,.0722))*slateLanternPuddle;
       // The sun's glint on wet ground rolls off, so a pool is never brighter than the sun itself. The lamp's stays: its light is the redder (as slateGate tells them apart).
-      reflectedLight.directSpecular /= 1.0 + dot(reflectedLight.directSpecular,vec3(.2126,.7152,.0722))*slateWet*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4))/(${softly(SLATE_WET.glint, LOOK.soft.glint)}*mix(1.0, max(slateSeen, 1e-3), slateSoft));
+      reflectedLight.directSpecular /= 1.0 + dot(reflectedLight.directSpecular,vec3(.2126,.7152,.0722))*slateWet*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4))/(${softly(SLATE_WET.glint, LOOK.soft.glint)}*${SUN_SEEN});
       float slateBehind = slateBehindText(), slateShow = 1.0-${glslNumber(WATER.text[0])}*slateBehind;
       // A lightning flash's light (film-light.js FLASH_UNIFORMS) at the slate's
       // shares of the fill and the flat light, none of it behind the text.

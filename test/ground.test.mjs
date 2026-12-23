@@ -842,6 +842,13 @@ test("each ground shading has its own program cache key; the slate's shading nee
     fragment,
     /slateLampSpec \*= [\d.]+\*slateShow;\s*slateMoonSpec \*= [\d.]+\*slateShow;/,
   );
+  // The sun's glint on the film meets its knee as it falls before the shadow, where the shot asks
+  // for soft ground, so a shadow's edge across it is no line; the lamp's own keeps its knee.
+  assert.ok(
+    fragment.includes(
+      `+slateMoonSpec/(1.0+dot(slateMoonSpec, vec3(.2126,.7152,.0722))/(${SLATE_WATER.moon.knee}*mix(1.0, max(slateSeen, 1e-3), slateSoft)));`,
+    ),
+  );
   // The night's light on the film ground: the key dominates, the unshadowed
   // fill and the flat ambient keep a share, the sky lights it; only with the
   // environment (night-environment.js), else the fill and ambient stay whole.
