@@ -5,6 +5,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial, ShaderLib } from "three";
+import { HORIZON_AIR_UNIFORM } from "../src/scene/film-light.js";
 import {
   ESTATE,
   estateLantern,
@@ -698,7 +699,7 @@ test("each ground shading has its own program cache key; the slate's shading nee
   // The sun's glint on wet ground rolls off below the sun; the redder lamp's keeps its light.
   assert.ok(
     fragment.includes(
-      `*slateWet*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4))/${SLATE_WET.glint};`,
+      `*slateWet*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4))/(mix(${SLATE_WET.glint},${SLATE_LOOK.soft.glint},slateSoft)*mix(1.0, max(slateSeen, 1e-3), slateSoft));`,
     ),
   );
   // The zone's explicit support (the river and the stream, whose glint between
@@ -1594,6 +1595,23 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   );
   assert.ok(fragment.includes("smoothstep(mix(0.42,0.32,slateSoft),mix(0.6,0.7,slateSoft),n)"));
   assert.ok(fragment.includes("slateDamp=slateSoft*smoothstep(-0.6,0.0,level);"));
+  // Such a shore is never thinner than `footprint` pixels either way, and what the ground mirrors
+  // there stays under the horizon's light and colour, film and pools alike; elsewhere untouched.
+  const { footprint, shore, sky, glint, darken } = SLATE_LOOK.soft;
+  assert.ok(
+    fragment.includes(
+      `level/=max(1.,slateSoft*${+((2 * footprint) / (shore[1] - shore[0])).toFixed(3)}*fwidth(level));`,
+    ),
+  );
+  assert.equal(shader.uniforms.slateAir, HORIZON_AIR_UNIFORM);
+  assert.ok(fragment.includes("vec3 slateSkyCalm(vec3 c){if(slateSoft<=0.)return c;"));
+  assert.ok(
+    fragment.includes(
+      "reflectedLight.indirectSpecular = slateSkyCalm(reflectedLight.indirectSpecular);",
+    ),
+  );
+  assert.ok(sky.every((share) => share > 0.6 && share < 1));
+  assert.ok(glint > 0 && glint < 1 && darken < 0.3);
   assert.deepEqual(
     Object.values(DIRECTED_SHOTS)
       .flat()
@@ -1609,7 +1627,7 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   assert.ok(texels >= 6 && texels <= 24 && taps >= 8 && taps <= 16);
   assert.ok(
     fragment.includes(
-      "float slateShadowWater = 0.0, slateShadowRock = 0.0; #ifdef USE_SHADOWMAP #ifdef SLATE_LITE",
+      "float slateShadowWater = 0.0, slateShadowRock = 0.0, slateSeen = 1.0; #ifdef USE_SHADOWMAP #ifdef SLATE_LITE",
     ),
   );
   assert.ok(
@@ -1626,7 +1644,7 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   assert.ok(fragment.includes(`for(int i=0;i<${taps};i++){`));
   assert.ok(
     fragment.includes(
-      `*${texels.toFixed(1)}/size,0.,1.),c.z);}s=mix(s,(s+b)/${(taps + 1).toFixed(1)},slateShadowWater);}}s=mix(s,1.,slateShadowRock);return slateShadowFade.y>0.?`,
+      `*${texels.toFixed(1)}/size,0.,1.),c.z);}s=mix(s,(s+b)/${(taps + 1).toFixed(1)},slateShadowWater);}}s=mix(s,1.,slateShadowRock);return slateSeen=slateShadowFade.y>0.?`,
     ),
   );
   assert.match(fragment, /:s;} #endif #define getShadow slateShadow #endif/);

@@ -138,6 +138,7 @@ import { ESTATE, estateLantern, estatePoint } from "../src/scene/estate-layout.j
 import {
   configureGroundShading,
   DOOR_HEIGHT,
+  SLATE_LOOK,
   SLATE_LOOP,
   SLATE_PUDDLES,
   SLATE_STREAMS,
@@ -1105,11 +1106,8 @@ test("the lazy ground shading extends only the slate's program, under its own ke
       fragment,
       /if \(slateCoastStudy > \.5\) slateR\.y = abs\(slateR\.y\);\s*else \{ float slateLow = 0\.65\*slateV\.y,/,
     );
-    // In a shot with soft water edges the mirrored sky keeps its displayed hue at its own luminance.
-    assert.match(
-      fragment,
-      /if \(slateSoft > 0\.0\) \{\s*vec3 slateHue = slateSkyW\/\(1\.0\+slateSkyW\/0\.18\);/,
-    );
+    // In a shot with soft water edges the mirrored sky stays under the sky itself (mud-ground.js slateSkyCalm()).
+    assert.ok(fragment.includes("slateSkyW = slateSkyCalm(slateSkyW*slateF)/slateF;"));
     // Inside the puddle zones the grazing sky sheen and the wet sheen give way
     // to the mirror; beyond them (slateZoneW 0) every earlier term stays.
     assert.match(fragment, /slateZoneW = smoothstep\(0\.0, \.04, slateLevel\+slateH\);/);
@@ -1255,8 +1253,9 @@ test("the lazy ground shading extends only the slate's program, under its own ke
         "diffuseColor.rgb=mix(diffuseColor.rgb,slateStreamC,slateCapStream);roughnessFactor=mix(roughnessFactor,slateStreamRF,slateCapStream);",
       ),
     );
-    // The moving water softens the moon's shadow on it (mud-ground.js slateShadow()).
-    assert.ok(fragment.includes("slateShadowWater = slateLanternPuddle;"));
+    // The moving water softens the moon's shadow on it (mud-ground.js slateShadow()), as all wet
+    // ground does in a shot with soft water edges.
+    assert.ok(fragment.includes("slateShadowWater = max(slateLanternPuddle, slateSoft*slateWet);"));
     const sway = fragment.indexOf(
       `vec2 slateGI = slateG+${RIVER_RIPPLE.sway.toFixed(1)}*slateSWG*dot(slateGS, slateSide)*slateSide;\n    slateNI = normalize(mix(slateN, normalize(vec3(-slateGI.x, 1.0, -slateGI.y)), slateDeep));`,
     );
@@ -3706,6 +3705,9 @@ test("the puddle mirror's restated constants follow their sources", async () => 
   // The drip-line puddles keep SLATE_PUDDLES' roughness and gain; only the lantern's gives up GGX.
   assert.deepEqual([SLATE_PUDDLES.roughness, SLATE_PUDDLES.specular], [0.12, 4]);
   assert.ok(PUDDLE_MIRROR.ggxKeep < 1 && PUDDLE_MIRROR.f0 === 0.02);
+  // The soft shore restates the ground's own.
+  assert.deepEqual(PUDDLE_MIRROR.soft.shore, SLATE_LOOK.soft.shore);
+  assert.equal(PUDDLE_MIRROR.soft.footprint, SLATE_LOOK.soft.footprint);
   // The eased floor (terrain-build.js slateLow): level water keeps its ray within a few hundredths,
   // and a ripple that would point it down never takes it under the floor.
   const { lowest } = PUDDLE_MIRROR,
