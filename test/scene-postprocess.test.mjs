@@ -1725,7 +1725,7 @@ test("the star through the lens: the aureole past the star's own and soft ghosts
   assert.match(body, /min\(star\.y - uBars, 1\.0 - uBars - star\.y\)/);
   assert.match(body, /return c \* shown;/);
   // The aureole carries on from the star's own (solar-body.js SOLAR_LOOK.near) after the
-  // grade, so the clouds' cel step never bands it.
+  // grade, so the grade's roll-off never steps it.
   assert.ok(
     body.includes(
       `vec3 c = solarAureole(h) * smoothstep(${num(SOLAR_LOOK.near[0])}, ${num(SOLAR_LOOK.near[1])}, r);`,

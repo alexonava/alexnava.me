@@ -206,9 +206,12 @@ export function createCloudPlate({
       });
       return pending;
     },
-    // An opening on another shot than The watch asks for its own plate before the reveal.
+    // An opening on another shot than The watch asks for its own plate before the reveal. The
+    // watch's is prepare()'s alone: asked for again after it failed, it would hold the opening
+    // for a second deadline.
     want(key) {
-      if (disposed || textures.has(key) || !selectedUrls[key]) return Promise.resolve(false);
+      if (disposed || key === CLOUD_PLATES[0] || textures.has(key) || !selectedUrls[key])
+        return Promise.resolve(false);
       return loadOne(key);
     },
     startBackground() {
@@ -230,8 +233,9 @@ export function createCloudPlate({
         shown = null;
       }
     },
-    // Puts `key`'s plate on the sky (the shared one while it has not loaded, else The watch's). Called only
-    // where a change cannot show: hidden preparation and tour cuts. Returns whether it changed.
+    // Puts `key`'s plate on the sky (the shared one while it has not loaded, else The watch's).
+    // Called only where a change cannot show: hidden preparation and tour cuts. Returns whether
+    // it changed.
     commit(key = "moon") {
       if (disposed || !enabled || !target) return false;
       const want = textures.has(key) ? key : textures.has("moon") ? "moon" : CLOUD_PLATES[0];

@@ -112,3 +112,26 @@ test("the sky opens on The watch's plate, fetches a deep-linked shot's own, and 
   assert.equal(owner.shown, "moon");
   owner.dispose();
 });
+
+test("an opening whose plate fails is held for one deadline, never a second request", async () => {
+  const calls = [];
+  const owner = createCloudPlate({
+    uniforms: { uCloudMap: { value: null }, uCloudMix: { value: 0 } },
+    urls: Object.fromEntries(CLOUD_PLATES.map((key) => [key, key])),
+    load: async (key) => {
+      calls.push(key);
+      if (key === "watch") throw new Error("unavailable");
+      return plate();
+    },
+  });
+  owner.setEnabled(true);
+  // As atmosphere.js prepareOpening() asks: the first plate, then the opening shot's own.
+  assert.equal(await owner.prepare(), false);
+  assert.equal(await owner.want("watch"), false);
+  assert.deepEqual(calls, ["watch"]);
+  assert.equal(owner.commit("watch"), false, "the sky's clear gradient stands");
+  // A shot with a plate of its own still gets it.
+  assert.equal(await owner.want("close-up"), true);
+  assert.equal(owner.commit("close-up"), true);
+  owner.dispose();
+});
