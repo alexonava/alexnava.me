@@ -50,7 +50,7 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
     prepareClouds();
   }
 
-  // Shows a plate with its own window and low sun's fill (clouds.js PLATE_WINDOWS).
+  // Shows a plate with its own window and horizon's fill (clouds.js PLATE_WINDOWS).
   function commitPlate(key) {
     const changed = cloudOwner?.commit(key) ?? false,
       shown = cloudOwner?.shown;
@@ -60,7 +60,7 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
       u.uPlateAz.value.set(...turn);
       u.uPlateAlt.value.set(...rise);
       u.uPlateTop.value.set(...top);
-      u.uLowFill.value = PLATE_WINDOWS[shown].fill ?? 0;
+      u.uHorizonFill.value = PLATE_WINDOWS[shown].fill ?? 0;
     }
     return changed;
   }

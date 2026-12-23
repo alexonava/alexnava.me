@@ -62,7 +62,7 @@ export function createEstateSkyMaterial(config, textGuard = null) {
       uPlateTop: { value: new Vector2(0, 1) },
       uPlateSun: { value: new Vector4(0, 1, 0, 0) },
       // The environment's capture alone reads it (night-environment.js).
-      uLowFill: { value: 0 },
+      uHorizonFill: { value: 0 },
       slateText: textGuard?.slateText ?? { value: noText() },
       slateAspect: textGuard?.slateAspect ?? { value: 1 },
     },

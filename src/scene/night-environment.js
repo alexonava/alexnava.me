@@ -13,7 +13,7 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { FILM_UNTONE_GLSL } from "./film-light.js";
-import { LOW_SUN_FILL } from "./clouds.js";
+import { HORIZON_FILL } from "./clouds.js";
 
 // The film's night sky as an environment map: the sky shell's own film sky and
 // clouds, drawn once into a prefiltered cube (PMREM) when the film starts
@@ -76,7 +76,7 @@ const SHARED_SKY = [
   "uPlateAlt",
   "uPlateTop",
   "uPlateSun",
-  "uLowFill",
+  "uHorizonFill",
 ];
 
 // Inserts text before the shell's output, with any whitespace where the
@@ -195,7 +195,7 @@ export function createNightEnvironment(
     const fragment = insertBefore(
       material.fragmentShader,
       "gl_FragColor=uFilm>.5?",
-      ENVIRONMENT_GLSL(shell) + LOW_SUN_FILL,
+      ENVIRONMENT_GLSL(shell) + HORIZON_FILL,
     );
     if (!fragment) {
       material.dispose();
@@ -203,7 +203,7 @@ export function createNightEnvironment(
     }
     material.fragmentShader = fragment.replace(
       "void main()",
-      `uniform vec3 envKeyDirection;\nuniform float uLowFill;\n${NOISE_GLSL}\n${FILM_UNTONE_GLSL}\nvoid main()`,
+      `uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n${NOISE_GLSL}\n${FILM_UNTONE_GLSL}\nvoid main()`,
     );
     // The cube's faces have no name or intro behind them: the clouds' text guard
     // reads an empty box, not the live one the clone shares. The capture keeps the

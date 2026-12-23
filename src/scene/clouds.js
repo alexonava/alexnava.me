@@ -8,11 +8,11 @@
 // `half` the half width of the fine window and `share` the part of the width it takes; `alt`
 // the fine band's altitudes (degrees) and `band` the shares of the height below and in it.
 // `sun`: the shown sun's azimuth as rendered, which the plate follows (none: its sun is never
-// in frame). `fill`: what the low sun's horizon lends the rocks, the sand and the sea
-// (LOW_SUN_FILL). A plate rendered anew needs its files and its own figures here.
+// in frame). `fill`: what the amber horizon lends the rocks, the sand and the sea
+// (HORIZON_FILL). A plate rendered anew needs its files and its own figures here.
 export const PLATE_WINDOWS = Object.freeze({
   watch: { az: 155, half: 54, share: 0.84, alt: [3, 54], band: [0.03, 0.9], sun: 180 },
-  moon: { az: 85, half: 72, share: 0.86, alt: [0, 27], band: [0, 0.88] },
+  moon: { az: 85, half: 72, share: 0.86, alt: [0, 27], band: [0, 0.88], fill: 7 },
   "broken-coast": {
     az: 52,
     half: 40,
@@ -74,9 +74,9 @@ return texture2D(uCloudMap,cu);
 #endif
 }
 `;
-// The low suns' sky is nearly clear: what it lends the rocks, the sand and the sea (the
+// The sky about these plates is nearly clear: what it lends the rocks, the sand and the sea (the
 // captured environment only, night-environment.js) keeps the amber of its horizon.
-export const LOW_SUN_FILL = `if(uLowFill>0.)col+=vec3(.5,.2,.085)*uLowFill*exp(-abs(direction.y)*3.);
+export const HORIZON_FILL = `if(uHorizonFill>0.)col+=vec3(.5,.2,.085)*uHorizonFill*exp(-abs(direction.y)*3.);
 `;
 // The air's own forward scatter about the shown sun (uPlateSun: its direction from the lens,
 // w 1), [near gain, its degrees, far gain, its degrees]: smooth, over cloud and sky alike,

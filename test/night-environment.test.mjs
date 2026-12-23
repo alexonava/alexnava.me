@@ -357,7 +357,7 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
     "uPlateAlt",
     "uPlateTop",
     "uPlateSun",
-    "uLowFill",
+    "uHorizonFill",
   ])
     assert.equal(material.uniforms[name], sky.uniforms[name], name);
   assert.equal(sky.uniforms.uCloudMap.value, liveCloud);
@@ -370,20 +370,20 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
   assert.deepEqual(material.uniforms.slateText.value, { x: 2, y: 2, z: -1, w: -1 });
   // The additions sit after the film sky, before the shell's opacity, which they divide out.
   const fragment = material.fragmentShader;
-  assert.ok(fragment.includes("uniform vec3 envKeyDirection;\nuniform float uLowFill;\n"));
+  assert.ok(fragment.includes("uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n"));
   assert.ok(fragment.includes(`${FILM_UNTONE_GLSL}\nvoid main()`));
   assert.ok(fragment.indexOf("float envKey=") < fragment.indexOf("gl_FragColor=uFilm>.5?"));
   assert.ok(fragment.indexOf("col=col*(1.-cp.a)+cp.rgb*") < fragment.indexOf("float envKey="));
   assert.match(fragment, /\/0\.52;/);
   // The low suns' horizon fill is the capture's alone: the sky on screen never draws it.
-  assert.ok(fragment.includes("if(uLowFill>0.)col+="));
-  assert.ok(!sky.fragmentShader.includes("uLowFill"));
+  assert.ok(fragment.includes("if(uHorizonFill>0.)col+="));
+  assert.ok(!sky.fragmentShader.includes("uHorizonFill"));
   // Last, the sky as shown goes back through the tone curve to the scene light
   // that shows as it (film-light.js filmUntone()): the lit layers' materials take
   // it in scene light, so a mirror in it shows the sky as the frame does.
   assert.match(
     fragment,
-    /col=filmUntone\(col\*0\.52\)\/0\.52;\s*\}\s*if\(uLowFill>0\.\)col\+=[^;]+;\s*gl_FragColor=uFilm>\.5\?/,
+    /col=filmUntone\(col\*0\.52\)\/0\.52;\s*\}\s*if\(uHorizonFill>0\.\)col\+=[^;]+;\s*gl_FragColor=uFilm>\.5\?/,
   );
   const key = material.uniforms.envKeyDirection.value;
   assert.ok(key.distanceTo(new Vector3(32, 28, 14).normalize()) < 1e-9);
