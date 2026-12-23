@@ -174,7 +174,8 @@ reflectedLight.directSpecular *= babelEdge*mix(vec3(${BARK_EDGE.warm.map((v) => 
 // joint opens. Only the drawn place moves: the shadows are read where the wood rests, so
 // they lie still on it as the static map has them. Its clock is the grass's: drawn frames, held for reduced motion and a
 // visitor's pause, and the crown stands as modelled until it first runs. The lean path
-// keeps it still.
+// keeps it still; a tier that changes mid-shot takes the limbs' and twigs' shares over
+// `settle` seconds of that clock, so the crown never snaps.
 export const TREE_SWAY = Object.freeze({
   from: 9,
   full: 26,
@@ -183,11 +184,14 @@ export const TREE_SWAY = Object.freeze({
   twig: Object.freeze([0.04, 1.1]),
   gust: 17,
   ease: 3,
+  settle: 2,
 });
 // The limbs' and twigs' phases and their strengths now, shared by the tree's programs.
 export const TREE_BREEZE = { value: new Vector4(0, 0, 0, 0) };
 let breezeClock = 0,
-  breezeTier = "high";
+  breezeTier = "high",
+  limbShare = 1,
+  twigShare = 1;
 export function setTreeBreezeTier(tier) {
   breezeTier = tier;
 }
@@ -196,19 +200,27 @@ export function advanceTreeBreeze({
   reducedMotion = false,
   motionPaused = false,
 } = {}) {
-  if (!reducedMotion && !motionPaused && Number.isFinite(deltaSeconds))
-    breezeClock += Math.max(0, Math.min(0.1, deltaSeconds));
-  const turn = 2 * Math.PI,
-    { limb, twig, gust, ease } = TREE_SWAY,
-    strength =
-      breezeTier === "lean"
-        ? 0
-        : Math.min(1, breezeClock / ease) * (0.7 + 0.3 * Math.sin((turn * breezeClock) / gust));
+  const step =
+      !reducedMotion && !motionPaused && Number.isFinite(deltaSeconds)
+        ? Math.max(0, Math.min(0.1, deltaSeconds))
+        : 0,
+    { limb, twig, gust, ease, settle } = TREE_SWAY,
+    turn = 2 * Math.PI,
+    // Before the breeze first runs nothing shows, so the tier's shares are taken whole.
+    toward = (share, target) =>
+      breezeClock > 0
+        ? share + Math.max(-step / settle, Math.min(step / settle, target - share))
+        : target;
+  limbShare = toward(limbShare, breezeTier === "lean" ? 0 : 1);
+  twigShare = toward(twigShare, breezeTier === "high" ? 1 : 0);
+  breezeClock += step;
+  const strength =
+    Math.min(1, breezeClock / ease) * (0.7 + 0.3 * Math.sin((turn * breezeClock) / gust));
   TREE_BREEZE.value.set(
     (turn * limb[1] * breezeClock) % turn,
     (turn * twig[1] * breezeClock) % turn,
-    limb[0] * strength,
-    breezeTier === "high" ? twig[0] * strength : 0,
+    limb[0] * strength * limbShare,
+    twig[0] * strength * twigShare,
   );
   return breezeClock;
 }

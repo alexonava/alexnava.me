@@ -243,14 +243,28 @@ test("the crown moves in a light breeze that pauses with the visitor, and its sh
   }
   assert.ok(limb > 0.9 * TREE_SWAY.limb[0] && limb <= TREE_SWAY.limb[0]);
   assert.ok(TREE_BREEZE.value.w > 0);
-  // Balanced moves the limbs alone; the lean path keeps the crown still.
-  setTreeBreezeTier("balanced");
-  advanceTreeBreeze();
-  assert.ok(TREE_BREEZE.value.z > 0 && TREE_BREEZE.value.w === 0);
-  setTreeBreezeTier("lean");
-  advanceTreeBreeze();
+  // Balanced moves the limbs alone; the lean path keeps the crown still. A tier that changes in
+  // mid-swing settles over a couple of seconds, never in a step, and holds with the breeze's clock.
+  const settle = (tier, seconds = TREE_SWAY.settle + 0.2) => {
+    setTreeBreezeTier(tier);
+    for (let t = 0; t < seconds; t += 1 / 30) {
+      const { z, w } = TREE_BREEZE.value;
+      advanceTreeBreeze({ deltaSeconds: 1 / 30 });
+      assert.ok(Math.abs(TREE_BREEZE.value.z - z) < 0.01, `${tier}: the limbs ease`);
+      assert.ok(Math.abs(TREE_BREEZE.value.w - w) < 0.01, `${tier}: the twigs ease`);
+    }
+  };
+  settle("lean", 0.5);
+  const midway = TREE_BREEZE.value.z;
+  assert.ok(midway > 0 && midway < last);
+  advanceTreeBreeze({ deltaSeconds: 1, motionPaused: true });
+  assert.equal(TREE_BREEZE.value.z, midway, "held with the pause");
+  settle("lean");
   assert.equal(TREE_BREEZE.value.z, 0);
-  setTreeBreezeTier("high");
+  settle("balanced");
+  assert.ok(TREE_BREEZE.value.z > 0 && TREE_BREEZE.value.w === 0);
+  settle("high");
+  assert.ok(TREE_BREEZE.value.w > 0);
   source.resources.forEach((resource) => resource.dispose());
 });
 
