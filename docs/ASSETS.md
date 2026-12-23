@@ -83,18 +83,18 @@ The 512px lossy albedo tile is sRGB and is normalized in the shader by its measu
 
 | File                                         | Pixels    |   Bytes | Tier     | Lit by           |
 | -------------------------------------------- | --------- | ------: | -------- | ---------------- |
-| `cloud-blend-watch.webp`                     | 3072×1344 | 116,804 | high     | The watch        |
-| `cloud-blend-moon.webp`                      | 4096×896  | 105,644 | high     | shared key       |
-| `cloud-blend-close-up.webp`                  | 3072×1152 |  72,724 | high     | Close-up         |
-| `cloud-blend-root-and-lantern.webp`          | 3072×1024 |  86,728 | high     | Root and lantern |
-| `cloud-blend-broken-coast.webp`              | 4096×1024 |  86,832 | high     | The broken coast |
-| `cloud-blend-watch-balanced.webp`            | 1536×672  |  51,268 | balanced | The watch        |
-| `cloud-blend-moon-balanced.webp`             | 2048×448  |  44,990 | balanced | shared key       |
-| `cloud-blend-close-up-balanced.webp`         | 1536×576  |  32,716 | balanced | Close-up         |
-| `cloud-blend-root-and-lantern-balanced.webp` | 1536×512  |  34,828 | balanced | Root and lantern |
-| `cloud-blend-broken-coast-balanced.webp`     | 2048×512  |  35,430 | balanced | The broken coast |
+| `cloud-blend-watch.webp`                     | 3072×1344 | 124,790 | high     | The watch        |
+| `cloud-blend-moon.webp`                      | 4096×896  | 103,572 | high     | shared key       |
+| `cloud-blend-close-up.webp`                  | 3072×1152 |  73,532 | high     | Close-up         |
+| `cloud-blend-root-and-lantern.webp`          | 3072×1024 |  87,000 | high     | Root and lantern |
+| `cloud-blend-broken-coast.webp`              | 4096×1024 |  75,812 | high     | The broken coast |
+| `cloud-blend-watch-balanced.webp`            | 1536×672  |  55,710 | balanced | The watch        |
+| `cloud-blend-moon-balanced.webp`             | 2048×448  |  45,524 | balanced | shared key       |
+| `cloud-blend-close-up-balanced.webp`         | 1536×576  |  31,490 | balanced | Close-up         |
+| `cloud-blend-root-and-lantern-balanced.webp` | 1536×512  |  35,002 | balanced | Root and lantern |
+| `cloud-blend-broken-coast-balanced.webp`     | 2048×512  |  30,126 | balanced | The broken coast |
 
-The high set is 468,732 bytes and the balanced set 199,232. The two sets are one artwork: balanced is a LANCZOS resize to half each way.
+The high set is 464,706 bytes and the balanced set 197,852. The two sets are one artwork: balanced is a LANCZOS resize to half each way.
 
 ## The other looks' plates
 
@@ -220,8 +220,8 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
 | Any one model, high                                                                                                         | 6 MiB (6,291,456)                                  | 2,028,412 (tree) | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
 | Any one model, balanced                                                                                                     | 3 MiB (3,145,728)                                  | 896,532 (tree)   | The same                                                                                  |
-| Complete scene, high: seven models, five slate maps, soil roughness, both optional coast maps and the five blend sky plates | 7.25 MiB (7,602,176)                               | 5,234,556        | `bundle-output`: complete-scene budget, including all optional maps                       |
-| Complete scene, balanced                                                                                                    | 3.5 MiB (3,670,016)                                | 2,095,784        | The same                                                                                  |
+| Complete scene, high: seven models, five slate maps, soil roughness, both optional coast maps and the five blend sky plates | 7.25 MiB (7,602,176)                               | 5,230,530        | `bundle-output`: complete-scene budget, including all optional maps                       |
+| Complete scene, balanced                                                                                                    | 3.5 MiB (3,670,016)                                | 2,094,404        | The same                                                                                  |
 | UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                     | under 36 KiB                                       |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
 | Scene entry and the chunks it imports statically                                                                            | under 844 KiB, exactly two files                   |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
 | `public/og.png`                                                                                                             | opaque, exactly 1200×630, at most 300 KB (300,000) | 298,049          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
