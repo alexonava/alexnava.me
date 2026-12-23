@@ -809,34 +809,34 @@ body.scene-walk-hidden > :not(.scene-shell) {
   opacity: 0;
 }
 
-/* The disc: clipped white-hot, a little warm, flat to its limb. */
+/* The disc: clipped pale gold, flat to its limb. */
 .scene-star > .scene-star__disc {
   border-radius: 50%;
-  background: rgb(252, 251, 244);
+  background: rgb(255, 237, 193);
 }
 
 /* The glow about the limb, two and a half radii out (its box, 40% the limb): the clipped
-   light runs on past the limb, then falls away through gold and is gone by about 2.2 radii. */
+   light runs on past the limb, then falls away through rose gold and is gone by its end. */
 .scene-star > .scene-star__glow {
   border-radius: 50%;
   background: radial-gradient(
     circle closest-side,
-    rgba(255, 254, 247, 0.99) 40%,
-    rgba(255, 254, 246, 0.98) 44%,
-    rgba(255, 251, 236, 0.97) 46%,
-    rgba(255, 242, 214, 0.93) 48%,
-    rgba(255, 223, 185, 0.84) 50%,
-    rgba(255, 207, 166, 0.73) 52%,
-    rgba(255, 197, 153, 0.61) 54%,
-    rgba(255, 191, 147, 0.5) 56%,
-    rgba(255, 184, 132, 0.35) 60%,
-    rgba(255, 178, 127, 0.23) 64%,
-    rgba(255, 167, 116, 0.15) 68%,
-    rgba(255, 152, 96, 0.09) 72%,
-    rgba(255, 140, 80, 0.055) 76%,
-    rgba(255, 140, 80, 0.03) 80%,
-    rgba(255, 140, 80, 0.008) 88%,
-    rgba(255, 140, 80, 0) 100%
+    rgba(255, 233, 185, 0.99) 40%,
+    rgba(255, 230, 183, 0.98) 44%,
+    rgba(255, 226, 181, 0.95) 46%,
+    rgba(255, 218, 179, 0.9) 48%,
+    rgba(255, 206, 176, 0.84) 50%,
+    rgba(255, 196, 172, 0.76) 52%,
+    rgba(255, 190, 169, 0.67) 54%,
+    rgba(255, 187, 166, 0.58) 56%,
+    rgba(255, 184, 163, 0.42) 60%,
+    rgba(255, 180, 159, 0.3) 64%,
+    rgba(255, 176, 154, 0.21) 68%,
+    rgba(255, 171, 150, 0.15) 72%,
+    rgba(255, 165, 144, 0.11) 76%,
+    rgba(255, 160, 140, 0.08) 80%,
+    rgba(255, 154, 136, 0.035) 88%,
+    rgba(255, 150, 132, 0) 100%
   );
 }
 
