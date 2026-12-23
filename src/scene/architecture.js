@@ -158,7 +158,7 @@ if (babelGlintBehind > 0.0) reflectedLight.directSpecular = slateTextKnee(reflec
 // rather than a white outline; the diffuse light is as it was.
 export const BARK_EDGE = Object.freeze({
   turn: 0.5,
-  knee: 1.5,
+  knee: 0.7,
   warm: Object.freeze([1, 0.76, 0.52]),
 });
 export const BARK_EDGE_ROUGHNESS = `{vec3 babelTx=dFdx(normal),babelTy=dFdy(normal);
