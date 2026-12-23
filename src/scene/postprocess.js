@@ -1,5 +1,6 @@
 import {
   AdditiveBlending,
+  Color,
   CustomBlending,
   Group,
   HalfFloatType,
@@ -15,7 +16,13 @@ import {
   WebGLRenderTarget,
   ZeroFactor,
 } from "three";
-import { FILM_TONE, FILM_TONE_GLSL, FILM_TONE_UNIFORM, filmExposure } from "./film-light.js";
+import {
+  FLASH_UNIFORMS,
+  FILM_TONE,
+  FILM_TONE_GLSL,
+  FILM_TONE_UNIFORM,
+  filmExposure,
+} from "./film-light.js";
 import { SOLAR_AUREOLE_GLSL, SOLAR_LOOK } from "./solar-body.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
@@ -346,6 +353,18 @@ export const LENS_FX = Object.freeze({
   // beside it keeps its whole fringe.
   keepStar: 3,
 });
+
+// How far the final pass reads from a pixel's own place, at most (hiddenShare()): the heat's drift
+// in the flame's world units (two octaves of lensFlow()), the fringe as a share of the frame's
+// diagonal, and the last CSS px: the star's fringe, the edge taps and their filtering.
+const LENS_REACH = Object.freeze({
+  heat: 1.5 * LENS_FX.heat.flame.amount,
+  fringe: (0.5 * LENS_FX.aberration.edge) / 1835.76,
+  taps: 4,
+});
+
+// The widescreen bars' colour, cleared under the picture; the final pass's own rows match it.
+const BARS_COLOR = new Color(0.012, 0.014, 0.022);
 
 const lensNumber = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
 const lensVec3 = (values) => `vec3(${values.map(lensNumber).join(", ")})`;
@@ -878,6 +897,13 @@ function getSize(renderer) {
   return new Vector2(1, 1);
 }
 
+// The rows of a frame `height` device pixels tall left between bars of `share` of it at each
+// edge, as a scissor's [first, count]; never fewer than the shares leave.
+export function keepRows(height, share) {
+  const first = Math.max(0, Math.floor(share * height));
+  return [first, Math.max(0, Math.ceil(height) - 2 * first)];
+}
+
 // The composer's scene pass. With samples it draws into its own multisampled
 // target, which Three resolves once per frame, and copies the result into the
 // read buffer. Bloom and grading then draw their full-screen quads into
@@ -924,14 +950,24 @@ class SceneRenderPass extends RenderPass {
 
   render(renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
     const target = this.renderToScreen ? null : this.sampledTarget;
-    if (!target) {
-      super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-      return;
-    }
-    super.render(renderer, writeBuffer, target, deltaTime, maskActive);
+    this.clear = !this.clearWhole(renderer, target ?? readBuffer, true);
+    super.render(renderer, writeBuffer, target ?? readBuffer, deltaTime, maskActive);
+    if (!target) return;
+    this.clearWhole(renderer, readBuffer, false);
     this.copyQuad.material.uniforms.tDiffuse.value = target.texture;
     renderer.setRenderTarget(readBuffer);
     this.copyQuad.render(renderer);
+  }
+
+  // A target drawn between the bars alone (keepRows()) is still cleared whole, the fast clear,
+  // so its hidden rows are empty sky and never a past frame. Returns whether it was.
+  clearWhole(renderer, target, depth) {
+    if (!target.scissorTest || this.renderToScreen) return false;
+    target.scissorTest = false;
+    renderer.setRenderTarget(target);
+    renderer.clear(true, depth, depth);
+    target.scissorTest = true;
+    return true;
   }
 
   dispose() {
@@ -1044,7 +1080,46 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     protectionFrom = 0,
     protectionTarget = 0,
     cssWidth = 0,
-    cssHeight = 0;
+    cssHeight = 0,
+    starPlaced = false;
+
+  // The widescreen bars hide a quarter to a third of a desktop frame, so no pass draws there: the
+  // composer's targets take a scissor between the bars for the frame, wider by what the final
+  // pass reads past a pixel's own place (the focus's disc, the heat's drift, the fringes, a
+  // dissolve's softened mask), and the final pass draws the picture alone over cleared bars. The
+  // kept frame is drawn whole: a dissolve looks up the incoming star in it wherever that stands.
+  // Bloom carries a light behind a bar into the picture, so where it draws, the rows reach past
+  // the star's glow there, and the frame is whole where no shot places the star (the walk) and
+  // under a flash of lightning.
+  function hiddenShare() {
+    const bars = finalUniforms.uBars.value;
+    if (!(bars > 0) || !vignetteGrainPass.enabled || phase === ARMED || !(cssHeight > 0)) return 0;
+    const { uBlur, uBlurNear, uFlame, uLens, uStar } = finalUniforms,
+      heat = uLens.value.x * uFlame.value.w * uFlame.value.z * LENS_REACH.heat,
+      fringe = uLens.value.y * LENS_REACH.fringe * Math.hypot(cssWidth, cssHeight),
+      disc = uBlur.value * Math.max(1, uBlurNear.value),
+      mask = phase === BLENDING ? DISSOLVE_SOFT.radius : 0;
+    let share = bars - mask - heat - (disc + fringe + LENS_REACH.taps) / cssHeight;
+    if (bloomPass?.enabled) {
+      const star = uStar.value,
+        glow = (star.z * SOLAR_LOOK.plane) / 2;
+      if (!starPlaced || FLASH_UNIFORMS.babelFlashLight.value.w > 0) return 0;
+      if (star.w > 0 && star.y > -glow && star.y < 1 + glow)
+        share = Math.min(share, star.y - glow, 1 - star.y - glow);
+    }
+    return Math.max(0, share);
+  }
+  const renderScene = renderPass.render.bind(renderPass);
+  renderPass.render = (passRenderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
+    const share = hiddenShare();
+    for (const target of [writeBuffer, readBuffer, renderPass.sampledTarget]) {
+      if (!target) continue;
+      const [first, count] = keepRows(target.height, share);
+      target.scissor.set(0, first, target.width, count);
+      target.scissorTest = first > 0;
+    }
+    renderScene(passRenderer, writeBuffer, readBuffer, deltaTime, maskActive);
+  };
 
   // The capture adds no draw: on the capture frame grading writes straight
   // into the kept target and the final pass reads it from there, so the
@@ -1083,7 +1158,26 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     );
   };
   const renderFinal = vignetteGrainPass.render.bind(vignetteGrainPass);
+  const barsUnder = new Color();
   vignetteGrainPass.render = (passRenderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
+    // Two rows of each bar stay the shader's own, so its edge falls where it always did.
+    const ratio = passRenderer.getPixelRatio?.() || 1,
+      [first, count] = keepRows(
+        cssHeight * ratio,
+        finalUniforms.uBars.value - 2 / (cssHeight * ratio),
+      ),
+      barred = first > 0 && vignetteGrainPass.renderToScreen;
+    if (barred) {
+      const alpha = passRenderer.getClearAlpha();
+      passRenderer.getClearColor(barsUnder);
+      passRenderer.setRenderTarget(null);
+      passRenderer.setClearColor(BARS_COLOR, 1);
+      passRenderer.clear(true, false, false);
+      passRenderer.setClearColor(barsUnder, alpha);
+      // In CSS pixels; three floors the device rows.
+      passRenderer.setScissor(0, first / ratio, cssWidth, count / ratio);
+      passRenderer.setScissorTest(true);
+    }
     renderFinal(
       passRenderer,
       writeBuffer,
@@ -1091,6 +1185,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       deltaTime,
       maskActive,
     );
+    if (barred) passRenderer.setScissorTest(false);
     capturing = false;
   };
 
@@ -1400,6 +1495,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
         value
           ? uniform.value.set(value[0], value[1], value[2], value[3])
           : uniform.value.set(0, 0, 0, 0);
+      starPlaced = Boolean(star);
       source(finalUniforms.uStar, star);
       source(finalUniforms.uFlame, flame);
       if (keep) finalUniforms.uKeep.value.set(keep[0], 1 - keep[3], keep[2], 1 - keep[1]);

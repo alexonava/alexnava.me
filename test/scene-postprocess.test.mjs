@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AdditiveBlending,
+  Color,
   CustomBlending,
   LinearFilter,
   OneFactor,
@@ -18,6 +19,7 @@ import {
   FILM_TONE_UNIFORM,
   FILM_UNTONE_GLSL,
   FILM_UNTONE_SHOT_GLSL,
+  FLASH_UNIFORMS,
   HORIZON_AIR_UNIFORM,
   HORIZON_SHARE,
   SHOT_LOOK_DEFAULT,
@@ -40,6 +42,7 @@ import {
   LENS_FX,
   TEXT_KNEE,
   LENS_NEAR,
+  keepRows,
   lensSource,
   lensKeepRect,
 } from "../src/scene/postprocess.js";
@@ -1946,6 +1949,188 @@ test("the shot's lens blurs only in film, the bars cut the frame and the grain s
     /float near = max\(max\(centre\.a, lensSample\(map, uv \+ vec2\(uCssTexel\.x, 0\.0\)\)\.a\)/,
   );
   assert.match(shader, /mix\(sum \/ weight, centre\.rgb, step\(0\.8, near\)\)/);
+  pipeline.dispose();
+});
+
+test("the rows between the bars never lose one a bar leaves, at any size", () => {
+  assert.deepEqual(keepRows(900, 0), [0, 900]);
+  assert.deepEqual(keepRows(900, 0.1), [90, 720]);
+  for (const height of [501, 768, 900, 1026.25, 1080, 1473, 2160])
+    for (const share of [0.02, 0.0731, 0.1281, 0.1653, 0.27, 0.49]) {
+      const [first, count] = keepRows(height, share);
+      assert.ok(first <= share * height && first > share * height - 1, `${height} ${share}`);
+      assert.ok(first + count >= height - share * height, `${height} ${share}`);
+    }
+});
+
+test("no pass draws behind the bars: the rows they hide, past the lens's reach, are only cleared", () => {
+  const draws = [];
+  const scissor = { test: false, box: null };
+  const clearColor = new Color(0, 0, 0);
+  let target = null,
+    clearAlpha = 0;
+  // The rows a draw or clear can touch: the target's scissor, or the canvas's.
+  const rows = () => {
+    if (target) return target.scissorTest ? [target.scissor.y, target.scissor.w] : "whole";
+    return scissor.test ? [scissor.box[1], scissor.box[3]] : "whole";
+  };
+  const renderer = {
+    ...createWebGL2Renderer(),
+    autoClear: true,
+    getSize: (size) => size.set(1440, 900),
+    getClearAlpha: () => clearAlpha,
+    getClearColor: (color) => color.copy(clearColor),
+    setClearColor(color, alpha) {
+      clearColor.set(color);
+      clearAlpha = alpha;
+    },
+    clear: (color, depth) =>
+      draws.push(["clear", target, rows(), depth, [...clearColor.toArray(), clearAlpha]]),
+    setRenderTarget: (next) => (target = next),
+    setScissor: (...box) => (scissor.box = box),
+    setScissorTest: (on) => (scissor.test = on),
+    render: (object) =>
+      draws.push([object.isMesh ? object.material.name || "bloom" : "scene", target, rows()]),
+  };
+  const profile = {
+    tier: "high",
+    postprocessGrading: true,
+    postprocessBloom: false,
+    postprocessVignette: true,
+    postprocessGrain: true,
+  };
+  const pipeline = createPostprocessPipeline(renderer, { isScene: true }, {}, profile, {
+    bloom: true,
+    matchMedia: createMatchMedia(),
+  });
+  pipeline.setFilmTreatment(true);
+  const { readBuffer, writeBuffer } = pipeline.composer;
+  const frame = () => {
+    draws.length = 0;
+    pipeline.composer.render(0);
+    assert.equal(scissor.test, false, "the canvas's scissor never outlives its pass");
+    assert.deepEqual([...clearColor.toArray(), clearAlpha], [0, 0, 0, 0], "nor the bars' colour");
+    return draws.slice();
+  };
+  // The scene's first drawn row: 0 when it draws the whole frame.
+  const firstRow = () => {
+    const at = frame().find(([name]) => name === "scene")[2];
+    return at === "whole" ? 0 : at[0];
+  };
+
+  // Without bars every pass draws the whole frame, as it always did.
+  const whole = frame();
+  assert.deepEqual(
+    whole.map(([name, to, at]) => [name, to, at]),
+    [
+      ["clear", readBuffer, "whole"],
+      ["scene", readBuffer, "whole"],
+      ["BabelGradingShader", writeBuffer, "whole"],
+      ["BabelVignetteGrainShader", null, "whole"],
+    ],
+  );
+
+  // 1440x900 hides 148.7 rows at each edge. The scene and the grade keep a few of them for the
+  // final pass's own reads; the final pass draws the picture and the two rows at its edge over
+  // bars already cleared in their colour.
+  const share = (900 - 1440 / 2.39) / 1800;
+  pipeline.setBars(share);
+  const barred = frame();
+  assert.deepEqual(
+    barred.map(([name, to]) => [name, to]),
+    [
+      ["clear", readBuffer],
+      ["scene", readBuffer],
+      ["BabelGradingShader", writeBuffer],
+      ["clear", null],
+      ["BabelVignetteGrainShader", null],
+    ],
+    "no pass is added",
+  );
+  const [clear, scene, grade, bars, final] = barred;
+  assert.deepEqual([clear[2], clear[3]], ["whole", true], "hidden rows hold no past frame");
+  const [first, count] = scene[2];
+  assert.ok(first >= 140 && first <= 145 && count === 900 - 2 * first, `${first} ${count}`);
+  assert.deepEqual(grade[2], scene[2]);
+  assert.deepEqual([bars[2], bars[3], bars[4]], ["whole", false, [0.012, 0.014, 0.022, 1]]);
+  assert.deepEqual(final[2], [146, 608]);
+  assert.match(
+    pipeline.passes.vignetteGrain.material.fragmentShader,
+    /vec3\(\.012, \.014, \.022\), step\(/,
+    "the cleared bars and the shader's rows are one colour",
+  );
+
+  // The focus's disc (and its near softening) and the heat above the flame read further.
+  pipeline.setLens({ blur: 8, near: 2 });
+  assert.equal(firstRow(), first - 16);
+  pipeline.setLens(null);
+  pipeline.setLensSources({ flame: [0.5, 0.5, 0.5, 1] });
+  assert.ok(firstRow() <= first - Math.floor(1.5 * LENS_FX.heat.flame.amount * 0.5 * 900));
+  pipeline.setLensSources();
+  assert.equal(firstRow(), first);
+
+  // The kept frame is whole (the incoming star is looked up in it, bar or not); the dissolve
+  // then reads a softened mask's radius past the picture, and the settled shot no more.
+  pipeline.setTransition({ capture: true, cut: false, progress: 1, zoom: 0.01 });
+  const kept = frame();
+  assert.deepEqual([kept[0][2], kept[0][0]], ["whole", "clear"]);
+  assert.equal(kept.find(([name]) => name === "BabelGradingShader")[2], "whole");
+  assert.deepEqual(kept.at(-1)[2], [146, 608], "the canvas shows only the picture of it");
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.4, zoom: 0.01 });
+  assert.equal(firstRow(), Math.floor((first / 900 - DISSOLVE_SOFT.radius) * 900 + 0.9));
+  pipeline.setTransition({ capture: false, cut: false, progress: 1, zoom: 0 });
+  assert.equal(firstRow(), first);
+
+  // The bars ease in and out with the walk, row by row.
+  for (const eased of [0.75, 0.4, 0.1, 0.02]) {
+    pipeline.setBars(share * eased);
+    const at = firstRow();
+    assert.ok(at < share * eased * 900 && at > share * eased * 900 - 8, `${eased}: ${at}`);
+  }
+  pipeline.setBars(0);
+  assert.deepEqual(frame(), whole);
+
+  // Bloom carries a star behind a bar into the picture, so the rows reach past its glow; a star
+  // in the picture or off the screen costs none. A flash of lightning draws the frame whole.
+  pipeline.setBars(share);
+  pipeline.setLensSources({ star: [0.7, 0.95, 0.02, 1] });
+  assert.equal(firstRow(), first, "without bloom nothing of it shows");
+  pipeline.setQualityProfile({ ...profile, postprocessBloom: true });
+  assert.equal(firstRow(), 0, "its glow passes the screen's edge");
+  const glow = 0.02 * (SOLAR_LOOK.plane / 2);
+  for (const [y, reach] of [
+    [0.9, Math.floor((0.1 - glow) * 900)],
+    [0.12, Math.floor((0.12 - glow) * 900)],
+    [0.5, first],
+    [1.2, first],
+    [-0.2, first],
+  ]) {
+    pipeline.setLensSources({ star: [0.7, y, 0.02, 1] });
+    assert.ok(Math.abs(firstRow() - reach) <= 1, `star at ${y}`);
+  }
+  pipeline.setLensSources({ star: [0, 0, 0, 0] });
+  assert.equal(firstRow(), first, "a star behind the lens draws nothing");
+  pipeline.setLensSources();
+  assert.equal(firstRow(), 0, "a star no shot places (the walk's) may stand anywhere");
+  pipeline.setLensSources({ star: [0.7, 0.5, 0.02, 1] });
+  FLASH_UNIFORMS.babelFlashLight.value.w = 0.4;
+  assert.equal(firstRow(), 0);
+  FLASH_UNIFORMS.babelFlashLight.value.w = 0;
+
+  // A multisampled scene: its own target and the read buffer bloom takes its light from are
+  // both cleared whole, so nothing stale behind a bar can glow.
+  pipeline.setQualityProfile({ ...profile, postprocessBloom: true, postprocessSamples: 4 });
+  const { sampledTarget } = pipeline.passes.render;
+  const sampled = frame().filter(([name]) => !name.startsWith("bloom"));
+  assert.deepEqual(
+    sampled.slice(0, 4).map(([name, to, at]) => [name, to, at]),
+    [
+      ["clear", sampledTarget, "whole"],
+      ["scene", sampledTarget, [first, count]],
+      ["clear", readBuffer, "whole"],
+      ["BabelSceneCopy", readBuffer, [first, count]],
+    ],
+  );
   pipeline.dispose();
 });
 
