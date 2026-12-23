@@ -1100,6 +1100,11 @@ test("the lazy ground shading extends only the slate's program, under its own ke
     // The puddle mirror: its own list, independent of the roots.
     assert.match(fragment, /^uniform vec4 slateDrip, slateFlame;\n[\s\S]*\n#define STANDARD/m);
     assert.match(fragment, /float slateLevel;\nfloat slatePuddle = slateShoreAt\(slateLevel=/);
+    // No ripple turns the mirrored ray into the water, where the sky's capture is dark ground.
+    assert.match(
+      fragment,
+      /if \(slateCoastStudy > \.5\) slateR\.y = abs\(slateR\.y\);\s*else \{ float slateLow = 0\.65\*slateV\.y,/,
+    );
     // In a shot with soft water edges the mirrored sky keeps its displayed hue at its own luminance.
     assert.match(
       fragment,
@@ -3701,6 +3706,16 @@ test("the puddle mirror's restated constants follow their sources", async () => 
   // The drip-line puddles keep SLATE_PUDDLES' roughness and gain; only the lantern's gives up GGX.
   assert.deepEqual([SLATE_PUDDLES.roughness, SLATE_PUDDLES.specular], [0.12, 4]);
   assert.ok(PUDDLE_MIRROR.ggxKeep < 1 && PUDDLE_MIRROR.f0 === 0.02);
+  // The eased floor (terrain-build.js slateLow): level water keeps its ray within a few hundredths,
+  // and a ripple that would point it down never takes it under the floor.
+  const { lowest } = PUDDLE_MIRROR,
+    floored = (y, view = 1) => {
+      const d = y - lowest * view;
+      return lowest * view + 0.5 * (d + Math.sqrt(d * d + 0.01 * view * view));
+    };
+  assert.ok(lowest > 0.4 && lowest < 0.8);
+  assert.ok(Math.abs(floored(1) - 1) < 0.01);
+  for (const y of [-1, -0.2, 0, 0.3]) assert.ok(floored(y) > lowest && floored(y) < lowest + 0.05);
   // The lantern as drawn: 1.98 tall from its 2.48 authoring height; its light
   // at the GLB's luminous centre (both variants).
   assert.equal(LANTERN_IMAGE.scale, 1.98 / LANTERN_AUTHORING_HEIGHT);

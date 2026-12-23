@@ -1858,6 +1858,8 @@ sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, slateSoilTone, mix(${glsl
 export const PUDDLE_MIRROR = Object.freeze({
   // The sky in the water, times its own radiance: the water's Fresnel alone dims it.
   sky: 1,
+  // The lowest a ripple turns the mirrored ray, as a share of the level water's own.
+  lowest: 0.65,
   undulation: 0.006,
   undulationFade: Object.freeze([12, 34]),
   imageSoft: 0.45,
@@ -2225,8 +2227,11 @@ ${
     slateNG = normalize(vec3(-slateG.x-slateGG.x, 1.0, -slateG.y-slateGG.y));
   }
   vec3 slateR = reflect(-slateV, slateN), slateRI = reflect(-slateV, slateNI);
-  // (Off a ripple's far side the coast's low rays would point into the water: they meet the next ripple and leave upward.)
+  // Off a ripple's far side low rays would point into the water, where the sky's capture is only dark ground: they meet
+  // the next ripple and leave upward. (Elsewhere than the coast no ray leaves lower than M.lowest of the level water's,
+  // eased; under the lens those faces drew as black blobs.)
   if (slateCoastStudy > .5) slateR.y = abs(slateR.y);
+  else { float slateLow = ${glsl(M.lowest)}*slateV.y, slateLD = slateR.y-slateLow; slateR.y = slateLow+.5*(slateLD+sqrt(slateLD*slateLD+.01*slateV.y*slateV.y)); }
   float slateF = ${glsl(M.f0)}+${glsl(1 - M.f0)}*pow(1.0-saturate(dot(slateN, slateV)), 5.0), slateRA = max(dot(slateR.xz, slateR.xz), 1e-4), slateRAI = max(dot(slateRI.xz, slateRI.xz), 1e-4);
   // The lantern, found by its light's world position among the point lights.
   vec3 slateLamp = vec3(0.0), slateLampW = vec3(0.0);
