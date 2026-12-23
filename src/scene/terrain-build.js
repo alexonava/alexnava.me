@@ -1,3 +1,4 @@
+import { STACK_SCULPT } from "./stack-sculpt.js";
 import { Box3, BufferAttribute, BufferGeometry, Group, Mesh, Sphere, Vector3 } from "three";
 import { COAST_ALBEDO } from "./coast-detail.js";
 import {
@@ -3632,7 +3633,7 @@ function fallenLeaf(at, length, width, cup, curl, rise, rgb, triangle) {
 // The fine litter (LITTER.fine), appended through `triangle(a, b, c, rgb)`:
 // leaves, clods and grit interleaved, so a draw range cut thins all three.
 // A loose grain's burial is independent of the placement random stream.
-// Keep 40–85% of its original height exposed, with the lower ring in soil.
+// Keep 40â€“85% of its original height exposed, with the lower ring in soil.
 export function loosePebbleBurial(x, z, kind = 0) {
   let hash =
     Math.imul(Math.floor(x * 4096), 374761393) ^
@@ -6270,6 +6271,36 @@ export function* tuckUnderShelf(geometry, cliff, margin = 0.06) {
   return settled;
 }
 
+// Packed in the lazy terrain chunk. The two main remnants share a waterline
+// with the analytic masks, but their actual windows and ledges are open mesh.
+export function* sculptSteps(positions, attrs, normals) {
+  const raw = atob(STACK_SCULPT);
+  const u16 = (i) => raw.charCodeAt(i) + 256 * raw.charCodeAt(i + 1);
+  const end = 2 + u16(0) * 7;
+  const a = new Vector3(),
+    b = new Vector3(),
+    c = new Vector3();
+  function corner(dst, off) {
+    const i = 2 + u16(off) * 7;
+    dst.set(72 + u16(i) / 512, -20 + u16(i + 2) / 2048, 80 + u16(i + 4) / 512);
+    positions.push(dst.x, dst.y, dst.z);
+    // The integral part distinguishes these faces from the other stacks.
+    attrs.push(
+      2 * (dst.x * 0.83 - dst.z * 0.55),
+      (raw.charCodeAt(i + 6) & 128 ? 5 : 3) + (raw.charCodeAt(i + 6) & 127) / 127,
+      dst.y + 12,
+    );
+  }
+  for (let i = end; i < raw.length; i += 6) {
+    corner(a, i);
+    corner(b, i + 2);
+    corner(c, i + 4);
+    b.sub(a).cross(c.sub(a)).normalize();
+    for (let j = 0; j < 3; j++) normals.push(b.x, b.y, b.z);
+    if ((i - end) % 576 === 0) yield;
+  }
+}
+
 // The film terrain. Given the scene's rendering, it builds in slices
 // (inSlices()) and resolves only where the new ground cannot show mid-shot
 // (unseen()); without it (tests), it builds at once. cancelled: the film scene
@@ -6296,6 +6327,7 @@ function* preparedEarthSteps(groundHeight, EARTH, rendering) {
       geometry.userData.riverCoastHeight ?? filmHeight(groundHeight, true),
       tier,
       riverFalls(RIVER_LINE),
+      sculptSteps,
     );
     yield* tuckUnderShelf(geometry, prepared.cliff);
     prepared.tier = tier;

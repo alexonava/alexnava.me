@@ -69,7 +69,7 @@ export function isFingerprintedSource(file) {
   return (
     /^fonts\/[^/]+\.woff2$/.test(path) ||
     /^images\/architecture\/[^/]+\.glb$/.test(path) ||
-    /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+)\.webp$/.test(
+    /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|stack-light-512|cloud-[\w-]+)\.webp$/.test(
       path,
     ) ||
     /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path)
@@ -199,6 +199,7 @@ async function materialAssetManifest() {
   const coast = {};
   for (const [key, name] of [
     ["coastUrl", "coast-detail-256.webp"],
+    ["stackLightUrl", "stack-light-512.webp"],
     ["coastAlbedoUrl", "coast-albedo-512.webp"],
   ]) {
     const bytes = await readFile(join(__dirname, "images", "materials", name)),
@@ -338,6 +339,7 @@ async function buildScriptBundle(
           __BABEL_ARCHITECTURE_URLS__: JSON.stringify(JSON.stringify(urls)),
           __BABEL_MATERIAL_URLS__: JSON.stringify(JSON.stringify(materials.urls)),
           __BABEL_COAST_MATERIAL_URL__: JSON.stringify(materials.coastUrl),
+          __BABEL_STACK_LIGHT_URL__: JSON.stringify(materials.stackLightUrl),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
         }

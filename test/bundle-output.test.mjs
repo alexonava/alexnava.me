@@ -202,6 +202,22 @@ test("model and task preparation, optional effects, the lite ground's noise, Oct
     "scene.walk",
   ]);
   const statics = [...loaded.values()].join("\n");
+  const sculpt = (
+    await readFile(path.join(projectRoot, "src/scene/stack-sculpt.js"), "utf8")
+  ).match(/"([A-Za-z0-9+/=]{80,})"/)[1];
+  assert.equal(Buffer.from(sculpt, "base64").length, 80748);
+  assert.ok(!statics.includes(sculpt.slice(0, 100)));
+  assert.ok(
+    (
+      await readFile(
+        path.join(
+          scriptsDir,
+          lazy.find((file) => file.startsWith("scene.terrain-build.")),
+        ),
+        "utf8",
+      )
+    ).includes(sculpt),
+  );
   const threeMarker = "Multiple instances of Three.js being imported";
   assert.equal(statics.split(threeMarker).length - 1, 1, "Three.js ships exactly once");
   // A statically imported chunk evaluates before the entry's ordered imports
@@ -405,7 +421,7 @@ test("Three.js does not leak into the UI bundle", async () => {
   assert.doesNotMatch(text, /gl_Position/, "app bundle contains Three.js GLSL");
 });
 
-test("the scene requests only slate maps and the three maps in their lazy owners", async () => {
+test("the scene requests only slate maps and the optional maps in their lazy owners", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const scene = await readSceneStatic();
   // The UI requests one map early: the sky plate each tier opens under.
@@ -420,14 +436,14 @@ test("the scene requests only slate maps and the three maps in their lazy owners
     materials.every(
       (name) =>
         name.startsWith("slate-") ||
-        /^(?:coast-(?:detail-256|albedo-512)|cloud-[\w-]+)\.webp$/.test(name),
+        /^(?:coast-(?:detail-256|albedo-512)|stack-light-512|cloud-[\w-]+)\.webp$/.test(name),
     ),
     materials.join(", "),
   );
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:slate-[\w-]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+)\.[a-f0-9]{8}\.webp$/.test(
+      /^(?:slate-[\w-]+|coast-detail-256|coast-albedo-512|stack-light-512|cloud-[\w-]+)\.[a-f0-9]{8}\.webp$/.test(
         name,
       ),
     ),
@@ -437,6 +453,7 @@ test("the scene requests only slate maps and the three maps in their lazy owners
 
 for (const [file, budget, owner] of [
   ["coast-detail-256.webp", 48 * 1024, "scene.terrain-build."],
+  ["stack-light-512.webp", 48 * 1024, "scene.terrain-build."],
   ["coast-albedo-512.webp", 96 * 1024, "scene.terrain-build."],
   ...["watch", "moon", "broken-coast", "close-up", "root-and-lantern"].flatMap((key) => [
     [`cloud-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
@@ -815,6 +832,7 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
     for (const file of [
       ...slateMaps(tier),
       "coast-detail-256.webp",
+      "stack-light-512.webp",
       "coast-albedo-512.webp",
       ...["watch", "moon", "close-up", "root-and-lantern", "broken-coast"].map(
         (key) => `cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,

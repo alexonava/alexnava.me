@@ -170,3 +170,5 @@ The rules for visual, motion and typographic changes. Read them before changing 
   the drifting mist marches in one step and leaves the ground; the ground's noise comes
   from a baked map, the same kind of noise laid out afresh.
   Desktops on the high tier keep all of it.
+
+At the broken coast, keep the opening between the pillar and slab clear. The sea stacks share the waterline of the procedural shore. Their fractures, weathered beds and contact shade come from the sculpt. The low sun brings out the fractured crown while light from the sky preserves detail on the shaded side. The foam on the river breaks along the current as it approaches the lip.

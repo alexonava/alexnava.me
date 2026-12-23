@@ -45,7 +45,8 @@ function evaluator() {
     "sp=6.4",
     "fp=.01",
     "r=0",
-    "s={x:0}",
+    "s={x:0,z:0}",
+    "ch2={x:0}",
     `let foam=${initial};${gate.replace(/\bfloat\b/g, "let").replace(/\b(sqrt|min)\(/g, "Math.$1(")};return clamp(foam,0,1);`,
   );
 }
@@ -136,7 +137,7 @@ test("unresolved coastal chop converges to its measured mean while resolved valu
 test("profile zero and water beyond the fourteen-unit support preserve the old foam exactly", () => {
   const evaluate = evaluator();
   const run = (profile, ra, s, l, c = 1) =>
-    evaluate(profile, ra, s, c, 0.7, { x: 0.15 }, l, 8, smoothstep, mix, Math.max, clamp);
+    evaluate(profile, ra, s, c, 0.7, { x: 0.15, y: 0 }, l, 8, smoothstep, mix, Math.max, clamp);
   for (const s of [0, 0.1, 0.22, 0.5, 0.85, 1])
     for (const l of [0, 0.1, 0.5, 1])
       for (const c of [0, 0.2, 0.8, 1]) {
@@ -163,7 +164,7 @@ test("profile zero and water beyond the fourteen-unit support preserve the old f
       0,
       0.7,
       1,
-      { x: chop },
+      { x: chop, y: 0 },
       lace,
       8,
       smoothstep,
@@ -175,7 +176,7 @@ test("profile zero and water beyond the fourteen-unit support preserve the old f
       6.4,
       0.01,
       0,
-      { x: streak },
+      { x: streak, z: 0 },
     );
   assert.equal(brink(-0.6, 0.9), 0, "dark water between the streaks at the very edge");
   assert.ok(brink(0.7, 0.9) > 0.45, "their foam gathers there");

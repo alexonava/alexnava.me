@@ -12,7 +12,7 @@ import {
   riverFalls,
   stackGeometry,
 } from "../src/scene/ocean.js";
-import { filmHeight, RIVER_LINE } from "../src/scene/terrain-build.js";
+import { filmHeight, RIVER_LINE, sculptSteps } from "../src/scene/terrain-build.js";
 
 const context = { window: { BabelSite: {} } };
 vm.runInNewContext(
@@ -179,4 +179,39 @@ test("successful preparation transfers ownership and closing its iterator cannot
   prepared.cliff.dispose();
   prepared.stacks.dispose();
   assert.deepEqual([...buffers.values()], [1, 1]);
+});
+
+test("the delivered stacked rock retains its split, tide band and geometry caps on both tiers", () => {
+  for (const tier of ["high", "balanced"]) {
+    const steps = coastGeometrySteps(height, tier, drop, sculptSteps);
+    let result;
+    do result = steps.next();
+    while (!result.done);
+    const { cliff, stacks } = result.value;
+    try {
+      const { position, normal, aCliff } = stacks.attributes;
+      assert.equal(position.count, 8700 * 3);
+      assert.ok(
+        cliff.index.count / 3 + position.count / 3 <= coastGeometrySettings(tier).maxTriangles,
+      );
+      let lit = 0,
+        submerged = 0;
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i),
+          y = position.getY(i),
+          z = position.getZ(i);
+        assert.ok(x > 78 && x < 185 && z > 88 && z < 167 && y > -20 && y < 9);
+        assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-5);
+        const code = aCliff.getY(i);
+        assert.ok((code >= 3 && code <= 4) || (code >= 5 && code <= 6));
+        if (code >= 5) lit++;
+        if (y < -12) submerged++;
+      }
+      assert.equal(lit, 5540 * 3);
+      assert.ok(submerged > 500);
+    } finally {
+      cliff.dispose();
+      stacks.dispose();
+    }
+  }
 });

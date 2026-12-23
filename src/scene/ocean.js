@@ -17,6 +17,7 @@ import {
 import {
   COAST_ALBEDO,
   COAST_DETAIL,
+  createStackLight,
   createCoastAlbedo,
   createCoastDetail,
 } from "./coast-detail.js";
@@ -594,6 +595,9 @@ refl*=1.-${glsl(sea.shade)}*b;glit*=1.-${glsl(sea.shade)}*b;
 // up (body: deep water's albedo), clouded by the surf's sand and bubbles near the
 // rock (turbid, fading out over turbidReach units), in drifting plumes.
 vec3 c=mix(${glslVec(...sea.body)},${glslVec(...sea.turbid)},(1.-smoothstep(${glsl(sea.turbidReach[0])},${glsl(sea.turbidReach[1])},z))*(.55+.45*seaNoise(P.xz/7.+seaTime*vec2(.05,-.03))))*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))*(1.-F)+refl+glit;
+// Shadow cuts out the direct reflection. The suspended sand still
+// receives light through adjacent sunlit water, especially in shallows.
+c+=(1.-seaSun)*(1.-F)*(.45+.55*smoothstep(.1,.6,seaKey.y))*vec3(.044,.052,.068)*(1.-.5*b);
 // White water at the cliffs' foot: swells breaking against the rock, broken along it, and a far mean where they fall under pixels.
 float sf=0.;
 ${stacksSurfGlsl()}
@@ -1447,7 +1451,7 @@ export const coastGeometrySettings = (tier = "high") =>
 // The film's existing slice scheduler prepares this exact pair while detached.
 // Closing the iterator frees completed or partly packed geometry; a successful
 // return transfers both buffers to the coastal owner, with no later rebuild.
-export function* coastGeometrySteps(height, tier = "high", drop = null) {
+export function* coastGeometrySteps(height, tier = "high", drop = null, sculpt = null) {
   const settings = coastGeometrySettings(tier),
     notch = fallsNotch(drop);
   let cliff,
@@ -1456,7 +1460,7 @@ export function* coastGeometrySteps(height, tier = "high", drop = null) {
   try {
     cliff = yield* cliffGeometrySteps(height, settings.cliff, 190, notch);
     yield;
-    stacks = yield* stackGeometrySteps(settings.stacks);
+    stacks = yield* stackGeometrySteps(settings.stacks, SEA.level, sculpt);
     finished = true;
     return { cliff, stacks };
   } finally {
@@ -1523,7 +1527,7 @@ export function stackWaterlineProfile(stacks, k) {
 export function stackGeometry(stacks = STACKS, level = SEA.level) {
   return finishGeometry(stackGeometrySteps(stacks, level));
 }
-function* stackGeometrySteps(stacks = STACKS, level = SEA.level) {
+function* stackGeometrySteps(stacks = STACKS, level = SEA.level, sculpt = null) {
   const positions = [],
     attrs = [],
     normals = [],
@@ -1531,135 +1535,137 @@ function* stackGeometrySteps(stacks = STACKS, level = SEA.level) {
     edgeA = new Vector3(),
     edgeB = new Vector3(),
     average = new Vector3();
-  for (let k = 0; k < stacks.list.length; k++) {
-    const stack = stacks.list[k];
-    const [, , height, half, stretch] = stack,
-      { c, U, Y, W } = stackFrame(stack),
-      { base, sides, rings } = stacks,
-      slab = stretch > 2;
-    const point = (lu, ly, lw) => [
-      c[0] + U[0] * lu + Y[0] * ly + W[0] * lw,
-      level + U[1] * lu + Y[1] * ly + W[1] * lw,
-      c[1] + U[2] * lu + Y[2] * ly + W[2] * lw,
-    ];
-    // Ring r's points: a ragged section (broad lumps and fine fractures, so the
-    // outline never reads as a polygon, even veiled in mist), its middle
-    // wandering, ledged now and then, a stack tapering up. Broad ledges follow
-    // height, independent of tessellation, and end unevenly around the rock.
-    const ring = (r) => {
-      const v = r / rings,
-        ly = -base + (height + base) * v,
-        taper = slab ? 1 : 1 - 0.28 * v * v,
-        ledge = smooth(0.42, 0.7, fbm(k * 3.1, v * 3)),
-        // Its beds, by height: each a little fuller or leaner, meeting over its top fifth.
-        du = (fbm(k * 5.3, v * 3.1) - 0.5) * half * stretch * 0.35,
-        dw = (fbm(k * 6.1 + 2, v * 3.1) - 0.5) * half * 0.35;
-      const points = [...Array(sides).keys()].map((j) => {
-        const a = (j / sides) * 2 * Math.PI,
-          ca = Math.cos(a),
-          sa = Math.sin(a),
-          bedAt = (ly + 9 * k + 0.35 * sa) / stacks.bed,
-          bi = Math.floor(bedAt),
-          full = (b) =>
-            1 +
-            0.16 *
-              (hash(k * 17 + b, 8.1) - 0.5) *
-              smooth(0.2, 0.65, noise2(k * 3 + ca, b * 0.7 + sa)),
-          bed = full(bi) + (full(bi + 1) - full(bi)) * smooth(0.8, 1, bedAt - bi),
-          cover = smooth(
-            0.3,
-            0.7,
-            noise2(k * 7.2 + Math.cos(a) * 1.3, Math.sin(a) * 1.3 + v * 1.1),
-          ),
-          rad =
-            (stackOutline(k, a, v) +
-              0.12 * (fbm(k * 13 + ca * 1.8, v * 4.1 + sa * 1.8) - 0.5) +
-              0.06 * (noise2(k * 31 + ca * 3.1, v * 9.3 + sa * 3.1) - 0.5)) *
-            taper *
-            bed *
-            (1 - 0.12 * ledge * cover),
-          // The top ring is broken: its points stand at ragged heights.
-          crown =
-            smooth(0.78, 1, v) *
-            ((fbm(k * 7 + ca * 1.3, 5.1 + sa * 1.3) - 0.5) * (slab ? 5 : 3.4) +
-              (k === 3 ? 1.8 * Math.cos(2 * (a - 0.4)) - 1.1 : 0));
-        return {
-          p: point(
-            du + Math.cos(a) * half * stretch * rad,
-            ly + crown,
-            dw + Math.sin(a) * half * rad,
-          ),
-          arc: k * 50 + a * half * (1 + stretch),
-          up: ly + crown,
-        };
-      });
-      // The last column closes on the first point, its grain carried on round
-      // (no seam); it shades as that point.
-      points.forEach((point) => (point.key = point));
-      return [
-        ...points,
-        {
-          p: points[0].p,
-          arc: k * 50 + 2 * Math.PI * half * (1 + stretch),
-          up: points[0].up,
-          key: points[0],
-        },
+  if (sculpt) yield* sculpt(positions, attrs, normals);
+  else
+    for (let k = 0; k < stacks.list.length; k++) {
+      const stack = stacks.list[k];
+      const [, , height, half, stretch] = stack,
+        { c, U, Y, W } = stackFrame(stack),
+        { base, sides, rings } = stacks,
+        slab = stretch > 2;
+      const point = (lu, ly, lw) => [
+        c[0] + U[0] * lu + Y[0] * ly + W[0] * lw,
+        level + U[1] * lu + Y[1] * ly + W[1] * lw,
+        c[1] + U[2] * lu + Y[2] * ly + W[2] * lw,
       ];
-    };
-    const faces = [],
-      adjoining = new Map();
-    const face = (a, b, d) => {
-      edgeA.fromArray(b.p).sub(edgeB.fromArray(a.p));
-      edgeB.fromArray(d.p).sub(average.fromArray(a.p));
-      const points = [a, b, d],
-        normal = edgeA.cross(edgeB).normalize().clone();
-      faces.push({ points, normal });
-      points.forEach((vertex) => {
-        const { p, arc, up } = vertex;
-        positions.push(...p);
-        // Its height up the stack itself (always past 1), so its beds lean as it does.
-        attrs.push(arc, 2, 1 + stacks.base + Math.max(up, -stacks.base));
-        const key = vertex.key ?? vertex;
-        if (!adjoining.has(key)) adjoining.set(key, []);
-        adjoining.get(key).push(normal);
-      });
-    };
-    let below = ring(0);
-    for (let r = 1; r <= rings; r++) {
-      const above = ring(r);
-      for (let j = 0; j < sides; j++) {
-        face(below[j], below[j + 1], above[j]);
-        face(below[j + 1], above[j + 1], above[j]);
+      // Ring r's points: a ragged section (broad lumps and fine fractures, so the
+      // outline never reads as a polygon, even veiled in mist), its middle
+      // wandering, ledged now and then, a stack tapering up. Broad ledges follow
+      // height, independent of tessellation, and end unevenly around the rock.
+      const ring = (r) => {
+        const v = r / rings,
+          ly = -base + (height + base) * v,
+          taper = slab ? 1 : 1 - 0.28 * v * v,
+          ledge = smooth(0.42, 0.7, fbm(k * 3.1, v * 3)),
+          // Its beds, by height: each a little fuller or leaner, meeting over its top fifth.
+          du = (fbm(k * 5.3, v * 3.1) - 0.5) * half * stretch * 0.35,
+          dw = (fbm(k * 6.1 + 2, v * 3.1) - 0.5) * half * 0.35;
+        const points = [...Array(sides).keys()].map((j) => {
+          const a = (j / sides) * 2 * Math.PI,
+            ca = Math.cos(a),
+            sa = Math.sin(a),
+            bedAt = (ly + 9 * k + 0.35 * sa) / stacks.bed,
+            bi = Math.floor(bedAt),
+            full = (b) =>
+              1 +
+              0.16 *
+                (hash(k * 17 + b, 8.1) - 0.5) *
+                smooth(0.2, 0.65, noise2(k * 3 + ca, b * 0.7 + sa)),
+            bed = full(bi) + (full(bi + 1) - full(bi)) * smooth(0.8, 1, bedAt - bi),
+            cover = smooth(
+              0.3,
+              0.7,
+              noise2(k * 7.2 + Math.cos(a) * 1.3, Math.sin(a) * 1.3 + v * 1.1),
+            ),
+            rad =
+              (stackOutline(k, a, v) +
+                0.12 * (fbm(k * 13 + ca * 1.8, v * 4.1 + sa * 1.8) - 0.5) +
+                0.06 * (noise2(k * 31 + ca * 3.1, v * 9.3 + sa * 3.1) - 0.5)) *
+              taper *
+              bed *
+              (1 - 0.12 * ledge * cover),
+            // The top ring is broken: its points stand at ragged heights.
+            crown =
+              smooth(0.78, 1, v) *
+              ((fbm(k * 7 + ca * 1.3, 5.1 + sa * 1.3) - 0.5) * (slab ? 5 : 3.4) +
+                (k === 3 ? 1.8 * Math.cos(2 * (a - 0.4)) - 1.1 : 0));
+          return {
+            p: point(
+              du + Math.cos(a) * half * stretch * rad,
+              ly + crown,
+              dw + Math.sin(a) * half * rad,
+            ),
+            arc: k * 50 + a * half * (1 + stretch),
+            up: ly + crown,
+          };
+        });
+        // The last column closes on the first point, its grain carried on round
+        // (no seam); it shades as that point.
+        points.forEach((point) => (point.key = point));
+        return [
+          ...points,
+          {
+            p: points[0].p,
+            arc: k * 50 + 2 * Math.PI * half * (1 + stretch),
+            up: points[0].up,
+            key: points[0],
+          },
+        ];
+      };
+      const faces = [],
+        adjoining = new Map();
+      const face = (a, b, d) => {
+        edgeA.fromArray(b.p).sub(edgeB.fromArray(a.p));
+        edgeB.fromArray(d.p).sub(average.fromArray(a.p));
+        const points = [a, b, d],
+          normal = edgeA.cross(edgeB).normalize().clone();
+        faces.push({ points, normal });
+        points.forEach((vertex) => {
+          const { p, arc, up } = vertex;
+          positions.push(...p);
+          // Its height up the stack itself (always past 1), so its beds lean as it does.
+          attrs.push(arc, 2, 1 + stacks.base + Math.max(up, -stacks.base));
+          const key = vertex.key ?? vertex;
+          if (!adjoining.has(key)) adjoining.set(key, []);
+          adjoining.get(key).push(normal);
+        });
+      };
+      let below = ring(0);
+      for (let r = 1; r <= rings; r++) {
+        const above = ring(r);
+        for (let j = 0; j < sides; j++) {
+          face(below[j], below[j + 1], above[j]);
+          face(below[j + 1], above[j + 1], above[j]);
+        }
+        below = above;
+        if (r % 2 === 0) yield;
       }
-      below = above;
-      if (r % 2 === 0) yield;
-    }
-    // The cap: broken, a little domed.
-    // Its peak follows the top ring's wandering middle. Separate vertices
-    // keep the cap's broken rim sharp even where a side join is shallow.
-    const rim = below.slice(0, sides),
-      mid = [0, 1, 2].map((i) => rim.reduce((sum, { p }) => sum + p[i], 0) / sides),
-      top = {
-        p: [mid[0], mid[1] + (k === 3 ? -2.1 : 0.4 * fbm(k, 9.1)) * Y[1], mid[2]],
-        arc: k * 50,
-        up: rim.reduce((sum, { up }) => sum + up, 0) / sides,
-      },
-      cap = rim.map(({ p, arc, up }) => ({ p, arc, up }));
-    cap.push({ p: cap[0].p, arc: below[sides].arc, up: cap[0].up, key: cap[0] });
-    for (let j = 0; j < sides; j++) face(cap[j], cap[j + 1], top);
-    yield;
-    for (let i = 0; i < faces.length; i++) {
-      const { points, normal } = faces[i];
-      for (const vertex of points) {
-        average.set(0, 0, 0);
-        for (const other of adjoining.get(vertex.key ?? vertex))
-          if (normal.dot(other) >= crease) average.add(other);
-        average.normalize();
-        normals.push(average.x, average.y, average.z);
+      // The cap: broken, a little domed.
+      // Its peak follows the top ring's wandering middle. Separate vertices
+      // keep the cap's broken rim sharp even where a side join is shallow.
+      const rim = below.slice(0, sides),
+        mid = [0, 1, 2].map((i) => rim.reduce((sum, { p }) => sum + p[i], 0) / sides),
+        top = {
+          p: [mid[0], mid[1] + (k === 3 ? -2.1 : 0.4 * fbm(k, 9.1)) * Y[1], mid[2]],
+          arc: k * 50,
+          up: rim.reduce((sum, { up }) => sum + up, 0) / sides,
+        },
+        cap = rim.map(({ p, arc, up }) => ({ p, arc, up }));
+      cap.push({ p: cap[0].p, arc: below[sides].arc, up: cap[0].up, key: cap[0] });
+      for (let j = 0; j < sides; j++) face(cap[j], cap[j + 1], top);
+      yield;
+      for (let i = 0; i < faces.length; i++) {
+        const { points, normal } = faces[i];
+        for (const vertex of points) {
+          average.set(0, 0, 0);
+          for (const other of adjoining.get(vertex.key ?? vertex))
+            if (normal.dot(other) >= crease) average.add(other);
+          average.normalize();
+          normals.push(average.x, average.y, average.z);
+        }
+        if (i % 96 === 95) yield;
       }
-      if (i % 96 === 95) yield;
     }
-  }
   yield;
   const geometry = new BufferGeometry();
   let finished = false;
@@ -1746,7 +1752,7 @@ export function stacksSurfGlsl(stacks = STACKS, sea = SEA) {
   return `float se=1e4;vec2 sq=vec2(1.,0.);
 ${near.join("\n")}
 if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-sd*max(se,0.));float e=se,facing=.5+.5*dot(sd,${glslVec(...seaward)}),breaks=seaWash(sg,0.),torn=.6*seaNoise(P.xz*1.3+seaTime*vec2(.05,-.04))+.4*seaNoise(P.zx*3.1-seaTime*vec2(.07,.05)),ragged=e+.34*(torn-.5),body=(1.-smoothstep(.02,.25+1.1*facing,ragged))*mix(.15,1.,facing)*(.3+.7*breaks),splash=max(.55*(1.-smoothstep(0.,${glsl(stacks.surf)}*(.35+.9*facing),e)),seaWash(sg,max(e,0.)*${glsl(sea.surf.reach / stacks.surf)}/(.35+.9*facing)))*facing,tail=(1.-smoothstep(.25,${glsl(stacks.surf)}*(.4+1.1*(1.-facing)),e))*smoothstep(.2,.85,breaks)*.32*(1.-facing);
-sf=max(body,max(splash,tail))*mix(.25,1.,smoothstep(.3,.62,torn));}`;
+sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));}`;
 }
 
 // The falls' spray, then the low mist and the drifting mist, at a point vW of the
@@ -1791,6 +1797,8 @@ uniform sampler2D coastDetail;
 uniform float coastDetailOn;
 uniform sampler2D coastAlbedo;
 uniform float coastAlbedoOn;
+uniform sampler2D stackLight;
+uniform float stackLightOn;
 uniform mat4 projectionMatrix;
 varying vec3 vW, vN, vRock;
 varying vec4 vSlateClip;
@@ -1823,6 +1831,9 @@ float px=max(fwidth(run),fwidth(up)),f1=1.-smoothstep(.35,1.1,px/1.3),f2=1.-smoo
 vec3 n1=vec3(0.),n2=n1,n3=n1;if(f1>0.)n1=seaNoiseD(q);if(f2>0.)n2=seaNoiseD(q*3.1+7.);if(f3>0.)n3=seaNoiseD(q*9.7+3.);
 n1=vec3(mix(.5,n1.x,f1),n1.yz*f1);n2=vec3(mix(.5,n2.x,f2),n2.yz*f2);n3=vec3(mix(.5,n3.x,f3),n3.yz*f3);
 float yb=coastBedPhase(vC.x,up,${glsl(cliff.bed)});
+// Weathering eats into each bed at different rates. Break up the seams
+// with the same band-limited noise as the worn faces, without moving the lip.
+yb+=(1.-stack)*side*(.23*(n1.x-.5)+.09*(n2.x-.5)+.036*(n3.x-.5));
 float bi=floor(yb),bf=fract(yb);
 float detail=(1.-smoothstep(.06,.3,px))*side,exposed=smoothstep(.25,.75,seaNoise(vec2(vC.x/11.,up/3.7)));
 // The beds' own tones hold out to the farthest stacks, where the joints have gone.
@@ -1841,7 +1852,11 @@ float joint=min(jf,1.-jf)*7.3*(.6+.8*seaNoise(vec2(up*1.7,ji))),plane=min(bf,1.-
 float fu=ub*3.1+hb,fine=(1.-smoothstep(.01,.04+px,min(fract(fu),1.-fract(fu))*7.3/3.1))*smoothstep(.5,.8,seaHash(vec2(floor(fu),bi*2.)))*.5*(1.-smoothstep(.02,.06,px));
 crack=max(fine,max((1.-smoothstep(.02,.11+2.*px,joint))*smoothstep(.15+.4*stack,.55+.4*stack,seaHash(vec2(ji,mix(floor(bi/3.),bi,stack)+1.5))),(1.-smoothstep(.015,.07+2.*px,plane))*exposed*smoothstep(.3,.75,seaNoise(vec2(vC.x/5.,bi))))*(1.-smoothstep(.03,.16,px)))*detail;
 }
-if(side>0.)crack=max(crack,.75*coastFracture(vC.x,up,vC.y)*side);
+if(side>0.){
+  float eroded=vC.x+(.42*(n1.x-.5)+.24*(n2.x-.5))*(1.-stack);
+  crack=max(crack,coastFracture(eroded,up,vC.y)*side*(.22+.67*n2.x));
+  crack*=mix(.4,1.,smoothstep(.15,.76,.62*n1.x+.38*n3.x));
+}
 vec3 alb=mix(${glslVec(...dark)},${glslVec(...pale)},.5+.16*(hb-.5)*detail+.16*(n2.x-.5))*(.94+.12*n3.x);
 // The scan is already linear from sRGB storage. Normalize its measured mean
 // to the same stone reflectance as the shelf, preserving local colour and
@@ -1853,7 +1868,7 @@ if(strata>0.){float yt=(up+.45*seaNoise(vec2(vC.x/6.,4.1))+.6*seaNoise(vec2(vC.x
 float ft=fract(yt),thin=mix(seaHash(vec2(floor(yt),4.7)),seaHash(vec2(floor(yt)+1.,4.7)),smoothstep(.82,1.,ft));
 alb*=1.+(${glsl(CLIFF_STONE.beds[0])}*(mix(seaHash(vec2(bi,3.3)),seaHash(vec2(bi+1.,3.3)),smoothstep(.88,1.,bf))-.5)+${glsl(CLIFF_STONE.beds[1])}*(thin-.5))*strata;}
 // Broad weathering over the face, then the cracks and each bed's shaded underside.
-alb*=(.94+.12*seaNoise(vec2(vC.x/8.,up/5.)))*(1.-.5*crack)*mix(1.,.86+.14*smoothstep(0.,.35,bf),strata);
+alb*=(1.+(.12+.24*side)*(seaNoise(vec2(vC.x/8.,up/5.))-.5))*(1.-.5*crack)*mix(1.,.86+.14*smoothstep(0.,.35,bf),strata);
 // Stains washed down the face under its ledges.
 alb*=1.-mix(.16,.07,stack)*side*smoothstep(.55,.85,seaNoise(vec2(run*1.4,up*mix(.13,.4,stack))));
 // The shelf takes the plain's dust up to the break, so it meets the terrain without a seam; the stacks stand dark with spray.
@@ -1866,14 +1881,14 @@ float hs=vW.y-vSeaY+.7*seaNoise(vec2(vC.x*.6,vRock.y*.2+3.3));
 alb*=mix(1.,${glsl(STACKS.wet)},stack)*mix(vec3(1.),mix(${glslVec(...STACKS.weedTone)},vec3(1.),smoothstep(${glsl(STACKS.weed - 0.5)},${glsl(STACKS.weed + 0.5)},hs)),stack);
 vec3 t=normalize(mix(cross(n,vec3(0.,1.,0.)),cross(n,vec3(0.,0.,1.)),top)+1e-4),bt=cross(t,n);
 // Each block's own facet, and the bed's lip tipped up to the light, its underside down.
-n=normalize(n+(t*(hb-.5)*.24+bt*(hc-.5)*.2+vec3(0.,smoothstep(.72,1.,bf)*.16-(1.-smoothstep(0.,.3,bf))*.12,0.)*exposed)*detail+(t*(n1.y*.5+n2.y*.35+n3.y*.15)+bt*(n1.z*.5+n2.z*.35+n3.z*.15))*.24);
+n=normalize(n+(t*(hb-.5)*.24+bt*(hc-.5)*.2+vec3(0.,smoothstep(.72,1.,bf)*.16-(1.-smoothstep(0.,.3,bf))*.12,0.)*exposed)*detail+(t*(n1.y*.5+n2.y*.35+n3.y*.15)+bt*(n1.z*.5+n2.z*.35+n3.z*.15))*mix(.42,.24,stack));
 // A single small, mipmapped scan adds pitting and worn stone, in the rock's
 // existing basis. The data map never changes the established stone colours.
 float rockRough=.8;
 if(coastDetailOn>.5){
 // On the face and on the tops each its own projection, blended by the slope, so it never stretches.
 vec3 scan=mix(texture2D(coastDetail,vec2(run,up)/${glsl(COAST_DETAIL.tile)}).rgb,texture2D(coastDetail,vRock.xz/${glsl(COAST_DETAIL.tile)}).rgb,top);vec2 xy=scan.rg*2.-1.;
-float relief=(1.-smoothstep(.06,.24,px))*.48;
+float relief=(1.-smoothstep(.06,.24,px))*mix(.66,.48,stack);
 n=normalize(n*sqrt(max(.15,1.-dot(xy,xy)*relief*relief))+(t*xy.x+bt*xy.y)*relief);
 rockRough=scan.b;}
 // The fault studies reveal the dry upper mineral planes with the existing
@@ -1890,12 +1905,26 @@ vec3 light=seaLight(n,babelFlash.x*(1.-b));
 // Under the high key a face is lit by what stands before it too: more of the sky's own light,
 // and the key's off the lit shelf and the water (a low sun only skims them: the rock stands dark).
 if(side>0.)light+=side*(mix(${glsl(CLIFF_STONE.sky[0])},${glsl(CLIFF_STONE.sky[1])},stack)*smoothstep(.1,.5,seaKey.y)*(light-seaKeyColor*max(dot(n,seaKey),0.)*seaSun/SEA_PI)+${glsl(CLIFF_STONE.bounce)}*seaKeyColor*max(seaKey.y,0.)/SEA_PI);
+// The joints in the cliff face catch skylight on their upper edge and
+// deepen with the spray. Reuse the existing fracture and erosion samples.
+// Scoured recesses retain moisture in broken vertical runs below the ledges.
+float scour=smoothstep(.22,.74,.48*n1.x+.32*n2.x+.2*n3.x);
+alb*=1.-side*(1.-stack)*detail*(.21*crack+.39*(1.-scour));
 vec3 c=alb*light;
 // A wet foot's dull sheen of the sky.
 vec3 E=normalize(cameraPosition-vW),R=reflect(-E,n);R.y=max(R.y,.1);
 c+=wet*seaEnv(normalize(R),.25+.4*rockRough)*(.09+.04*(1.-rockRough))*pow(1.-max(dot(n,E),0.),3.);
 // The moon's sheen: broad on the dry rock, tighter and brighter where it is wet.
 c+=seaGGX(n,E,mix(.6,.18,wet),.04)*mix(.2,1.,wet)*(1.-.8*b);
+// Skylight reaches exposed ledges while the recessed seams lose diffuse bounce.
+// A thin rim of low sunlight grazes the crests and broken edges.
+if(vC.y>2.5){
+  float exposure=clamp(vC.y-(vC.y>4.5?5.:3.),0.,1.);
+  float ridge=smoothstep(.35,.86,exposure);
+  float rim=pow(1.-clamp(dot(E,n),0.,1.),3.)*max(dot(n,seaKey),0.);
+  c*=mix(.16,1.25,exposure)*(.87+.3*n.y);
+  c+=seaKeyColor*(.03+mix(1.5,.64,smoothstep(.12,.25,seaKey.y))*rim)*ridge*max(dot(n,seaKey),0.)*seaSun*(1.-b);
+}
 // The river's last run over the shelf to the lip (riverFalls(): lip xz, half-width; flow), dark fast
 // water whitening at the lip, across the whole shelf (inland of it the terrain paints the river).
 if(cliffRiver.w>0.&&vC.y<.03){
@@ -1916,6 +1945,23 @@ ${landMist(lib)}
 float far=length(vW-cameraPosition)-${glsl(SEA.air.rock[1])};
 if(far>0.){vec3 air=seaEnv(normalize(vec3(-E.x,.12,-E.z)),.6);
 c=mix(c,mix(air,vec3(dot(air,vec3(.2126,.7152,.0722))),.4),${glsl(SEA.air.rock[0])}*(1.-exp(-far/${glsl(SEA.air.rock[2])}))*(1.-${glsl(SEA.shade)}*b));}
+// A fixed model-space projector transfers only irradiance from the fine
+// sculpt. Geometry, moving water and silhouettes still come from this view.
+// Let the other bearings, low tide and a flash keep the dynamic lighting.
+if(vC.y>4.5 && stackLightOn>.5 && seaKey.y<.14){
+  // The bake camera saw the desktop estate translated down 7.5 feet.
+  // Project the original mesh in that frame even when a portrait layout
+  // lifts the entire estate. Using vW here paints a dark band on the crown.
+  vec4 P=vec4(vRock.x,vRock.y-7.5,vRock.z,1.);
+  vec2 uv=vec2(dot(P,vec4(-2.38209382,-0.05487018,1.67851798,82.99488254)),
+    dot(P,vec4(0.45872711,2.77535410,0.82416996,-75.43947698))) /
+    dot(P,vec4(0.47880382,-0.17530800,0.86024067,-76.43707289));
+  float datum=texture2D(stackLight,clamp(uv,.002,.998)).r;
+  float key=.16+3.*datum*datum*datum;
+  vec3 baked=vec3(key,key*.625,key*.55)*mix(vec3(1.),vec3(1.,.82,.5),smoothstep(.43,1.1,key));
+  float blend=.91*smoothstep(.06,.26,datum)*smoothstep(-.1,.7,vW.y-vSeaY)*(1.-clamp(babelFlash.x,0.,1.));
+  c=mix(c,baked,blend);
+}
 gl_FragColor=vec4(c,${SEA_SHARED.layer});
 }`;
 }
@@ -1942,6 +1988,8 @@ export function createCliff({
     cliff = suppliedCliff ?? settings.cliff,
     uniforms = sharedUniforms(lib, clock, plunge),
     notch = fallsNotch(drop);
+  uniforms.stackLight = { value: null };
+  uniforms.stackLightOn = { value: 0 };
   uniforms.coastDetail = { value: null };
   uniforms.coastDetailOn = { value: 0 };
   uniforms.coastAlbedo = { value: null };
@@ -1994,6 +2042,17 @@ vSlateClip=gl_Position;
   stacks.receiveShadow = false;
   mesh.add(stacks);
   mesh.onBeforeRender = stacks.onBeforeRender = update;
+  const stackLight = createStackLight({
+    tier: rendering?.assetTier ?? rendering?.tier ?? "high",
+    apply(texture) {
+      uniforms.stackLight.value = texture;
+      uniforms.stackLightOn.value = 1;
+    },
+    reset() {
+      uniforms.stackLightOn.value = 0;
+      uniforms.stackLight.value = null;
+    },
+  });
   const detail = createCoastDetail({
     tier: rendering?.assetTier ?? rendering?.tier ?? "high",
     apply(texture) {
@@ -2046,13 +2105,16 @@ vSlateClip=gl_Position;
     material,
     setActive(active) {
       detail.setActive(active);
+      stackLight.setActive(active);
       albedo.setActive(active);
     },
     take(state) {
       detail.take(state);
+      stackLight.take(state);
       albedo.take(state);
     },
     dispose() {
+      stackLight.dispose();
       albedo.dispose();
       detail.dispose();
       mesh.removeFromParent();
@@ -2642,6 +2704,10 @@ float coastRaft=clamp(coastPacket*mix(.55,1.35,coastLace),0.,1.),coastTorn=mix(.
 // At the brink the foam the current already carries gathers and whitens, tongues of
 // dark water running out between its streaks: never a bar held along the edge.
 coastRaft=max(coastRaft,${glsl(rapids.brink[2])}*coastCrest*mix(.3,smoothstep(.35,.8,.5+.5*s.x),smoothstep(1.5,3.,min(${glsl(1 / SA)},sp/${glsl(ST)})/fp))*coastChop*coastTorn);
+// Break the rafts into fine, advected threads. The second chop octave
+// is already sampled for the normal. Fade it before it becomes subpixel.
+float thread=mix(.48,smoothstep(.1,.86,.43+.44*ch2.x+.18*ch1.y+.16*s.z),smoothstep(1.5,3.,${glsl(1 / CB)}/fp));
+coastRaft*=mix(.23+.63*thread,.88+.12*thread,coastCrest);
 foam=mix(foam,coastRaft,1.-smoothstep(${glsl(W5)},${glsl(R)},ra));
 }
 `
