@@ -85,7 +85,7 @@ import {
   setMistTier,
 } from "./drifting-mist.js";
 import { CLOUD_TEXT_REACH, createEstateSkyMaterial } from "./estate-sky.js";
-import { STAR_LAYER } from "./depth-layers.js";
+import { SKY_CODE, STAR_LAYER } from "./depth-layers.js";
 import { createPerfReadout } from "./perf-readout.js";
 import { createSceneRendering } from "./rendering.js";
 import { createShotLevels } from "./shot-levels.js";
@@ -509,6 +509,7 @@ const GROUND_WAIT_S = 6;
             const lightning = createLightning({
               lib: {
                 STAR_LAYER,
+                SKY_CODE,
                 CLOUD_TEXT_REACH,
                 MIST_UNIFORMS,
                 FLASH_GROUND,

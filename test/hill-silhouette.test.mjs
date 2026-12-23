@@ -885,8 +885,9 @@ test("hidden, on a cut or still the ranges land at once; otherwise they fade in 
     else delete globalThis.getComputedStyle;
   }
   // The fade itself: frame time (steps of at most 0.1 s) ramps a constant
-  // alpha that blends colour and depth-layer code alike over what the canvas
-  // shows, then the material's own blending (none) returns.
+  // alpha that blends the colour over what the canvas shows and raises the
+  // depth-layer code by the same share from the sky's 0, whatever mark the sky holds
+  // there (depth-layers.js SKY_MARK); then the material's own blending (none) returns.
   const now = performance.now,
     times = [0, 16, 5000, 5016, 5116, 5216, 5316, 5416, 5516, 5616, 5716, 5816, 5916, 6016, 6032];
   const seen = [],
@@ -901,8 +902,8 @@ test("hidden, on a cut or still the ranges land at once; otherwise they fade in 
     assert.deepEqual([fading.blendEquation, fading.blendEquationAlpha], [100, 100]);
     assert.deepEqual(
       [fading.blendSrc, fading.blendDst, fading.blendSrcAlpha, fading.blendDstAlpha],
-      [213, 214, 213, 214],
-      "constant alpha for colour and the layer code alike",
+      [213, 214, 213, 200],
+      "constant alpha for the colour and for the layer code from 0",
     );
     const camera = new PerspectiveCamera(45, 1.6, 0.1, 500);
     camera.updateMatrixWorld();

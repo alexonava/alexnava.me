@@ -420,8 +420,9 @@ export function boltPath(config, seed, az, top, flip = 1) {
 // The bolt: segments as quads widened on screen to a fixed pixel width, drawn
 // at the far plane (behind the ranges, which cover its foot, and everything
 // else), blended by max so its joints never double, marking the star's layer in
-// alpha (depth-layers.js) so the grade leaves it whole.
-function createBolt(layer) {
+// alpha (depth-layers.js) over the sky's own code (`skyCode`, its mark on high: a max would
+// take the mark away) so the grade leaves it whole.
+function createBolt(layer, skyCode) {
   const vertices = BOLT_SEGMENTS * 4;
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(new Float32Array(vertices * 3), 3));
@@ -446,6 +447,7 @@ function createBolt(layer) {
     uniforms: {
       uViewport: { value: new Vector2(800, 450) },
       uLevel: { value: 0 },
+      uSkyCode: skyCode,
       uGrow: { value: 0 },
       uCore: { value: 1 },
       uHalo: { value: 6 },
@@ -475,7 +477,7 @@ gl_Position=a;
 vAcross=aInfo.x; vGlow=aGlow; vArrive=aInfo.z; vWidth=aInfo.w;
 }`,
     fragmentShader: `
-uniform float uLevel, uGrow, uCore, uHalo, uGlow;
+uniform float uLevel, uGrow, uCore, uHalo, uGlow, uSkyCode;
 uniform vec3 uColor;
 varying float vAcross, vGlow, vArrive, vWidth, vAlong, vLength;
 void main(){
@@ -483,7 +485,7 @@ float px=abs(vAcross)*uHalo*vWidth, core=uCore*vWidth;
 // Round caps: past an end the distance counts as across it, so bends join smoothly.
 px=length(vec2(px,max(max(-vAlong,vAlong-vLength),0.)));
 float c=(exp(-px*px/(core*core))+uGlow*exp(-px*px/(uHalo*uHalo*vWidth*vWidth*.16)))*vGlow*uLevel*step(vArrive,uGrow);
-gl_FragColor=vec4(uColor*c,min(c,1.)*${layer});
+gl_FragColor=vec4(uColor*c,min(c,1.)*${layer}+uSkyCode);
 }`,
   });
   const mesh = new Mesh(geometry, material);
@@ -530,7 +532,7 @@ function writeBolt(mesh, segments) {
 // is on, `shot()` the shot on screen and `cutIn()` the seconds until the tour's next
 // capture (Infinity without one). `config` defaults to LIGHTNING. A lazy chunk, it
 // imports only Three.js: `lib` lends the entry's shared values it reads and writes,
-// by their names (depth-layers.js STAR_LAYER, estate-sky.js CLOUD_TEXT_REACH,
+// by their names (depth-layers.js STAR_LAYER and SKY_CODE, estate-sky.js CLOUD_TEXT_REACH,
 // drifting-mist.js MIST_UNIFORMS, film-light.js FLASH_GROUND and
 // FLASH_UNIFORMS).
 export function createLightning({
@@ -547,7 +549,8 @@ export function createLightning({
   skyRadius = 130,
   date = new Date(),
 }) {
-  const { STAR_LAYER, CLOUD_TEXT_REACH, MIST_UNIFORMS, FLASH_GROUND, FLASH_UNIFORMS } = lib;
+  const { STAR_LAYER, SKY_CODE, CLOUD_TEXT_REACH, MIST_UNIFORMS, FLASH_GROUND, FLASH_UNIFORMS } =
+    lib;
   // In season, by the calendar month the scene starts in.
   const season = !config.months || config.months.includes(date.getMonth() + 1);
   let tier = profile.tier === "balanced" ? "balanced" : "high",
@@ -563,7 +566,7 @@ export function createLightning({
     return perShot.get(name);
   }
   // Out of season no bolt is built, so its program never links.
-  const bolt = parent && season ? createBolt(STAR_LAYER) : null;
+  const bolt = parent && season ? createBolt(STAR_LAYER, SKY_CODE) : null;
   if (bolt) parent.add(bolt);
   let time = 0,
     disposed = false,

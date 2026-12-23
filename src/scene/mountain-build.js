@@ -991,9 +991,10 @@ export function sectorsInView(camera) {
 // seconds of drawn frames (each frame's step at most 0.1 s, so a hidden or
 // paused page resumes where it left off). The fade blends the mountain
 // material by a constant alpha over what the canvas already shows there (the
-// sky and its clouds), its depth-layer code too, so the grade's sky-only
+// sky and its clouds); its depth-layer code rises by the same share from the sky's 0 (whose
+// own mark on high, depth-layers.js SKY_MARK, it replaces), so the grade's sky-only
 // cel step and ink (postprocess.js) ease off with the colour and no band pops.
-// Literal three constants (CustomBlending 5, AddEquation 100,
+// Literal three constants (CustomBlending 5, AddEquation 100, ZeroFactor 200,
 // ConstantAlphaFactor 213, OneMinusConstantAlphaFactor 214) keep this chunk
 // from growing the shared three exports; the material's own blending (none)
 // returns once the ranges are whole. False, doing nothing, without a mesh or
@@ -1019,7 +1020,7 @@ export function showRanges(mesh, ranges, seconds = 0) {
       blendSrc: 213,
       blendDst: 214,
       blendSrcAlpha: 213,
-      blendDstAlpha: 214,
+      blendDstAlpha: 200,
       blendAlpha: 0,
     });
   ranges.setDrawRange(0, whole);

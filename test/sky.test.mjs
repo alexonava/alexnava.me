@@ -29,7 +29,7 @@ import {
   SOLAR_LOOK,
   SOLAR_RADIUS,
 } from "../src/scene/solar-body.js";
-import { STAR_LAYER } from "../src/scene/depth-layers.js";
+import { DEPTH_LAYER, SKY_CODE, STAR_LAYER } from "../src/scene/depth-layers.js";
 import { createSceneAtmosphere } from "../src/scene/atmosphere.js";
 import {
   CLOUD_TEXT_GLSL,
@@ -319,11 +319,14 @@ test("estate sky keeps one world-space shell, the golden gradient alone until a 
   assert.equal(material.depthWrite, false);
   assert.match(material.vertexShader, /modelMatrix \* vec4\(position/);
   assert.match(material.fragmentShader, /if \(uFilm>.5\)/);
-  // The opaque film shell writes the sky's depth layer; the baseline keeps its opacity.
+  // The opaque film shell writes the sky's depth layer, by the one uniform high's pipeline marks
+  // it with (scene-postprocess.test.mjs); the baseline keeps its opacity.
   assert.match(
     material.fragmentShader,
-    /gl_FragColor=uFilm>\.5\?vec4\(col\*0\.9,0\.0\):vec4\(col,0\.9\);/,
+    /gl_FragColor=uFilm>\.5\?vec4\(col\*0\.9,uSkyCode\):vec4\(col,0\.9\);/,
   );
+  assert.equal(material.uniforms.uSkyCode, SKY_CODE);
+  assert.equal(SKY_CODE.value, Number(DEPTH_LAYER.sky));
   assert.equal(material.uniforms.uCloudMap.value, null);
   assert.equal(material.uniforms.uCloudMix.value, 0);
   assert.ok(material.fragmentShader.includes(CLOUD_GLSL));

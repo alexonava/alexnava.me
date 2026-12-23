@@ -20,7 +20,7 @@ import {
   outsideKept,
   skyDirection,
 } from "../src/scene/lightning.js";
-import { STAR_LAYER } from "../src/scene/depth-layers.js";
+import { SKY_CODE, STAR_LAYER } from "../src/scene/depth-layers.js";
 import { CLOUD_TEXT_REACH } from "../src/scene/estate-sky.js";
 import {
   FLASH_GROUND,
@@ -35,6 +35,7 @@ import { flat, source } from "./support/code.mjs";
 // The entry's shared values the lazy chunk borrows (index.js `lib`).
 const lib = {
   STAR_LAYER,
+  SKY_CODE,
   CLOUD_TEXT_REACH,
   MIST_UNIFORMS,
   FLASH_GROUND,
@@ -287,6 +288,9 @@ test("a flash lights the film's materials, the ground and the mist, then nothing
   assert.equal(rig.lightning.state.event.bolt, true);
   assert.equal(rig.bolt.visible, true);
   assert.ok(rig.bolt.geometry.drawRange.count > 0);
+  // Blended by max, its alpha stands on the sky's own code: on high the mark survives it.
+  assert.equal(rig.bolt.material.uniforms.uSkyCode, SKY_CODE);
+  assert.ok(rig.bolt.material.fragmentShader.includes(`min(c,1.)*${STAR_LAYER}+uSkyCode);`));
   assert.ok(rig.bolt.material.uniforms.uLevel.value > 1);
   rig.step(1.5);
   assert.equal(rig.lightning.state.level, 0, "gone after the event");
@@ -667,7 +671,7 @@ test("index.js fetches the lightning only in season and wires it in film, by sho
   );
   assert.ok(
     index.includes(
-      "lib: { STAR_LAYER, CLOUD_TEXT_REACH, MIST_UNIFORMS, FLASH_GROUND, FLASH_UNIFORMS },",
+      "lib: { STAR_LAYER, SKY_CODE, CLOUD_TEXT_REACH, MIST_UNIFORMS, FLASH_GROUND, FLASH_UNIFORMS },",
     ),
   );
   assert.ok(index.includes("film: () => filmActive,"));

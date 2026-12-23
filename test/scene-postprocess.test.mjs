@@ -12,7 +12,13 @@ import {
   Vector3,
   ZeroFactor,
 } from "three";
-import { DEPTH_LAYER, STAR_LAYER } from "../src/scene/depth-layers.js";
+import {
+  DEPTH_LAYER,
+  SKY_CODE,
+  SKY_MARK,
+  SKY_SHARE_GLSL,
+  STAR_LAYER,
+} from "../src/scene/depth-layers.js";
 import {
   FILM_TONE,
   FILM_TONE_GLSL,
@@ -32,6 +38,7 @@ import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
 import { GOLDEN_SKY } from "../src/scene/estate-sky.js";
 import { SOLAR_LOOK } from "../src/scene/solar-body.js";
 import {
+  CLEAN_EDGES,
   createPostprocessPipeline,
   DISSOLVE_BRUSH,
   DISSOLVE_SOFT,
@@ -459,6 +466,156 @@ test("a multisampled scene resolves once and is copied into the read buffer", ()
   pipeline.dispose();
 });
 
+// The nearest half-float, as the multisampled target and its resolve store a value.
+const half = (v) => {
+  if (!v) return 0;
+  const step = 2 ** (Math.max(-14, Math.floor(Math.log2(Math.abs(v)))) - 10);
+  return Math.round(v / step) * step;
+};
+const skyShare = new Function(
+  "a",
+  "ceil",
+  SKY_SHARE_GLSL.slice(SKY_SHARE_GLSL.indexOf("{") + 1, SKY_SHARE_GLSL.lastIndexOf("}")),
+);
+
+test("a resolved pixel tells how many of its samples were sky, and its codes come back whole", () => {
+  // Every four samples a pixel can hold: the sky, its star and glow, and the nearer layers.
+  const samples = [
+    [SKY_MARK, 0],
+    [SKY_MARK + STAR_LAYER, STAR_LAYER],
+    [SKY_MARK + 2 * STAR_LAYER, 2 * STAR_LAYER],
+    ...[DEPTH_LAYER.mountains, DEPTH_LAYER.ground, 1].map((code) => [Number(code), Number(code)]),
+  ];
+  const mean = (list, at) => list.reduce((sum, sample) => sum + sample[at], 0) / 4;
+  for (const a of samples)
+    for (const b of samples)
+      for (const c of samples)
+        for (const d of samples) {
+          const pixel = [a, b, c, d],
+            alpha = half(
+              mean(
+                pixel.map(([written]) => [half(written)]),
+                0,
+              ),
+            ),
+            share = skyShare(alpha, Math.ceil);
+          assert.equal(share, pixel.filter(([written]) => written < 0).length / 4);
+          // The scene's copy takes the mark off again.
+          assert.ok(Math.abs(alpha - SKY_MARK * share - mean(pixel, 1)) < 0.003);
+        }
+  assert.equal(skyShare(0, Math.ceil), 0, "an unmarked sky has no share to split");
+  assert.equal(half(SKY_MARK), SKY_MARK, "a whole sky pixel's code is exact");
+});
+
+test("the sky is marked and edges are taken apart only in film, while the scene multisamples", () => {
+  const high = { postprocessGrading: true, postprocessSamples: 4 },
+    balanced = { postprocessGrading: true, postprocessSamples: 0 };
+  const build = (profile) =>
+    createPostprocessPipeline(createWebGL2Renderer(), {}, {}, profile, {
+      matchMedia: createMatchMedia(),
+    });
+  const pipeline = build(high),
+    { grading, render } = pipeline.passes,
+    state = () => [grading.uniforms.uEdges.value, grading.uniforms.tCover.value, SKY_CODE.value];
+  assert.equal(grading.material.defines.CLEAN_EDGES, 1);
+  assert.deepEqual(state(), [0, null, 0], "not outside the film");
+  pipeline.setFilmTreatment(true);
+  assert.deepEqual(state(), [1, render.sampledTarget.texture, SKY_MARK]);
+  // The copy takes the mark off, so the bloom, the lens and the cut read the plain codes.
+  assert.ok(
+    flat(render.copyQuad.material.fragmentShader).includes(
+      `gl_FragColor = texture2D(tDiffuse, vUv); gl_FragColor.a -= ${SKY_MARK} * skyShare(gl_FragColor.a);`,
+    ),
+  );
+  // A drop to balanced leaves no mark behind and frees the target it read; back up, all returns.
+  pipeline.setQualityProfile(balanced);
+  assert.deepEqual(state(), [0, null, 0]);
+  pipeline.setQualityProfile(high);
+  assert.deepEqual(state(), [1, render.sampledTarget.texture, SKY_MARK]);
+  pipeline.setFilmTreatment(false);
+  assert.deepEqual(state(), [0, null, 0]);
+  pipeline.setFilmTreatment(true);
+  pipeline.dispose();
+  assert.equal(SKY_CODE.value, 0, "a disposed pipeline leaves the sky unmarked");
+  // A startup tier without samples never carries the code, so balanced and lean pay nothing.
+  const lean = build(balanced);
+  lean.setFilmTreatment(true);
+  assert.equal(lean.passes.grading.material.defines.CLEAN_EDGES, undefined);
+  assert.equal(SKY_CODE.value, 0);
+  const shader = lean.passes.grading.material.fragmentShader;
+  assert.ok(shader.includes("float share = splitEdge(front, back);"));
+  assert.doesNotMatch(
+    shader.replace(/#ifdef CLEAN_EDGES[^]*?(?:#else|#endif)/g, ""),
+    /splitEdge|tCover|uEdges|textureSize/,
+    "all of it stands behind the define",
+  );
+  lean.dispose();
+});
+
+test("an edge pixel shows its two surfaces' own tones laid together, not the tone of their average", () => {
+  const pipeline = createPipeline({ postprocessGrading: true });
+  const shader = flat(pipeline.passes.grading.material.fragmentShader);
+  // What the pass computes, run below on whole surfaces; only nearer codes and
+  // the sky with its star are read as whole.
+  for (const line of [
+    "if (share > 0.9 || (!sky && (code < 0.34 || wholeLayer(code)))) return 0.0;",
+    "if (whole && tap.a > code) near = min(near, tap.a);",
+    `if (sky ? tap.a < ${CLEAN_EDGES.sky} : whole && tap.a > 0.3 && tap.a < code) {`,
+    "if (n < 0.5) return 0.0; back = sum / n; if (!sky) share = (near - code) / (near - back.a);",
+    "front = vec4(max(front.rgb - share * back.rgb, 0.0) / (1.0 - share), sky ? min(code / (1.0 - share), 1.0) : near);",
+    "vec4 front = texel, back; float share = splitEdge(front, back); vec3 color = develop(front, ink, halo);",
+    "color = mix(color, develop(back, ink, halo), share);",
+    "texel.a = share < 0.5 || front.a > 0.8 ? front.a : back.a;",
+  ])
+    assert.ok(shader.includes(line), line);
+  // The star's code and its glow's still read as sky, a quarter of the ranges over the sky does not.
+  assert.ok(
+    2 * STAR_LAYER < CLEAN_EDGES.sky && CLEAN_EDGES.sky < Number(DEPTH_LAYER.mountains) / 4,
+  );
+  const whole = (code) => Math.abs(((code * 3 + 0.5) % 1) - 0.5) < 0.02;
+  for (const code of Object.values(DEPTH_LAYER).map(Number)) assert.ok(whole(code));
+  assert.ok(whole(1));
+  // Portrait's tone on bark against the warm sky, and the lit layers over each other.
+  const tone = [1.6 * filmExposure(), 1.85, 0.3],
+    mix = (a, b, t) => a * (1 - t) + b * t,
+    oetf = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055),
+    show = (scene) => {
+      const { balance, saturation, shade } = FILM_TONE,
+        x = scene.map((v, i) => v * tone[0] * balance[i]),
+        l = 0.2126 * x[0] + 0.7152 * x[1] + 0.0722 * x[2],
+        kept = mix(shade.saturation, saturation, glslSmoothstep(shade.from, shade.to, l)),
+        t = l ** tone[1] / (l ** tone[1] + tone[2]);
+      return x.map((v) => oetf((mix(l, v, kept) * t) / l));
+    };
+  const sky = [194, 125, 83].map((v) => v / 255),
+    bark = [0.1, 0.07, 0.05],
+    ground = [0.9, 0.6, 0.4],
+    level = (c) => c.map((v) => Math.round(v * 255));
+  const pixel = (nearer, farther, cover, isSky) => {
+    const nearCode = 1,
+      farCode = isSky ? 0 : Number(DEPTH_LAYER.ground),
+      light = nearer.map((v, i) => half(mix(farther[i], v, cover))),
+      marked = half(mix(isSky ? SKY_MARK : farCode, nearCode, cover));
+    let share = skyShare(marked, Math.ceil);
+    const code = marked - SKY_MARK * share;
+    if (!isSky) share = (nearCode - code) / (nearCode - farCode);
+    const front = light.map((v, i) => Math.max(v - share * farther[i], 0) / (1 - share));
+    return show(front).map((v, i) => mix(v, isSky ? farther[i] : show(farther)[i], share));
+  };
+  assert.deepEqual(level(pixel(bark, sky, 0.25, true)), [151, 99, 67]);
+  for (const cover of [0.25, 0.5, 0.75])
+    for (const [farther, isSky] of [
+      [sky, true],
+      [ground, false],
+    ]) {
+      const film = show(bark).map((v, i) => mix(isSky ? farther[i] : show(farther)[i], v, cover));
+      pixel(bark, farther, cover, isSky).forEach((v, i) =>
+        assert.ok(Math.abs(v - film[i]) < 1.5 / 255, `${cover} over ${isSky ? "sky" : "ground"}`),
+      );
+    }
+  pipeline.dispose();
+});
+
 test("bloom keeps its CSS-pixel resolution while the composer follows device pixels", () => {
   let ratio = 1;
   const renderer = { ...createRendererMock(), getPixelRatio: () => ratio };
@@ -585,7 +742,12 @@ test("film keeps continuous cloud shade while preserving the classic grade's lay
   // The sky's soft highlight shoulder from 0.75 rolls off toward white before the clamp.
   assert.match(
     shader,
-    /vec3 over = max\(color - 0\.75, 0\.0\);\s*color = mix\(color, min\(color, 0\.75\) \+ 0\.25 \* \(1\.0 - exp\(-over \/ 0\.25\)\), uLayerRelief \* \(1\.0 - scene\)\);\s*gl_FragColor = vec4\(clamp\(color, 0\.0, 1\.0\), texel\.a\);/,
+    /vec3 over = max\(color - 0\.75, 0\.0\);\s*color = mix\(color, min\(color, 0\.75\) \+ 0\.25 \* \(1\.0 - exp\(-over \/ 0\.25\)\), uLayerRelief \* \(1\.0 - scene\)\);\s*return clamp\(color, 0\.0, 1\.0\);\s*\}/,
+  );
+  // One surface's grade (develop()), drawn once a pixel, with its layer's code passed on.
+  assert.match(
+    shader,
+    /#else\s*vec3 color = develop\(texel, ink, halo\);\s*#endif\s*gl_FragColor = vec4\(color, texel\.a\);\s*\}\s*$/,
   );
   // The post ink, in film, only where the pixel and its four neighbours are all
   // sky (the clouds' own edges): no outline on the subjects, mountains or ground.
@@ -594,7 +756,10 @@ test("film keeps continuous cloud shade while preserving the classic grade's lay
     shader,
     /float skyInk = mix\(1\.0, \(1\.0 - smoothstep\(0\.0, 0\.006, texel\.a\)\) \* \(1\.0 - step\(0\.006, nearest\)\), uLayerRelief\);/,
   );
-  assert.match(shader, /clamp\(inkContour \* uInkMix \* skyInk \* inkWeight, 0\.0, 1\.0\)\);/);
+  assert.match(shader, /ink = clamp\(inkContour \* uInkMix \* skyInk \* inkWeight, 0\.0, 1\.0\);/);
+  assert.ok(
+    shader.includes("if (uInkMix > 0.0) color = mix(color, vec3(0.035, 0.055, 0.095), ink);"),
+  );
   // With uLayerRelief 0 every film factor is 1: the grade of every other view is unchanged.
   pipeline.dispose();
 });
@@ -2132,6 +2297,23 @@ test("no pass draws behind the bars: the rows they hide, past the lens's reach, 
     ],
   );
   pipeline.dispose();
+
+  // From a startup tier that multisamples, the grade reads an edge's neighbours too.
+  const edges = createPostprocessPipeline(
+    renderer,
+    { isScene: true },
+    {},
+    { ...profile, postprocessSamples: 4 },
+    { matchMedia: createMatchMedia() },
+  );
+  edges.setFilmTreatment(true);
+  edges.setBars(share);
+  draws.length = 0;
+  edges.composer.render(0);
+  const [low, rowsLeft] = draws.find(([name]) => name === "scene")[2];
+  assert.equal(low, first - CLEAN_EDGES.reach);
+  assert.equal(rowsLeft, count + 2 * CLEAN_EDGES.reach);
+  edges.dispose();
 });
 
 test("the film look: halation where bloom draws, a print toe, midtone grain, and a gate weave, no canvas over the sky", () => {
@@ -2152,12 +2334,11 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   const grading = pipeline.passes.grading.material.fragmentShader;
   // Both land before the soft shoulder, which stays the last step.
   const shoulder = grading.indexOf("vec3 over = max(color - 0.75, 0.0);");
-  assert.ok(grading.indexOf("clamp(halo * uHalation * warm, 0.0, 1.0)") < shoulder);
+  assert.ok(grading.indexOf("color = 1.0 - (1.0 - color) * (1.0 - halo);") > 0);
+  assert.ok(grading.indexOf("color = 1.0 - (1.0 - color) * (1.0 - halo);") < shoulder);
   // Without halation (no bloom, or before the film) its tap is never read.
   assert.ok(
-    flat(grading).includes(
-      "if (uHalation != vec3(0.0)) { vec3 halo = texture2D(tHalation, vUv).rgb;",
-    ),
+    flat(grading).includes("if (uHalation != vec3(0.0)) { halo = texture2D(tHalation, vUv).rgb;"),
   );
   // Only warm light bleeds: the halo's weight eases in with its red's lead over its blue.
   assert.match(
@@ -2168,7 +2349,12 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   // It rolls off and is screened over the frame: never past white, never added raw.
   assert.ok(
     flat(grading).includes(
-      "halo /= 1.0 + max(halo.r, max(halo.g, halo.b)); color = 1.0 - (1.0 - color) * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));",
+      "halo /= 1.0 + max(halo.r, max(halo.g, halo.b)); halo = clamp(halo * uHalation * warm, 0.0, 1.0);",
+    ),
+  );
+  assert.ok(
+    flat(grading).includes(
+      "if (uHalation != vec3(0.0)) color = 1.0 - (1.0 - color) * (1.0 - halo);",
     ),
   );
   assert.ok(grading.indexOf("uPrintTint * uPrint.x") < shoulder);

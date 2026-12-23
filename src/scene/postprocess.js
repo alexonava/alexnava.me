@@ -9,7 +9,6 @@ import {
   OneFactor,
   ShaderMaterial,
   SrcAlphaFactor,
-  UniformsUtils,
   Vector2,
   Vector3,
   Vector4,
@@ -23,6 +22,7 @@ import {
   FILM_TONE_UNIFORM,
   filmExposure,
 } from "./film-light.js";
+import { SKY_CODE, SKY_MARK, SKY_SHARE_GLSL } from "./depth-layers.js";
 import { SOLAR_AUREOLE_GLSL, SOLAR_LOOK } from "./solar-body.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
@@ -97,6 +97,50 @@ export const SKY_INK = Object.freeze({
   scale: 9,
 });
 
+// Clean edges, on high: its pixels average four samples in the scene's light, but film shows each
+// sample's own tone, and a bright sky averaged with dark bark before the curve comes out as a
+// dull rim. So the grade takes an edge pixel apart, tones its two surfaces on their own and
+// lays them together by their shares of it. The share is the sky's mark (depth-layers.js) or,
+// where a nearer layer meets a farther one, how far the pixel's code lies between theirs. The farther
+// surface is read from the nearest pixels it fills alone, at most `reach` device pixels away,
+// and the nearer one is what it leaves of this pixel. Two surfaces of one layer keep their
+// average, as does a pixel with nothing whole beside it.
+export const CLEAN_EDGES = Object.freeze({ reach: 3, sky: 0.077 });
+const CLEAN_EDGES_GLSL = `uniform sampler2D tCover;
+uniform float uEdges;
+${SKY_SHARE_GLSL}
+// Whether a code is a layer's own, no average of two.
+bool wholeLayer(float code) {
+  return abs(fract(code * 3.0 + 0.5) - 0.5) < 0.02;
+}
+// The farther surface's share of the pixel, its light in \`back\` and the nearer one's in \`front\`.
+float splitEdge(inout vec4 front, out vec4 back) {
+  back = front;
+  if (uEdges < 0.5) return 0.0;
+  float code = front.a, share = skyShare(texture2DLodEXT(tCover, vUv, 0.0).a), near = 1.0, n = 0.0;
+  bool sky = share > 0.0;
+  if (share > 0.9 || (!sky && (code < 0.34 || wholeLayer(code)))) return 0.0;
+  vec2 texel = 1.0 / vec2(textureSize(tDiffuse, 0));
+  vec4 sum = vec4(0.0);
+  for (int ring = 1; ring <= ${CLEAN_EDGES.reach} && n < 0.5; ring++)
+    for (int y = -1; y <= 1; y++)
+      for (int x = -1; x <= 1; x++) {
+        vec4 tap = texture2DLodEXT(tDiffuse, vUv + vec2(x, y) * float(ring) * texel, 0.0);
+        bool whole = wholeLayer(tap.a);
+        if (whole && tap.a > code) near = min(near, tap.a);
+        // The sky with its star reads at most ${CLEAN_EDGES.sky}; a quarter of the ranges over it reads more.
+        if (sky ? tap.a < ${CLEAN_EDGES.sky} : whole && tap.a > 0.3 && tap.a < code) {
+          sum += tap;
+          n += 1.0;
+        }
+      }
+  if (n < 0.5) return 0.0;
+  back = sum / n;
+  if (!sky) share = (near - code) / (near - back.a);
+  front = vec4(max(front.rgb - share * back.rgb, 0.0) / (1.0 - share), sky ? min(code / (1.0 - share), 1.0) : near);
+  return share;
+}`;
+
 const GRADING_SHADER = {
   name: "BabelGradingShader",
   uniforms: {
@@ -116,6 +160,9 @@ const GRADING_SHADER = {
     uPrint: { value: new Vector2(0, 0.12) },
     uPrintTint: { value: new Vector3(1, 1, 1) },
     uInkVary: { value: new Vector2(0, 9) },
+    // Clean edges: the multisampled scene, whose alpha still holds the sky's mark, and 1 where it is drawn.
+    tCover: { value: null },
+    uEdges: { value: 0 },
   },
   vertexShader: PASS_VERTEX_SHADER,
   fragmentShader: /* glsl */ `
@@ -150,9 +197,12 @@ vec3 saturateColor(vec3 color, float amount) {
   float luma = dot(color, vec3(0.299, 0.587, 0.114));
   return mix(vec3(luma), color, amount);
 }
+#ifdef CLEAN_EDGES
+${CLEAN_EDGES_GLSL}
+#endif
 
-void main() {
-  vec4 texel = texture2D(tDiffuse, vUv);
+// One surface's light as the film shows it, under the ink and the halation of its place.
+vec3 develop(vec4 texel, float ink, vec3 halo) {
   float scene = uLayerRelief * uTone.w * smoothstep(0.17, 0.25, texel.a);
   vec3 color = mix(texel.rgb, filmTone(texel.rgb), scene);
   float luma = dot(color, vec3(0.299, 0.587, 0.114));
@@ -184,6 +234,18 @@ void main() {
   color = mix(color, celColor, uCelMix * celWeight * (1.0 - groundLayer) * (1.0 - starLayer));
   color = saturateColor(color, 1.04);
 
+  if (uInkMix > 0.0) color = mix(color, vec3(0.035, 0.055, 0.095), ink);
+  if (uHalation != vec3(0.0)) color = 1.0 - (1.0 - color) * (1.0 - halo);
+  color += uPrintTint * uPrint.x * (1.0 - smoothstep(0.0, uPrint.y, dot(color, vec3(0.299, 0.587, 0.114))));
+  vec3 over = max(color - 0.75, 0.0);
+  color = mix(color, min(color, 0.75) + 0.25 * (1.0 - exp(-over / 0.25)), uLayerRelief * (1.0 - scene));
+  return clamp(color, 0.0, 1.0);
+}
+
+void main() {
+  vec4 texel = texture2D(tDiffuse, vUv);
+  float ink = 0.0;
+  vec3 halo = vec3(0.0);
   if (uInkMix > 0.0) {
   vec3 Y = vec3(0.299, 0.587, 0.114);
   vec4 e1 = texture2D(tDiffuse, vUv + vec2(uTexelSize.x, 0.0)), e2 = texture2D(tDiffuse, vUv - vec2(uTexelSize.x, 0.0));
@@ -194,19 +256,27 @@ void main() {
   float nearest = max(max(e1.a, e2.a), max(e3.a, e4.a));
   float skyInk = mix(1.0, (1.0 - smoothstep(0.0, 0.006, texel.a)) * (1.0 - step(0.006, nearest)), uLayerRelief);
   float inkWeight = 1.0 + uInkVary.x * (2.0 * inkNoise(vUv * vec2(uTexelSize.y / uTexelSize.x, 1.0) * uInkVary.y) - 1.0);
-  color = mix(color, vec3(0.035, 0.055, 0.095), clamp(inkContour * uInkMix * skyInk * inkWeight, 0.0, 1.0));
+  ink = clamp(inkContour * uInkMix * skyInk * inkWeight, 0.0, 1.0);
   }
   if (uHalation != vec3(0.0)) {
-  vec3 halo = texture2D(tHalation, vUv).rgb;
+  halo = texture2D(tHalation, vUv).rgb;
   float warm = smoothstep(${FILM_LOOK.halation.warm[0].toFixed(3)}, ${FILM_LOOK.halation.warm[1].toFixed(3)}, (halo.r - halo.b) / max(halo.r, 1e-4));
   halo /= 1.0 + max(halo.r, max(halo.g, halo.b));
-  color = 1.0 - (1.0 - color) * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));
+  halo = clamp(halo * uHalation * warm, 0.0, 1.0);
   }
-  color += uPrintTint * uPrint.x * (1.0 - smoothstep(0.0, uPrint.y, dot(color, vec3(0.299, 0.587, 0.114))));
-  vec3 over = max(color - 0.75, 0.0);
-  color = mix(color, min(color, 0.75) + 0.25 * (1.0 - exp(-over / 0.25)), uLayerRelief * (1.0 - scene));
-
-  gl_FragColor = vec4(clamp(color, 0.0, 1.0), texel.a);
+#ifdef CLEAN_EDGES
+  vec4 front = texel, back;
+  float share = splitEdge(front, back);
+  vec3 color = develop(front, ink, halo);
+  if (share > 0.0) {
+    color = mix(color, develop(back, ink, halo), share);
+    // The lens and the cut take the pixel for one layer: the subject, or whichever holds more of it.
+    texel.a = share < 0.5 || front.a > 0.8 ? front.a : back.a;
+  }
+#else
+  vec3 color = develop(texel, ink, halo);
+#endif
+  gl_FragColor = vec4(color, texel.a);
 }
 `,
 };
@@ -904,6 +974,15 @@ export function keepRows(height, share) {
   return [first, Math.max(0, Math.ceil(height) - 2 * first)];
 }
 
+// The scene's copy: the picture as it was resolved, with the sky's mark (depth-layers.js) taken off its codes.
+const SCENE_COPY_SHADER = `uniform sampler2D tDiffuse;
+varying vec2 vUv;
+${SKY_SHARE_GLSL}
+void main() {
+  gl_FragColor = texture2D(tDiffuse, vUv);
+  gl_FragColor.a -= ${lensNumber(SKY_MARK)} * skyShare(gl_FragColor.a);
+}`;
+
 // The composer's scene pass. With samples it draws into its own multisampled
 // target, which Three resolves once per frame, and copies the result into the
 // read buffer. Bloom and grading then draw their full-screen quads into
@@ -919,9 +998,9 @@ class SceneRenderPass extends RenderPass {
     this.copyQuad = new FullScreenQuad(
       new ShaderMaterial({
         name: "BabelSceneCopy",
-        uniforms: UniformsUtils.clone(CopyShader.uniforms),
+        uniforms: { tDiffuse: { value: null } },
         vertexShader: CopyShader.vertexShader,
-        fragmentShader: CopyShader.fragmentShader,
+        fragmentShader: SCENE_COPY_SHADER,
         blending: NoBlending,
         depthTest: false,
         depthWrite: false,
@@ -1034,6 +1113,9 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
   const gradingPass = new ShaderPass(GRADING_SHADER);
   // ShaderPass clones its uniforms: the tone curve's is the shared one.
   gradingPass.uniforms.uTone = FILM_TONE_UNIFORM;
+  // Only a startup tier that multisamples carries the clean edges' code (CLEAN_EDGES).
+  const cleanEdges = sampleCount(qualityProfile) > 0;
+  if (cleanEdges) gradingPass.material.defines.CLEAN_EDGES = 1;
   const vignetteGrainPass = new ShaderPass(VIGNETTE_GRAIN_SHADER);
   // WebGL2 has explicit LOD; WebGL1 requests its optional equivalent. Without
   // that extension lensSample keeps the original full-loop sampling path.
@@ -1100,6 +1182,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       disc = uBlur.value * Math.max(1, uBlurNear.value),
       mask = phase === BLENDING ? DISSOLVE_SOFT.radius : 0;
     let share = bars - mask - heat - (disc + fringe + LENS_REACH.taps) / cssHeight;
+    if (gradingPass.uniforms.uEdges.value) share -= CLEAN_EDGES.reach / renderPass.height;
     if (bloomPass?.enabled) {
       const star = uStar.value,
         glow = (star.z * SOLAR_LOOK.plane) / 2;
@@ -1246,6 +1329,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     gradingPass.uniforms.uHighlightWarmMix.value = settings.highlightWarmMix ?? 0.14;
     gradingPass.uniforms.uShadowCoolMix.value = settings.shadowCoolMix ?? 0.25;
     gradingPass.uniforms.uLayerRelief.value = film ? 1 : 0;
+    syncEdges();
     // In film the final pass always draws: it staggers the dissolve and writes
     // opaque alpha, so layer codes never reach the transparent canvas.
     vignetteGrainPass.enabled = film || vignetteEnabled || grainEnabled || phase !== IDLE;
@@ -1275,13 +1359,27 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
   // The scene draws off-screen, so the renderer's own antialias would reach
   // only the final quad. High multisamples the scene pass's target instead;
   // half-float multisample storage needs WebGL2 with EXT_color_buffer_float.
-  function applySamples(profile) {
+  function sampleCount(profile) {
     const capabilities = renderer.capabilities;
     const supported =
       capabilities?.isWebGL2 === true && renderer.extensions?.has?.("EXT_color_buffer_float");
-    const requested = supported ? Math.max(0, Math.floor(profile.postprocessSamples) || 0) : 0;
-    const samples = Math.min(requested, capabilities?.maxSamples ?? requested);
+    const requested = supported ? Math.max(0, Math.floor(profile?.postprocessSamples) || 0) : 0;
+    return Math.min(requested, capabilities?.maxSamples ?? requested);
+  }
+
+  // The sky marks its samples and the grade takes edges apart only in film, while the target
+  // holds samples: the copy that takes the mark off again draws only then.
+  function syncEdges() {
+    const target = cleanEdges && film ? renderPass.sampledTarget : null;
+    gradingPass.uniforms.tCover.value = target?.texture ?? null;
+    gradingPass.uniforms.uEdges.value = target ? 1 : 0;
+    SKY_CODE.value = target ? SKY_MARK : 0;
+  }
+
+  function applySamples(profile) {
+    const samples = sampleCount(profile);
     if (!renderPass.setSamples(samples)) return;
+    syncEdges();
     // With its own target the scene leaves only full-screen passes in the
     // ping-pong targets, which need no depth. Three allocates GPU storage on
     // first use; disposal forces a rebuild.
@@ -1329,6 +1427,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
         if (typeof pass.dispose === "function") pass.dispose();
       }
       if (typeof composer.dispose === "function") composer.dispose();
+      SKY_CODE.value = 0;
       prevTarget?.dispose();
       prevTarget = null;
     },
