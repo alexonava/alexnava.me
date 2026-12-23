@@ -146,7 +146,7 @@ applyShotTone(null);
 // key from their other lights read its world direction, toward it, here (mud-ground.js).
 // Without a sun it is the moon's (index.js directionalPosition, restated by MOON_LIGHTS).
 export const SUN_KEY = Object.freeze({ color: Object.freeze([1, 0.76, 0.48]) });
-export const SHOT_KEY = { babelKeyDir: { value: new Vector3(32, 28, 14).normalize() } };
+export const SHOT_KEY = { babelKeyDir: { value: new Vector3(32, 17.8, 14).normalize() } };
 
 // A mutable lantern share the tree's practical multiplies (architecture.js).
 export const LANTERN_MOOD = { value: 1 };

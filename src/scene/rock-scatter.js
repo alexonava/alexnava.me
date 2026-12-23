@@ -8,7 +8,7 @@ import { applyFilmGrade, materialFor, sourceMesh } from "./architecture.js";
 import { DEPTH_LAYER, stampDepthLayer } from "./depth-layers.js";
 import { DIRECTED_SHOTS } from "./directed-shots.js";
 import { ESTATE, estateLantern, estatePathDistance, estatePoint } from "./estate-layout.js";
-import { SLATE_CONTACTS, SLATE_STREAMS, streamWater } from "./mud-ground.js";
+import { LANTERN_CONTACT, SLATE_CONTACTS, SLATE_STREAMS, streamWater } from "./mud-ground.js";
 import { createDeferredQualityStep } from "./runtime.js";
 
 // The film's scattered rocks: the two authored Meshy stones, placed from a table
@@ -63,7 +63,8 @@ export function rockKeepouts() {
 }
 
 // The ground's contact darkening (mud-ground.js slateContacts): the tree's
-// roots and the lantern, always on. rock-build.js fills the rock slots after.
+// roots and the lantern, always on. The lantern's darkens a square like its foot
+// (mud-ground.js LANTERN_CONTACT). rock-build.js fills the rock slots after.
 export function estateContacts() {
   const lantern = estateLantern(),
     values = new Float32Array(SLATE_CONTACTS * 4);
@@ -74,8 +75,7 @@ export function estateContacts() {
     0.22,
     lantern.x,
     lantern.z,
-    0.9,
-    0.3,
+    ...LANTERN_CONTACT.slot,
   ]);
   return values;
 }

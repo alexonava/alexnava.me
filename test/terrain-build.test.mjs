@@ -2309,7 +2309,7 @@ test("the film terrain builds in idle slices and arrives only where it cannot sh
     const direct = createEarthGeometry(base);
     // These complete terrain buffers (including pools, shading and the full
     // river's and the stream's bed/cap), indices and exact bounds, with the fault's drop and
-    // the sea's cut (ocean.js), have this hash.
+    // the sea's cut (ocean.js) and the 27-degree root shadow, have this hash.
     const digest = createHash("sha256").update(
       JSON.stringify({ sphere: direct.boundingSphere, box: direct.boundingBox }),
     );
@@ -2321,7 +2321,7 @@ test("the film terrain builds in idle slices and arrives only where it cannot sh
     digest.update("index").update(new Uint8Array(index.buffer, index.byteOffset, index.byteLength));
     assert.equal(
       digest.digest("hex"),
-      "1e2ec397e6e57b0f9fdc0df0f14b32a4f3fd22094eb6ee53f2b9547b62c9d5db",
+      "8d085013280f005521d989de6a3b3def81b310c2d73cff6bb00da06df82c45ab",
     );
     for (const name of Object.keys(direct.attributes))
       assert.deepEqual(arrived.attributes[name].array, direct.attributes[name].array, name);

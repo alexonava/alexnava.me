@@ -13,7 +13,6 @@ import {
   Texture,
   Vector3,
   BufferGeometry,
-  PointLight,
 } from "three";
 import { createLanternArchitecture, createLanternMount } from "../src/scene/lantern.js";
 import { createTreeArchitecture, LANTERN_REACH } from "../src/scene/architecture.js";
@@ -25,12 +24,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
-import {
-  createLanternFlame,
-  FLAME,
-  IRON_KNEE,
-  lanternDraught,
-} from "../src/scene/lantern-flame.js";
+import { createLanternFlame, FLAME, IRON, lanternDraught } from "../src/scene/lantern-flame.js";
 
 const near = (actual, expected) =>
   assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} != ${expected}`);
@@ -390,7 +384,7 @@ test("disposing before flame preparation prevents any later material attachment 
   assert.equal(mount.take(), false);
 });
 
-test("both delivered lantern tiers embed authored PBR maps, masked emission and emitter metadata", async () => {
+test("both delivered lantern tiers embed their two path-traced light maps and emitter metadata", async () => {
   for (const tier of ["high", "balanced"]) {
     const bytes = await readFile(
       new URL(`../images/architecture/lantern-${tier}.glb`, import.meta.url),
@@ -400,17 +394,18 @@ test("both delivered lantern tiers embed authored PBR maps, masked emission and 
     const { json } = parseGlb(bytes);
     const primitive = json.meshes[0].primitives[0],
       material = json.materials[primitive.material];
-    assert.equal(json.accessors[primitive.indices].count / 3, 3000);
+    assert.equal(json.accessors[primitive.indices].count / 3, 5842);
+    // The evening's light on the iron and the flame's; the iron is drawn from nothing else.
+    assert.equal(json.images.length, 2);
+    assert.equal(
+      material.normalTexture ?? material.pbrMetallicRoughness.metallicRoughnessTexture,
+      undefined,
+    );
     for (const field of [
-      material.normalTexture,
       material.pbrMetallicRoughness.baseColorTexture,
-      material.pbrMetallicRoughness.metallicRoughnessTexture,
       material.emissiveTexture,
     ]) {
-      assert.ok(
-        Number.isInteger(field.index),
-        `${tier} must preserve all authored maps and the emission mask`,
-      );
+      assert.ok(Number.isInteger(field.index), `${tier} must hold both light maps`);
       // A WebP map is named by EXT_texture_webp (required, so it has no fallback source).
       const texture = json.textures[field.index];
       const image = json.images[texture.extensions?.EXT_texture_webp?.source ?? texture.source];
@@ -427,6 +422,11 @@ test("both delivered lantern tiers embed authored PBR maps, masked emission and 
     assert.equal(emitter.length, 3);
     assert.ok(emitter.every(Number.isFinite));
     assert.ok(emitter[1] > 0 && emitter[1] < 2.48);
+    const gain = json.scenes[json.scene ?? 0].extras.lantern.ironGain;
+    assert.ok(gain > 0.5 && gain < 4, "the strength of the flame's light on the iron");
+    const [evening] = material.pbrMetallicRoughness.baseColorFactor;
+    assert.ok(evening > 0 && evening <= 1, "the evening's strength, in scene light");
+    assert.ok(bytes.length <= { high: 400_000, balanced: 175_000 }[tier], "within its byte budget");
     assert.equal(json.animations?.length || 0, 0);
   }
 });
@@ -468,7 +468,7 @@ function compile(material, renderer = {}) {
     uniforms: {},
     vertexShader: "#include <common>\n#include <begin_vertex>",
     fragmentShader:
-      "#include <common>\n#include <emissivemap_fragment>\n#include <lights_fragment_end>",
+      "#include <common>\n#include <emissivemap_fragment>\n#include <lights_fragment_begin>\n#include <lights_fragment_maps>\n#include <lights_fragment_end>",
   };
   material.onBeforeCompile(shader, renderer);
   return shader;
@@ -485,7 +485,7 @@ const triangles = (array) =>
     [...array.slice(k * 3, k * 3 + 3)].join(","),
   ).sort();
 
-test("flame v3 keeps the pinned hooks, adds the near field and owns no borrowed resource", () => {
+test("flame v5 keeps the pinned hooks, leaves the iron to its path-traced maps and owns no borrowed resource", () => {
   const f = fixture(),
     initial = {
       geometry: f.mesh.geometry,
@@ -501,41 +501,18 @@ test("flame v3 keeps the pinned hooks, adds the near field and owns no borrowed 
   const flame = createLanternFlame(f),
     shader = compile(f.material);
   assert.match(shader.vertexShader, /vLanternPoint = position/);
-  assert.match(shader.fragmentShader, /lanternMask = emissiveColor\.r/);
+  // Only the globe is the flame's: the iron keeps its map, the flame's path-traced light, and
+  // breathes with the same draught.
+  assert.match(shader.fragmentShader, /lanternMask = lanternBulb\(vLanternPoint\);/);
+  assert.match(shader.fragmentShader, /totalEmissiveRadiance \*= lanternFlicker\.x;/);
   assert.match(
     shader.fragmentShader,
-    /totalEmissiveRadiance = lanternFire\(vLanternPoint\) \* lanternMask/,
+    /totalEmissiveRadiance = mix\(totalEmissiveRadiance, lanternFire\(vLanternPoint\)/,
   );
-  // The emission mask's 18 UV islands drew seams: the mask is remapped and
-  // the globe taken by a spatial gate.
-  assert.match(
-    shader.fragmentShader,
-    /smoothstep\(\.08, \.4, lanternMask\), lanternBulb\(vLanternPoint\)/,
-    "seam-free mask",
-  );
-  assert.match(
-    shader.fragmentShader,
-    /#include <lights_fragment_end>[\s\S]*NUM_POINT_LIGHTS[\s\S]*lanternNearGain/,
-    "near field after the lights",
-  );
-  // The iron beside the flame rolls off on its luminance, diffuse and highlight
-  // alike, so it never clips whiter than the flame.
-  assert.ok(
-    shader.fragmentShader.includes(
-      `dot(lanternNear.directDiffuse + lanternNear.directSpecular, vec3(.2126, .7152, .0722)) / ${IRON_KNEE.toFixed(1)}) - 1.`,
-    ),
-  );
-  assert.ok(IRON_KNEE < FLAME.gain, "the iron's ceiling is below the fire's gain");
-  // The practical light is recognised where the view matrix puts it, not by
-  // a prop-scale-dependent distance from the flame.
-  assert.match(
-    shader.fragmentShader,
-    /lanternLightView = \(viewMatrix \* vec4\(lanternLight, 1\.\)\)\.xyz/,
-  );
-  assert.match(
-    shader.fragmentShader,
-    /distance\( lanternPoint\.position, lanternLightView \) < lanternMatch/,
-  );
+  // The other map is the evening on it, already lit: no light, shadow or sky is worked out live.
+  const evening = /reflectedLight\.indirectDiffuse = ([\d.]+) \* diffuseColor\.rgb;/;
+  approx(Number(shader.fragmentShader.match(evening)?.[1]), IRON.evening, 1e-3);
+  assert.doesNotMatch(shader.fragmentShader, /#include <lights_fragment/);
   // Bloom is an explicit uniform, not the shadow-map define standing in for it.
   assert.match(shader.fragmentShader, /uniform float lanternBloom/);
   assert.doesNotMatch(shader.fragmentShader, /USE_SHADOWMAP/);
@@ -545,7 +522,7 @@ test("flame v3 keeps the pinned hooks, adds the near field and owns no borrowed 
   assert.equal(f.mesh.material, f.material, "a box has no globe: no glass group");
   assert.equal(f.material.map, initial.map);
   assert.equal(f.material.emissiveMap, initial.emission);
-  assert.ok(f.material.customProgramCacheKey().endsWith("|lantern-flame-v3"));
+  assert.ok(f.material.customProgramCacheKey().endsWith("|lantern-flame-v5"));
   assert.equal(flame.dispose(), true);
   assert.equal(flame.dispose(), false);
   assert.equal(f.material.onBeforeCompile, initial.hook);
@@ -594,11 +571,6 @@ test("the exported profile is frozen, self-consistent and is what the shader dra
       name,
     );
   assert.match(glsl, /fire \* 1\.6 \+ glass/);
-  assert.match(
-    glsl,
-    /vec3\(0\.0, 0\.595, -0\.01\)/,
-    "near field centred on the flame's bright band",
-  );
   flame.dispose();
 });
 
@@ -665,7 +637,7 @@ test("the globe becomes its own see-through draw group and is restored exactly",
   assert.equal(mapDisposed, 0);
 });
 
-test("both delivered lantern tiers split exactly their 268 globe triangles and restore the index", async () => {
+test("both delivered lantern tiers split exactly their 840 globe triangles and restore the index", async () => {
   for (const tier of ["high", "balanced"]) {
     const lantern = createLanternArchitecture({ asset: await suppliedAsset(tier) });
     const mesh = lantern.root.children[0],
@@ -677,8 +649,8 @@ test("both delivered lantern tiers split exactly their 268 globe triangles and r
     assert.deepEqual(
       mesh.geometry.groups.map((g) => [g.start, g.count, g.materialIndex]),
       [
-        [0, 9000 - 804, 0],
-        [9000 - 804, 804, 1],
+        [0, 17526 - 2520, 0],
+        [17526 - 2520, 2520, 1],
       ],
       tier,
     );
@@ -853,43 +825,6 @@ test("the bloom flag follows an explicit flag, else the renderer's tier pairing,
   flame.dispose();
 });
 
-test("the near field finds the practical light beside the lantern at any prop scale", () => {
-  const f = fixture(),
-    parent = new Group(),
-    light = new PointLight(),
-    fill = new PointLight();
-  parent.add(f.root, light, fill);
-  light.position.set(0.002, 0.7146, -0.003);
-  fill.position.set(-3.8, 9, -2.5);
-  const world = new Group();
-  world.add(parent);
-  world.position.set(59, -6.2, 36);
-  world.rotation.y = 0.7;
-  world.scale.setScalar(0.7984);
-  const flame = createLanternFlame(f),
-    shader = compile(f.material),
-    lamp = shader.uniforms.lanternLight.value;
-  assert.ok(lamp.y > 1e3, "not yet attached: nothing matches");
-  flame.update({ deltaSeconds: 0.016 });
-  world.updateMatrixWorld(true);
-  approx(lamp.distanceTo(light.getWorldPosition(new Vector3())), 0, 1e-9);
-  // Three puts pointLights[] in view space with the camera's view matrix, as
-  // the shader does with lanternLight: the match is exact up to float slack.
-  f.camera.updateMatrixWorld(true);
-  const view = (v) => v.clone().applyMatrix4(f.camera.matrixWorldInverse);
-  const lightView = view(new Vector3().setFromMatrixPosition(light.matrixWorld));
-  approx(view(lamp).distanceTo(lightView), 0, 1e-9);
-  const slack = 0.02 + 0.004 * lightView.length();
-  assert.ok(
-    view(fill.getWorldPosition(new Vector3())).distanceTo(lightView) > 20 * slack,
-    "the fill light never matches",
-  );
-  parent.remove(f.root);
-  flame.update({ deltaSeconds: 0.016 });
-  assert.ok(lamp.y > 1e3, "detached: the near field matches no light");
-  flame.dispose();
-});
-
 test("projected flame camera coordinates follow the lantern's parent transform even during a pause", () => {
   const f = fixture();
   f.root.position.set(12, -3, 4);
@@ -939,12 +874,6 @@ test("the mounted supplied lantern drives the tree's practical light and leaves 
   assert.ok(Array.isArray(mesh.material), "the committed lantern draws its globe as glass");
   const shader = compile(mesh.material[0]);
   mount.update({ deltaSeconds: 0.016 });
-  tree.root.updateMatrixWorld(true);
-  approx(
-    shader.uniforms.lanternLight.value.distanceTo(tree.light.getWorldPosition(new Vector3())),
-    0,
-    1e-9,
-  );
   approx(
     tree.light.intensity,
     LANTERN_REACH.intensity * 0.84 * shader.uniforms.lanternFlicker.value[0],
@@ -1024,20 +953,13 @@ test("both programs stay within GLSL ES 1.00, so WebGL1 compiles them too", () =
       [/#version|gl_FragColor\s*=|\bout\s+highp/, "no own outputs or version"],
     ])
       assert.doesNotMatch(glsl, pattern, why);
-    // The one loop indexes a uniform array: ES 1.00 accepts that only with a
-    // constant bound, and Three unrolls it (below, after compaction) anyway.
-    const loops = glsl.match(/\bfor\s*\([^)]*\)/g) || [];
-    assert.ok(
-      loops.every((loop) => /^for \( int i = 0; i < NUM_POINT_LIGHTS; i \+\+ \)$/.test(loop)),
-      loops.join(),
-    );
-    assert.equal(loops.length, material === f.material ? 1 : 0);
+    assert.doesNotMatch(glsl, /\bfor\s*\(/, "no loops of its own");
     assert.doesNotMatch(glsl, /\bwhile\b/);
   }
   flame.dispose();
 });
 
-test("the compacted chunk keeps its anchors and Three still unrolls the near-field loop", async () => {
+test("the compacted chunk keeps its anchors and still leaves the scene's lights out of the iron", async () => {
   // Bundle lantern-flame.js as build.mjs does: its GLSL loses indentation, the
   // spaces beside punctuation and most newlines.
   const scratchRoot = fileURLToPath(new URL("../.tmp-preview-review/", import.meta.url));
@@ -1073,39 +995,28 @@ test("the compacted chunk keeps its anchors and Three still unrolls the near-fie
       flame = shipped.createLanternFlame(f);
     const [opaque, glass] = f.mesh.material;
     const { vertexShader, fragmentShader } = compile(opaque);
-    assert.doesNotMatch(
+    assert.doesNotMatch(fragmentShader, /totalEmissiveRadiance = mix/, "the bundle is compacted");
+    assert.match(
       fragmentShader,
-      /totalEmissiveRadiance = lanternFire/,
-      "the bundle is compacted",
+      /totalEmissiveRadiance=mix\(totalEmissiveRadiance,lanternFire\(vLanternPoint\)/,
     );
-    assert.match(fragmentShader, /totalEmissiveRadiance=lanternFire\(vLanternPoint\)\*lanternMask/);
     assert.match(vertexShader, /vLanternPoint = position;/);
     assert.match(
       compile(glass).fragmentShader,
-      /lanternBulb\(vLanternPoint\)\);\nlanternMask = 1\.;\ndiffuseColor\.a = 1\.;\n/,
+      /float lanternMask= 1\.;\ndiffuseColor\.a = 1\.;\n/,
     );
-    // Three r160 (WebGLProgram): replaceLightNums, then unrollLoops.
-    const unrollLoopPattern =
-      /#pragma unroll_loop_start\s+for\s*\(\s*int\s+i\s*=\s*(\d+)\s*;\s*i\s*<\s*(\d+)\s*;\s*i\s*\+\+\s*\)\s*{([\s\S]+?)}\s+#pragma unroll_loop_end/g;
-    const unrolled = fragmentShader
-      .replace(/NUM_POINT_LIGHTS/g, "2")
-      .replace(unrollLoopPattern, (match, start, end, body) => {
-        let text = "";
-        for (let i = +start; i < +end; i++) text += body.replace(/\[\s*i\s*\]/g, `[ ${i} ]`);
-        return text;
-      });
-    assert.doesNotMatch(unrolled, /unroll_loop|\bfor\s*\(/);
-    assert.match(unrolled, /pointLights\[ 0 \][\s\S]*pointLights\[ 1 \]/);
-    assert.equal(unrolled.match(/RE_Direct\(/g).length, 2);
+    assert.match(
+      fragmentShader,
+      /reflectedLight\.indirectDiffuse ?= ?[\d.]+ ?\* ?diffuseColor\.rgb;/,
+    );
+    assert.doesNotMatch(fragmentShader, /#include <lights_fragment/);
     for (const directive of [
-      "#if defined( USE_EMISSIVEMAP ) && 2 > 0",
       "#ifdef USE_EMISSIVEMAP",
       "#ifndef FLAT_SHADED",
-      "#include <lights_fragment_end>",
       "#include <emissivemap_fragment>",
     ])
       assert.match(
-        unrolled,
+        fragmentShader,
         new RegExp(`(^|\\n)${directive.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\n|$)`),
         directive,
       );

@@ -726,7 +726,7 @@ export function riverBed(r) {
 // (index.js directionalPosition and world.js FILL_LIGHT_POSITION, restated: a
 // test holds them equal), so the film ground can tell its lights apart.
 export const MOON_LIGHTS = Object.freeze({
-  key: Object.freeze([32, 28, 14]),
+  key: Object.freeze([32, 17.8, 14]),
   fill: Object.freeze([-30, 22, -28]),
 });
 
@@ -826,10 +826,22 @@ ${SLATE_TEXT_GLSL}`;
 
 // Contact darkening on the slate: slateContacts[i] = (x, z, radius, strength),
 // darkest within 0.55 radius and gone by 1.35. The first two (the tree's roots
-// and the lantern) are always on; the rest are the scattered rocks
+// and the lantern, LANTERN_CONTACT) are always on; the rest are the scattered rocks
 // (rock-scatter.js), gated by slateRockContact until they appear. Uniforms, so
 // shadows switching on or off (gain 0.6 with, 1 without) never recompiles.
 export const SLATE_CONTACTS = 18;
+// The lantern's own contact, in its slot as (x, z, half its foot's width, strength): what its
+// base takes from the sand about it, the flame's light and the sky's together, read off a path
+// trace, a little more from its green (`tint`), so the shade stays warm and never olive. It follows
+// the foot's rounded square (`corner`), full within `near` of the iron and gone
+// by `far` (units), on every tier, its own shadow or not.
+export const LANTERN_CONTACT = Object.freeze({
+  slot: Object.freeze([0.472, 0.82]),
+  tint: Object.freeze([1, 1.04, 1.02]),
+  corner: 0.17,
+  near: 0.07,
+  far: 0.45,
+});
 // The set also holds the detail map's slot: a program reused from the cache
 // keeps its first uniform objects, so a new detail map must fill the same one.
 // The lite ground's value noise, baked (SLATE_LITE; the owner's ask of 2026-10-29, "make the
@@ -1641,7 +1653,9 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
       diffuseColor.rgb *= (1.0 - ${glslNumber(SLATE_WET.darken)}*slateWet)*(1.0 - ${glslNumber(SLATE_PUDDLES.darken)}*slatePuddle);
       diffuseColor.rgb = mix(diffuseColor.rgb*(1.0-${glslNumber(SLATE_BANKS.darken)}*slateBank-${glslNumber(SLATE_BANKS.cut)}*slateCut), ${glslVec(SLATE_TILING.mean.map((v) => +(v * SLATE_TILING.lift * SLATE_BANKS.silt.tone).toFixed(4)))}, ${glslNumber(SLATE_BANKS.silt.amount)}*slateSilt*(1.0-${glslNumber(SLATE_BANKS.text)}*slateBehindText()));
       float slateAo = 0.0;
-      for (int i = 0; i < ${SLATE_CONTACTS}; i++) slateAo = max(slateAo, (1.0-smoothstep(.55, 1.35, length(vMudWorld.xz-slateContacts[i].xy)/max(slateContacts[i].z, .001)))*slateContacts[i].w*(i < 2 ? 1.0 : slateRockContact));
+      for (int i = 0; i < ${SLATE_CONTACTS}; i++) slateAo = max(slateAo, (1.0-smoothstep(.55, 1.35, length(vMudWorld.xz-slateContacts[i].xy)/max(slateContacts[i].z, .001)))*slateContacts[i].w*(i < 2 ? 1.0 : slateRockContact)*(i == 1 ? 0.0 : 1.0));
+      vec2 slateFoot = abs(vMudWorld.xz-slateContacts[1].xy)-(slateContacts[1].z-${glslNumber(LANTERN_CONTACT.corner)});
+      diffuseColor.rgb *= 1.0 - slateContacts[1].w*${glslVec(LANTERN_CONTACT.tint)}*(1.0-smoothstep(${glslNumber(LANTERN_CONTACT.near)}, ${glslNumber(LANTERN_CONTACT.far)}, length(max(slateFoot, 0.0))+min(max(slateFoot.x, slateFoot.y), 0.0)-${glslNumber(LANTERN_CONTACT.corner)}));
       diffuseColor.rgb *= 1.0 - slateAo*slateContactGain;
       diffuseColor.rgb *= 1.0 - ${glslNumber(LOOK.soft.darken)}*slateDamp*(1.0-slatePuddle)*(1.0-slateDry);
       #ifdef SLATE_MUD_FLAT

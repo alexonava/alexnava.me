@@ -247,9 +247,9 @@ test("aForm carries each face's turn, lean and fold and the nearer ranges' skyli
   // The lean eases from the crest to the feet, and farther ranges lean less.
   assert.ok(form.getY(0) > form.getY(5 * n));
   assert.ok(form.getY(0) > form.getY(4 * perRange));
-  // The watch summit (150 degrees, far range) under the moon key (32, 28, 14):
+  // The watch summit (150 degrees, far range) under the moon key (32, 17.8, 14):
   // the flank turned toward it is lit, the other falls past the terminator.
-  const key = [32, 28, 14].map((value) => value / Math.hypot(32, 28, 14));
+  const key = [32, 17.8, 14].map((value) => value / Math.hypot(32, 17.8, 14));
   const facing = (row, degrees) => {
     const j = columnOf(degrees),
       v = 4 * perRange + row * n + j,
@@ -1058,9 +1058,9 @@ test("the mountain shader rides the camera, hazes toward the film sky and writes
     material.fragmentShader,
     /uniform vec4 uMist, uLight;[\s\S]*if\(uMist\.w>0\.\)\{[^}]*\}\s*gl_FragColor=vec4\(c,0\.3333\);\s*}$/,
   );
-  // Lit by the moon key (rendering's sun light, 32,28,14).
-  const key = [32, 28, 14].map((value) =>
-    (value / Math.hypot(32, 28, 14)).toFixed(3).replace(/^0/, ""),
+  // Lit by the moon key (rendering's sun light, 32,17.8,14).
+  const key = [32, 17.8, 14].map((value) =>
+    (value / Math.hypot(32, 17.8, 14)).toFixed(3).replace(/^0/, ""),
   );
   assert.ok(material.fragmentShader.includes(`K=vec3(${key.join(",")})`));
   // Every polar noise is periodic around the ring (P = 360 x its frequency), so

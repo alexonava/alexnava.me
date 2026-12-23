@@ -580,8 +580,24 @@ vec4 lensSample(sampler2D map, vec2 uv) {
   return texture2D(map, uv);
 #endif
 }
+// Resolve narrow silhouettes in the existing lens pass. Four fractional taps
+// cover both sides of a missed twig. Preserve the centre layer for the cut.
+vec4 phoneEdge(sampler2D map, vec2 uv, vec4 centre) {
+#ifdef LENS_LOD0
+  if (max(uCssTexel.x, uCssTexel.y) > 1.0 / 510.0) {
+    vec2 d = uCssTexel * 0.43;
+    vec4 a = lensSample(map, uv + d), b = lensSample(map, uv - d);
+    vec4 c = lensSample(map, uv + vec2(d.x, -d.y)), e = lensSample(map, uv - vec2(d.x, -d.y));
+    float span = max(max(a.a,b.a),max(c.a,e.a))-min(min(a.a,b.a),min(c.a,e.a));
+    vec3 mean = (a.rgb+b.rgb+c.rgb+e.rgb)*0.25;
+    float edge = max(span, abs(dot(centre.rgb-mean, vec3(.2126,.7152,.0722))));
+    centre.rgb = mix(centre.rgb, mean, 0.70*smoothstep(.04,.22,edge));
+  }
+#endif
+  return centre;
+}
 vec4 lensBlur(sampler2D map, vec2 uv, float radius, float nearCap, vec3 ground) {
-  vec4 centre = lensSample(map, uv);
+  vec4 centre = phoneEdge(map, uv, lensSample(map, uv));
   if (radius <= 0.0) return centre;
   if (centre.a > 0.5) {
     float depth = max(dot(ground, vec3(uv, 1.0)), 0.0);

@@ -300,7 +300,7 @@ ShaderChunk.lights_pars_begin = ShaderChunk.lights_pars_begin.replace(
 ${LEGACY_FALLOFF}`,
 );
 // The flame's anamorphic streak: world length and height, peak opacity.
-export const FLAME_STREAK = Object.freeze({ length: 4.2, height: 0.3, strength: 0.4, near: 0.9 });
+export const FLAME_STREAK = Object.freeze({ length: 4.2, height: 0.3, strength: 0.1, near: 0.9 });
 
 const TREE_FILL_INTENSITY = 2.4;
 
@@ -408,7 +408,7 @@ roughnessFactor = mix(roughnessFactor, ${ROOT_MOSS.roughness.toFixed(2)}, babelM
     };
     material.userData.babelGrade = { role, uniforms };
     material.customProgramCacheKey = () =>
-      `babel-estate-material-v13-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
+      `babel-estate-material-v14-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
       if (role === "tree") shader.uniforms.babelBreeze = TREE_BREEZE;
@@ -475,6 +475,10 @@ ${ROOT_MOSS_MAP}`
             "#include <lights_fragment_end>",
             `#include <lights_fragment_end>
           ${BARK_EDGE_KNEE}
+          // Keep sun-facing wood below the flame. Scale all channels together so
+          // the warm cuts in the trunk retain their colour in the shoulder.
+          float woodPeak = max(reflectedLight.directDiffuse.r, max(reflectedLight.directDiffuse.g, reflectedLight.directDiffuse.b));
+          reflectedLight.directDiffuse /= 1.0 + babelFilm * max(woodPeak - 0.24, 0.0) * 1.35;
           #if defined( USE_FOG ) && !defined( USE_ENVMAP )
           reflectedLight.indirectSpecular += fogColor*(babelWet*${WET_BARK.sheen.toFixed(2)}*pow(1.0-saturate(dot(geometryNormal, geometryViewDir)), 3.0));
           #endif`,

@@ -256,7 +256,7 @@ const GROUND_WAIT_S = 6;
         fillIntensity: state.profile.lighting.fillIntensity ?? 0.46,
         directionalPosition: {
           x: 32,
-          y: 28,
+          y: 17.8,
           z: 14,
         },
       },

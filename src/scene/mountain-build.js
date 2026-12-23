@@ -118,9 +118,9 @@ export const MOUNTAINS = Object.freeze({
     ].map(Object.freeze),
   ),
 });
-// The moon key (rendering's sun light, 32,28,14), for the coarse vertex shade;
+// The moon key (rendering's sun light, 32,17.8,14), for the coarse vertex shade;
 // the film shader lights each pixel from aForm.
-const KEY = [32, 28, 14].map((v) => v / Math.hypot(32, 28, 14));
+const KEY = [32, 17.8, 14].map((v) => v / Math.hypot(32, 17.8, 14));
 // Columns per yield: each step takes a fraction of a millisecond on a desktop
 // and a few on a throttled phone, so a 12 ms slice fits several. The first
 // range's first columns run before the engine has optimized the loops (about

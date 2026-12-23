@@ -15,7 +15,7 @@ const skyMaterial = () =>
     skyTopColor: 0x181d2d,
     skyBottomColor: 0x4f4d55,
     skyGlowColor: 0xc0895d,
-    sunDirection: new Vector3(32, 28, 14).normalize(),
+    sunDirection: new Vector3(32, 17.8, 14).normalize(),
     sunColor: 0xdfb882,
     shellOpacity: 0.52,
   });
@@ -324,7 +324,7 @@ test("the real renderer's bounded poll snapshots programs instead of polling mut
 
 test("the environment is the film sky shell's own shader, with the moon's glow, the ranges and the ground", () => {
   const renderer = parallelRenderer(),
-    environment = createNightEnvironment(renderer, { keyDirection: [32, 28, 14] }),
+    environment = createNightEnvironment(renderer, { keyDirection: [32, 17.8, 14] }),
     sky = skyMaterial();
   const liveCloud = new Texture();
   let cloudDisposals = 0;
@@ -386,10 +386,10 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
     /col=filmUntone\(col\*0\.52\)\/0\.52;\s*\}\s*if\(uHorizonFill>0\.\)col\+=[^;]+;\s*gl_FragColor=uFilm>\.5\?/,
   );
   const key = material.uniforms.envKeyDirection.value;
-  assert.ok(key.distanceTo(new Vector3(32, 28, 14).normalize()) < 1e-9);
+  assert.ok(key.distanceTo(new Vector3(32, 17.8, 14).normalize()) < 1e-9);
   // Below the horizon the dark ground, never the shell's pale horizon colour.
-  assert.ok(NIGHT_SKY.ground.every((value) => value < 0.06));
-  assert.ok(NIGHT_SKY.ranges.tone.every((value) => value < 0.12));
+  assert.deepEqual(NIGHT_SKY.ground, [0.26, 0.19, 0.14]);
+  assert.deepEqual(NIGHT_SKY.ranges.tone, [0.28, 0.2, 0.19]);
   sky.dispose();
   environment.dispose();
   assert.equal(cloudDisposals, 0, "the capture never frees the live artwork");

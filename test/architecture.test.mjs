@@ -514,6 +514,10 @@ test("the bare tree takes no procedural film extras and the rocks darken above t
     bark.indexOf(BARK_EDGE_ROUGHNESS) < bark.indexOf("#include <lights_physical_fragment>"),
   );
   assert.ok(bark.indexOf(BARK_EDGE_KNEE) > bark.indexOf("#include <lights_fragment_end>"));
+  assert.match(
+    bark,
+    /reflectedLight\.directDiffuse \/= 1.0 \+ babelFilm \* max\(woodPeak - 0.24, 0.0\)/,
+  );
   assert.match(BARK_EDGE_ROUGHNESS, /min\(roughnessFactor,1\.\)/);
   assert.doesNotMatch(BARK_EDGE_KNEE, /Diffuse|indirect|geometryViewDir/);
   assert.ok(BARK_EDGE.warm[0] === 1 && BARK_EDGE.warm[1] > BARK_EDGE.warm[2]);

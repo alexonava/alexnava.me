@@ -2092,9 +2092,9 @@ const COAST_LOOK = Object.freeze({
   // than the tree's shots, so the stone stays dark and wet, never pale as snow.
   light: Object.freeze({ key: 2, fill: 0.3, lantern: 1.2, coastStudy: 1 }),
   look: Object.freeze({
-    tone: Object.freeze([1.1, 1.95, 0.3]),
-    ambient: 0.3,
-    hemisphere: 0.4,
+    tone: Object.freeze([1.15, 1.75, 0.3]),
+    ambient: 0.35,
+    hemisphere: 0.6,
   }),
   ground: Object.freeze({
     mist: Object.freeze({ color: Object.freeze([0.27, 0.26, 0.29]), amount: 0.25 }),
@@ -2160,7 +2160,7 @@ export const COAST_SHOTS = Object.freeze([
       pan: Object.freeze([18, 18]),
       ease: 0.6,
     }),
-    look: Object.freeze({ ...COAST_LOOK.look, tone: Object.freeze([1.8, 1.9, 0.3]) }),
+    look: Object.freeze({ ...COAST_LOOK.look, tone: Object.freeze([1.8, 1.75, 0.3]) }),
   }),
   // Across the bay to the falls on the cliff wall, easing in toward them (from
   // within the sky's shell: the falls stand about 115 from the watch, so the
@@ -2209,7 +2209,7 @@ export const COAST_SHOTS = Object.freeze([
     // Its wide flat plain takes the moon full on: a softer key, so it stays mud, not snow.
     light: Object.freeze({ ...COAST_LOOK.light, key: 1.4, fill: 0.35 }),
     // A little under the night's exposure: the sunlit clifftop lies behind the name.
-    look: Object.freeze({ ...COAST_LOOK.look, tone: Object.freeze([0.9, 1.95, 0.3]) }),
+    look: Object.freeze({ ...COAST_LOOK.look, tone: Object.freeze([1.15, 1.65, 0.3]) }),
     after: "Root and lantern",
     // The moon through a break in the cloud lights the fault and the falls; the
     // cloud's shadow lies on the clifftop beyond, under the name (mud-ground.js
@@ -2510,7 +2510,7 @@ export const RAPIDS = Object.freeze({
 });
 // The coastal run borrows the ground's water and froth albedos. Its manual
 // light evaluation uses the same legacy-light gains, without another lookup.
-export const RAPIDS_BODY = Object.freeze([0.016, 0.035, 0.037]);
+export const RAPIDS_BODY = Object.freeze([0.031, 0.034, 0.023]);
 // The rapids' speed's length scale (its speed grows by e over it).
 const rapidsScale = (rapids) => rapids.reach / Math.log(rapids.to / rapids.from);
 export const rapidsSpeed = (ra, rapids = RAPIDS) =>

@@ -29,7 +29,7 @@ import { HORIZON_FILL } from "./clouds.js";
 export const NIGHT_SKY = Object.freeze({
   // The moon's glow, [gain, falloff exponent] pairs about the key's direction.
   moon: Object.freeze({
-    color: Object.freeze([0.8, 0.83, 0.9]),
+    color: Object.freeze([1, 0.76, 0.48]),
     halo: Object.freeze([0.12, 48]),
     glow: Object.freeze([0.045, 5]),
   }),
@@ -37,9 +37,9 @@ export const NIGHT_SKY = Object.freeze({
   // as the frame shows them.
   ranges: Object.freeze({
     crest: Object.freeze([0.028, 0.05]),
-    tone: Object.freeze([0.07, 0.078, 0.098]),
+    tone: Object.freeze([0.28, 0.2, 0.19]),
   }),
-  ground: Object.freeze([0.04, 0.041, 0.047]),
+  ground: Object.freeze([0.26, 0.19, 0.14]),
 });
 
 const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(value));

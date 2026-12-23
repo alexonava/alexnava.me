@@ -285,7 +285,7 @@ const perRange = (values, at = "vT.y") =>
 // range) and, from the first, the names it declares. The sky behind the pixel: the view ray
 // cast onto the real sky shell (uSky: radius squared, shell opacity) gives the film sky there
 // (s0), with the cloud banks' average lift (s) and the path light the rock hazes toward (air).
-const SKY_BEHIND_GLSL = `vec3 d=normalize(vL), o=cameraPosition, W=vec3(.2126,.7152,.0722), K=vec3(.715,.625,.313);
+const SKY_BEHIND_GLSL = `vec3 d=normalize(vL), o=cameraPosition, W=vec3(.2126,.7152,.0722), K=vec3(.816,.454,.357);
 float b=dot(o,d), t=-b+sqrt(max(b*b-dot(o,o)+uSky.x,0.)), a=(o.y+d.y*t)*inversesqrt(uSky.x);
 vec3 s0=filmSky(a)*uSky.y, lift=vec3(.24,.24,.3)*smoothstep(-.03,.17,a)*uSky.y, s=s0+lift, air=s0+${glslFloat(MOUNTAIN_AIR.lift)}*lift;
 // The air glows warm toward the orb, as haze does toward a bright light (forward scattering).

@@ -1144,9 +1144,9 @@ export function riverCarve(x, z, base, foot) {
 }
 
 // The moon key light's direction (toward it), as rendering.js places it
-// (index.js directionalPosition 32, 28, 14 over its target): the direction
+// (index.js directionalPosition 32, 17.8, 14 over its target): the direction
 // ROOT_SHADE's key occlusion is baked along.
-export const KEY_LIGHT = Object.freeze([32, 28, 14].map((v, _, all) => v / Math.hypot(...all)));
+export const KEY_LIGHT = Object.freeze([32, 17.8, 14].map((v, _, all) => v / Math.hypot(...all)));
 
 // Entry lips where the sunk roots leave the soil, measured on both authored
 // tree variants (tools/bake-root-shade.mjs): where a root's underside lies
@@ -1217,34 +1217,34 @@ export const ROOT_SHADE = Object.freeze({
   ].join(""),
   key: [
     "000000000000000000000000000000000",
-    "000000000000000111000000000000000",
-    "000000000000024896310000000000000",
-    "00000000000015bhic510000000000000",
-    "0000000000003aktrh710000000000000",
-    "0000000000015fsBxk821100000000000",
-    "000000000125bnAHBnb65310000000000",
-    "00000001237eozKMEpfdb720000000000",
-    "000001248dktDNTRGsmnkb30000000000",
-    "0000000018juHUYTIywxrf51000000000",
-    "0000000000boCPZUMGHIAma3100000000",
-    "00000000007lzNZVRPRRIwlc642100000",
-    "00000000006kzN-YVVXXSHyqjd7410000",
-    "00000000007lzN_-YXWWVSMFzria41000",
-    "0000000000boCP_-YUPNOQQNKDsg62000",
-    "0000000009jvHU_-XPHBBDEFFCuh72000",
-    "000000019jtDO-_ZVNCuqpppqqlc51000",
-    "000027cfktDNXYYYUNEwqlgcbba620000",
-    "000013bqxENXWTSUUQKDwqia533110000",
-    "0000015ixNXYTNJLQSQJCvmd510000000",
-    "0000003csHVYSKBAFNRNDume620000000",
-    "00000019pEULFAwoszEKEsia510000000",
-    "00000018oDJAsmjfgmrzEsf7310000000",
-    "00000029oEzpg95558foytg6200000000",
-    "0000003apzpf5000004eppf6100000000",
-    "0000014cnrf500000006hhb5100000000",
-    "0000014ahk80000000017862000000000",
-    "000001258930000000002221000000000",
-    "000000122220000000000000000000000",
+    "000000000000011221000000000000000",
+    "00000000000025adc7200000000000000",
+    "0000000000015clqmc410000000000000",
+    "000000000124bnyCug510000000000000",
+    "00000012468dmAKKyj721000000000000",
+    "00000248ekotBMSPCmb63100000000000",
+    "000015clswEIPUWREske8300000000000",
+    "00014ccceksDOZYRHyuoe510000000000",
+    "0001600018juHUYSLHFxj710000000000",
+    "0003000000boCPZWSQOEpd63110000000",
+    "00100000007lzN-ZXWULzpib742100000",
+    "00000000006kzN-ZXWWSLExrkd7410000",
+    "00000000007lzNZVRPQSSQNGzria41000",
+    "0000000000boCPYSKFFILOPNJDsg62000",
+    "0000000009jvHUYRHAxwxBDEECuh72000",
+    "000000019jtDO-YSKCwrnnnopplc51000",
+    "00009ccfktDNUWXUOHztnjebab9620000",
+    "0003aqqsxENPMORUSMFytoh9532110000",
+    "00015hwGKQVOHFJPTRMFytlc510000000",
+    "00002apFUZYSJBAFLNRKBtld620000000",
+    "000016jzOYULFAuuxzEKDrha510000000",
+    "000003dtJTJAsmjijmrzFsf7310000000",
+    "0000029pEJzpg95558foyug6200000000",
+    "0000017mCzpf5000004epsg6100000000",
+    "0000016hvrf500000006jjc5100000000",
+    "0000014ckl80000000019962000000000",
+    "000001269b30000000002321000000000",
+    "000000122320000000000000000000000",
     "000000000000000000000000000000000",
     "000000000000000000000000000000000",
     "000000000000000000000000000000000",
@@ -2512,7 +2512,7 @@ float riverCrest=smoothstep(.56,.79,riverCurrent)*smoothstep(.3,.7,slateNoise(ri
 float riverBank=smoothstep(.7,1.,slateRiverR)*smoothstep(.36,.74,riverCurrent)*.24;
 // In the coast's shots the wet edge wanders and its foam is thin and torn, never a run of pale patches.
 if(slateCoastStudy>.5)riverBank=smoothstep(.8,1.05,slateRiverR+.3*(riverCurrent-.5))*smoothstep(.45,.8,slateNoise(riverUV*vec2(3.1,9.)+11.))*.1;
-diffuseColor.rgb=mix(vec3(.016,.035,.037),diffuseColor.rgb*.32,riverClear)*(1.+.48*(riverCurrent-.5));
+diffuseColor.rgb=mix(vec3(.031,.034,.023),diffuseColor.rgb*.32,riverClear)*(1.+.48*(riverCurrent-.5));
 diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.23,.23),max(riverBank,riverCrest*.2));
 roughnessFactor=.13+.045*riverCurrent;
 diffuseColor.rgb=mix(diffuseColor.rgb,slateStreamC,slateCapStream);roughnessFactor=mix(roughnessFactor,slateStreamRF,slateCapStream);

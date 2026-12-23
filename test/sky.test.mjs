@@ -236,7 +236,7 @@ function skyMaterial(textGuard = null) {
       skyTopColor: 0x181d2d,
       skyBottomColor: 0x4f4d55,
       skyGlowColor: 0xc0895d,
-      sunDirection: new Vector3(32, 28, 14).normalize(),
+      sunDirection: new Vector3(32, 17.8, 14).normalize(),
       sunColor: 0xdfb882,
       shellOpacity: 0.52,
     },

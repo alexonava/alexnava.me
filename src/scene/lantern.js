@@ -3,8 +3,8 @@ import { editableGeometry } from "./architecture.js";
 import { flashHook } from "./film-light.js";
 
 export const LANTERN_AUTHORING_HEIGHT = 2.48;
-// The lantern's iron and glass mirror the film's night sky (night-environment.js)
-// at this share: cool glints on the cap and the glass, the metal still dark.
+// The lantern's glass mirrors the film's sky (night-environment.js) at this share; its iron
+// carries its evening in its maps (lantern-flame.js).
 export const LANTERN_ENVIRONMENT = 0.7;
 
 // The asset controller owns the GLB and its maps. This assembly owns only its
@@ -38,6 +38,9 @@ export function createLanternArchitecture({ asset, anisotropy = 4 }) {
         // A lightning flash lights it too (film-light.js flashHook()).
         material = flashHook(source.clone());
         material.envMapIntensity = LANTERN_ENVIRONMENT;
+        // The emission map holds the flame's light on the iron at 1/ironGain of its strength.
+        const ironGain = asset.scene.userData?.lantern?.ironGain;
+        if (ironGain > 0) material.emissiveIntensity = ironGain;
         clonedMaterials.set(source, material);
         materials.add(material);
         Object.values(material).forEach((value) => {
