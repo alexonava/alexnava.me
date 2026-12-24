@@ -395,7 +395,8 @@ const sprayOver = (falls, p, y0) =>
 export const COAST_SHADOW = Object.freeze({ bias: 0.0006, normal: 0.05, edge: 0.06 });
 // seaShadow(w, n): the share of the moon reaching world point w (normal n),
 // filtered over 3x3 texels with bilinear weights (16 taps), so its edges slide
-// smoothly; 1 off the map, before its near plane and where shadows are off.
+// smoothly; where the corners and the middle agree (6 taps), no edge runs there.
+// 1 off the map, before its near plane and where shadows are off.
 // seaSun: the share the key terms take (seaDiffuse(), seaGGX()), 1 unless a
 // shader sets it.
 const shadowGlsl = (shadow = COAST_SHADOW) => `uniform sampler2D seaShadowMap;
@@ -410,6 +411,8 @@ vec4 c=seaShadowMatrix*vec4(w+n*${glsl(shadow.normal)},1.);c.xyz/=c.w;
 vec2 e=min(c.xy,1.-c.xy);float k=smoothstep(0.,${glsl(shadow.edge)},min(e.x,e.y))*step(c.z,1.)*step(0.,c.z);
 if(k<=0.)return 1.;
 float d=1./seaShadowSet.y,z=c.z-${glsl(shadow.bias)};vec2 t=c.xy*seaShadowSet.y-.5,f=fract(t),b=(floor(t)-.5)*d;
+float q=seaShadowTap(b+d,z)+seaShadowTap(b+2.*d,z)+seaShadowTap(b,z)+seaShadowTap(b+3.*d,z)+seaShadowTap(b+vec2(3.*d,0.),z)+seaShadowTap(b+vec2(0.,3.*d),z);
+if(q<.5||q>5.5)return mix(1.,step(3.,q),k);
 return mix(1.,((1.-f.y)*seaShadowRow(b,z,f.x,d)+seaShadowRow(b+vec2(0.,d),z,f.x,d)+seaShadowRow(b+vec2(0.,2.*d),z,f.x,d)+f.y*seaShadowRow(b+vec2(0.,3.*d),z,f.x,d))/9.,k);}`;
 const ENV_PARS = `#include <envmap_common_pars_fragment>
 #include <cube_uv_reflection_fragment>
@@ -569,11 +572,11 @@ vec3 sky=seaEnv(R,clamp(rough*1.8,0.,1.))*${glsl(sea.sky)}*(1.+babelFlash.y*(1.-
 // sampled a few times out to 50 units, meets the rock (inside the fault by more than the
 // face's lean) below the plain's height, along the wall and in the falls' slot too.
 // Farther out it clears the cliffs and mirrors the sky. The ray follows the swell's
-// slope, its edges softened by the fine ripples' spread along it (never a patchwork
+// slope, no farther than the height of the cliffs' top, its edges softened by the fine ripples' spread along it (never a patchwork
 // of rock and sky from one ripple to the next).
 float rockHides=0.;
 if(z>-${glsl(sea.margin)}&&z<60.){vec3 Rt=reflect(V,normalize(vec3(-gw.x,1.,-gw.y)));float face=0.,th=1e4,sr=${glsl(spread)}*sa+s;
-for(int i=0;i<5;i++){float tt=2.+3.*float(i*i),w=${glsl(sea.mirror)}*sr*tt,f=smoothstep(1.-w,3.+w,seaCoast(P.xz+Rt.xz*tt))*(1.-smoothstep(${glsl(1.25 - sea.level - 1.5)}-w,${glsl(1.25 - sea.level + 1)}+w,Rt.y*tt));
+for(int i=0;i<5;i++){float tt=2.+3.*float(i*i),w=${glsl(sea.mirror)}*sr*tt;if(Rt.y*tt-w>${glsl(1.25 - sea.level + 1)})break;float f=smoothstep(1.-w,3.+w,seaCoast(P.xz+Rt.xz*tt))*(1.-smoothstep(${glsl(1.25 - sea.level - 1.5)}-w,${glsl(1.25 - sea.level + 1)}+w,Rt.y*tt));
 face=max(face,f);if(th>1e3&&f>.5)th=tt;}
 // What it meets is lit as it faces, the moon too (its own light, not the water's shadow), wet near the water:
 // the face (its rock dark and wet at its foot, facing back between the ray and the fault's
@@ -582,8 +585,8 @@ float hy=Rt.y*min(th,60.),hwet=1.-smoothstep(0.,${glsl(CLIFF.wet)},hy),hw=face;
 vec3 ha=${glslVec(...CLIFF.rock[0].map((v, i) => (v + CLIFF.rock[1][i]) / 2))}*(1.-.45*hwet),hn=normalize(vec3(${glsl(NX)}-Rt.x,-.3,${glsl(NZ)}-Rt.z));
 ${fallsMirrorGlsl(sea)}
 ${stacksMirrorGlsl(STACKS, sea)}
-float ss=seaSun;seaSun=1.;
-sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);seaSun=ss;rockHides=hw;}
+rockHides=hw;if(hw>0.){float ss=seaSun;seaSun=1.;
+sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);seaSun=ss;}}
 // The water's mirror, through the river's knee (keeping its hue, a little paler than the
 // sky it mirrors: the ripples under a pixel mix it from many parts of the sky).
 vec3 refl=sky*F;float rY=dot(refl,vec3(.2126,.7152,.0722));refl=mix(vec3(rY),refl,${glsl(sea.colour)});refl*=${glsl(sea.knee)}*(1.-exp(-rY/${glsl(sea.knee)}))/max(rY,1e-5);

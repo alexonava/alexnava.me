@@ -1635,10 +1635,10 @@ test("the look's shading changes nothing until a shot asks for it", () => {
     ),
   );
   // The lite ground (phones and laptops) reads the key's shadow in five taps, and in nine
-  // at an edge alone, under three's own sixteen.
+  // at an edge alone, under three's own sixteen; none where the shot keeps no shadow.
   assert.ok(
     fragment.includes(
-      "float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){vec3 c=coord.xyz/coord.w;c.z+=bias;float s=1.;if(c.x>0.&&c.x<1.&&c.y>0.&&c.y<1.&&c.z<=1.){vec2 d=1./size,t=c.xy*size,f=fract(t),e=1.-f,b=(floor(t)+.5)*d;vec4 k=vec4(texture2DCompare(map,b+vec2(-1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(-1.,1.)*d,c.z),texture2DCompare(map,b+vec2(1.,1.)*d,c.z));float m=texture2DCompare(map,b,c.z),a=dot(k,vec4(1.))+m;s=a*.2;if(a>.5&&a<4.5)s=.25*(dot(k,vec4(e.x*e.y,f.x*e.y,e.x*f.y,f.x*f.y))+m+e.y*texture2DCompare(map,b+vec2(0.,-1.)*d,c.z)+f.y*texture2DCompare(map,b+vec2(0.,1.)*d,c.z)+e.x*texture2DCompare(map,b+vec2(-1.,0.)*d,c.z)+f.x*texture2DCompare(map,b+vec2(1.,0.)*d,c.z));}s=mix(s,1.,slateShadowRock);return",
+      "float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){float held=1.-slateShadowRock;if(slateShadowFade.y>0.)held*=1.-smoothstep(slateShadowFade.x,slateShadowFade.y,length(vMudWorld.xz-slateCalmAt.xy));if(held<=0.)return slateSeen=1.;vec3 c=coord.xyz/coord.w;c.z+=bias;float s=1.;if(c.x>0.&&c.x<1.&&c.y>0.&&c.y<1.&&c.z<=1.){vec2 d=1./size,t=c.xy*size,f=fract(t),e=1.-f,b=(floor(t)+.5)*d;vec4 k=vec4(texture2DCompare(map,b+vec2(-1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(-1.,1.)*d,c.z),texture2DCompare(map,b+vec2(1.,1.)*d,c.z));float m=texture2DCompare(map,b,c.z),a=dot(k,vec4(1.))+m;s=a*.2;if(a>.5&&a<4.5)s=.25*(dot(k,vec4(e.x*e.y,f.x*e.y,e.x*f.y,f.x*f.y))+m+e.y*texture2DCompare(map,b+vec2(0.,-1.)*d,c.z)+f.y*texture2DCompare(map,b+vec2(0.,1.)*d,c.z)+e.x*texture2DCompare(map,b+vec2(-1.,0.)*d,c.z)+f.x*texture2DCompare(map,b+vec2(1.,0.)*d,c.z));}return slateSeen=mix(1.,s,held);}",
     ),
   );
   assert.ok(fragment.includes(`for(int i=0;i<${taps};i++){`));
