@@ -2709,6 +2709,20 @@ normal=normalize(mix(normal,nonPerturbedNormal*sqrt(max(.15,1.-dot(slateRockXY.x
   return true;
 }
 
+// The least light of the ground in the coast's shots, a share of the shot's highlight limit, so it shows
+// the same under each exposure: a bank turned from the low sun is dim earth, never a black hole.
+export const COAST_FLOOR = 0.036;
+export function shadeCoastFloor(shader) {
+  return applyEdits(shader, [
+    [
+      "fragmentShader",
+      "|#ifdef USE_FOG\n      float earthHorizon",
+      `if(slateCoastStudy>.5){float floorLight=${glsl(COAST_FLOOR)}*babelLimit.x;gl_FragColor.rgb+=(1.-slateBehindText())*vec3(1.12,.97,.86)*floorLight*exp(-dot(gl_FragColor.rgb,vec3(.2126,.7152,.0722))/floorLight);}
+      `,
+    ],
+  ]);
+}
+
 export function shadeSlateGround(
   shader,
   coastRock = {
@@ -2721,7 +2735,7 @@ export function shadeSlateGround(
   const puddles = shadeSlatePuddles(shader, coastRock.coastStudy);
   // The fault (ocean.js): its distance.
   const shore = applyEdits(shader, slateShoreEdits());
-  if (shore) shadeCoastBedrock(shader, coastRock);
+  if (shore && shadeCoastBedrock(shader, coastRock)) shadeCoastFloor(shader);
   return { puddles, shore, roots: shadeSlateRoots(shader) };
 }
 

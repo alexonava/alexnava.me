@@ -589,6 +589,8 @@ for (const tier of ["high", "balanced"])
           controller.setStatus({ kind, status: "ready" });
         }
         const observation = createCoastObservation();
+        let sights = 0,
+          hidden = 0;
         try {
           assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
           for (let phase = 0; phase <= 16; phase++) {
@@ -602,7 +604,8 @@ for (const tier of ["high", "balanced"])
                 direction = world.clone().sub(camera.position);
               ray.set(camera.position, direction.clone().normalize());
               ray.far = direction.length() - 0.08;
-              observation.add(ray.intersectObject(cliff).length);
+              sights++;
+              if (ray.intersectObject(cliff).length) hidden++;
               // The mesh includes the cliff's own shelf. Inland of that shelf,
               // check the live terrain sampler too: fitting a point inside the
               // viewport does not establish that foreground land leaves it visible.
@@ -619,10 +622,14 @@ for (const tier of ["high", "balanced"])
               }
             }
           }
+          // The camera and the land are the owner's to the last bit; the stone is new (2026-12-24).
           assertCoastObservation(
-            `occlusion:${tier}:${width}x${height}:${shotName}:${shifted}`,
+            `sight:${tier}:${width}x${height}:${shotName}:${shifted}`,
             observation.finish(),
           );
+          // The old cliff hid none of the sheet in The falls and 64% in Over the fault, seen from behind the brink.
+          const most = shotName === "The falls" ? 0.025 : 0.71;
+          assert.ok(hidden <= sights * most, `the stone hides ${hidden} of ${sights} sight lines`);
         } finally {
           DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
           controller.dispose();

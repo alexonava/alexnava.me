@@ -397,23 +397,23 @@
       "ambientStrength": 0.01152,
       "lantern": 1.2,
       "tone": {
-        "exposure": 0.16463,
-        "contrast": 1.65,
+        "exposure": 0.2195,
+        "contrast": 1.75,
         "mid": 0.3,
-        "share": 0.54
+        "share": 0.72
       },
       "highlightLimit": {
-        "lit": 4.6063,
-        "whiteWater": 9.33556
+        "lit": 3.51243,
+        "whiteWater": 6.83698
       },
       "phoneTone": null,
-      "horizonAir": [3.02765, 1.00056, 0.25924],
+      "horizonAir": [2.47495, 0.81791, 0.21192],
       "environment": {
-        "skyHorizon": [3.99464, 1.30202, 0.32579],
-        "skyMid": [0.42393, 0.50532, 1.35375],
-        "skyZenith": [0.02053, 0.12559, 0.91949],
-        "ranges": [0.81601, 0.33265, 0.27344],
-        "ground": [0.74769, 0.32136, 0.11014]
+        "skyHorizon": [3.21557, 1.04808, 0.26226],
+        "skyMid": [0.37019, 0.43663, 1.13473],
+        "skyZenith": [0.02075, 0.11633, 0.83894],
+        "ranges": [0.69458, 0.29507, 0.24523],
+        "ground": [0.63971, 0.28544, 0.1093]
       },
       "mist": {
         "color": [0.27, 0.26, 0.29],

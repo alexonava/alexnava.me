@@ -9,7 +9,7 @@ assert.equal(approved.source, "046ba230f9cdc273a76210a1272eb8e8417d2296");
 
 // The owner selected the exact before cameras and explicitly retired the newer
 // unobstructed-waterfall requirement. Preserve every live projected vertex and
-// terrain/cliff ray as numeric comparisons against those selected cameras.
+// terrain sample as numeric comparisons against those selected cameras.
 export function createCoastObservation() {
   const digest = createHash("sha256");
   let count = 0;

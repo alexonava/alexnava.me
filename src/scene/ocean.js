@@ -1054,16 +1054,26 @@ export const ROCK_LOOK = Object.freeze({
   grain: 0.45,
   // How much of the scan's own hue its grain keeps; the relief of the plain's own detail map near the lens.
   scanHue: 0.3,
-  relief: 0.5,
+  relief: Object.freeze([1.3, 0.5]), // under the low sun, by day
   // Feet from the lens at which that grain and relief begin to fade, and are gone: the land has them, the stacks
   // stand past it in their own baked detail.
   near: Object.freeze([45, 74]),
   // The land's level top beside the stacks' light: under the low sun, by day, and wet with the plain's soil at the seam.
-  top: Object.freeze([0.62, 0.8]),
+  top: Object.freeze([0.8, 0.8]),
+  // The land under the low sun: how far its lit edges and joints stand out from the light about them; the light
+  // under which its shade deepens, and how far; the light its brightest tops ease off from, before the shot's limit.
+  land: Object.freeze({ edge: 0.35, pivot: 0.12, part: 0.4, lit: 0.42 }),
+  // The land's shaded and its lit stone as the low sun's map stores them.
+  edge: Object.freeze([0.63, 0.83]),
   // Feet in from the fault: the plain's soil begins to lie over the shelf, and covers it (STONE_SEAT). Nearer the
   // fault the ground, on its wide cells, may already be falling to the sea.
   soil: Object.freeze([7.4, 9.7]),
   stain: 0.42,
+  // The day sun's gold on lit stone; the land's light between and in the breaks of the cloud, and their size in feet.
+  gold: Object.freeze([1.13, 1, 0.8]),
+  breaks: Object.freeze([0.72, 0.72, 17]),
+  // The least light in the land's joints and hollows, a share of the shot's highlight limit.
+  floor: 0.0142,
 });
 
 function cliffFragment(lib) {
@@ -1092,6 +1102,8 @@ void main(){
 vec3 N=normalize(vN),E=normalize(cameraPosition-vW);float l=length(vW-cameraPosition),b=slateBehindText(),day=smoothstep(${glsl(ROCK_LOOK.low[0])},${glsl(ROCK_LOOK.low[1])},seaKey.y);
 // The light that leaves the full sculpt for the lens (coast-rock.js), under the sun of the shot.
 float edge=1.-abs(dot(N,E)),bias=mix(${glsl(ROCK_LOOK.sharpen[0])},${glsl(ROCK_LOOK.sharpen[1])},smoothstep(.62,.95,edge)),s=day>.5?texture2D(rockDay,vRockUv,bias).r:texture2D(rockCoast,vRockUv,bias).r;
+// Seen from near, the map's points are wider than the picture's: the low sun's shadows on the land keep their edge.
+if(day<.5&&vSeam>-3.){vec2 px=fwidth(vRockUv*vec2(textureSize(rockCoast,0)));float w=.5*clamp(max(px.x,px.y),.16,1.),t=clamp((s-${glsl(ROCK_LOOK.edge[0])})/${glsl(ROCK_LOOK.edge[1] - ROCK_LOOK.edge[0])},0.,1.);s+=${glsl(ROCK_LOOK.edge[1] - ROCK_LOOK.edge[0])}*(smoothstep(.5-w,.5+w,t)-t);}
 vec3 hue=day>.5?texture2D(rockDayHue,vRockUv).rgb:texture2D(rockCoastHue,vRockUv).rgb;s*=s;hue*=hue;
 vec3 c=${glsl(ROCK_LOOK.knee)}*s/max(1.-s,.02)*hue/max(dot(hue,vec3(.2126,.7152,.0722)),.02);
 // Until the stone is here its stand-in takes a plain light (coastRockStub()).
@@ -1120,12 +1132,18 @@ float close=1.-smoothstep(${glsl(ROCK_LOOK.near[0])},${glsl(ROCK_LOOK.near[1])},
 if(coastAlbedoOn>.5&&close>0.){vec3 dx=dFdx(vRock),dy=dFdy(vRock),a=cross(dx,dy);a=abs(a)/max(length(a),1e-9);ivec3 ma=a.x>a.y&&a.x>a.z?ivec3(0,1,2):a.y>a.z?ivec3(1,2,0):ivec3(2,0,1);
 vec2 p=vec2(vRock[ma.y],vRock[ma.z])/${glsl(COAST_DETAIL.tile)},px=vec2(dx[ma.y],dx[ma.z])/${glsl(COAST_DETAIL.tile)},py=vec2(dy[ma.y],dy[ma.z])/${glsl(COAST_DETAIL.tile)};
 c*=mix(vec3(1.),clamp(rockScan(p,px,py),vec3(.5),vec3(1.8)),${glsl(ROCK_LOOK.grain)}*close*(1.-.6*b));
-if(coastDetailOn>.5){vec2 g=textureGrad(coastDetail,p,px,py).rg*2.-1.;vec3 t=vec3(0.);t[ma.y]=g.x;t[ma.z]=g.y;c*=clamp(1.+${glsl(ROCK_LOOK.relief)}*close*(1.-.6*b)*dot(t,normalize(seaKey.xyz)+vec3(0.,.4,0.)),.55,1.6);}}
+if(coastDetailOn>.5){vec2 g=textureGrad(coastDetail,p,px,py).rg*2.-1.;vec3 t=vec3(0.);t[ma.y]=g.x;t[ma.z]=g.y;c*=clamp(1.+mix(${glsl(ROCK_LOOK.relief[0])}*smoothstep(.3,.7,s),${glsl(ROCK_LOOK.relief[1])},day)*close*(1.-.6*b)*dot(t,normalize(seaKey.xyz)+vec3(0.,.4,0.)),.55,1.6);}}
 // The swell wets the foot as it rises and drains back between crests.
 float hs=vW.y-vSeaY;
 if(hs<4.){float line=.8+.35*sin(seaTime*.55+vW.x*.21+vW.z*.17)+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);c*=1.-.34*(1.-smoothstep(line-.12,line+.16,hs));}
 c*=1.+babelFlash.x*(1.-b)*2.5;
-if(day<.5){c*=pow(max(dot(c,vec3(.2126,.7152,.0722))*${glsl(ROCK_LOOK.exposure)},1e-4),${glsl(ROCK_LOOK.contrast[0] / ROCK_LOOK.contrast[1] - 1)});
+// The evening's own gold on what the low sun reaches, and broad breaks of cloud over the land.
+if(day>.5){float lit=smoothstep(.12,.6,dot(c,vec3(.2126,.7152,.0722)));c*=mix(vec3(1.),${glslVec(...ROCK_LOOK.gold)},lit);
+c*=mix(1.,${glsl(ROCK_LOOK.breaks[0])}+${glsl(ROCK_LOOK.breaks[1])}*smoothstep(.36,.64,seaNoise(vW.xz/${glsl(ROCK_LOOK.breaks[2])}+3.7)),smoothstep(-4.,1.,vSeam)*(1.-b));}
+if(day<.5){float land=smoothstep(-3.,1.,vSeam);
+if(land*rockOn>0.){float wide=texture2D(rockCoast,vRockUv,bias+2.6).r,y=dot(c,vec3(.2126,.7152,.0722));wide*=wide;
+c=mix(c,c*pow(clamp((s+.012)/(wide+.012),.35,2.4),${glsl(ROCK_LOOK.land.edge)})*pow(clamp(y/${glsl(ROCK_LOOK.land.pivot)},.2,1.),${glsl(ROCK_LOOK.land.part)})*pow(max(y/${glsl(ROCK_LOOK.land.lit)},1.),-.7),land*(1.-.6*b));}
+c*=pow(max(dot(c,vec3(.2126,.7152,.0722))*${glsl(ROCK_LOOK.exposure)},1e-4),${glsl(ROCK_LOOK.contrast[0] / ROCK_LOOK.contrast[1] - 1)});
 float y0=max(cameraPosition.y-vSeaY,0.),y1=max(hs,0.),dh=y0-y1;dh=abs(dh)<.05?.05:dh;
 float tau=l*${glsl(ROCK_LOOK.air[0])}+${glsl(ROCK_LOOK.air[1] * ROCK_LOOK.air[2])}*l*(exp(-y1/${glsl(ROCK_LOOK.air[2])})-exp(-y0/${glsl(ROCK_LOOK.air[2])}))/dh;
 tau*=1.-${glsl(ROCK_LOOK.airFoot[0])}*exp(-y1*y1/${glsl(ROCK_LOOK.airFoot[1] ** 2)});
@@ -1148,6 +1166,8 @@ c=mix(c*(1.-.45*smoothstep(-.3,.3,river)),water,smoothstep(.35,.65,river));}}
 // Inland of the edge the shot's low mist lies as it does on the ground (the stand-in's shots and the
 // day sun's); the low sun's picture has its own air above. The low sun's crown may stand as bright
 // as white water: its relief is the picture's.
+// No joint or hollow of the land is a hole: light finds its way in.
+if(vSeam>-3.){float least=${glsl(ROCK_LOOK.floor)}*babelLimit.x;c+=vec3(1.12,.97,.86)*least*exp(-dot(c,vec3(.2126,.7152,.0722))/least);}
 c=filmLimit(c,day>.5?babelLimit.x:babelLimit.y);
 if(day>.5){
 ${landMist()}
@@ -1478,7 +1498,7 @@ export const COAST_SHOTS = Object.freeze([
     light: Object.freeze({ ...COAST_LOOK.light, key: 2.4, fill: 0.35 }),
     // A little under the night's exposure: the sunlit clifftop lies behind the name.
     look: Object.freeze({
-      tone: Object.freeze([0.54, 1.65, 0.3]),
+      tone: Object.freeze([0.72, 1.75, 0.3]),
       ambient: 0.24,
       hemisphere: 0.42,
     }),
@@ -1490,9 +1510,9 @@ export const COAST_SHOTS = Object.freeze([
       ...COAST_LOOK.ground,
       clearing: Object.freeze({
         toward: 0,
-        radius: Object.freeze([14, 30]),
-        light: Object.freeze([1.26, 0.97, 0.6]),
-        rest: 0.46,
+        radius: Object.freeze([26, 58]),
+        light: Object.freeze([2.5, 1.72, 0.92]),
+        rest: 0.3,
         shade: Object.freeze([0, 22, 70]),
       }),
     }),

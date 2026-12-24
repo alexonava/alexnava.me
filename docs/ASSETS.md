@@ -84,17 +84,17 @@ The 512px lossy albedo tile is sRGB and is normalized in the shader by its measu
 | File                                 |   Bytes | Tier     |
 | ------------------------------------ | ------: | -------- |
 | `coast-rock-high.bin`                | 214,002 | high     |
-| `coast-rock-high-coast.webp`         | 219,718 | high     |
-| `coast-rock-high-coast-hue.webp`     |  37,662 | high     |
-| `coast-rock-high-day.webp`           | 211,690 | high     |
-| `coast-rock-high-day-hue.webp`       |  21,340 | high     |
+| `coast-rock-high-coast.webp`         | 215,972 | high     |
+| `coast-rock-high-coast-hue.webp`     |  36,502 | high     |
+| `coast-rock-high-day.webp`           | 217,372 | high     |
+| `coast-rock-high-day-hue.webp`       |  21,396 | high     |
 | `coast-rock-balanced.bin`            | 109,578 | balanced |
-| `coast-rock-balanced-coast.webp`     |  90,922 | balanced |
-| `coast-rock-balanced-coast-hue.webp` |  13,578 | balanced |
-| `coast-rock-balanced-day.webp`       |  89,726 | balanced |
-| `coast-rock-balanced-day-hue.webp`   |   7,554 | balanced |
+| `coast-rock-balanced-coast.webp`     |  95,192 | balanced |
+| `coast-rock-balanced-coast-hue.webp` |  14,248 | balanced |
+| `coast-rock-balanced-day.webp`       |  94,304 | balanced |
+| `coast-rock-balanced-day-hue.webp`   |   7,478 | balanced |
 
-They are made in the private archive, `Assets/Film standard 20261222/rock/coast/source` (`work/r2-e.sh`, `r2-f.sh`, `r2-h.sh`, then `r2-fin.sh`), from our own sculpted forms; no scan or bought model is in them. The `.bin` is `CRK1`, three little-endian counts and six float32 bounds, then a raw-deflate body of byte planes (`unpackCoastRock()`).
+They are made in the private archive, `Assets/Film standard 20261222/rock/coast/source` (`work/r2-e.sh`, `r2-f.sh`, `r2-h.sh`, then `r2-fin.sh`), from our own sculpted forms; `rock/coast/slabs` (`slabs.py`, `apply.py`) then parts the shelf's flat into broken slabs under both suns and stores the pictures again; no scan or bought model is in them. The `.bin` is `CRK1`, three little-endian counts and six float32 bounds, then a raw-deflate body of byte planes (`unpackCoastRock()`).
 
 ## The sky's plates
 
@@ -194,13 +194,11 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
 | Any one model, high                                                                                                                     | 6 MiB (6,291,456)                                  | 2,243,148 (tree) | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
 | Any one model, balanced                                                                                                                 | 3 MiB (3,145,728)                                  | 948,364 (tree)   | The same                                                                                  |
-| Complete scene, high: seven models, five slate maps, soil roughness, two optional coast maps, the coast's stone and the five sky plates | 7.25 MiB (7,602,176)                               | 5,539,324        | `bundle-output`: complete-scene budget, including all optional maps                       |
-| Complete scene, balanced                                                                                                                | 3.5 MiB (3,670,016)                                | 2,372,502        | The same                                                                                  |
+| Complete scene, high: seven models, five slate maps, soil roughness, two optional coast maps, the coast's stone and the five sky plates | 7.25 MiB (7,602,176)                               | 5,540,156        | `bundle-output`: complete-scene budget, including all optional maps                       |
+| Complete scene, balanced                                                                                                                | 3.5 MiB (3,670,016)                                | 2,381,944        | The same                                                                                  |
 | UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                 | under 36 KiB                                       |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
 | Scene entry and the chunks it imports statically                                                                                        | under 844 KiB, exactly two files                   |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
 | `public/og.png`                                                                                                                         | opaque, exactly 1200×630, at most 300 KB (300,000) | 299,419          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
-
-The optional 512px stack light field stores cube-root encoded illumination projected from the original sculpt in its fixed desktop bake frame, independent of the responsive estate offset. It contributes only on the featured formation under the low coast sun. The other angles, missing map and lightning retain live lighting. The original grids and offline preparation scripts live in the private rock archive, under `browser-8700` for the web conversion.
 
 Foreground cover is a separate optional field of 8-unit chunks, capped at 12 visible batches and 160,000 triangles on high or six batches and 64,000 triangles on balanced. Resident geometry buffers are bounded to 32 MiB / 16 MiB. The field retains compact, finite camera coverage metadata rather than generating an infinite landscape. Geometry is prepared in idle slices, never in the frame callback. Small chunk material owners share one program, wind clock and quality uniforms; each owns only its fade binding, so Three uploads that fade correctly on each draw. They add no shadow casters, downloaded models or rendering passes.
 
@@ -210,7 +208,7 @@ The UI and the one-shot capability worker share a 36 KiB budget; the worker does
 
 The build publishes these sources only as `name.HASH.ext`, eight hex digits of the file's SHA-256, cached immutably for a year: every model, the slate maps, both coast maps, the 10 sky plates, the opening's two paper maps and the fonts ([build.mjs](../build.mjs) `isFingerprintedSource`), besides the scripts and stylesheet. Pages, the stylesheet, the scene and the doors' script name only the hashed copies (the paper's through `paperAssetManifest` and `__BABEL_PAPER_URLS__`). Optional coastal URLs remain in the lazy terrain chunk, outside the entry's slate manifest. `public/` files are copied under their stable names.
 
-`test/bundle-output.test.mjs` fails when a file in `images/` is published under its plain name or is missing under its hashed name, and `test/hosting.test.mjs` expects exactly 36 fingerprinted files in `images/` (14 models, 7 slate maps, optional soil roughness, both coast maps, 10 sky plates and both paper maps); a new file there means updating that count. `images/` holds only `architecture/`, `materials/` and `paper/`, and the stylesheet requests no picture: its only URLs are the hashed fonts, the paper's hashed detail map and `data:` URIs (`test/bundle-output.test.mjs`). `.gitignore` ignores `*.png` except `og.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png`, so a new PNG must be added there as an exception before Git sees it.
+`test/bundle-output.test.mjs` fails when a file in `images/` is published under its plain name or is missing under its hashed name, and `test/hosting.test.mjs` expects exactly 46 fingerprinted files in `images/` (14 models, 7 slate maps, optional soil roughness, both coast maps, the 10 files of the coast's stone, 10 sky plates and both paper maps); a new file there means updating that count. `images/` holds only `architecture/`, `materials/` and `paper/`, and the stylesheet requests no picture: its only URLs are the hashed fonts, the paper's hashed detail map and `data:` URIs (`test/bundle-output.test.mjs`). `.gitignore` ignores `*.png` except `og.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png`, so a new PNG must be added there as an exception before Git sees it.
 
 ## How to
 

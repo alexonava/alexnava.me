@@ -446,7 +446,9 @@ export function* foregroundChunkSteps(
       )
         continue;
       const soilShare = (1 - coastBedrockWeight(x, z)) ** 2;
-      if ((kind === 2 || kind === 3 || kind === 4) && random() > soilShare) continue;
+      // None lies loose on the coast's bare stone, whose light is baked: lit live they were black specks.
+      const chance = kind < 2 ? foregroundHash(tile.x, tile.z, seed + 2027) : random();
+      if (chance > soilShare) continue;
       if (!placement.pointAllowed(x, z)) continue;
       const piece = pieceGeometry(kind, x, z, random, surface, soil, helpers);
       let clear = true;

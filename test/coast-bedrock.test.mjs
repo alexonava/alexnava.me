@@ -67,6 +67,11 @@ test("the shelf and ground share optional albedo and detail bindings without rec
   uniforms.coastAlbedoOn.value = uniforms.coastDetailOn.value = 1;
   assert.equal(shader.fragmentShader, before);
   assert.match(before, /if\(coastAlbedoOn>\.5\)/);
+  // In the coast's shots a bank turned from the sun keeps some light, after the shot's one limit; none is added behind the words.
+  assert.match(
+    before,
+    /filmLimit\(gl_FragColor\.rgb[^\n]*\n\s*if\(slateCoastStudy>\.5\)\{float floorLight=0\.036\*babelLimit\.x;gl_FragColor\.rgb\+=\(1\.-slateBehindText\(\)\)/,
+  );
   // Two turned lookups of each map, blended by a noise, so the tile never repeats.
   assert.equal(before.match(/texture2D\(coastAlbedo,rock[UV]\)/g).length, 2);
   assert.equal(before.match(/texture2D\(coastDetail,rock[UV]\)/g).length, 2);
