@@ -74,7 +74,7 @@ from the supplied source; the emission map as lossless WebP of the first
 version's PNG pixels; and kept the first version's JPEG as the high tier's
 normal map.
 
-The tree ships at 39,827 (high) and 26,025 (balanced) triangles, with
+The tree ships at 47,997 (high) and 27,999 (balanced) triangles, with
 `KHR_mesh_quantization` geometry and embedded WebP colour, metal-roughness and
 normal maps. The lantern in the site was rebuilt in code and in Blender inside
 the supplied lantern's outline and height: 5,842 triangles on both tiers, with
@@ -90,13 +90,9 @@ the supplied lantern's geometry, the same on both tiers: its convex hull and
 its luminous centre, which place a Lantern study opening's loading light.
 `tools/bake-lantern-outline.mjs` derives it from the delivered GLBs.
 
-The delivered tree also contains a local geometry repair on both tiers: added
-volume at a small tree fork, and the crown's loose twigs seated on its limbs with
-its loose crumbs folded away. `tools/repair-landmark-geometry.py` reproduces these from the
-SHA-pinned original GLBs with local NumPy. Topology, UVs, embedded artwork,
-file sizes, AABBs, roots and ground contacts remain exact; positions and their
-affected surface frames change only within the fork and those pieces. No new
-model generation or broad remeshing is involved.
+The delivered tree keeps that model's outline and pose. Its bark, crown and maps
+were sculpted and baked in Blender by the site's own scripts, kept with the full
+model in the owner's `Assets/Film standard 20261222`.
 
 ## Supplied Meshy rocks
 

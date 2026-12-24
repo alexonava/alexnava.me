@@ -241,10 +241,9 @@ const LIT_LIMIT = `outgoingLight = filmLimit(outgoingLight-totalEmissiveRadiance
 // A lit film material (standard, Lambert) takes the flash, and the shot's highlight limit
 // (HIGHLIGHT) last of its lights: the shared uniforms, the text test and the term after its
 // lights, composed with its own
-// onBeforeCompile and cache key; `limit` replaces how it takes the highlight limit (the bark's,
-// architecture.js BARK_LIMIT). `sky` is a GLSL expression for its share of
+// onBeforeCompile and cache key. `sky` is a GLSL expression for its share of
 // the sky's and the flat light.
-export function flashHook(material, { sky = "1.0", limit = LIT_LIMIT } = {}) {
+export function flashHook(material, { sky = "1.0" } = {}) {
   if (material.userData.flash) return material;
   material.userData.flash = true;
   const before = material.onBeforeCompile,
@@ -262,7 +261,7 @@ ${FLASH_PARS}`,
       // The shot's highlight limit, on all but the material's own glow.
       .replace(
         "#include <opaque_fragment>",
-        `${limit}
+        `${LIT_LIMIT}
 #include <opaque_fragment>`,
       )
       .replace(

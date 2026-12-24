@@ -18,7 +18,6 @@ import {
   materialFor,
   applyFilmGrade,
   BARK_EDGE,
-  BARK_LIMIT,
   BARK_EDGE_ROUGHNESS,
   BARK_TEXT_GLINT,
   BARK_TEXT_LIGHTS,
@@ -26,14 +25,14 @@ import {
   ROCK_TEXT_LIGHTS,
   LANTERN_REACH,
   TREE_BREEZE,
-  TREE_GROOVE,
   TREE_SWAY,
   advanceTreeBreeze,
   setTreeBreezeTier,
   FILM_GRADES,
   FLAME_STREAK,
   WET_BARK,
-  ROOT_MOSS,
+  BARK_LIGHT,
+  BARK_NORMAL,
 } from "../src/scene/architecture.js";
 import { ESTATE } from "../src/scene/estate-layout.js";
 import { smoothTreeNormals } from "../src/scene/tree-normals.js";
@@ -47,7 +46,6 @@ import { createPropScale } from "../src/scene/prop-scale.js";
 import {
   FILM_LIGHT,
   HIGHLIGHT_UNIFORM,
-  SHOT_KEY,
   GLINT,
   GLINT_MOOD,
   LANTERN_MOOD,
@@ -72,7 +70,7 @@ test("tree retains its anchor and height with a quality-scaled non-shadow lanter
   assert.equal(tree.material.color.getHex(), 0xffffff);
   assert.equal(tree.material.emissive.getHex(), 0);
   assert.equal(tree.material.emissiveIntensity, 0);
-  assert.deepEqual(tree.material.normalScale.toArray(), [0.75, 0.75]);
+  assert.deepEqual(tree.material.normalScale.toArray(), [1, 1]);
   assert.equal(replacement.light.castShadow, false);
   assert.equal(replacement.light.distance, 23);
   assert.equal(replacement.fillLight.name, "tree-fill-light");
@@ -243,13 +241,13 @@ test("the crown moves in a light breeze that pauses with the visitor, and its sh
     rested = vertex.indexOf("transformed = babelRest;");
   assert.ok(moved > 0 && moved < projected && projected < rested);
   assert.ok(rested < vertex.indexOf("#include <worldpos_vertex>"));
-  // The roots, the trunk's foot and the wet and mossy bands stand still.
+  // The roots, the trunk's foot and the wet band stand still.
   assert.ok(
     vertex.includes(
       `smoothstep(${TREE_SWAY.from.toFixed(1)}, ${TREE_SWAY.full.toFixed(1)}, position.y)`,
     ),
   );
-  assert.ok(TREE_SWAY.from > ROOT_MOSS.band[3]);
+  assert.ok(TREE_SWAY.from > WET_BARK.band[1]);
   // Its clock holds for reduced motion and a pause, steps at most 0.1 s, and starts at rest.
   setTreeBreezeTier("high");
   const start = advanceTreeBreeze({ deltaSeconds: 5, reducedMotion: true });
@@ -381,25 +379,11 @@ test("tree preserves mapped roughness variation and texture ownership through qu
   assert.equal(material.roughnessMap, source.material.roughnessMap);
   assert.equal(material.normalMap, source.material.normalMap);
   assert.equal(material.map, source.material.map);
-  assert.deepEqual(material.normalScale.toArray(), [0.75, 0.75]);
-  const remap = shader.fragmentShader.match(
-    /roughnessFactor = mix\(([\d.]+), ([\d.]+), roughnessFactor\);/,
-  );
-  assert.ok(remap, "the compiled material must bound the map's roughness");
-  const floor = Number(remap[1]),
-    ceiling = Number(remap[2]);
-  assert.equal(floor, 0.82);
-  assert.equal(ceiling, 1);
-  assert.ok(Math.abs((floor + ceiling) / 2 - 0.91) < 1e-12);
+  assert.deepEqual(material.normalScale.toArray(), [1, 1]);
+  // The bark's roughness is baked for the page: it is read as it stands.
   assert.ok(
-    ceiling - floor > 0.97 - 0.84,
-    "retain more local map variation at the same matte mean",
+    shader.fragmentShader.includes("roughnessFactor = mix(0.000, 1.000, roughnessFactor);"),
   );
-  for (const mapValue of [0, 0.1, 0.4, 0.7, 1]) {
-    const response = floor + (ceiling - floor) * mapValue;
-    assert.ok(response >= 0.8 && response <= 1, "dry bark stays matte across its map");
-    if (mapValue > 0) assert.ok(response > floor, "the map is never flattened to one roughness");
-  }
   for (const tier of ["balanced", "low", "high"]) {
     tree.setFilmTreatment(true);
     tree.applyQuality({ tier });
@@ -431,7 +415,7 @@ test("the night environment lights and is mirrored at its own radiance", () => {
   // only with an environment: without one (a failed capture) the ambient stays whole.
   assert.match(
     shader.fragmentShader,
-    /#include <lights_fragment_maps>\s*#ifdef USE_ENVMAP\s*irradiance \*= babelEnvironment\.x;\s*iblIrradiance \*= babelEnvironment\.y;\s*radiance \*= babelEnvironment\.z;\s*#endif/,
+    /#if defined\( USE_ENVMAP \) && defined\( RE_IndirectSpecular \)[\s\S]*getIBLRadiance[\s\S]*#endif\s*#ifdef USE_ENVMAP\s*irradiance \*= babelEnvironment\.x;\s*iblIrradiance \*= babelEnvironment\.y;\s*radiance \*= babelEnvironment\.z;\s*#endif/,
   );
   const environment = shader.uniforms.babelEnvironment.value;
   assert.deepEqual(environment.toArray(), [1, 0, 0], "outside the film nothing changes");
@@ -514,56 +498,25 @@ test("the bare tree takes no procedural film extras and the rocks darken above t
   assert.ok(WET_BARK.mud[1] < WET_BARK.band[0], "the mud stays below the wet band's edge");
   assert.ok(WET_BARK.mudTone.every((v) => v >= 0.5 && v < 1));
   assert.ok(WET_BARK.mudRoughness < WET_BARK.roughness);
-  // Damp moss on the roots' sky-facing tops above the mud, in film only,
-  // matte; the rocks take none.
-  assert.ok(treeShader.fragmentShader.includes("float babelMossBand = babelFilm*"));
-  // Its noise runs only within its band up the trunk.
-  assert.ok(treeShader.fragmentShader.includes("if (babelMossBand > 0.0) {"));
-  assert.ok(treeShader.fragmentShader.includes(")*(.65+.7*babelMossFine)"));
-  assert.ok(
-    treeShader.fragmentShader.includes(
-      `roughnessFactor = mix(roughnessFactor, ${ROOT_MOSS.roughness.toFixed(2)}, babelMoss);`,
-    ),
-  );
-  assert.ok(treeShader.vertexShader.includes("babelLocalN = objectNormal;"));
-  assert.ok(ROOT_MOSS.band[0] >= WET_BARK.mud[0] && ROOT_MOSS.band[3] > ROOT_MOSS.band[2]);
-  const [r, g, b] = ROOT_MOSS.tone;
-  assert.ok(g > r && g > b && (g - Math.min(r, b)) / g < 0.5, "a dull grey-green");
   // Its edges against the light: a turning normal widens the highlight, never past
   // fully rough. Then the shot's one highlight limit (film-light.js HIGHLIGHT) takes the wood's
-  // whole light, never its glow, by the light on it: each texel keeps its own share, so the grain
-  // stands in the brightest wood, and what rolls off turns amber, never white.
-  const bark = treeShader.fragmentShader,
-    normals = bark.indexOf("#include <normal_fragment_maps>");
+  // whole light, never its glow, as it takes every other lit material's: its own baked colour and
+  // relief carry the grain, so the bark needs no limiter of its own.
+  const limit =
+      "outgoingLight = filmLimit(outgoingLight-totalEmissiveRadiance, babelLimit.x)+totalEmissiveRadiance;",
+    bark = treeShader.fragmentShader,
+    normals = bark.indexOf(BARK_NORMAL);
   assert.ok(normals > 0 && bark.indexOf(BARK_EDGE_ROUGHNESS) > normals);
   assert.ok(
     bark.indexOf(BARK_EDGE_ROUGHNESS) < bark.indexOf("#include <lights_physical_fragment>"),
   );
-  const limit = "barkLit = filmLimit(barkLit, babelLimit.x);";
-  assert.equal(bark.split(limit).length, 2);
+  assert.ok(bark.includes(limit));
   assert.equal(bark.split("filmLimit(").length, 3, "its definition and this one use");
-  assert.ok(bark.includes("{vec3 barkLit = outgoingLight-totalEmissiveRadiance;"));
-  assert.ok(bark.includes("outgoingLight = barkLit*barkShare+totalEmissiveRadiance;}"));
-  assert.ok(BARK_LIMIT.most <= 1.15 && BARK_LIMIT.half > 0);
-  const [warmR, warmG, warmB] = BARK_LIMIT.warm;
-  assert.ok(warmR > warmG && warmG > warmB && 0.2126 * warmR + 0.7152 * warmG + 0.0722 * warmB < 1);
   assert.ok(bark.indexOf(limit) > bark.indexOf("#include <lights_fragment_end>"));
   assert.equal(treeShader.uniforms.babelLimit, HIGHLIGHT_UNIFORM);
   assert.doesNotMatch(bark, /woodPeak|reflectedLight\.direct(Diffuse|Specular) \/=/);
   assert.match(BARK_EDGE_ROUGHNESS, /min\(roughnessFactor,1\.\)/);
   assert.deepEqual(Object.keys(BARK_EDGE), ["turn"]);
-  // The groove low on the trunk is looked up a little nearer the shot's own sun.
-  assert.equal(treeShader.uniforms.babelKeyDir, SHOT_KEY.babelKeyDir);
-  const lookup = treeShader.vertexShader.indexOf("vDirectionalShadowCoord[0] += ");
-  assert.ok(lookup > treeShader.vertexShader.indexOf("#include <shadowmap_vertex>"));
-  assert.ok(
-    treeShader.vertexShader.indexOf("objectNormal = normalize(mix(objectNormal, ") >
-      treeShader.vertexShader.indexOf("#include <beginnormal_vertex>"),
-  );
-  assert.ok(
-    TREE_GROOVE.ease < 1 && TREE_GROOVE.lift < 1 && TREE_GROOVE.reach[1] <= 2,
-    "one small place on the trunk",
-  );
   tree.dispose();
   source.resources.forEach((resource) => resource.dispose());
   const stone = sourceAsset(false),
@@ -581,6 +534,62 @@ test("the bare tree takes no procedural film extras and the rocks darken above t
   assert.ok(rock.color.getHex() === 0xc8c4bc);
   rock.dispose();
   stone.resources.forEach((resource) => resource.dispose());
+});
+
+test("the bark reads its packed normal, its sky and its flame from the maps it already has", () => {
+  // The packing's inverse, checked against the shader's own numbers.
+  const [, across, , along] = BARK_NORMAL.match(
+    /mapN\.r\+2\.0\*mapN\.g\+mapN\.b-2\.0\)\*([.\d]+), \((mapN\.r-mapN\.b)\)\*([.\d]+)/,
+  );
+  for (const [x, y] of [
+    [0, 0],
+    [0.6, -0.3],
+    [-0.5, 0.4],
+  ]) {
+    const u = (x + 0) / Number(across),
+      v = y / Number(along),
+      g = 0.5 + u / 4,
+      r = 0.5 + u / 4 + v / 2,
+      b = 0.5 + u / 4 - v / 2;
+    closeTo((r + 2 * g + b - 2) * Number(across), x);
+    closeTo((r - b) * Number(along), y);
+  }
+  assert.doesNotMatch(BARK_NORMAL, /vec3 mapN = [^;]*\* 2\.0 - 1\.0/);
+  assert.match(BARK_NORMAL, /mapN\.xy \*= normalScale;/);
+  const source = sourceAsset(true),
+    tree = createTreeArchitecture({ asset: source, groundHeight: () => 0 }),
+    material = tree.root.getObjectByName("meshy-tree").material,
+    shader = {
+      uniforms: {},
+      vertexShader: ShaderLib.physical.vertexShader,
+      fragmentShader: ShaderLib.physical.fragmentShader,
+    };
+  material.onBeforeCompile(shader);
+  const glsl = shader.fragmentShader,
+    after = (a, b) =>
+      assert.ok(glsl.indexOf(a) >= 0 && glsl.indexOf(a) < glsl.indexOf(b), `${a} before ${b}`);
+  // Red and blue of the roughness map; no occlusion map, so no new texture read.
+  after("babelSky = texelRoughness.r;", "directLight.color *= saturate(");
+  after("babelLamp = texelRoughness.b;", "(pointLight.decay == 2.0 ? babelLamp : 1.0)");
+  assert.equal(material.aoMap, null);
+  assert.doesNotMatch(
+    glsl,
+    /#include <(normal_fragment_maps|lights_fragment_begin|lights_fragment_maps)>/,
+  );
+  // The flame's share reaches the film lantern alone, before its light is used.
+  after(
+    "getPointLightInfo( pointLight, geometryPosition, directLight );",
+    "directLight.color *= (pointLight.decay",
+  );
+  assert.equal(LANTERN_REACH.decay, 2);
+  // The key: pits first, then its soft end, both before the shadow is asked for.
+  after("directLight.color *= saturate(1.0+0.500*", "getShadow( directionalShadowMap[ i ]");
+  // The role's shares first, then the wood's own shade on the sky and its mirror.
+  after("radiance *= babelEnvironment.z;", "iblIrradiance *= babelSky;");
+  after("iblIrradiance *= babelSky;", "#include <lights_fragment_end>");
+  for (const v of Object.values(BARK_LIGHT)) assert.ok(v > 0 && v < 1);
+  tree.dispose();
+  source.resources.forEach((resource) => resource.dispose());
 });
 
 test("softened normals preserve positions, UV seams and the original normal buffer", () => {
@@ -642,13 +651,13 @@ test("supplied tree and rocks switch between source and moonlight grades without
   // The maps keep their colour in and out of film (the camera's balance and
   // night's colour are the tone curve's): no saturation grade.
   assert.equal(u.babelSaturation, undefined);
-  closeTo(u.babelHighlights.value, 0.12);
+  closeTo(u.babelHighlights.value, 0);
   // In film only their baked highlights come down.
   tree.setFilmTreatment(true);
   closeTo(u.babelHighlights.value, FILM_GRADES.tree);
-  assert.ok(FILM_GRADES.tree > 0 && FILM_GRADES.tree < 0.3);
+  assert.equal(FILM_GRADES.tree, 0, "the tree's maps hold no baked light");
   tree.setFilmTreatment(false);
-  closeTo(u.babelHighlights.value, 0.12);
+  closeTo(u.babelHighlights.value, 0);
   assert.equal(material.userData.babelGrade.uniforms, u);
   assert.equal(applyFilmGrade(new MeshStandardMaterial(), true), false);
   const shader = {
@@ -661,7 +670,7 @@ test("supplied tree and rocks switch between source and moonlight grades without
   assert.doesNotMatch(shader.fragmentShader, /babelSaturation|babelTint|babelShadowTint|babelLift/);
   tree.dispose();
   tree.setFilmTreatment(true);
-  closeTo(u.babelHighlights.value, 0.12);
+  closeTo(u.babelHighlights.value, 0);
 
   const rock = materialFor(boxAsset(), 1, "rock"),
     rockUniforms = rock.userData.babelGrade.uniforms;
@@ -701,7 +710,8 @@ test("beside Contact the bark's highlights from the lantern and the crown's fill
   // After all the lights, beside Contact only: the point lights' highlight
   // taken again as RE_Direct_Physical takes it, and only the knee's cut removed.
   assert.ok(
-    shader.fragmentShader.includes(`#include <lights_fragment_begin>\n${BARK_TEXT_LIGHTS}`),
+    shader.fragmentShader.indexOf(BARK_TEXT_LIGHTS) >
+      shader.fragmentShader.lastIndexOf("RE_Direct( directLight,"),
   );
   assert.match(
     BARK_TEXT_LIGHTS,
@@ -709,7 +719,7 @@ test("beside Contact the bark's highlights from the lantern and the crown's fill
   );
   assert.match(
     BARK_TEXT_LIGHTS,
-    /#pragma unroll_loop_start\s+for \( int i = 0; i < NUM_POINT_LIGHTS; i \+\+ \) \{\s+getPointLightInfo\(pointLights\[ i \], geometryPosition, babelLight\);\s+babelPoint \+= saturate\(dot\(geometryNormal, babelLight\.direction\)\)\*babelLight\.color\*BRDF_GGX\(babelLight\.direction, geometryViewDir, geometryNormal, material\);\s+\}\s+#pragma unroll_loop_end/,
+    /#pragma unroll_loop_start\s+for \( int i = 0; i < NUM_POINT_LIGHTS; i \+\+ \) \{\s+getPointLightInfo\(pointLights\[ i \], geometryPosition, babelLight\);\s+babelLight\.color \*= \(pointLights\[ i \]\.decay == 2\.0 \? babelLamp : 1\.0\);\s+babelPoint \+= saturate\(dot\(geometryNormal, babelLight\.direction\)\)\*babelLight\.color\*BRDF_GGX\(babelLight\.direction, geometryViewDir, geometryNormal, material\);\s+\}\s+#pragma unroll_loop_end/,
   );
   assert.ok(
     BARK_TEXT_LIGHTS.includes(

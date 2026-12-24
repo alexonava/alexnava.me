@@ -28,7 +28,6 @@ import {
   GLINT,
   GLINT_MOOD,
   LANTERN_MOOD,
-  SHOT_KEY,
   STONE_MOOD,
   STONE_TEXT,
   flashHook,
@@ -42,11 +41,11 @@ export const ARCHITECTURE = Object.freeze({
 const MATERIAL_PROFILES = Object.freeze({
   tree: {
     color: 0xffffff,
-    normalScale: 0.75,
+    normalScale: 1,
     roughness: 1,
-    roughnessFloor: 0.82,
+    roughnessFloor: 0,
     roughnessCeiling: 1,
-    highlights: 0.12,
+    highlights: 0,
   },
   // The film's scattered Meshy rocks (rock-scatter.js): baked colour with its
   // ambient occlusion and a tangent-space normal map made for scale 1, wet
@@ -75,33 +74,61 @@ export const WET_BARK = Object.freeze({
   mudTone: Object.freeze([0.55, 0.52, 0.5]),
   mudRoughness: 0.35,
 });
-// Damp moss on the roots where they meet the soil (film only): on the faces
-// that turn to the sky (`up`: object normal y), between local heights `band`
-// (tree units: rising from just above the mud line, fading out between about
-// 1.6 and 2.7 world units above the tree's lowest point), in patches of a
-// two-scale value noise (`patch`, `scale` per tree unit). It is a dark
-// grey-green (`tone`, never saturated, under the role's tint like the bark),
-// mottled by the fine noise, and matte (`roughness`).
-export const ROOT_MOSS = Object.freeze({
-  band: Object.freeze([0.5, 0.8, 1.6, 2.5]),
-  up: Object.freeze([0.12, 0.55]),
-  patch: Object.freeze([0.38, 0.66]),
-  scale: Object.freeze([2.2, 11]),
-  tone: Object.freeze([0.062, 0.078, 0.042]),
-  cover: 0.9,
-  roughness: 0.92,
-});
-const ROOT_MOSS_GLSL = `float babelHash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
-float babelNoise(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(babelHash(i),babelHash(i+vec3(1,0,0)),f.x),mix(babelHash(i+vec3(0,1,0)),babelHash(i+vec3(1,1,0)),f.x),f.y),mix(mix(babelHash(i+vec3(0,0,1)),babelHash(i+vec3(1,0,1)),f.x),mix(babelHash(i+vec3(0,1,1)),babelHash(i+vec3(1,1,1)),f.x),f.y),f.z);}`;
 const f2 = (v) => v.toFixed(3);
-// The moss's noise runs only in its band up the trunk: elsewhere it is 0 and leaves the bark as it is.
-const ROOT_MOSS_MAP = `float babelMossBand = babelFilm*smoothstep(${f2(ROOT_MOSS.band[0])}, ${f2(ROOT_MOSS.band[1])}, babelLocal.y)*(1.0-smoothstep(${f2(ROOT_MOSS.band[2])}, ${f2(ROOT_MOSS.band[3])}, babelLocal.y));
-float babelMoss = 0.0;
-if (babelMossBand > 0.0) {
-float babelMossFine = babelNoise(babelLocal*${f2(ROOT_MOSS.scale[1])});
-babelMoss = babelMossBand*smoothstep(${f2(ROOT_MOSS.up[0])}, ${f2(ROOT_MOSS.up[1])}, normalize(babelLocalN).y)*smoothstep(${f2(ROOT_MOSS.patch[0])}, ${f2(ROOT_MOSS.patch[1])}, .7*babelNoise(babelLocal*${f2(ROOT_MOSS.scale[0])})+.3*babelMossFine);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${ROOT_MOSS.tone.map(f2).join(", ")})*(.65+.7*babelMossFine), babelMoss*${f2(ROOT_MOSS.cover)});
-}`;
+const swap = (text, from, to) => {
+  if (!text.includes(from)) throw new Error("three.js changed a chunk the bark reads");
+  return text.replaceAll(from, to);
+};
+// The tree's three maps, all baked from its full 12-million-point model:
+//   normal     packed so WebP keeps the grain: the lean across the grain is the picture's
+//              brightness, the lean along it a colour difference (BARK_NORMAL unpacks it,
+//              at scale 1 and with the page's own averaged vertex normals; a plain decode
+//              shows wrong bark);
+//   roughness  green, as glTF has it; red is how much sky the wood sees, blue how much of
+//              the lantern's flame, past the roots and the lantern's own iron.
+// The fine dark of the cracks is in the colour, the broad shade in red.
+export const BARK_NORMAL = swap(
+  ShaderChunk.normal_fragment_maps,
+  "vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;",
+  `vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz;
+mapN.xy = vec2((mapN.r+2.0*mapN.g+mapN.b-2.0)*.70711, (mapN.r-mapN.b)*1.41421);
+mapN.z = sqrt(max(1.0-dot(mapN.xy, mapN.xy), .01));`,
+);
+// How the bark takes the light. A crack turns part of the key away (`pit`: the share its sky
+// visibility decides), the light side ends softly (`turn`, of the smooth normal toward the
+// key), the sky's even light is read with a normal turned `flat` of the way off the zenith,
+// and dry wood mirrors the sky at `mirror`, wet wood in full.
+export const BARK_LIGHT = Object.freeze({ pit: 0.5, turn: 0.25, flat: 0.5, mirror: 0.32 });
+const BARK_SEES = `float babelSky = 1.0, babelLamp = 1.0;
+#ifdef USE_ROUGHNESSMAP
+babelSky = texelRoughness.r;
+babelLamp = texelRoughness.b;
+#endif`;
+// Only the film lantern falls off with decay 2 (LANTERN_REACH): the flame's visibility is
+// baked from where it stands, so no other lamp takes it.
+const LAMP_SEEN = (light) => `(${light}.decay == 2.0 ? babelLamp : 1.0)`;
+const BARK_DIRECT = swap(
+  swap(
+    ShaderChunk.lights_fragment_begin,
+    "getPointLightInfo( pointLight, geometryPosition, directLight );",
+    `getPointLightInfo( pointLight, geometryPosition, directLight );
+directLight.color *= ${LAMP_SEEN("pointLight")};`,
+  ),
+  "getDirectionalLightInfo( directionalLight, directLight );",
+  `getDirectionalLightInfo( directionalLight, directLight );
+directLight.color *= saturate(1.0+${f2(BARK_LIGHT.pit)}*(abs(dot(geometryNormal, directLight.direction))+2.0*babelSky*babelSky-2.0))
+  *smoothstep(-.02, ${f2(BARK_LIGHT.turn)}, dot(normalize(vNormal)*faceDirection, directLight.direction));`,
+);
+// The wood's own shade on the sky's light and its mirror, after the role's shares.
+const BARK_SHADE = `
+irradiance *= babelSky;
+iblIrradiance *= babelSky;
+radiance *= mix(${f2(BARK_LIGHT.mirror)}, 1.0, babelWet)*computeSpecularOcclusion(saturate(dot(geometryNormal, geometryViewDir)), babelSky, material.roughness);`;
+const BARK_SKY = swap(
+  ShaderChunk.lights_fragment_maps,
+  "getIBLIrradiance( geometryNormal )",
+  `getIBLIrradiance( normalize(geometryNormal-babelUp*(max(dot(geometryNormal, babelUp), 0.0)*${f2(BARK_LIGHT.flat)})) )`,
+);
 
 // How each film material takes the night sky (night-environment.js) once the
 // film sets it as the scene's environment: [the share of the flat ambient and
@@ -131,6 +158,7 @@ if (babelBehind > 0.0) {
   #pragma unroll_loop_start
   for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
     getPointLightInfo(pointLights[ i ], geometryPosition, babelLight);
+    babelLight.color *= ${LAMP_SEEN("pointLights[ i ]")};
     babelPoint += saturate(dot(geometryNormal, babelLight.direction))*babelLight.color*BRDF_GGX(babelLight.direction, geometryViewDir, geometryNormal, material);
   }
   #pragma unroll_loop_end
@@ -157,25 +185,6 @@ if (babelGlintBehind > 0.0) reflectedLight.directSpecular = slateTextKnee(reflec
 // edge does not sparkle as one mirror. How bright it gets is the shot's one highlight
 // limit's (film-light.js HIGHLIGHT).
 export const BARK_EDGE = Object.freeze({ turn: 0.5 });
-// The bark meets that limit by its light, not its colour: each texel keeps its own
-// share of it (up to `most`, and half that at an albedo of `half`), so the grain stands in the
-// brightest wood; and as the light rolls off it takes the low sun's amber (`warm`), so a rim
-// against the sun is warm wood, never a white outline. Wood in plain sun takes a share of the
-// amber too (`lit`), so its moss reads gold in the evening light; shaded wood keeps its own colour.
-export const BARK_LIMIT = Object.freeze({
-  half: 0.04,
-  most: 1.12,
-  lit: 0.4,
-  warm: Object.freeze([1.22, 0.84, 0.46]),
-});
-const BARK_LIMIT_GLSL = `{vec3 barkLit = outgoingLight-totalEmissiveRadiance;
-float barkShare = max(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722)), .005);
-barkShare *= ${BARK_LIMIT.most.toFixed(2)}/(barkShare+${BARK_LIMIT.half.toFixed(2)});
-barkLit /= barkShare;
-float barkWas = max(dot(barkLit, vec3(.2126, .7152, .0722)), 1e-5);
-barkLit = filmLimit(barkLit, babelLimit.x);
-barkLit *= mix(vec3(1.0), vec3(${BARK_LIMIT.warm.map((v) => v.toFixed(2)).join(", ")}), babelFilm*max(1.0-dot(barkLit, vec3(.2126, .7152, .0722))/barkWas, ${BARK_LIMIT.lit.toFixed(2)}*smoothstep(.15, .6, barkWas/babelLimit.x)));
-outgoingLight = barkLit*barkShare+totalEmissiveRadiance;}`;
 export const BARK_EDGE_ROUGHNESS = `{vec3 babelTx=dFdx(normal),babelTy=dFdy(normal);
 roughnessFactor=sqrt(roughnessFactor*roughnessFactor+${BARK_EDGE.turn.toFixed(2)}*min(dot(babelTx,babelTx)+dot(babelTy,babelTy),1.));roughnessFactor=min(roughnessFactor,1.);}`;
 
@@ -243,28 +252,6 @@ const SWAY_VERTEX = `if (babelBreeze.z > 0.0) {
   transformed += vec3(.5, .6, -.6)*(babelBend*babelBreeze.w*sin(babelBreeze.y+dot(position, vec3(.9, .7, .8))));
 }`;
 
-// Low on the trunk a root's ridge stands under a unit before a shallow groove whose coarse
-// facets turn from the sun: two square black holes, one over the other. About that groove (the
-// line from `from` to `to`, `reach` out) the wood is looked up in the shadow map `lift` units
-// nearer the sun, so only what stands farther off shades it, and its normal leans by `ease`
-// toward the root's own broad face (`face`), so the groove lies in soft light.
-export const TREE_GROOVE = Object.freeze({
-  from: Object.freeze([3.9, 5, -2.6]),
-  to: Object.freeze([4.5, 2.8, -4.4]),
-  reach: Object.freeze([1.1, 2]),
-  lift: 0.9,
-  face: Object.freeze([0.55, 0.5, -0.67]),
-  ease: 0.8,
-});
-const grooveVec = (v) => `vec3(${v.map((c) => c.toFixed(3)).join(", ")})`;
-const GROOVE_NORMAL = `float babelGroove;
-{vec3 grooveD = position-${grooveVec(TREE_GROOVE.from)}, grooveL = ${grooveVec(TREE_GROOVE.to.map((v, i) => v - TREE_GROOVE.from[i]))};
-babelGroove = 1.0-smoothstep(${TREE_GROOVE.reach.map((v) => v.toFixed(2)).join(", ")}, length(grooveD-grooveL*clamp(dot(grooveD, grooveL)/dot(grooveL, grooveL), 0.0, 1.0)));
-objectNormal = normalize(mix(objectNormal, ${grooveVec(TREE_GROOVE.face)}, babelGroove*${TREE_GROOVE.ease.toFixed(2)}));}`;
-const GROOVE_VERTEX = `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-if (babelGroove > 0.0) vDirectionalShadowCoord[0] += directionalShadowMatrix[0]*vec4(babelKeyDir*(babelGroove*${TREE_GROOVE.lift.toFixed(2)}), 0.0);
-#endif`;
-
 // Behind the name and intro, by the shot's share (babelStone, its mood's
 // stoneText), the stones' lamplight passes a luminance knee (film-light.js
 // STONE_TEXT), easing out over its reach: the point lights' direct diffuse and
@@ -294,18 +281,11 @@ if (babelStoneBehind > 0.0) {
 #endif
 `;
 
-// The supplied maps carry baked daylight in their brightest texels: in film
-// those highlights come down by the role's share, and the moon, the sky and the
+// The supplied rock maps carry baked daylight in their brightest texels: in film
+// those highlights come down by the role's share (the tree's maps hold none), and the moon, the sky and the
 // lantern light the maps as they are (the camera's balance and night's
 // colour are the tone curve's, film-light.js FILM_TONE).
-// The bark's palest texels come down the most: under the low key they are the brightest wood.
-export const FILM_GRADES = Object.freeze({ tree: 0.29, rock: 0.15 });
-// In film the bark's pale texels (a luminance past `from`) also turn from the scan's daylight
-// lime toward weathered brown; its dark ones keep their own colour.
-export const BARK_TONE = Object.freeze({
-  tint: Object.freeze([0.8, 0.7, 0.68]),
-  from: Object.freeze([0.03, 0.14]),
-});
+export const FILM_GRADES = Object.freeze({ tree: 0, rock: 0.15 });
 export function applyFilmGrade(material, active) {
   const grade = material?.userData?.babelGrade;
   if (!grade) return false;
@@ -437,9 +417,9 @@ export function materialFor(asset, anisotropy, role, textGuard = null) {
     material.emissiveIntensity = 0;
     material.emissiveMap = null;
     material.vertexColors = false;
-    // Retain the tree map's variation within a matte range. The rocks have no
-    // roughness map: keep their scalar direct rather than lifting it. Compress
-    // bright baked edge detail in linear color without repainting maps.
+    // The tree's roughness is read as baked. The rocks have no roughness map: keep their
+    // scalar direct rather than lifting it. Compress their bright baked edge detail in
+    // linear color without repainting maps.
     const roughnessFloor = profile.roughnessFloor ?? 0.86;
     const roughnessCeiling = profile.roughnessCeiling ?? 1;
     const directRoughness = role === "rock" && !material.roughnessMap;
@@ -449,8 +429,7 @@ export function materialFor(asset, anisotropy, role, textGuard = null) {
         ? ""
         : `\nroughnessFactor = mix(${roughnessFloor.toFixed(3)}, ${roughnessCeiling.toFixed(3)}, roughnessFactor);`) +
       (role === "tree"
-        ? `\nfloat babelWet = babelFilm*(1.0-smoothstep(${WET_BARK.band[0].toFixed(2)}, ${WET_BARK.band[1].toFixed(2)}, babelLocal.y));\nroughnessFactor = mix(roughnessFactor, ${WET_BARK.roughness.toFixed(2)}, babelWet);\nfloat babelMud = babelFilm*(1.0-smoothstep(${WET_BARK.mud[0].toFixed(2)}, ${WET_BARK.mud[1].toFixed(2)}, babelLocal.y));\nroughnessFactor = mix(roughnessFactor, ${WET_BARK.mudRoughness.toFixed(2)}, babelMud);
-roughnessFactor = mix(roughnessFactor, ${ROOT_MOSS.roughness.toFixed(2)}, babelMoss);`
+        ? `\nfloat babelWet = babelFilm*(1.0-smoothstep(${WET_BARK.band[0].toFixed(2)}, ${WET_BARK.band[1].toFixed(2)}, babelLocal.y));\nroughnessFactor = mix(roughnessFactor, ${WET_BARK.roughness.toFixed(2)}, babelWet);\nfloat babelMud = babelFilm*(1.0-smoothstep(${WET_BARK.mud[0].toFixed(2)}, ${WET_BARK.mud[1].toFixed(2)}, babelLocal.y));\nroughnessFactor = mix(roughnessFactor, ${WET_BARK.mudRoughness.toFixed(2)}, babelMud);\n${BARK_SEES}`
         : "");
     const guarded = role === "tree" && Boolean(textGuard);
     const stoneGuarded = role === "rock" && Boolean(textGuard);
@@ -461,37 +440,27 @@ roughnessFactor = mix(roughnessFactor, ${ROOT_MOSS.roughness.toFixed(2)}, babelM
     };
     material.userData.babelGrade = { role, uniforms };
     material.customProgramCacheKey = () =>
-      `babel-estate-material-v16-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
+      `babel-estate-material-v17-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
       if (role === "tree") {
         Object.assign(shader.uniforms, {
           babelBreeze: TREE_BREEZE,
-          babelKeyDir: SHOT_KEY.babelKeyDir,
         });
         shadeInside(shader);
       }
       shader.vertexShader = shader.vertexShader
         .replace(
           "#include <common>",
-          `#include <common>\nvarying vec3 babelLocal;\nvarying vec3 babelLocalN;${role === "tree" ? "\nuniform vec4 babelBreeze;\nuniform vec3 babelKeyDir;" : ""}`,
+          `#include <common>\nvarying vec3 babelLocal;${role === "tree" ? "\nuniform vec4 babelBreeze;" : ""}`,
         )
-        .replace(
-          "#include <begin_vertex>",
-          "#include <begin_vertex>\nbabelLocal = position;\nbabelLocalN = objectNormal;",
-        );
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nbabelLocal = position;");
       if (role === "tree")
-        shader.vertexShader = shader.vertexShader
-          .replace(
-            "#include <project_vertex>",
-            `vec3 babelRest = transformed;\n${SWAY_VERTEX}` +
-              "\n#include <project_vertex>\ntransformed = babelRest;",
-          )
-          .replace(
-            "#include <beginnormal_vertex>",
-            `#include <beginnormal_vertex>\n${GROOVE_NORMAL}`,
-          )
-          .replace("#include <shadowmap_vertex>", `#include <shadowmap_vertex>\n${GROOVE_VERTEX}`);
+        shader.vertexShader = shader.vertexShader.replace(
+          "#include <project_vertex>",
+          `vec3 babelRest = transformed;\n${SWAY_VERTEX}` +
+            "\n#include <project_vertex>\ntransformed = babelRest;",
+        );
       shader.fragmentShader = shader.fragmentShader
         .replace(
           "#include <common>",
@@ -499,20 +468,18 @@ roughnessFactor = mix(roughnessFactor, ${ROOT_MOSS.roughness.toFixed(2)}, babelM
           uniform float babelHighlights;
           uniform float babelFilm;
           uniform vec3 babelEnvironment;
-          varying vec3 babelLocal;
-          varying vec3 babelLocalN;
-          ${role === "tree" ? ROOT_MOSS_GLSL : ""}`,
+          varying vec3 babelLocal;`,
         )
         // The role's share of the flat ambient and of the sky's light; without an
         // environment (the film off, or a failed capture) the ambient stays whole.
         .replace(
           "#include <lights_fragment_maps>",
-          `#include <lights_fragment_maps>
+          () => `${role === "tree" ? `vec3 babelUp = (viewMatrix*vec4(0.0, 1.0, 0.0, 0.0)).xyz;\n${BARK_SKY}` : "#include <lights_fragment_maps>"}
           #ifdef USE_ENVMAP
           irradiance *= babelEnvironment.x;
           iblIrradiance *= babelEnvironment.y;
           radiance *= babelEnvironment.z;
-          #endif`,
+          #endif${role === "tree" ? BARK_SHADE : ""}`,
         )
         .replace("#include <roughnessmap_fragment>", roughnessFragment)
         .replace(
@@ -523,9 +490,7 @@ roughnessFactor = mix(roughnessFactor, ${ROOT_MOSS.roughness.toFixed(2)}, babelM
           ${role === "rock" ? "diffuseColor.rgb *= mix(.62, 1., smoothstep(.1, .5, babelLocal.y));" : ""}
           ${
             role === "tree"
-              ? `diffuseColor.rgb *= mix(vec3(1.0), vec3(${WET_BARK.mudTone.map((v) => v.toFixed(2)).join(", ")}), babelFilm*(1.0-smoothstep(${WET_BARK.mud[0].toFixed(2)}, ${WET_BARK.mud[1].toFixed(2)}, babelLocal.y)));
-${ROOT_MOSS_MAP}
-diffuseColor.rgb *= mix(vec3(1.0), ${grooveVec(BARK_TONE.tint)}, babelFilm*smoothstep(${BARK_TONE.from.map((v) => v.toFixed(2)).join(", ")}, dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))));`
+              ? `diffuseColor.rgb *= mix(vec3(1.0), vec3(${WET_BARK.mudTone.map((v) => v.toFixed(2)).join(", ")}), babelFilm*(1.0-smoothstep(${WET_BARK.mud[0].toFixed(2)}, ${WET_BARK.mud[1].toFixed(2)}, babelLocal.y)));`
               : ""
           }`,
         );
@@ -535,7 +500,11 @@ diffuseColor.rgb *= mix(vec3(1.0), ${grooveVec(BARK_TONE.tint)}, babelFilm*smoot
         shader.fragmentShader = shader.fragmentShader
           .replace(
             "#include <normal_fragment_maps>",
-            `#include <normal_fragment_maps>\n${BARK_EDGE_ROUGHNESS}`,
+            () => `${BARK_NORMAL}\n${BARK_EDGE_ROUGHNESS}`,
+          )
+          .replace(
+            "#include <lights_fragment_begin>",
+            () => `${BARK_DIRECT}${guarded ? `\n${BARK_TEXT_LIGHTS}` : ""}`,
           )
           .replace(
             "#include <lights_fragment_end>",
@@ -565,15 +534,10 @@ diffuseColor.rgb *= mix(vec3(1.0), ${grooveVec(BARK_TONE.tint)}, babelFilm*smoot
         );
       }
       if (guarded)
-        shader.fragmentShader = shader.fragmentShader
-          .replace(
-            "#include <lights_fragment_begin>",
-            () => `#include <lights_fragment_begin>\n${BARK_TEXT_LIGHTS}`,
-          )
-          .replace(
-            "#include <lights_fragment_end>",
-            () => `#include <lights_fragment_end>\n${BARK_TEXT_GLINT}`,
-          );
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <lights_fragment_end>",
+          () => `#include <lights_fragment_end>\n${BARK_TEXT_GLINT}`,
+        );
       // The stones' lamplight behind the name and intro (ROCK_TEXT_LIGHTS).
       if (stoneGuarded)
         shader.fragmentShader = shader.fragmentShader.replace(
@@ -591,8 +555,7 @@ diffuseColor.rgb *= mix(vec3(1.0), ${grooveVec(BARK_TONE.tint)}, babelFilm*smoot
     // share as the role's own), then the
     // drifting mist after the fog (drifting-mist.js): the tree and the rocks.
     flashHook(material, {
-      sky: "babelEnvironment.x",
-      ...(role === "tree" && { limit: BARK_LIMIT_GLSL }),
+      sky: role === "tree" ? "babelEnvironment.x*babelSky" : "babelEnvironment.x",
     });
     return mistHook(material);
   } catch (error) {
