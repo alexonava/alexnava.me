@@ -145,7 +145,9 @@ float splitEdge(inout vec4 front, out vec4 back) {
 // the film shows it (`scene`: how far it is light, not a colour already shown), then the print's toe
 // and soft shoulder. Shared as text, so that a grade without CLEAN_EDGES is main() alone.
 const GRADE_TONE_GLSL = `  float scene = uLayerRelief * uTone.w * smoothstep(0.17, 0.25, texel.a);
-  vec3 color = mix(texel.rgb, filmTone(texel.rgb), scene);
+  vec3 color = texel.rgb;
+  // The sky is a colour already shown, so only the lit layers pay for the curve.
+  if (scene > 0.0) color = mix(color, filmTone(color), scene);
   float luma = dot(color, vec3(0.299, 0.587, 0.114));
 
   // Contrast about mid-grey. In film it eases off toward black (FILM_LOOK.print.shade), so it

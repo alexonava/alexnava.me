@@ -747,7 +747,7 @@ test("film keeps continuous cloud shade while preserving the classic grade's lay
   // star stay as shown, and the curve's toe is their deep shade.
   assert.match(
     shader,
-    /float scene = uLayerRelief \* uTone\.w \* smoothstep\(0\.17, 0\.25, texel\.a\);\s*vec3 color = mix\(texel\.rgb, filmTone\(texel\.rgb\), scene\);/,
+    /float scene = uLayerRelief \* uTone\.w \* smoothstep\(0\.17, 0\.25, texel\.a\);\s*vec3 color = texel\.rgb;\s*\/\/[^\n]*\n\s*if \(scene > 0\.0\) color = mix\(color, filmTone\(color\), scene\);/,
   );
   assert.equal(g.uTone, FILM_TONE_UNIFORM, "the shared tone uniform");
   assert.doesNotMatch(shader, /uShadowToe/);
