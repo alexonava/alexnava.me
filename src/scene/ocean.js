@@ -22,7 +22,7 @@ import {
   createCoastDetail,
   loadCoastImage,
 } from "./coast-detail.js";
-import { filmPart } from "./film-switch.js";
+import { afterOpening, filmPart, openingOver } from "./film-switch.js";
 
 // The sea beyond the fault. Only terrain-build.js imports this module, so it
 // ships in the terrain's lazy chunk and lands with the film terrain
@@ -2231,11 +2231,12 @@ vSlateClip=gl_Position;
     },
   });
   // The film's own stacks, behind the page's switch: their module, meshes and maps are
-  // fetched only with it on, and stand in the coast's shots (film-rock.js).
+  // fetched only with it on and once the opening is over, whatever shot is on (the shore may
+  // not be drawn for another twenty seconds), and stand in the coast's shots (film-rock.js).
   let film = null,
     filmActive = false,
     disposed = false;
-  if (filmPart("rock"))
+  const fetchFilm = () =>
     void import("./film-rock.js")
       .then(({ createFilmRock }) => {
         if (disposed) return;
@@ -2253,8 +2254,6 @@ vSlateClip=gl_Position;
           stand: stacks,
           rendering,
           loadImage: loadCoastImage,
-          isRevealed: () =>
-            Boolean(rendering?.renderer?.domElement?.parentNode?.classList?.contains("is-ready")),
           light: (own) => lighting(rendering, own, uniforms),
           onLand({ shore }) {
             FILM_SHORE.uniforms.filmShore.value = shore;
@@ -2268,6 +2267,9 @@ vSlateClip=gl_Position;
         film.setActive(filmActive);
       })
       .catch(() => {});
+  const callOff = filmPart("rock")
+    ? afterOpening(fetchFilm, () => openingOver(rendering?.renderer?.domElement?.parentNode))
+    : null;
   // The detached terrain owns these buffers until the complete shore owner
   // exists. Clearing its record transfers disposal to this owner exactly once.
   if (prepared) prepared.cliff = prepared.stacks = null;
@@ -2292,6 +2294,7 @@ vSlateClip=gl_Position;
     },
     dispose() {
       disposed = true;
+      callOff?.();
       film?.dispose();
       stackLight.dispose();
       albedo.dispose();

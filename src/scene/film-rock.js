@@ -30,9 +30,6 @@ export const FILM_ROCK = Object.freeze({
     hue: 260 * 1024,
     shore: 160 * 1024,
   }),
-  // How long after the reveal the first request leaves, and how often it is looked for.
-  settleMs: 1500,
-  watchMs: 500,
   // A stored value s is light knee*s*s/(1-s*s): fine steps in the shade, room for the sun.
   knee: 0.15,
   // The target was graded at this contrast, the shot at the other; the stone alone makes
@@ -258,12 +255,11 @@ export async function loadFilmRock({ tier = "high", signal, fetcher, loadImage }
   }
 }
 
-// The stacks' owner. It loads at low priority soon after the opening is revealed (it looks for
-// that itself: the shore may not be drawn for another twenty seconds), sends its maps to the
-// card one a frame, and takes its place while no coast shot is on screen or on a cut, never in
-// a view that shows the stacks. It stands in the coast's own shots alone: its light belongs to
-// their suns. The page's stacks stand everywhere else, before it is here, and for good if it
-// fails.
+// The stacks' owner, made once the opening is over (afterOpening(), film-switch.js). It loads
+// at low priority at once, sends its maps to the card one a frame, and takes its place while no
+// coast shot is on screen or on a cut, never in a view that shows the stacks. It stands in the
+// coast's own shots alone: its light belongs to their suns. The page's stacks stand everywhere
+// else, before it is here, and for good if it fails.
 export function createFilmRock({
   tier = "high",
   uniforms,
@@ -279,12 +275,9 @@ export function createFilmRock({
   loadImage,
   load = loadFilmRock,
   frame = globalThis.requestAnimationFrame,
-  isRevealed = () => false,
 } = {}) {
   let active = false,
     withdrawn = false,
-    revealed = false,
-    watching = 0,
     disposed = false,
     landed = false,
     tries = 0,
@@ -338,7 +331,7 @@ vSlateClip=gl_Position;
     return mesh;
   }
   function start() {
-    if (disposed || withdrawn || !revealed || pending || owned || tries >= 2) return;
+    if (disposed || withdrawn || pending || owned || tries >= 2) return;
     tries++;
     status = "loading";
     const abort = new AbortController(),
@@ -363,23 +356,7 @@ vSlateClip=gl_Position;
         if (pending === current) pending = null;
       });
   }
-  // Until the page is revealed nothing is asked for; then the opening's own work settles first.
-  const watch = () => {
-    watching = 0;
-    if (disposed || revealed) return;
-    const open = isRevealed();
-    watching = setTimeout(
-      () => {
-        if (!open) return watch();
-        watching = 0;
-        revealed = true;
-        start();
-      },
-      open ? FILM_ROCK.settleMs : FILM_ROCK.watchMs,
-    );
-    watching.unref?.();
-  };
-  watch();
+  start();
   return {
     get status() {
       return status;
@@ -412,7 +389,6 @@ vSlateClip=gl_Position;
     },
     dispose() {
       disposed = true;
-      clearTimeout(watching);
       pending?.abort.abort();
       pending = null;
       for (const mesh of meshes.splice(0)) {

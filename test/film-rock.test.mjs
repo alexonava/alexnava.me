@@ -5,9 +5,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { BufferAttribute, BufferGeometry, Object3D, Texture } from "three";
 import { createFilmRock, FILM_ROCK, unpackFilmRock } from "../src/scene/film-rock.js";
-import { filmPart } from "../src/scene/film-switch.js";
+import { afterOpening, FILM_WAIT, filmPart, openingOver } from "../src/scene/film-switch.js";
 import { dripClock } from "../src/scene/terrain-build.js";
 import { createSea, FILM_SHORE, STACKS } from "../src/scene/ocean.js";
+import { flat } from "./support/code.mjs";
 
 const lib = {
   MIST_UNIFORMS: {},
@@ -94,8 +95,7 @@ function rig({ load } = {}) {
     stand = new Object3D(),
     mood = { value: 0 },
     landed = [],
-    sent = [],
-    page = { revealed: false };
+    sent = [];
   let calls = 0,
     shadows = 0;
   const owner = createFilmRock({
@@ -106,7 +106,6 @@ function rig({ load } = {}) {
     parent,
     stand,
     frame: null,
-    isRevealed: () => page.revealed,
     rendering: {
       renderer: { initTexture: (map) => sent.push(map) },
       invalidateShadows: () => shadows++,
@@ -122,7 +121,6 @@ function rig({ load } = {}) {
   });
   return {
     owner,
-    page,
     parent,
     stand,
     mood,
@@ -134,22 +132,52 @@ function rig({ load } = {}) {
   };
 }
 
-const reveal = async (t, r) => {
-  r.page.revealed = true;
-  t.mock.timers.tick(FILM_ROCK.watchMs);
-  t.mock.timers.tick(FILM_ROCK.settleMs);
-  await settle();
-};
-
-test("the stacks load soon after the opening, wherever the tour is, and never before it", async (t) => {
+test("no part of the film is asked for before the opening is over and settled", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  const host = { classList: { contains: () => host.ready }, ready: false },
+    doors = { state: "held" };
+  let calls = 0;
+  afterOpening(
+    () => calls++,
+    () => openingOver(host, doors),
+  );
+  const wait = (ms) => {
+    for (let at = 0; at < ms; at += 100) t.mock.timers.tick(100);
+    return calls;
+  };
+  assert.equal(wait(20000), 0, "the scene is not revealed");
+  host.ready = true;
+  for (const state of ["held", "settling", "open", "failsafe"]) {
+    doors.state = state;
+    assert.equal(wait(20000), 0, `the doors are ${state}`);
+  }
+  doors.state = "gone";
+  assert.equal(wait(FILM_WAIT.settleMs - 100), 0, "the opening's own work settles first");
+  assert.equal(wait(FILM_WAIT.watchMs + 200), 1);
+  assert.equal(wait(20000), 1, "once");
+  assert.equal(openingOver(host, undefined), true, "a page without doors");
+  afterOpening(
+    () => calls++,
+    () => true,
+  )();
+  assert.equal(wait(20000), 1, "called off");
+});
+
+test("the stacks' script and files both wait for the opening's end", async () => {
+  const source = flat(
+    await readFile(path.join(folder, "..", "..", "src", "scene", "ocean.js"), "utf8"),
+  );
+  assert.equal(source.split('import("./film-rock.js")').length, 2);
+  assert.match(source, /const fetchFilm = \(\) => void import\("\.\/film-rock\.js"\)/);
+  assert.match(source, /filmPart\("rock"\) \? afterOpening\(fetchFilm, \(\) => openingOver\(/);
+  assert.equal(source.split("fetchFilm").length, 3, "nothing else fetches them");
+});
+
+test("the stacks load at once, wherever the tour is", async () => {
   const r = rig();
   r.owner.setActive(false);
   r.owner.take({ cut: true });
-  t.mock.timers.tick(60000);
   await settle();
-  assert.equal(r.calls(), 0, "nothing before the opening is revealed");
-  await reveal(t, r);
   assert.equal(r.calls(), 1, "asked for without a coast shot, or the shore, on screen");
   assert.equal(r.owner.status, "ready");
   assert.equal(r.sent.length, 9, "every map is on the card before it lands");
@@ -158,11 +186,10 @@ test("the stacks load soon after the opening, wherever the tour is, and never be
   assert.equal(r.freed.length, 11);
 });
 
-test("the stacks take their place only unseen and stand in the coast's shots alone", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("the stacks take their place only unseen and stand in the coast's shots alone", async () => {
   const r = rig();
   r.owner.setActive(true);
-  await reveal(t, r);
+  await settle();
   r.mood.value = 1;
   assert.equal(r.owner.take({ eye: [0, 0, 0] }), false, "a coast shot is on screen");
   assert.equal(r.owner.take({ eye: [0.1, 0, 0] }), false);
@@ -184,26 +211,24 @@ test("the stacks take their place only unseen and stand in the coast's shots alo
   assert.equal(r.freed.length, 11, "both meshes, their eight maps and the shore are freed");
 });
 
-test("on a coast shot a cut or a jump of the eye lets the stacks land", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("on a coast shot a cut or a jump of the eye lets the stacks land", async () => {
   for (const move of [{ cut: true }, { eye: [40, 0, 0] }]) {
     const r = rig();
     r.owner.setActive(true);
     r.mood.value = 1;
     r.owner.take({ eye: [0, 0, 0] });
-    await reveal(t, r);
+    await settle();
     assert.equal(r.owner.take({ eye: [0, 0, 0] }), false);
     assert.equal(r.owner.take({ eye: [0, 0, 0], ...move }), true);
     r.owner.dispose();
   }
 });
 
-test("a load that fails is tried once more, then the page's stacks stand for good", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a load that fails is tried once more, then the page's stacks stand for good", async () => {
   const r = rig({ load: () => Promise.reject(new Error("offline")) });
   r.owner.setActive(true);
   r.mood.value = 1;
-  await reveal(t, r);
+  await settle();
   for (let i = 0; i < 5; i++) {
     r.owner.take({ cut: true });
     await settle();
@@ -213,8 +238,7 @@ test("a load that fails is tried once more, then the page's stacks stand for goo
   assert.equal(r.stand.visible, true);
 });
 
-test("a load that ends after its owner is gone frees what it brought", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a load that ends after its owner is gone frees what it brought", async () => {
   let finish;
   const r = rig({ load: () => new Promise((resolve) => (finish = resolve)) }),
     map = () => new Texture(),
@@ -225,7 +249,7 @@ test("a load that ends after its owner is gone frees what it brought", async (t)
     };
   rock.shore.addEventListener("dispose", () => freed.push("shore"));
   r.owner.setActive(true);
-  await reveal(t, r);
+  await settle();
   r.owner.dispose();
   finish(rock);
   await settle();
