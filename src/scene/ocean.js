@@ -20,7 +20,9 @@ import {
   createStackLight,
   createCoastAlbedo,
   createCoastDetail,
+  loadCoastImage,
 } from "./coast-detail.js";
+import { filmPart } from "./film-switch.js";
 
 // The sea beyond the fault. Only terrain-build.js imports this module, so it
 // ships in the terrain's lazy chunk and lands with the film terrain
@@ -461,7 +463,7 @@ vSlateClip=gl_Position;
 }`;
 }
 
-function seaFragment(sea, lib) {
+function seaFragment(sea, lib, film = false) {
   const swell = waveTerms(sea.swell)
       .map(
         ({ k, a, d, w, length }, i) =>
@@ -492,7 +494,7 @@ function seaFragment(sea, lib) {
   return `#define SEA_PI 3.1415927
 uniform float seaTime, seaLace, seaFine;
 uniform vec4 uMist, babelFlash, seaFalls, seaSheet;
-uniform vec3 seaAir;
+uniform vec3 seaAir;${film ? "\nuniform sampler2D filmShore;uniform float filmShoreOn;" : ""}
 uniform mat4 projectionMatrix;
 varying vec3 vSeaW;
 varying vec4 vSlateClip;
@@ -575,7 +577,7 @@ vec3 ha=${glslVec(...CLIFF.rock[0].map((v, i) => (v + CLIFF.rock[1][i]) / 2))}*(
 ${fallsMirrorGlsl(sea)}
 ${stacksMirrorGlsl(STACKS, sea)}
 float ss=seaSun;seaSun=1.;
-sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);seaSun=ss;}
+sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);seaSun=ss;${film ? `\nif(filmShoreOn*coastStudy>.5)sky=mix(sky,${glslVec(...FILM_SHORE.mirror)},bs);` : ""}}
 // The water's mirror, through the river's knee (keeping its hue, a little paler than the
 // sky it mirrors: the ripples under a pixel mix it from many parts of the sky).
 vec3 refl=sky*F;float rY=dot(refl,vec3(.2126,.7152,.0722));refl=mix(vec3(rY),refl,${glsl(sea.colour)});refl*=${glsl(sea.knee)}*(1.-exp(-rY/${glsl(sea.knee)}))/max(rY,1e-5);
@@ -600,7 +602,7 @@ vec3 c=mix(${glslVec(...sea.body)},${glslVec(...sea.turbid)},(1.-smoothstep(${gl
 c+=(1.-seaSun)*(1.-F)*(.45+.55*smoothstep(.1,.6,seaKey.y))*vec3(.044,.052,.068)*(1.-.5*b);
 // White water at the cliffs' foot: swells breaking against the rock, broken along it, and a far mean where they fall under pixels.
 float sf=0.;
-${stacksSurfGlsl()}
+${stacksSurfGlsl(STACKS, sea, film)}
 if(z<${glsl(surf.reach)}||sf>0.||(seaFalls.w>0.&&length(P.xz-seaFalls.xy)<.95*seaFalls.z)){
 // The swell at the rock, z inland across the fault (the swell meets it nearly head on, so its
 // mean heading serves in the bays too): the last crest to strike there, and what it left.
@@ -774,7 +776,9 @@ function sharedUniforms(lib, clock, plunge = null, falls = FALLS) {
 // the text boxes), FLASH_GROUND and RANGE_MIST. clock: a drip clock
 // (terrain-build.js dripClock()) on the sea's own time.
 export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, sheet = null } = {}) {
-  const uniforms = sharedUniforms(lib, clock, plunge);
+  const uniforms = sharedUniforms(lib, clock, plunge),
+    film = filmPart("rock");
+  if (film) Object.assign(uniforms, FILM_SHORE.uniforms);
   // Where the falls land (x, z, radius), if they do.
   uniforms.seaFalls = {
     value: { x: plunge?.[0] ?? 0, y: plunge?.[1] ?? 0, z: plunge?.[2] ?? 1, w: plunge ? 1 : 0 },
@@ -787,7 +791,7 @@ export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, she
     name: "EstateSea",
     uniforms,
     vertexShader: seaVertex(sea),
-    fragmentShader: seaFragment(sea, lib),
+    fragmentShader: seaFragment(sea, lib, film),
     extensions: { derivatives: true },
   });
   const update = lighting(rendering, material, uniforms);
@@ -1731,10 +1735,28 @@ float seaWash(vec2 sg,float z){float t=max(sg.y-${glsl(lag)},0.),front=${glsl(bu
 return mix(${glsl(low)},1.,smoothstep(${glsl(sets[0])},${glsl(sets[1])},sg.x))*smoothstep(0.,${glsl(lag)},sg.y)*(1.-smoothstep(front*.5,front+1.,z))*(.35+.65*exp(-t/${glsl(fade)}));}`;
 }
 
+// The film's stacks (?film=rock, film-rock.js) are cut from their own sculpt: `map` holds,
+// over `box` (least x, z, width, depth in the estate's frame), how far each place of the sea
+// lies out from their waterline (`span`: least, reach). The sea's shader takes it, and
+// their mirrored light, only with the switch on.
+export const FILM_SHORE = Object.freeze({
+  box: Object.freeze([72, 84, 120, 90]),
+  span: Object.freeze([-1.5, 8.5]),
+  mirror: Object.freeze([0.2, 0.135, 0.125]),
+  uniforms: Object.freeze({ filmShore: { value: null }, filmShoreOn: { value: 0 } }),
+});
+// Where the water meets that stone: the foam gathers in some places and leaves others bare,
+// and the sea darkens where it laps the rock.
+const FILM_CONTACT = `
+if(filmShoreOn*coastStudy>.5){sf*=mix(.08,1.1,smoothstep(.4,.64,.62*seaNoise(P.xz*.75+seaTime*vec2(.03,.02))+.38*seaNoise(P.xz*2.6-seaTime*vec2(.05,.03))));c*=1.-.5*exp(-se*se*5.);}`;
+const filmShoreGlsl = ({ box, span } = FILM_SHORE) =>
+  `if(filmShoreOn*coastStudy>.5){vec2 fq=(P.xz-vec2(${glsl(box[0])},${glsl(box[1])}))/vec2(${glsl(box[2])},${glsl(box[3])});se=1e4;
+if(fq.x>0.&&fq.y>0.&&fq.x<1.&&fq.y<1.){float ft=texture2D(filmShore,fq).r;if(ft<.995){se=${glsl(span[0])}+${glsl(span[1])}*ft;sq=vec2(texture2D(filmShore,fq+vec2(.004,0.)).r-ft,texture2D(filmShore,fq+vec2(0.,.0053)).r-ft);}}}`;
+
 // The white water about each stack's waterline (its section there: stretched
 // along the lean's heading), reaching furthest on the side the swell comes
 // from, as GLSL adding to `sf` at the sea's point P.
-export function stacksSurfGlsl(stacks = STACKS, sea = SEA) {
+export function stacksSurfGlsl(stacks = STACKS, sea = SEA, film = false) {
   // The swell breaks on each stack's seaward side, white water hugging its
   // waterline all round, and in its lee only thin strands trail away (a third
   // of the thickness, so only the lace's strands show).
@@ -1750,9 +1772,9 @@ export function stacksSurfGlsl(stacks = STACKS, sea = SEA) {
       return `{vec2 q=P.xz-${glslVec(...profile.center)},p=vec2(dot(q,${glslVec(-h[1], h[0])})/${glsl(half * stretch * profile.taper)},dot(q,${glslVec(...h)})/${glsl(half * tilt * profile.taper)});float e=(length(p)-stackOutline(${glsl(k)},atan(p.y,p.x),${glsl(profile.v)}))*${glsl(half)};if(e<se){se=e;sq=q;}}`;
     });
   return `float se=1e4;vec2 sq=vec2(1.,0.);
-${near.join("\n")}
+${near.join("\n")}${film ? `\n${filmShoreGlsl()}` : ""}
 if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-sd*max(se,0.));float e=se,facing=.5+.5*dot(sd,${glslVec(...seaward)}),breaks=seaWash(sg,0.),torn=.6*seaNoise(P.xz*1.3+seaTime*vec2(.05,-.04))+.4*seaNoise(P.zx*3.1-seaTime*vec2(.07,.05)),ragged=e+.34*(torn-.5),body=(1.-smoothstep(.02,.25+1.1*facing,ragged))*mix(.15,1.,facing)*(.3+.7*breaks),splash=max(.55*(1.-smoothstep(0.,${glsl(stacks.surf)}*(.35+.9*facing),e)),seaWash(sg,max(e,0.)*${glsl(sea.surf.reach / stacks.surf)}/(.35+.9*facing)))*facing,tail=(1.-smoothstep(.25,${glsl(stacks.surf)}*(.4+1.1*(1.-facing)),e))*smoothstep(.2,.85,breaks)*.32*(1.-facing);
-sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));}`;
+sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));${film ? FILM_CONTACT : ""}}`;
 }
 
 // The falls' spray, then the low mist and the drifting mist, at a point vW of the
@@ -2097,6 +2119,42 @@ vSlateClip=gl_Position;
       }
     },
   });
+  // The film's own stacks, behind the page's switch: their module, meshes and maps are
+  // fetched only with it on, and stand in the coast's shots (film-rock.js).
+  let film = null,
+    filmActive = false,
+    disposed = false;
+  if (filmPart("rock"))
+    void import("./film-rock.js")
+      .then(({ createFilmRock }) => {
+        if (disposed) return;
+        film = createFilmRock({
+          tier: rendering?.assetTier ?? rendering?.tier ?? "high",
+          uniforms,
+          glsl: {
+            level: SEA.level,
+            pars: `${lib.SLATE_TEXT_GUARD}\n${lib.MIST_PARS}\n${ENV_PARS}\n${NOISE_GLSL}\n${sprayGlsl(FALLS)}\n${coastGlsl()}\n${surgeGlsl()}`,
+            weather: landMist(lib),
+          },
+          layer: SEA_SHARED.layer,
+          mood: uniforms.coastStudy,
+          parent: mesh,
+          stand: stacks,
+          rendering,
+          loadImage: loadCoastImage,
+          light: (own) => lighting(rendering, own, uniforms),
+          onLand({ shore }) {
+            FILM_SHORE.uniforms.filmShore.value = shore;
+            FILM_SHORE.uniforms.filmShoreOn.value = 1;
+          },
+          onLeave() {
+            FILM_SHORE.uniforms.filmShoreOn.value = 0;
+            FILM_SHORE.uniforms.filmShore.value = null;
+          },
+        });
+        film.setActive(filmActive);
+      })
+      .catch(() => {});
   // The detached terrain owns these buffers until the complete shore owner
   // exists. Clearing its record transfers disposal to this owner exactly once.
   if (prepared) prepared.cliff = prepared.stacks = null;
@@ -2104,16 +2162,24 @@ vSlateClip=gl_Position;
     mesh,
     material,
     setActive(active) {
+      filmActive = Boolean(active);
+      film?.setActive(filmActive);
       detail.setActive(active);
       stackLight.setActive(active);
       albedo.setActive(active);
     },
+    get film() {
+      return film?.status ?? null;
+    },
     take(state) {
+      film?.take(state);
       detail.take(state);
       stackLight.take(state);
       albedo.take(state);
     },
     dispose() {
+      disposed = true;
+      film?.dispose();
       stackLight.dispose();
       albedo.dispose();
       detail.dispose();

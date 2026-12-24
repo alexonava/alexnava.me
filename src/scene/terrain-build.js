@@ -4727,7 +4727,10 @@ export function settleRoots(
         revealed,
         running: Boolean(tour?.running),
         cut: Boolean(tour?.transition.cut),
+        eye: camera.matrixWorld.elements.slice(12, 15),
       });
+    if (shore[1]?.film && globalThis.BabelSite?.sceneDebug)
+      globalThis.BabelSite.sceneDebug.filmRock = shore[1].film;
     const sun = rendering.lights?.sun;
     if (sun?.target)
       keyWorld

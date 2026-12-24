@@ -78,6 +78,30 @@ The river and waterfall add no downloaded assets. Their geometry prepares in the
 
 The 512px lossy albedo tile is sRGB and is normalized in the shader by its measured linear RGB mean (`COAST_ALBEDO.mean`) before mixing with calibrated dark rock reflectance. It supplies the face, stacks and exposed shelf bedrock, returning to the slate ground inland. Its independent streamed-body limit is 96 KiB. The 256px lossless detail tile packs OpenGL normal X/Y in red/green (green is not inverted) and roughness in blue; the shader reconstructs positive normal Z. It is `NoColorSpace` data, with a 48 KiB streamed-body limit. Both use repeating mipmaps, an 8 s deadline and the same 6.56-unit tile, corresponding to the source's 2 m. The diffuse, normal and roughness sources are CC0 Poly Haven “Seaside Rock” by Dimitrios Savva ([Credits](CREDITS.md#coast-rock-detail)). `tools/bake-coast-albedo.py` produces the colour tile from the exact 1k diffuse source with its MD5 checked and reports the encoded tile's linear mean; it requires Pillow only for authoring. The data tile's independent 5-bit normal channels and 4-bit roughness channel are packed by `Assets/Materials/coast-detail-v1/make-coast-detail.py` in the private archive.
 
+## The film's sea stacks
+
+`images/film/`, own artwork behind `?film=rock` ([film-rock.js](../src/scene/film-rock.js)); without the switch nothing here is requested. The five stacks are cut from one sculpt of several million triangles. `hero` is the pair in the middle of The broken coast and the block at its foot, `side` the other three.
+
+| File                        |     Bytes | Size             | Tier     |
+| --------------------------- | --------: | ---------------- | -------- |
+| `rock-hero.bin`             |   501,960 | 57,588 triangles | both     |
+| `rock-side.bin`             |   352,711 | 41,000 triangles | both     |
+| `rock-hero-coast.webp`      | 1,072,980 | 2048             | high     |
+| `rock-hero-coast-1024.webp` |   326,362 | 1024             | balanced |
+| `rock-hero-day.webp`        | 1,017,592 | 2048             | high     |
+| `rock-hero-day-1024.webp`   |   312,320 | 1024             | balanced |
+| `rock-side-coast.webp`      | 1,073,626 | 2048             | high     |
+| `rock-side-coast-1024.webp` |   324,236 | 1024             | balanced |
+| `rock-side-day.webp`        |   997,704 | 2048             | high     |
+| `rock-side-day-1024.webp`   |   305,204 | 1024             | balanced |
+| `rock-shore.webp`           |     8,918 | 512×384          | both     |
+
+Together 5,025,491 bytes on high and 2,131,711 on balanced, fetched after the reveal.
+
+A `.bin` holds one mesh: a 40-byte header (`CRK1`, points, faces, unpacked bytes, the box's two corners as floats), then one raw deflate stream of byte planes: triangle indices counted back from the highest used so far, then x, y, z, u and v as 16-bit differences.
+
+A light map stores the light leaving the full sculpt toward the lens, path-traced in Blender, not a surface colour: the page lights this stone with nothing else. A channel's value s is linear light 0.15·s²/(1−s²) (`FILM_ROCK.knee`). `coast` is The broken coast's sun and `day` the 14° sun of The falls and Over the fault. A change to either shot's sun or camera, or to the sculpt, needs a new bake. `rock-shore.webp` is the distance from the stone at sea level, for the foam and the dark water at the stacks' feet.
+
 ## The sky's plates
 
 `images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` is lit by the sun The watch shows, `moon` from the shared key's direction (the code keeps the night's name) for every shot without a sun of its own, and `close-up`, `root-and-lantern` and `broken-coast` by each shot's own sun. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.
