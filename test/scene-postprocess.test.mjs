@@ -757,9 +757,7 @@ test("film keeps continuous cloud shade while preserving the classic grade's lay
     /float skyInk = mix\(1\.0, \(1\.0 - smoothstep\(0\.0, 0\.006, texel\.a\)\) \* \(1\.0 - step\(0\.006, nearest\)\), uLayerRelief\);/,
   );
   assert.match(shader, /ink = clamp\(inkContour \* uInkMix \* skyInk \* inkWeight, 0\.0, 1\.0\);/);
-  assert.ok(
-    shader.includes("if (uInkMix > 0.0) color = mix(color, vec3(0.035, 0.055, 0.095), ink);"),
-  );
+  assert.ok(shader.includes("color = mix(color, vec3(0.035, 0.055, 0.095), ink);"));
   // With uLayerRelief 0 every film factor is 1: the grade of every other view is unchanged.
   pipeline.dispose();
 });
@@ -2336,6 +2334,10 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   const shoulder = grading.indexOf("vec3 over = max(color - 0.75, 0.0);");
   assert.ok(grading.indexOf("color = 1.0 - (1.0 - color) * (1.0 - halo);") > 0);
   assert.ok(grading.indexOf("color = 1.0 - (1.0 - color) * (1.0 - halo);") < shoulder);
+  // Off, the ink and the halation are 0, and neither reads a texture.
+  assert.ok(
+    flat(grading).includes("float ink = 0.0; vec3 halo = vec3(0.0); if (uInkMix > 0.0) { vec3 Y"),
+  );
   // Without halation (no bloom, or before the film) its tap is never read.
   assert.ok(
     flat(grading).includes("if (uHalation != vec3(0.0)) { halo = texture2D(tHalation, vUv).rgb;"),
@@ -2352,11 +2354,7 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
       "halo /= 1.0 + max(halo.r, max(halo.g, halo.b)); halo = clamp(halo * uHalation * warm, 0.0, 1.0);",
     ),
   );
-  assert.ok(
-    flat(grading).includes(
-      "if (uHalation != vec3(0.0)) color = 1.0 - (1.0 - color) * (1.0 - halo);",
-    ),
-  );
+  assert.ok(flat(grading).includes("color = 1.0 - (1.0 - color) * (1.0 - halo);"));
   assert.ok(grading.indexOf("uPrintTint * uPrint.x") < shoulder);
   // The film's contrast takes nothing from black: what little light the deep shade has stays
   // above it and rises with it, before the toe's lift. Out of film it turns about mid-grey.

@@ -201,7 +201,7 @@ vec3 saturateColor(vec3 color, float amount) {
 ${CLEAN_EDGES_GLSL}
 #endif
 
-// One surface's light as the film shows it, under the ink and the halation of its place.
+// One surface's light as the film shows it, under the ink and the halation of its place (0 where off).
 vec3 develop(vec4 texel, float ink, vec3 halo) {
   float scene = uLayerRelief * uTone.w * smoothstep(0.17, 0.25, texel.a);
   vec3 color = mix(texel.rgb, filmTone(texel.rgb), scene);
@@ -234,8 +234,8 @@ vec3 develop(vec4 texel, float ink, vec3 halo) {
   color = mix(color, celColor, uCelMix * celWeight * (1.0 - groundLayer) * (1.0 - starLayer));
   color = saturateColor(color, 1.04);
 
-  if (uInkMix > 0.0) color = mix(color, vec3(0.035, 0.055, 0.095), ink);
-  if (uHalation != vec3(0.0)) color = 1.0 - (1.0 - color) * (1.0 - halo);
+  color = mix(color, vec3(0.035, 0.055, 0.095), ink);
+  color = 1.0 - (1.0 - color) * (1.0 - halo);
   color += uPrintTint * uPrint.x * (1.0 - smoothstep(0.0, uPrint.y, dot(color, vec3(0.299, 0.587, 0.114))));
   vec3 over = max(color - 0.75, 0.0);
   color = mix(color, min(color, 0.75) + 0.25 * (1.0 - exp(-over / 0.25)), uLayerRelief * (1.0 - scene));
