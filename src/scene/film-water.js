@@ -567,7 +567,8 @@ vec3 Nf=normalize(vec3(-gw.x-sa.x*ka-fg.x,1.,-gw.y-sa.y*ka-fg.y));
 float keep=seaSun;seaSun=0.;vec3 skyOn=seaLight(normalize(Nf+vec3(0.,1.,0.)),babelFlash.x*(1.-b));seaSun=keep;
 float hollow=mix(.66,1.,smoothstep(.12,.72,f.w));
 vec3 white=frothLight(Nf,seaKey,seaKeyColor*seaSun/SEA_PI*mix(.7,1.,hollow),skyOn*hollow*1.3);
-foamed=clamp(f.x,0.,1.)*(1.-.45*b);
+// Behind the text it stands in shade, not thinner: past the frame's text knee it would go one flat tone.
+white*=mix(1.,.5*hollow*hollow,b);foamed=clamp(f.x,0.,1.)*(1.-.2*b);
 // Under and about it the water is pale with drowned bubbles.
 c=mix(c,down*vec3(.045,.062,.058)+refl*.8+glit*.5,clamp(k*k*.8,0.,.5)*(1.-foamed)*(1.-own));
 c=mix(c,white,foamed);
