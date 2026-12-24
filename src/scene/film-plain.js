@@ -423,12 +423,12 @@ vec4 cz=texture2D(wSlopeC,(q+seaKey.xz*D*.6)/4.1+vec2(seaTime*.011,0.));float ne
 vec3 absorb=exp(-(D+.05)*(1.+run*run*.6)*vec3(.46,.37,.66));
 float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,P,sky,lampOn);down=mix(k,vec3(dot(k,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75*coastStudy)*net;}
 // (Under a low eye the bed is lost, and the sand at its edge is dark with water.)
-vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,.40,coastStudy*(1.-smoothstep(.2,.6,E.y)))+vec3(.030,.035,.021)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
+vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,.40,coastStudy*(1.-smoothstep(.2,.6,E.y)))*(1.+.35*(1.-coastStudy)*smoothstep(.35,.6,E.y))+vec3(.030,.035,.021)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
 vec3 refl=mirrored(P,normalize(R),.10+1.1*s);
 vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.2*(1.-exp(-gY/2.2))/max(gY,1e-5);
 // The flame on the ripples.
 {vec3 l=pLamp.xyz-P;float d=length(l);l/=max(d,.01);float nh=max(dot(N,normalize(l+E)),0.),a2=v*2.+.0016;glit+=pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*exp(-(1.-nh)*2./a2)*(.05+F)*.5*lampOn;}
-c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy)*mix(1.,1.8,(1.-coastStudy)*smoothstep(40.,70.,toTree))+glit)*(1.-.35*b);
+c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy)*mix(1.,1.8+3.2*smoothstep(.35,.6,E.y),(1.-coastStudy)*smoothstep(40.,70.,toTree))+glit)*(1.-.35*b);
 // Foam: threads the current draws out, gathered in its slack lines, by the stones and in the rapid.
 float line=seaFlowD(vec2(along*.05-seaTime*.03,over_*.75),seaTime*.05).x,lane=1.-smoothstep(.0,.20,abs(line));
 float cover=max(.30*lane*smoothstep(.45,.75,boil),.14*smoothstep(.72,.97,r)*(1.-smoothstep(.97,1.08,r)));
