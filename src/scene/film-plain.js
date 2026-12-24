@@ -429,7 +429,7 @@ vec3 lit=albedo*landLight(Ns,P,sky*crev,lampOn);
 float neS=max(dot(Ns,E),.04),wetness=max(film,damp*.55),rough=mix(.42,.10,film)*mix(1.,.8,stone);
 vec3 Rs=reflect(V,Ns);Rs.y=abs(Rs.y)+.02;float Fs=(.035+.9*pow(1.-neS,5.))*wetness*mix(.75,1.,film);
 vec3 gloss=mirrored(P,normalize(Rs),rough)*Fs*sky;
-{vec3 g=seaGGX(Ns,E,mix(.34,.16,film),.03)*wetness;float gY=dot(g,vec3(.2126,.7152,.0722));gloss+=g*1.2*(1.-exp(-gY/1.2))/max(gY,1e-5);
+{vec3 g=seaGGX(Ns,E,mix(.34,.16,film),.03)*wetness;float gY=dot(g,vec3(.2126,.7152,.0722));gloss+=g*vec3(1.16,.98,.66)*.30*log(1.+gY/.5)/max(gY,1e-5);
 vec3 l=pLamp.xyz-P;float dl=length(l);l/=max(dl,.01);float a2=mix(.09,.02,film),nh=max(dot(Ns,normalize(l+E)),0.);gloss+=pLampColor.rgb*pow(clamp(1.-dl/pLamp.w,0.,1.),pLampColor.w)*exp(-(1.-nh)*2./a2)*(.05+Fs)*.35*lampOn*wetness;}
 vec3 shore=lit*(1.-Fs)+gloss;
 if(pool>0.){
@@ -439,7 +439,7 @@ vec2 g=(sf.xy*.055+sg.xy*.075)*calm;vec3 N=normalize(mix(n,vec3(0.,1.,0.),.55+.4
 float ne=max(dot(N,E),.02),F=landSmith(ne),v=max(sf.z-dot(sf.xy,sf.xy),0.)*.002+.00016;
 vec3 R=reflect(V,N);R.y=abs(R.y)+.004;
 vec3 under=lit*exp(-d*vec3(2.2,1.7,1.9))*.86,refl=mirrored(P,normalize(R),.6*sqrt(v))*F*mix(1.,sky,.85);
-vec3 glit=seaGGX(N,E,sqrt(v+.0010),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.4*(1.-exp(-gY/2.4))/max(gY,1e-5);
+vec3 glit=seaGGX(N,E,sqrt(v+.0010),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=vec3(1.16,.98,.66)*.52*log(1.+gY/.8)/max(gY,1e-5);
 {vec3 l=pLamp.xyz-P;float dl=length(l);l/=max(dl,.01);float nh=max(dot(N,normalize(l+E)),0.);glit+=pLampColor.rgb*pow(clamp(1.-dl/pLamp.w,0.,1.),pLampColor.w)*(exp(-(1.-nh)*2./(.0010+v))*.9+exp(-(1.-nh)*2./.02)*.10)*(.06+F)*lampOn;}
 shore=mix(shore,under*(1.-F)+refl+glit,pool);
 }

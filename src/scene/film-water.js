@@ -513,7 +513,8 @@ float ag=sqrt(v*mix(1.,.5,smoothstep(120.,900.,L))+turn+.0009);
 // (Its own facets, untilted: a sun low before the eye lights the slopes that lean away.)
 vec3 Ns=normalize(vec3(-g.x,1.,-g.y));Ns=normalize(Ns+E*max(.004-dot(Ns,E),0.));vec3 glit=seaGGX(Ns,E,ag,${glsl(f0)});float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=1.+4.6*smoothstep(150.,1200.,L);
 // Near the eye each glint stands alone and keeps its gold; only the far road runs to white.
-float gk=mix(.8,mix(1.35,5.,smoothstep(90.,380.,L)),1.-smoothstep(.1,.24,seaKey.y));glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);
+float gk=mix(.8,mix(1.35,5.,smoothstep(90.,380.,L)),1.-smoothstep(.1,.24,seaKey.y));// Seen from above each keeps its own light and dark: a soft shoulder, never one flat tone.
+glit*=mix(gk*(1.-exp(-gY/gk)),.30*gk*log(1.+gY/gk),smoothstep(.26,.50,E.y)*coastStudy)/max(gY,1e-5);
 glit*=1.-rockHides;
 refl*=1.-${glsl(shade)}*b;glit*=1.-${glsl(shade)}*b;
 // The water's own body: light gone down, scattered back up and dyed by its depth; the bed
