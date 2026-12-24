@@ -4,7 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { BufferAttribute, BufferGeometry, Object3D, Texture } from "three";
-import { createFilmRock, FILM_ROCK, unpackFilmRock } from "../src/scene/film-rock.js";
+import { packBlocks, packLight } from "../src/scene/film-pack.js";
+import { createFilmRock, FILM_ROCK, loadFilmRock, unpackFilmRock } from "../src/scene/film-rock.js";
 import { afterOpening, FILM_WAIT, filmPart, openingOver } from "../src/scene/film-switch.js";
 import { dripClock } from "../src/scene/terrain-build.js";
 import { createSea, FILM_SHORE, STACKS } from "../src/scene/ocean.js";
@@ -73,7 +74,7 @@ for (const [name, faces] of [
     await assert.rejects(unpackFilmRock(broken), /size/);
   });
 
-function rig({ load } = {}) {
+function rig({ load, ...more } = {}) {
   const freed = [],
     watch = (name, thing) => {
       thing.addEventListener("dispose", () => freed.push(name));
@@ -85,7 +86,7 @@ function rig({ load } = {}) {
       return {
         geometry: watch(`${name} mesh`, geometry),
         maps: Object.fromEntries(
-          ["coast", "coastHue", "day", "dayHue"].map((map) => [
+          ["light", "coastHue", "dayHue"].map((map) => [
             map,
             watch(`${name} ${map}`, new Texture()),
           ]),
@@ -119,6 +120,7 @@ function rig({ load } = {}) {
         ? load(options)
         : { stones: [stone("hero"), stone("side")], shore: watch("shore", new Texture()) };
     },
+    ...more,
   });
   return {
     owner,
@@ -170,7 +172,8 @@ test("the stacks' script and files both wait for the opening's end", async () =>
   );
   assert.equal(source.split('import("./film-rock.js")').length, 2);
   assert.match(source, /const fetchFilm = \(\) => void import\("\.\/film-rock\.js"\)/);
-  assert.match(source, /filmPart\("rock"\) \? afterOpening\(fetchFilm, \(\) => openingOver\(/);
+  assert.match(source, /const filmed = filmPart\("rock"\);/);
+  assert.match(source, /filmed \? afterOpening\(fetchFilm, \(\) => openingOver\(/);
   assert.equal(source.split("fetchFilm").length, 3, "nothing else fetches them");
 });
 
@@ -181,10 +184,10 @@ test("the stacks load at once, wherever the tour is", async () => {
   await settle();
   assert.equal(r.calls(), 1, "asked for without a coast shot, or the shore, on screen");
   assert.equal(r.owner.status, "ready");
-  assert.equal(r.sent.length, 9, "every map is on the card before it lands");
+  assert.equal(r.sent.length, 7, "every map is on the card before it lands");
   assert.equal(r.owner.take({ cut: true }), false, "it stands with the shore alone");
   r.owner.dispose();
-  assert.equal(r.freed.length, 11);
+  assert.equal(r.freed.length, 9);
 });
 
 test("the stacks take their place only unseen and stand in the coast's shots alone", async () => {
@@ -209,7 +212,7 @@ test("the stacks take their place only unseen and stand in the coast's shots alo
   r.owner.dispose();
   assert.equal(r.parent.children.length, 0);
   assert.deepEqual(r.landed, ["land", "leave"]);
-  assert.equal(r.freed.length, 11, "both meshes, their eight maps and the shore are freed");
+  assert.equal(r.freed.length, 9, "both meshes, their six maps and the shore are freed");
 });
 
 test("on a coast shot a cut or a jump of the eye lets the stacks land", async () => {
@@ -255,6 +258,144 @@ test("a load that ends after its owner is gone frees what it brought", async () 
   finish(rock);
   await settle();
   assert.deepEqual(freed, ["shore"]);
+});
+
+// A block read back as the card reads it.
+function texel(data, across, x, y, stride = 16, offset = 0) {
+  const at = ((y >> 2) * across + (x >> 2)) * stride + offset,
+    [high, low] = [data[at], data[at + 1]],
+    half = (y & 3) >> 1,
+    bits = [2, 3, 4].reduce((sum, k, i) => sum | (data[at + half * 3 + k] << (i * 8)), 0),
+    code = (bits >> (((y & 1) * 4 + (x & 3)) * 3)) & 7;
+  return code === 0 || high === low
+    ? high
+    : code === 1
+      ? low
+      : ((8 - code) * high + (code - 1) * low) / 7;
+}
+const picture = (width, height, at) => ({ width, height, at, close() {} }),
+  readRows = (image, y, count) => {
+    const out = new Uint8ClampedArray(image.width * count * 4);
+    for (let j = 0; j < count; j++)
+      for (let i = 0; i < image.width; i++)
+        out.set([...image.at(i, y + j), 255], (j * image.width + i) * 4);
+    return out;
+  };
+
+test("a packed block keeps its ends and every texel within half a step", () => {
+  const src = Uint8Array.from({ length: 64 }, (_, i) => (i * 73) % 256),
+    out = new Uint8Array(32);
+  packBlocks(src, 8, 8, out, 0, 8);
+  for (let y = 0; y < 8; y++)
+    for (let x = 0; x < 8; x++) {
+      const at = ((y >> 2) * 2 + (x >> 2)) * 8,
+        step = (out[at] - out[at + 1]) / 7;
+      assert.ok(Math.abs(texel(out, 2, x, y, 8) - src[y * 8 + x]) <= step / 2 + 0.01);
+    }
+  packBlocks(new Uint8Array(16).fill(77), 4, 4, out, 0, 8);
+  assert.deepEqual([...out.slice(0, 8)], [77, 77, 0, 0, 0, 0, 0, 0]);
+});
+
+test("a stone's four pictures become three maps, both suns in one, down to the last copy", async () => {
+  for (const blocks of [true, false]) {
+    let slices = 0,
+      clock = 0;
+    const maps = await packLight(
+      {
+        coast: picture(16, 8, (x) => [x * 15, 0, 0]),
+        day: picture(16, 8, (x, y) => [y * 30, 0, 0]),
+        coastHue: picture(8, 4, () => [200, 150, 50]),
+        dayHue: picture(8, 4, () => [255, 128, 64]),
+      },
+      { blocks, wait: async () => void slices++, read: readRows, now: () => (clock += 3) },
+    );
+    assert.ok(slices > 10, "the work leaves room between its slices");
+    const { light, coastHue, dayHue } = maps,
+      read = (map, x, y, c) =>
+        blocks
+          ? texel(map.mipmaps[0].data, map.image.width / 4, x, y, 16, c * 8)
+          : map.mipmaps[0].data[(y * map.image.width + x) * 2 + c];
+    assert.deepEqual(
+      light.mipmaps.map(({ width, height }) => [width, height]),
+      [
+        [16, 8],
+        [8, 4],
+        [4, 2],
+        [2, 1],
+        [1, 1],
+      ],
+    );
+    assert.ok(Math.abs(read(light, 9, 3, 0) - 135) < 4 && Math.abs(read(light, 9, 3, 1) - 90) < 8);
+    assert.deepEqual(
+      [0, 1].map((c) => read(coastHue, 3, 2, c)),
+      [191, 64],
+    );
+    assert.deepEqual(
+      [0, 1].map((c) => read(dayHue, 3, 2, c)),
+      [128, 64],
+    );
+    assert.equal(light.generateMipmaps, false);
+    const bytes = light.mipmaps[0].data.length;
+    assert.equal(bytes, blocks ? 16 * 8 : 16 * 8 * 2);
+  }
+});
+
+test("the stones' pictures are let go once packed, and all goes when the packing is called off", async () => {
+  const mesh = await readFile(path.join(folder, "rock-hero.bin")),
+    run = (options) => {
+      let closed = 0;
+      const load = loadFilmRock({
+        fetcher: async () => new Response(mesh),
+        loadImage: async () => ({ width: 4, height: 4, close: () => closed++ }),
+        ...options,
+      });
+      return { load, closed: () => closed };
+    };
+  const kept = run({ pack: async () => ({ light: new Texture() }) });
+  assert.equal((await kept.load).stones.length, 2);
+  assert.equal(kept.closed(), 8, "all but the shore's, which the card is still to read");
+  const off = run({
+    pack: async () => {
+      throw new Error("called off");
+    },
+  });
+  await assert.rejects(off.load, /called off/);
+  assert.ok(off.closed() >= 9);
+});
+
+test("the page's own stone is packed after the landing and changes over on a cut", async () => {
+  const freed = [],
+    map = (name) => {
+      const texture = new Texture({ name });
+      texture.addEventListener("dispose", () => freed.push(name));
+      return texture;
+    },
+    swaps = [],
+    packs = [];
+  let maps = null;
+  const r = rig({
+    pageStone: { maps: () => maps, swap: (packed) => swaps.push(packed) },
+    pack: async (images) => {
+      packs.push(Object.keys(images));
+      return { light: map("light"), coastHue: map("coastHue"), dayHue: map("dayHue") };
+    },
+  });
+  r.owner.setActive(true);
+  await settle();
+  r.owner.take({ cut: true });
+  await settle();
+  assert.equal(packs.length, 0, "its maps are not here yet");
+  maps = { coast: map("a"), coastHue: map("b"), day: map("c"), dayHue: map("d") };
+  r.owner.take({ eye: [0, 0, 0] });
+  await settle();
+  r.owner.take({ eye: [0, 0, 0] });
+  assert.deepEqual([packs, swaps.length], [[["coast", "coastHue", "day", "dayHue"]], 0]);
+  r.owner.take({ eye: [0, 0, 0], cut: true });
+  r.owner.take({ eye: [0, 0, 0], cut: true });
+  assert.equal(swaps.length, 1);
+  assert.deepEqual(Object.keys(swaps[0]), ["light", "coastHue", "dayHue"]);
+  r.owner.dispose();
+  assert.deepEqual(freed, ["light", "coastHue", "dayHue"]);
 });
 
 test("without the switch the sea's shader names nothing of the film's", () => {

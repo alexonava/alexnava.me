@@ -657,7 +657,8 @@ test("the ranges sink past the fault in both mountain programs, off until the se
     "./coast-stand-in.js",
   ]);
   assert.deepEqual(imports("src/scene/film-switch.js"), []);
-  assert.deepEqual(imports("src/scene/film-rock.js"), ["three"]);
+  assert.deepEqual(imports("src/scene/film-rock.js"), ["three", "./film-pack.js"]);
+  assert.deepEqual(imports("src/scene/film-pack.js"), ["three"]);
   assert.deepEqual(imports("src/scene/coast-detail.js"), ["three"]);
 });
 

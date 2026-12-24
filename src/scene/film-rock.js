@@ -2,20 +2,19 @@ import {
   BufferAttribute,
   BufferGeometry,
   LinearFilter,
-  LinearMipmapLinearFilter,
   Mesh,
   NoColorSpace,
-  RedFormat,
   ShaderMaterial,
   Texture,
 } from "three";
+import { packLight, packsBlocks } from "./film-pack.js";
 
 // The film's five sea stacks (?film=rock): two meshes cut from our own sculpt, and the
 // light that leaves the full sculpt for the lens, path-traced and laid on them, once
 // for the low sun of The broken coast and once for the higher sun of the bay's shots.
 // Nothing in the page lights this stone again. Each light is two pictures: how much of
 // it there is, at full size, and its hue at half: a crest one pixel wide in the sun keeps
-// its true colour against the shade beside it, and the card holds half as much.
+// its true colour against the shade beside it. The card holds them packed (film-pack.js).
 const NAMES = ["rock-hero", "rock-side"],
   LIGHTS = ["coast", "day"],
   urls =
@@ -143,7 +142,7 @@ const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(+va
 export function filmRockFragment({ pars, weather, limit = "" }) {
   const { knee, contrast, exposure, low, air, airColour, airSun, airFoot, sharpen } = FILM_ROCK;
   return `#define SEA_PI 3.1415927
-uniform sampler2D filmCoast, filmCoastHue, filmDay, filmDayHue;
+uniform sampler2D filmLight, filmCoastHue, filmDayHue;
 uniform float seaTime;
 uniform vec4 uMist, babelFlash;
 uniform mat4 projectionMatrix;
@@ -156,8 +155,8 @@ void main(){
 float day=smoothstep(${glsl(low[0])},${glsl(low[1])},seaKey.y),b=slateBehindText();
 vec3 v=vW-cameraPosition;float l=length(v);v/=l;
 float edge=1.-abs(dot(normalize(vN),v)),bias=mix(${glsl(sharpen[1])},${glsl(sharpen[0])},smoothstep(.62,.95,edge));
-float s=day>.5?texture2D(filmDay,vRockUv,bias).r:texture2D(filmCoast,vRockUv,bias).r;
-vec3 hue=day>.5?texture2D(filmDayHue,vRockUv).rgb:texture2D(filmCoastHue,vRockUv).rgb;
+vec2 both=texture2D(filmLight,vRockUv,bias).rg;float s=day>.5?both.g:both.r;
+vec3 hue=vec3(1.,day>.5?texture2D(filmDayHue,vRockUv).rg:texture2D(filmCoastHue,vRockUv).rg);
 s*=s;hue*=hue;vec3 c=${glsl(knee)}*s/max(1.-s,.02)*hue/max(dot(hue,vec3(.2126,.7152,.0722)),.02);
 // The swell wets the foot as it rises and drains back between crests: the baked foot is
 // the tide's own damp, this the water's last reach.
@@ -194,60 +193,74 @@ async function bytes(url, { signal, maxBytes, fetcher = globalThis.fetch }) {
   if (buffer.byteLength > maxBytes) throw new Error("Film rock too large");
   return buffer;
 }
-export function filmTexture(image, { mipmaps = true, anisotropy = 8, grey = false } = {}) {
+// The shore's distances: read as they are, never smaller.
+function shoreTexture(image) {
   const map = new Texture(image);
-  if (grey) map.format = RedFormat;
   map.colorSpace = NoColorSpace;
-  map.minFilter = mipmaps ? LinearMipmapLinearFilter : LinearFilter;
-  map.magFilter = LinearFilter;
-  map.generateMipmaps = mipmaps;
+  map.minFilter = map.magFilter = LinearFilter;
+  map.generateMipmaps = false;
   map.flipY = false;
-  map.anisotropy = mipmaps ? anisotropy : 1;
   map.needsUpdate = true;
   return map;
 }
-// One light's two pictures, for the shader's own names.
+// One stone's three maps, for the shader's own names.
 const lightMaps = (maps) => ({
-  filmCoast: maps.coast,
+  filmLight: maps.light,
   filmCoastHue: maps.coastHue,
-  filmDay: maps.day,
   filmDayHue: maps.dayHue,
 });
+const closeAll = (images) => images.forEach((image) => image?.close?.());
 // Everything the stacks need, or nothing: a part that fails fails the whole load.
 // loadImage: the coast's bounded picture loader (coast-detail.js), lent by the owner: a
-// lazy chunk that imported it would split it from the terrain's.
-export async function loadFilmRock({ tier = "high", signal, fetcher, loadImage } = {}) {
+// lazy chunk that imported it would split it from the terrain's. blocks, wait: see packLight().
+export async function loadFilmRock({
+  tier = "high",
+  signal,
+  fetcher,
+  loadImage,
+  blocks = false,
+  wait = async () => {},
+  pack = packLight,
+} = {}) {
   const { maxBytes } = FILM_ROCK,
     end = tier === "high" ? "" : "-1024",
     options = { signal, ...(fetcher ? { fetcher } : {}) },
     picture = (name, limit) =>
       loadImage(urls[name], { ...options, maxBytes: limit, orientation: "from-image" });
-  const made = [];
+  const made = [],
+    images = [],
+    keep = (list, item) => (list.push(item), item),
+    late = async (list, promise) => keep(list, await promise);
   try {
-    const parts = await Promise.all([
-      ...NAMES.map(async (name) => {
-        const [geometry, ...lights] = await Promise.all([
-          bytes(urls[`${name}.bin`], { ...options, maxBytes: maxBytes.mesh }).then(unpackFilmRock),
+    const parts = await settled([
+      late(images, picture("rock-shore.webp", maxBytes.shore)),
+      ...NAMES.map((name) =>
+        settled([
+          late(
+            made,
+            bytes(urls[`${name}.bin`], { ...options, maxBytes: maxBytes.mesh }).then(
+              unpackFilmRock,
+            ),
+          ),
           ...LIGHTS.flatMap((light) => [
-            picture(`${name}-${light}${end}.webp`, maxBytes.light),
-            picture(`${name}-${light}-hue${end}.webp`, maxBytes.hue),
+            late(images, picture(`${name}-${light}${end}.webp`, maxBytes.light)),
+            late(images, picture(`${name}-${light}-hue${end}.webp`, maxBytes.hue)),
           ]),
-        ]);
-        const [coast, coastHue, day, dayHue] = lights.map((image, i) =>
-          filmTexture(image, i % 2 ? { anisotropy: 2 } : { grey: true }),
-        );
-        made.push(geometry, coast, coastHue, day, dayHue);
-        return { geometry, maps: { coast, coastHue, day, dayHue } };
-      }),
-      picture("rock-shore.webp", maxBytes.shore).then((image) => {
-        const map = filmTexture(image, { mipmaps: false });
-        made.push(map);
-        return map;
-      }),
+        ]),
+      ),
     ]);
-    const shore = parts.pop();
-    return { stones: parts, shore };
+    const [shoreImage, ...stones] = parts,
+      shore = keep(made, shoreTexture(shoreImage)),
+      done = [];
+    for (const [geometry, coast, coastHue, day, dayHue] of stones) {
+      const maps = await pack({ coast, coastHue, day, dayHue }, { blocks, wait });
+      made.push(...Object.values(maps));
+      done.push({ geometry, maps });
+    }
+    closeAll(images.filter((image) => image !== shoreImage));
+    return { stones: done, shore };
   } catch (error) {
+    closeAll(images);
     for (const part of made) {
       part.dispose();
       part.image?.close?.();
@@ -255,12 +268,21 @@ export async function loadFilmRock({ tier = "high", signal, fetcher, loadImage }
     throw error;
   }
 }
+// All of them, or the first failure once every one has ended, so nothing is left behind.
+async function settled(promises) {
+  const ends = await Promise.allSettled(promises),
+    failed = ends.find(({ status }) => status === "rejected");
+  if (failed) throw failed.reason;
+  return ends.map(({ value }) => value);
+}
 
 // The stacks' owner, made once the opening is over (afterOpening(), film-switch.js). It loads
 // at low priority at once, sends its maps to the card one a frame, and takes its place while no
 // coast shot is on screen or on a cut, never in a view that shows the stacks. It stands in the
 // coast's own shots alone: its light belongs to their suns. The page's stacks stand everywhere
-// else, before it is here, and for good if it fails.
+// else, before it is here, and for good if it fails. Then it packs the maps of the page's own
+// stone as well (pageStone: maps() they stand on, swap() to the packed ones), which its cliff
+// still needs: they change over on a cut, and the first ones leave the card.
 export function createFilmRock({
   tier = "high",
   uniforms,
@@ -274,7 +296,9 @@ export function createFilmRock({
   onLand = () => {},
   onLeave = () => {},
   loadImage,
+  pageStone = null,
   load = loadFilmRock,
+  pack = packLight,
   frame = globalThis.requestAnimationFrame,
 } = {}) {
   let active = false,
@@ -285,7 +309,22 @@ export function createFilmRock({
     pending = null,
     owned = null,
     status = "waiting",
-    last = null;
+    last = null,
+    pageMaps = null,
+    packing = false,
+    swapped = false;
+  const blocks = packsBlocks(rendering?.renderer),
+    // A slice of work a frame, for as long as somebody wants it.
+    spare = (wanted) => async () => {
+      if (frame) await new Promise((next) => frame(next));
+      if (!wanted()) throw new Error("Film rock called off");
+    },
+    send = async (maps, wait) => {
+      for (const map of maps) {
+        rendering?.renderer?.initTexture?.(map);
+        await wait();
+      }
+    };
   const meshes = [],
     shown = () => landed && active && mood.value > 0.5,
     kept = stand.visible;
@@ -337,15 +376,18 @@ vSlateClip=gl_Position;
     status = "loading";
     const abort = new AbortController(),
       timer = setTimeout(() => abort.abort(), FILM_ROCK.timeoutMs),
-      current = (pending = { abort });
-    load({ tier, signal: abort.signal, loadImage })
+      current = (pending = { abort }),
+      wanted = spare(() => pending === current && !disposed),
+      // The time limit is the network's: a page in the background may pack for minutes.
+      wait = () => (clearTimeout(timer), wanted());
+    load({ tier, signal: abort.signal, loadImage, blocks, wait })
       .then(async (rock) => {
-        for (const map of [...rock.stones.flatMap(({ maps }) => Object.values(maps)), rock.shore]) {
-          if (pending !== current || disposed) return release(rock);
-          rendering?.renderer?.initTexture?.(map);
-          if (frame) await new Promise((next) => frame(next));
+        try {
+          await send([...rock.stones.flatMap(({ maps }) => Object.values(maps)), rock.shore], wait);
+        } catch (error) {
+          release(rock);
+          throw error;
         }
-        if (pending !== current || disposed) return release(rock);
         owned = rock;
         status = "ready";
       })
@@ -356,6 +398,23 @@ vSlateClip=gl_Position;
         clearTimeout(timer);
         if (pending === current) pending = null;
       });
+  }
+  function packPage() {
+    const from = landed && !packing && pageStone?.maps();
+    if (!from) return;
+    packing = true;
+    const wait = spare(() => !disposed),
+      images = Object.fromEntries(Object.entries(from).map(([name, map]) => [name, map.image]));
+    pack(images, { blocks, wait })
+      .then(async (maps) => {
+        try {
+          await send(Object.values(maps), wait);
+          pageMaps = maps;
+        } catch {
+          for (const map of Object.values(maps)) map.dispose();
+        }
+      })
+      .catch(() => {});
   }
   start();
   return {
@@ -378,6 +437,11 @@ vSlateClip=gl_Position;
       // The Next button is no cut of the tour's, but its eye jumps.
       const jumped = Boolean(eye && last && Math.hypot(...eye.map((v, k) => v - last[k])) > 3);
       last = eye;
+      if (pageMaps && !swapped && (cut || jumped)) {
+        swapped = true;
+        pageStone.swap(pageMaps);
+      }
+      packPage();
       const unseen = !(mood.value > 0.5) || cut || jumped;
       if (landed || disposed || !active || !owned || !unseen) return false;
       owned.stones.forEach((stone, k) => meshes.push(stoneMesh(stone, k)));
@@ -398,6 +462,8 @@ vSlateClip=gl_Position;
       }
       if (landed) onLeave();
       if (owned) release(owned);
+      for (const map of Object.values(pageMaps ?? {})) map.dispose();
+      pageMaps = null;
       owned = null;
       landed = false;
     },

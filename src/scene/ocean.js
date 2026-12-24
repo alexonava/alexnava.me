@@ -1209,12 +1209,17 @@ export const ROCK_LOOK = Object.freeze({
   floor: 0.0142,
 });
 
-function cliffFragment(lib) {
+// film: with the film's switch on, the stone's maps may stand packed (film-pack.js): both suns'
+// greys in one map, a hue as green and blue over red. `rockPack` says so.
+function cliffFragment(lib, film = false) {
+  const light = (sun, map) =>
+      film ? `dot(${map}.rg,vec2(${sun ? "1.-rockPack,rockPack" : "1.,0."}))` : `${map}.r`,
+    hue = (map) => (film ? `rockHue(${map})` : `${map}.rgb`);
   return `#define SEA_PI 3.1415927
 uniform float seaTime;
 uniform vec4 uMist, babelFlash, cliffRiver;
 uniform vec2 cliffFlow;
-uniform sampler2D rockCoast, rockCoastHue, rockDay, rockDayHue;
+uniform sampler2D rockCoast, rockCoastHue, rockDay, rockDayHue;${film ? "\nuniform float rockPack;\nvec3 rockHue(vec4 h){return rockPack>.5?vec3(1.,h.rg):h.rgb;}" : ""}
 uniform sampler2D coastAlbedo;
 uniform sampler2D coastDetail;
 uniform float coastAlbedoOn, coastDetailOn, rockOn;
@@ -1234,10 +1239,10 @@ vec3 rockScan(vec2 p,vec2 px,vec2 py){vec3 a=textureGrad(coastAlbedo,p,px,py).rg
 void main(){
 vec3 N=normalize(vN),E=normalize(cameraPosition-vW);float l=length(vW-cameraPosition),b=slateBehindText(),day=smoothstep(${glsl(ROCK_LOOK.low[0])},${glsl(ROCK_LOOK.low[1])},seaKey.y);
 // The light that leaves the full sculpt for the lens (coast-rock.js), under the sun of the shot.
-float edge=1.-abs(dot(N,E)),bias=mix(${glsl(ROCK_LOOK.sharpen[0])},${glsl(ROCK_LOOK.sharpen[1])},smoothstep(.62,.95,edge)),s=day>.5?texture2D(rockDay,vRockUv,bias).r:texture2D(rockCoast,vRockUv,bias).r;
+float edge=1.-abs(dot(N,E)),bias=mix(${glsl(ROCK_LOOK.sharpen[0])},${glsl(ROCK_LOOK.sharpen[1])},smoothstep(.62,.95,edge)),s=day>.5?${light(1, "texture2D(rockDay,vRockUv,bias)")}:${light(0, "texture2D(rockCoast,vRockUv,bias)")};
 // Seen from near, the map's points are wider than the picture's: the low sun's shadows on the land keep their edge.
 if(day<.5&&vSeam>-3.){vec2 px=fwidth(vRockUv*vec2(textureSize(rockCoast,0)));float w=.5*clamp(max(px.x,px.y),.16,1.),t=clamp((s-${glsl(ROCK_LOOK.edge[0])})/${glsl(ROCK_LOOK.edge[1] - ROCK_LOOK.edge[0])},0.,1.);s+=${glsl(ROCK_LOOK.edge[1] - ROCK_LOOK.edge[0])}*(smoothstep(.5-w,.5+w,t)-t);}
-vec3 hue=day>.5?texture2D(rockDayHue,vRockUv).rgb:texture2D(rockCoastHue,vRockUv).rgb;s*=s;hue*=hue;
+vec3 hue=day>.5?${hue("texture2D(rockDayHue,vRockUv)")}:${hue("texture2D(rockCoastHue,vRockUv)")};s*=s;hue*=hue;
 vec3 c=${glsl(ROCK_LOOK.knee)}*s/max(1.-s,.02)*hue/max(dot(hue,vec3(.2126,.7152,.0722)),.02);
 // Until the stone is here its stand-in takes a plain light (coastRockStub()).
 if(rockOn<.5){float br=seaNoise(vec2(vRock.x+vRock.z*.7,vRock.y*1.5)*.8)*.55+seaNoise(vec2(vRock.x-vRock.z,vRock.y*1.9)*2.1)*.45,bed=abs(fract(vRock.y/2.4+.5*br)-.5)*2.;
@@ -1362,6 +1367,8 @@ export function createCliff({
     tier = rendering?.assetTier ?? rendering?.tier ?? "high";
   for (const name of ["rockCoast", "rockCoastHue", "rockDay", "rockDayHue"])
     uniforms[name] = { value: null };
+  const filmed = filmPart("rock");
+  if (filmed) uniforms.rockPack = { value: 0 };
   uniforms.coastAlbedo = { value: null };
   uniforms.coastAlbedoOn = { value: 0 };
   uniforms.rockOn = { value: 0 };
@@ -1400,14 +1407,14 @@ vW=w.xyz;vRock=position;vSeam=seam;vRockUv=uv;vN=normalize(mat3(modelMatrix)*nor
 gl_Position=projectionMatrix*viewMatrix*w;
 vSlateClip=gl_Position;
 }`,
-    fragmentShader: cliffFragment(lib),
+    fragmentShader: cliffFragment(lib, filmed),
     extensions: { derivatives: true },
   });
   const update = lighting(rendering, material, uniforms);
   // The stacks, the cliff and its shelf are one mesh (coast-rock.js); a stub
   // holds its place, and links its program, until the stone is here.
   const stand = { visible: true },
-    own = filmPart("rock") ? (geometry) => stacksLast(withSeam(geometry), stand) : withSeam,
+    own = filmed ? (geometry) => stacksLast(withSeam(geometry), stand) : withSeam,
     mesh = new Mesh(own(coastRockStub()), material);
   // After the ground, which shows through the shelf's inland edge.
   mesh.renderOrder = 0.1;
@@ -1415,9 +1422,11 @@ vSlateClip=gl_Position;
   // The rock casts the moon's shadow; its own shader reads it back (seaShadow()).
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.onBeforeRender = update;
+  let stoneMaps = null;
   const rock = createCoastRock({
     tier,
     apply({ geometry, maps }) {
+      if (filmed) stoneMaps = maps;
       mesh.geometry.dispose();
       mesh.geometry = own(geometry);
       uniforms.rockOn.value = 1;
@@ -1499,6 +1508,20 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
           stand,
           rendering,
           loadImage: loadCoastImage,
+          // The cliff shares its sheets with the stacks the film replaces: they stay, packed.
+          pageStone: {
+            maps: () => stoneMaps,
+            swap({ light, coastHue, dayHue }) {
+              uniforms.rockCoast.value = uniforms.rockDay.value = light;
+              uniforms.rockCoastHue.value = coastHue;
+              uniforms.rockDayHue.value = dayHue;
+              uniforms.rockPack.value = 1;
+              for (const map of Object.values(stoneMaps)) {
+                map.dispose();
+                map.image?.close?.();
+              }
+            },
+          },
           light: (stone) => lighting(rendering, stone, uniforms),
           onLand({ shore }) {
             FILM_SHORE.uniforms.filmShore.value = shore;
@@ -1512,7 +1535,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
         film.setActive(filmActive);
       })
       .catch(() => {});
-  const callOff = filmPart("rock")
+  const callOff = filmed
     ? afterOpening(fetchFilm, () => openingOver(rendering?.renderer?.domElement?.parentNode))
     : null;
   return {
