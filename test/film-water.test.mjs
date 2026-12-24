@@ -192,7 +192,7 @@ test("the falls leave the whole slanted lip and land in the pool the sand holds"
       if (Number.isFinite(h) && far < near[0]) near = [far, h];
     }
   assert.ok(near[0] < 1 && near[1] < BEACH.pool, `the bed at the landing lies at ${near[1]}`);
-  const foot = footGeometry(SEA.level);
+  const foot = footGeometry(() => SEA.level);
   assert.ok(foot.index.array.every((i) => i < foot.attributes.position.count));
 });
 

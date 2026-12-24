@@ -198,7 +198,7 @@ seaSun=0.;vec3 sky=.80*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));seaSun=on;
 // Lit on its face, and through it toward an eye that looks into the sun: thin edges glow.
 float l=pow(light,1.7),h=.75/pow(1.5625-1.25*dot(-seaKey,E),1.5);
 sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722))),.3);
-vec3 c=sun*l*(.30+.16*h*(1.-.5*white))+sky*(.3+.7*l)*.6;
+vec3 c=sun*l*(.58+.22*h*(1.-.5*white))+sky*(.3+.7*l)*.85;
 // The clear skin at the lip: dark water with the sky and the low sun on it.
 vec3 R=reflect(-E,normalize(N+vec3((m.x-.5)*.25,0.,(d.x-.5)*.25)));R.y=max(R.y,.2);float F=.02+.5*pow(1.-max(dot(N,E),0.),5.);
 vec3 clear=vec3(.050,.046,.036)*seaLight(vec3(0.,1.,0.),0.)*1.5+seaEnv(normalize(R),.25)*F+sun*.10*h;
@@ -208,7 +208,8 @@ gl_FragColor=vec4(c,A*(1.-.9*b));}`;
 
 // Cards that stand on the pool along the landing line. aCentre; aCard: half-width, its beat (s),
 // its start, mirrored or mist (0).
-export function footGeometry(level, shape = FALLS_FILM) {
+// ground: how high the water or the sand stands at (x, z).
+export function footGeometry(ground, shape = FALLS_FILM) {
   const [splashes, mists] = shape.cards,
     position = [],
     centre = [],
@@ -227,7 +228,9 @@ export function footGeometry(level, shape = FALLS_FILM) {
       much = Math.max(Math.sqrt(discharge(b)), 0.28),
       [x, , z] = flight(b, FORM.fall),
       out = mist ? 0.7 + random() * 1.4 : (random() - 0.35) * 0.9,
-      at = [x + FORM.along[0] * out, level, z + FORM.along[1] * out],
+      px = x + FORM.along[0] * out,
+      pz = z + FORM.along[1] * out,
+      at = [px, ground(px, pz), pz],
       own = [
         mist ? mix(1.7, 2.9, random()) * mix(0.75, 1, much) : mix(1.6, 3, random()) * much,
         mist ? mix(4.5, 7, random()) : mix(1.4, 1.9, random()),
@@ -266,7 +269,7 @@ float A=m.x*smoothstep(-.15,.5,vSeaW.y-vSeaY),b=slateBehindText();if(A<.004)disc
 vec3 E=normalize(cameraPosition-vSeaW);seaSun=seaShadow(vSeaW,vec3(0.,1.,0.));float on=seaSun,l=pow(m.y,1.7);
 seaSun=0.;vec3 sky=.8*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722))),.3);seaSun=on;
 float h=.75/pow(1.5625-1.25*dot(-seaKey,E),1.5);
-vec3 c=seaKeyColor*on*.80/SEA_PI*l*(.30+.16*h*(1.-.5*m.x))+sky*(.3+.7*l)*.6;
+vec3 c=seaKeyColor*on*.80/SEA_PI*l*(.58+.22*h*(1.-.5*m.x))+sky*(.3+.7*l)*.85;
 gl_FragColor=vec4(c,min(A,1.)*(1.-.9*b));}`;
 
 // For the sea's own shader: the white water the falls make at p (world x, z), how much its rings
@@ -282,8 +285,7 @@ for(int i=0;i<8;i++){vec2 e=LAND[i+1].xy-LAND[i].xy,o=p-LAND[i].xy;float k=clamp
 float seaward=smoothstep(-.6,.8,g.y),white=q*(.62*exp(-r*.42)*seaward+.35*smoothstep(4.6,.6,r));white=max(white,(.55+.45*q)*exp(-r*r*.55));
 float rings=(sin(r*4.6-t*7.5)*.6+sin(r*7.7-t*9.6+p.x)*.4)*exp(-r*.38)*smoothstep(.5,1.6,r)*q;return vec4(clamp(white,0.,1.),rings*.16,g.x*A+g.y*S);}`;
 
-// The stone the falls keep wet, and the last water clinging to it: threads that run down the wall
-// at their two thin edges. Laid over the cliff's own points.
+// The stone the falls keep wet: darker, with a dull shine. Laid over the cliff's own points.
 export const wetStoneVertex = ({
   level,
 }) => `varying vec3 vSeaW;varying vec4 vSlateClip;varying float vSeaY;
@@ -295,11 +297,8 @@ vec2 d=vSeaW.xz-${vec(FORM.lip)};float a0=dot(d,${vec(FORM.across)}),y=vSeaW.y+7
 if(abs(a0)>9.||abs(dot(d,${vec(FORM.along)}))>9.||y>.75)discard;
 a+=.35*sin(a*2.3+y*.9)*sin(y*1.7+a)+.2*sin(y*4.1+a*5.);
 float back=dot(d,${vec(FORM.along)})-.85*a0,wet=(1.-smoothstep(1.2,2.4,back))*smoothstep(-5.2-1.5*l,-3.9-1.3*l,a)*(1.-smoothstep(3.6+.8*l,4.6+1.2*l,a))*(1.-smoothstep(.35,.75,y));
-float side=(1.-smoothstep(.6,1.6,back))*(smoothstep(-4.5,-3.8,a0)*smoothstep(-2.2,-3.,a0)+smoothstep(2.4,3.,a0)*smoothstep(3.9,3.4,a0));
-float bed=a0+.22*(seaNoise(vec2(a0*1.7,y*.8))-.5)+.10*(seaNoise(vec2(a0*5.,y*2.6))-.5),run=seaNoise(vec2(bed*9.,(y+seaTime*3.1)*.75))*.6+seaNoise(vec2(bed*17.,(y+seaTime*3.6)*1.7))*.4;
-float rill=side*smoothstep(.58,.92,seaNoise(vec2(bed*6.5,7.))*.6+run*.5)*smoothstep(.5,-.3,y)*.7,b=slateBehindText();
-float A=1.-(1.-.55*wet)*(1.-rill);if(A<.004)discard;
+float A=.68*wet,b=slateBehindText();if(A<.004)discard;
 vec3 E=normalize(cameraPosition-vSeaW),n=normalize(cross(dFdx(vSeaW),dFdy(vSeaW)));if(dot(n,E)<0.)n=-n;
 seaSun=seaShadow(vSeaW,n);vec3 R=reflect(-E,n);R.y=max(R.y,.05);
-vec3 skin=seaEnv(normalize(R),.35)*(.03+.5*pow(1.-max(dot(n,E),0.),5.))*wet+seaGGX(n,E,.22,.02)*wet*.5;
-gl_FragColor=vec4((skin+.42*seaLight(n,0.)*rill)/max(A,.05),A*(1.-.9*b));}`;
+vec3 skin=seaEnv(normalize(R),.35)*(.03+.5*pow(1.-max(dot(n,E),0.),5.))*wet+min(seaGGX(n,E,.3,.02),vec3(.5))*wet*.4;
+gl_FragColor=vec4(skin/max(A,.05),A*(1.-.9*b));}`;

@@ -36,6 +36,7 @@ import {
   beachFloor,
   beachFragment,
   beachGeometry,
+  beachHeight,
   beachVertex,
   BEACH,
   bedGlsl,
@@ -154,6 +155,7 @@ export const BURSTS = Object.freeze(
     [15.15, -100.5, 134.5, 7, 1],
     [11.4, -99.5, 177.5, 6, 0],
     [10.15, -8.5, 134.5, 5, 1],
+    [19.2, -39.4, 161.2, 4.6, 2],
   ].map(Object.freeze),
 );
 // The filmed bursts: cells across and down, moments each, seconds between, and the feet a cell spans.
@@ -204,7 +206,7 @@ export const FILM_WATER = Object.freeze({
   // How far up the coast's water looks for its sky: past the low band the haze burns orange.
   lift: 0.12,
   // How much of that sky it keeps, near and far (the owner's coast: a dark violet sea).
-  dusk: Object.freeze([0.42, 0.66]),
+  dusk: Object.freeze([Object.freeze([0.24, 0.235, 0.34]), Object.freeze([0.34, 0.335, 0.47])]),
 });
 
 // The wind's waves for a patch: whole waves across its width, so it tiles; slopes as a calm
@@ -395,7 +397,7 @@ float shoreOwns(vec2 q,float depth){q=smoothstep(vec2(0.),vec2(.06,.02),q)*(1.-s
 // How far a front of the bay rears here (x), and leans (y), for how steeply it climbs.
 vec2 bayRear(float front){return clamp(vec2(smoothstep(.08,.36,front)*2.2,smoothstep(.16,.42,front)*1.8),0.,1.);}
 // How high the white water rolling down a front stands, feet.
-float rollLift(vec2 p,float roll,float lod){return roll<.02?0.:roll*(1.25*(textureLod(wFoam,mat2(.8,.6,-.6,.8)*p/15.,lod).w-.4)+.42*(textureLod(wFoam,mat2(.28,-.96,.96,.28)*p/5.3,lod+1.).w-.4)+.16);}
+float rollLift(vec2 p,float roll,float lod){return roll<.02?0.:roll*(.8*(textureLod(wFoam,mat2(.8,.6,-.6,.8)*p/15.,lod+4.).w-.4)+.28);}
 // slope: the open sea's alone (the bay's own comes from its pictures, by the pixel).
 vec4 seaBig(vec2 p,out float crest,out vec2 slope){
 vec2 uv=bayAt(p);float in_=bayShare(uv),h=0.;vec2 mv=vec2(0.);crest=0.;slope=vec2(0.);
@@ -501,7 +503,7 @@ vec3 R=reflect(V,N);
 float open_=mix(.30,1.,smoothstep(-.16,.05,R.y));
 R.y=abs(R.y)+.012+${glsl(FILM_WATER.lift)}*coastStudy;R=normalize(R);
 float F=${glsl(f0)}+${glsl(1 - f0)}*pow(1.-ne,5.*exp(-1.9*s))/(1.+22.7*v*s);
-vec3 sky=seaEnv(R,clamp(1.5*sqrt(v+turn),0.,1.))*open_*${glsl(sky)}*mix(1.,mix(${FILM_WATER.dusk.map(glsl).join(",")},smoothstep(90.,700.,L)),coastStudy)*(1.+babelFlash.y*(1.-b));
+vec3 sky=seaEnv(R,clamp(1.5*sqrt(v+turn),0.,1.))*open_*${glsl(sky)}*mix(vec3(1.),mix(${FILM_WATER.dusk.map(vec).join(",")},smoothstep(90.,700.,L)),coastStudy)*(1.+babelFlash.y*(1.-b));
 float rockHides=0.;
 {float sa=1.;
 ${mirror}
@@ -510,16 +512,16 @@ vec3 refl=sky*F;
 // The sun's road: what each facet throws, the finest ones by their spread.
 float ag=sqrt(v*mix(1.,.5,smoothstep(120.,900.,L))+turn+.0009);
 // (Its own facets, untilted: a sun low before the eye lights the slopes that lean away.)
-vec3 Ns=normalize(vec3(-g.x,1.,-g.y));Ns=normalize(Ns+E*max(.004-dot(Ns,E),0.));vec3 glit=seaGGX(Ns,E,ag,${glsl(f0)});float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=1.+3.4*smoothstep(150.,1200.,L);
+vec3 Ns=normalize(vec3(-g.x,1.,-g.y));Ns=normalize(Ns+E*max(.004-dot(Ns,E),0.));vec3 glit=seaGGX(Ns,E,ag,${glsl(f0)});float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=1.+4.6*smoothstep(150.,1200.,L);
 // Near the eye each glint stands alone and keeps its gold; only the far road runs to white.
-float gk=mix(.8,mix(1.35,3.6,smoothstep(90.,380.,L)),1.-smoothstep(.1,.24,seaKey.y));glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);
+float gk=mix(.8,mix(1.35,5.,smoothstep(90.,380.,L)),1.-smoothstep(.1,.24,seaKey.y));glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);
 glit*=1.-rockHides;
 refl*=1.-${glsl(shade)}*b;glit*=1.-${glsl(shade)}*b;
 // The water's own body: light gone down, scattered back up and dyed by its depth; the bed
 // under the shallows; air beaten into it pales it.
 float sunOn=seaSun;seaSun=1.;vec3 down=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))*mix(.5,1.,sunOn);seaSun=sunOn;
 vec3 floor_=${vec(bed)};
-if(in_>0.&&depth<22.){vec3 T=refract(V,N,.75);vec2 q=vP+T.xz/max(-T.y,.3)*min(depth,8.);floor_=bayBed(vec2(dot(q,${vec([TX, TZ])}),dot(q,${vec([NX, NZ])})))*.62;}
+if(in_>0.&&depth<22.){vec3 T=refract(V,N,.75);vec2 q=vP+T.xz/max(-T.y,.3)*min(depth,8.);floor_=bayBed(vec2(dot(q,${vec([TX, TZ])}),dot(q,${vec([NX, NZ])})))*.44;}
 vec3 thick=exp(-${vec(absorb)}*depth*2.4)*in_,body=mix(${vec(deep)},floor_,thick)*down;
 // Sun through a rearing crest: the thinner the lip, the brighter and greener.
 float rear=max(vBig.w,0.)+max(eta-.9,0.)*.22,through=pow(clamp(dot(normalize(V.xz),normalize(seaKey.xz)),0.,1.),3.);
@@ -558,12 +560,12 @@ if(k>.012){
 vec4 f=whiteAt(vP,dx,dy,k,flow,seaTime);
 // (Its lumps are read soft: only their broad slope leans the froth to the light.)
 vec2 ax=vec2(max(.46,fp),0.);vec4 r1=whiteTile(vP,ax,ax.yx,.6435,15.,vec2(0.)),r2=whiteTile(vP,ax*.42,ax.yx*.42,-1.287,5.3,vec2(0.));
-vec2 fg=f.yz*2.4*(1.-smoothstep(.015,.09,fp))+(r1.yz*13.+r2.yz*9.)*mix(.25,1.,roll)*(1.-smoothstep(.12,.7,fp));fg/=max(length(fg)/1.5,1.);
+vec2 fg=f.yz*2.4*(1.-smoothstep(.015,.09,fp))+(r1.yz*7.+r2.yz*6.)*mix(.25,1.,roll)*(1.-smoothstep(.12,.7,fp));fg/=max(length(fg)/1.5,1.);
 vec3 Nf=normalize(vec3(-gw.x-sa.x*ka-fg.x,1.,-gw.y-sa.y*ka-fg.y));
 float keep=seaSun;seaSun=0.;vec3 skyOn=seaLight(normalize(Nf+vec3(0.,1.,0.)),babelFlash.x*(1.-b));seaSun=keep;
-float hollow=mix(.5,1.,smoothstep(.12,.72,f.w));
-vec3 white=frothLight(Nf,seaKey,seaKeyColor*seaSun/SEA_PI*mix(.7,1.,hollow),skyOn*hollow);
-foamed=clamp(f.x,0.,1.)*(1.-.9*b);
+float hollow=mix(.66,1.,smoothstep(.12,.72,f.w));
+vec3 white=frothLight(Nf,seaKey,seaKeyColor*seaSun/SEA_PI*mix(.7,1.,hollow),skyOn*hollow*1.3);
+foamed=clamp(f.x,0.,1.)*(1.-.55*b);
 // Under and about it the water is pale with drowned bubbles.
 c=mix(c,down*vec3(.045,.062,.058)+refl*.8+glit*.5,clamp(k*k*.8,0.,.5)*(1.-foamed)*(1.-own));
 c=mix(c,white,foamed);
@@ -1063,7 +1065,7 @@ export function createFilmWater({
             bGrit: pairs["beach-grit"],
           },
           vertexShader: beachVertex(lent),
-          fragmentShader: beachFragment(lent, whiteGlsl),
+          fragmentShader: beachFragment(lent, whiteGlsl, landingGlsl),
           extensions: { derivatives: true },
         }),
       );
@@ -1094,7 +1096,13 @@ export function createFilmWater({
       );
       veil(
         "FilmSplash",
-        footGeometry(lent.level + (maps.shore ? BEACH.pool : 0)),
+        footGeometry(
+          (x, z) =>
+            lent.level +
+            (maps.shore
+              ? Math.max(BEACH.pool, beachHeight(maps.shore.userData.shape, x, z) ?? 0)
+              : 0),
+        ),
         { wSplash: pairs.splash ?? { value: null } },
         footVertex(lent),
         footFragment(lent),

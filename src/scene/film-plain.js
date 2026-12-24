@@ -326,10 +326,11 @@ vec3 l=pLamp.xyz-P;float d=length(l);
 return c+pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*max(dot(n,l/max(d,.01)),0.)*lamp*1.9;}
 // What a ray leaving P along R meets: the sky, or the tree and the lantern in the shot's mirror.
 vec3 mirrored(vec3 P,vec3 R,float rough){
-vec3 sky=seaEnv(R,clamp(rough,0.,1.))*(1.+babelFlash.y*(1.-slateBehindText()));
+vec3 sky=seaEnv(normalize(R+vec3(0.,.04,0.)),clamp(rough,0.,1.))*(1.+babelFlash.y*(1.-slateBehindText()));
 if(pLevel.y<.5)return sky;
 vec2 r=normalize(R.xz+1e-6),a=TREE-P.xz,b=FOOT-P.xz;float side=abs(b.x*r.y-b.y*r.x),ahead=dot(b,r);
-float d=ahead>0.&&side<1.1?ahead:length(a);
+// (It passes from one to the other softly, or the picture tears in two at the lantern's sides.)
+float d=mix(length(a),max(ahead,.5),(1.-smoothstep(.7,2.4,side))*smoothstep(0.,2.,ahead));
 vec4 q=pMirrorAt*vec4(P+R*(d/max(length(R.xz),.05)),1.);vec2 uv=q.xy/q.w*.5+.5;
 if(q.w<=0.)return sky;
 float lod=log2(1.+rough*64.),edge=smoothstep(0.,.02,min(uv.x,1.-uv.x))*smoothstep(0.,.02,min(uv.y,1.-uv.y));
@@ -356,10 +357,10 @@ vec2 a0=vec2(along-pace*go*beat*(p0-.5)+floor(ph)*3.7,over_),a1=vec2(along-pace*
 // lying its own way; riffles stand where the bed lifts them, and between them it runs glassy.
 float riffle=smoothstep(.34,.78,seaNoise(vec2(along*.13+2.,over_*.42))*.65+seaNoise(vec2(along*.37,over_*.9+5.))*.35);
 mat2 m1=mat2(.92,.39,-.39,.92),m2=mat2(.85,-.53,.53,.85);vec2 st=mix(vec2(.8,1.15),vec2(.45,1.3),rapid);
-vec4 s0=texture2D(wSlopeC,m1*(a0*st)/5.9),s1=texture2D(wSlopeC,m1*(a1*st)/5.9),t0=texture2D(wSlopeB,m2*(a0*st)/21.),t1=texture2D(wSlopeB,m2*(a1*st)/21.),u0=texture2D(wSlopeB,m1*(a0*st)/8.3+.3),u1=texture2D(wSlopeB,m1*(a1*st)/8.3+.3);
+vec4 s0=texture2D(wSlopeC,m1*(a0*st)/5.9),s1=texture2D(wSlopeC,m1*(a1*st)/5.9),t0=texture2D(wSlopeB,m2*(a0*st)/31.),t1=texture2D(wSlopeB,m2*(a1*st)/31.),u0=texture2D(wSlopeB,m1*(a0*st)/8.3+.3),u1=texture2D(wSlopeB,m1*(a1*st)/8.3+.3);
 vec4 sf=mix(s0,s1,w0),sg=mix(t0,t1,w0),sh=mix(u0,u1,w0);
 float shallow=1.-smoothstep(.15,.9,D),boil=.5+.5*seaFlowD(vec2(along*.16-seaTime*.12,over_*.4),seaTime*.15).x;
-float amp=mix(.30,1.,riffle)*mix(.7,1.15,boil)*mix(1.,1.25,shallow)*mix(1.,1.3,rapid)*mix(1.,.35,smoothstep(.7,1.,r)),kf=.34*amp,kg=.62*amp,kh=.40*amp*mix(.4,1.,riffle);
+float amp=mix(.30,1.,riffle)*mix(.7,1.15,boil)*mix(1.,1.25,shallow)*mix(1.,1.3,rapid)*mix(1.,.35,smoothstep(.7,1.,r)),kf=.40*amp,kg=.42*amp*mix(.5,1.4,seaNoise(vec2(along*.21-seaTime*.2,over_*.6+9.))),kh=.50*amp*mix(.4,1.,riffle);
 vec2 g=(sf.xy*m1*kf+sg.xy*m2*kg+sh.xy*m1*kh)*st;
 float v=max(sf.z-dot(sf.xy,sf.xy),0.)*kf*kf+max(sg.z-dot(sg.xy,sg.xy),0.)*kg*kg+max(sh.z-dot(sh.xy,sh.xy),0.)*kh*kh+.0004;
 g=dn*g.x+ac*g.y;
@@ -370,7 +371,7 @@ vec3 R=reflect(V,N);R.y=abs(R.y)+.01;float s=sqrt(v),F=.02+.98*pow(1.-ne,5.*exp(
 // The bed, bent through the surface: stones of three sizes in sand, lit through the water.
 vec3 B=refract(V,N,.75);float run=min(length(B.xz)/max(-B.y,.2),1.3);vec2 q=p+normalize(B.xz+1e-6)*run*D;
 vec4 k0=stoneAt(q,${turned(0.4)},${glsl(shape.stone[0] * 3.1)}),k1=stoneAt(q,${turned(1.7)},${glsl(shape.stone[0])}),z0=sandAt(q,${turned(0.9)},${glsl(shape.sand[0] * 0.5)});
-float big=smoothstep(.36,.44,k0.z),mid=smoothstep(.10,.2,k1.z);
+float big=smoothstep(.36,.44,k0.z)*smoothstep(.35,1.,D),mid=smoothstep(.10,.2,k1.z)*smoothstep(.12,.55,D);
 float tone=mix(.5,k1.w,mid);tone=mix(tone,k0.w,big);
 vec3 bed=mix(vec3(.165,.135,.10)*(.8+.5*z0.z),mix(vec3(.075,.068,.058),vec3(.25,.21,.158),tone),max(big,mid*.9));
 bed=mix(vec3(.165,.137,.112)*(.8+.4*z0.z),bed,smoothstep(.04,.38,D));
@@ -381,41 +382,43 @@ float hollow=mix(.45,1.,smoothstep(.0,.35,max(k0.z,k1.z*.8)));
 vec4 cz=texture2D(wSlopeC,(q+seaKey.xz*D*.6)/4.1+vec2(seaTime*.011,0.));float net=mix(1.,.75+.45*pow(clamp(1.75-cz.w,0.,1.6),3.),smoothstep(.1,.5,D)*near);
 vec3 absorb=exp(-(D+.12)*(1.+run*run*.7)*vec3(.80,.74,1.05));
 float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,P,sky,lampOn);down=k*net;}
-vec3 body=bed*hollow*down*absorb*.86+vec3(.026,.030,.022)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
-vec3 refl=mirrored(P,normalize(R),.04+1.1*s);
+vec3 body=bed*hollow*down*absorb*.86+vec3(.044,.050,.036)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
+vec3 refl=mirrored(P,normalize(R),.10+1.1*s);
 vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.2*(1.-exp(-gY/2.2))/max(gY,1e-5);
 // The flame on the ripples.
 {vec3 l=pLamp.xyz-P;float d=length(l);l/=max(d,.01);float nh=max(dot(N,normalize(l+E)),0.),a2=v*2.+.0016;glit+=pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*exp(-(1.-nh)*2./a2)*(.05+F)*.5*lampOn;}
-c=body*(1.-F)+(refl*F*mix(1.,.8,coastStudy)+glit)*(1.-.35*b);
+c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(vec3(.40,.39,.48),vec3(3.),smoothstep(.25,.75,-V.y)),coastStudy)+glit)*(1.-.35*b);
 // Foam: threads the current draws out, gathered in its slack lines, by the stones and in the rapid.
 float line=seaFlowD(vec2(along*.05-seaTime*.03,over_*.75),seaTime*.05).x,lane=1.-smoothstep(.0,.20,abs(line));
 float cover=max(.30*lane*smoothstep(.45,.75,boil),.14*smoothstep(.72,.97,r)*(1.-smoothstep(.97,1.08,r)));
 cover=max(cover,rapid*(.05+.22*smoothstep(.45,.85,boil)+.20*lane));
-vec2 fs=vec2(.42,1.25);vec4 f=mix(texture2D(wFoam,a0*fs/7.),texture2D(wFoam,a1*fs/7.),w0),f2=mix(texture2D(wFoam,a0.yx*fs.yx/2.3),texture2D(wFoam,a1.yx*fs.yx/2.3),w0);
-float lace=clamp((mix(f.x,f2.x,.4)-.5)*1.5+.5,0.,1.),white=smoothstep(1.-cover-.16,1.-cover+.24,lace)*smoothstep(.01,.1,cover);
+vec2 fs=vec2(.62,1.15);vec4 f=mix(texture2D(wFoam,a0*fs/7.),texture2D(wFoam,a1*fs/7.),w0),f2=mix(texture2D(wFoam,a0.yx*fs.yx/2.3),texture2D(wFoam,a1.yx*fs.yx/2.3),w0);
+float lace=clamp((mix(f.x,f2.x,.5)-.5)*1.5+.5,0.,1.),white=smoothstep(1.-cover-.26,1.-cover+.42,lace)*smoothstep(.01,.1,cover);
 white=mix(white,cover*.55,smoothstep(.05,.3,fp));
 vec3 Nf=normalize(n+vec3(-(f2.y-.5),0.,-(f2.z-.5))*.8);
-c=mix(c,mix(landLight(Nf,P,sky,lampOn),vec3(dot(landLight(Nf,P,sky,lampOn),vec3(.2126,.7152,.0722)))*vec3(1.04,1.,.95),.6)*.2*(.55+.6*f2.w)*(1.-.5*b),white*.82);
+c=mix(c,mix(landLight(Nf,P,sky,lampOn),vec3(dot(landLight(Nf,P,sky,lampOn),vec3(.2126,.7152,.0722)))*vec3(1.14,1.02,.90),.7)*.2*(.55+.6*f2.w)*(1.-.5*b),white*.82);
 // It thins to nothing on its banks.
 T=1.-smoothstep(.0,.44,D+.20*(z0.z-.5)+.12*(seaNoise(p*1.7)-.5));c*=1.-T;
 }else{
 vec4 s1=sandAt(p,${turned(0.35)},${glsl(shape.sand[0])}),s2=sandAt(p,${turned(1.9)},${glsl(shape.sand[0] * 0.29)}),w1=sandAt(p,${turned(0.2)},61.),w2=sandAt(p,${turned(2.5)},19.);
-float mask=seaNoise(p/7.3+4.)*.62+seaNoise(p/2.1)*.38,M=smoothstep(.50,.66,mask);
+float mask=seaNoise(p/7.3+4.)*.62+seaNoise(p/2.1)*.38,M=smoothstep(.57,.76,mask);
 vec4 k1=stoneAt(p,${turned(0.7)},${glsl(shape.stone[0])}),k2=stoneAt(p,${turned(2.1)},${glsl(shape.stone[0] * 2.3)});
 float h1=k1.z*${glsl(shape.stone[1])}-(1.-M)*.19-.012,h2=k2.z*${glsl(shape.stone[1] * 2.3)}-.20-(1.-M)*.34,stone=max(smoothstep(0.,.008,h1),smoothstep(0.,.012,h2)),up=max(max(h1,h2),0.);
 float two=step(h1,h2);
+// Stones a pixel cannot hold are no scales: they sink back into the sand's own tone.
+{float hold=1.-smoothstep(.02,.11,fp);stone*=mix(.25,1.,hold);up*=hold;}
 float relief=(s1.z-.5)*${glsl(shape.sand[1])}+(s2.z-.5)*${glsl(shape.sand[1] * 0.29)};
 float e=P.y-pLevel.x,riverSide=1.-smoothstep(1.,1.75,r),rise=mix(9.,vRiver.w,step(r,2.4));
 // The water's height over the sand here, feet: where the ground lies low, and in the shallow pans between.
 // (Hollows under the roots and beside the river fill whatever the map says.)
 float H=clamp(e,-.10,.45)*${glsl(fall)}+(w1.w*.68+w2.w*.32-${glsl(share)})*${glsl(rank)};
 H=min(H,min(rise,1.)*.9);H=min(H,(e+.16)*1.1);
-float d=-(H+relief*.5+up),pool=smoothstep(.0,.030+fp*.2,d),film=smoothstep(-.050,.0,-(H+relief*.5+up*.4));
+float d=-(H+relief*.5+up),pool=smoothstep(.0,.030+fp*.2,d),film=smoothstep(-.11,.0,-(H+relief*.5+up*.4));
 float damp=1.-smoothstep(.03,.16,H+relief);
 // Sand: pale and dull where it has drained, dark and shining where water still fills it.
 vec2 grit=(s2.xy*.55+s1.xy)*mix(.35,1.,near);float tone=.5+.5*seaFlowD(p/9.,1.).x;
 vec3 sand=mix(vec3(.196,.160,.143),vec3(.160,.138,.133),tone)*(.86+.30*s1.z+.22*(s2.z-.5));
-vec3 rock=mix(vec3(.092,.082,.080),vec3(.20,.17,.157),two>.5?k2.w:k1.w);
+vec3 rock=mix(vec3(.17,.152,.142),vec3(.31,.27,.24),two>.5?k2.w:k1.w);
 vec3 albedo=mix(sand*mix(1.,.46,max(damp,film)),rock*.8,stone);
 vec2 ss=mix(grit*(1.-.75*film),(two>.5?k2.xy:k1.xy)*.55*mix(.4,1.,near),stone);
 vec3 Ns=normalize(n+vec3(-ss.x,0.,-ss.y));float crev=mix(1.,mix(.5,1.,smoothstep(0.,.05,up)),max(stone,M*.6)*near);
@@ -430,7 +433,7 @@ vec3 shore=lit*(1.-Fs)+gloss;
 if(pool>0.){
 // A pool: still, level, a breath of wind on it; the sand and stones show through where one looks down.
 vec4 sf=texture2D(wSlopeC,p/6.1+seaTime*.004),sg=texture2D(wSlopeB,p/37.+seaTime*.0012);float calm=smoothstep(.0,.07,d);
-vec2 g=(sf.xy*.035+sg.xy*.055)*calm;vec3 N=normalize(mix(n,vec3(0.,1.,0.),.55+.45*calm)+vec3(-g.x,0.,-g.y));
+vec2 g=(sf.xy*.055+sg.xy*.075)*calm;vec3 N=normalize(mix(n,vec3(0.,1.,0.),.55+.45*calm)+vec3(-g.x,0.,-g.y));
 float ne=max(dot(N,E),.02),F=landSmith(ne),v=max(sf.z-dot(sf.xy,sf.xy),0.)*.002+.00016;
 vec3 R=reflect(V,N);R.y=abs(R.y)+.004;
 vec3 under=lit*exp(-d*vec3(2.2,1.7,1.9))*.86,refl=mirrored(P,normalize(R),.6*sqrt(v))*F*mix(1.,sky,.85);
@@ -438,7 +441,8 @@ vec3 glit=seaGGX(N,E,sqrt(v+.0010),.02);float gY=dot(glit,vec3(.2126,.7152,.0722
 {vec3 l=pLamp.xyz-P;float dl=length(l);l/=max(dl,.01);float nh=max(dot(N,normalize(l+E)),0.);glit+=pLampColor.rgb*pow(clamp(1.-dl/pLamp.w,0.,1.),pLampColor.w)*(exp(-(1.-nh)*2./(.0010+v))*.9+exp(-(1.-nh)*2./.02)*.10)*(.06+F)*lampOn;}
 shore=mix(shore,under*(1.-F)+refl+glit,pool);
 }
-shore*=1.-.30*b;
+// The evening's gold, not the pink of the clouds' undersides: what blue it has over its green goes.
+{float pink=max(shore.b-shore.g*.86,0.);shore+=pink*vec3(-.10,.16,-.62);}shore*=1.-.30*b;
 float zone=(1.-smoothstep(${glsl(shape.reach[0])},${glsl(shape.reach[1])},toTree+9.*(w1.w-.5)))*smoothstep(${glsl(shape.shore[0])},${glsl(shape.shore[1])},seaCoast(p)+7.*(w1.w-.5))*(1.-coastStudy);
 // Off the wet shore only the river's banks are wet: they darken and shine.
 float bank=riverSide*(1.-smoothstep(.10,1.05,vRiver.w+relief+.5*(w2.w-.5)));

@@ -96,6 +96,14 @@ export function beachGeometry({ size, s, n, span, heights }, level) {
   return geometry;
 }
 // The same heights for the water's shader.
+// How high the sand stands over the still sea at a place of the page, or null where there is none.
+export function beachHeight({ size, s, n, span, heights }, x, z) {
+  const step = span / (size - 1),
+    i = Math.round((x * TX + z * 0.5 - s) / step),
+    j = Math.round((x * 0.5 - z * TX - n) / step),
+    h = i < 0 || j < 0 || i >= size || j >= size ? NaN : heights[i * size + j];
+  return Number.isNaN(h) ? null : h;
+}
 export function beachFloor({ size, heights }) {
   const map = new DataTexture(
     heights.map((h) => (Number.isNaN(h) ? BEACH.deep : h)),
@@ -166,12 +174,14 @@ vec2 q=(p-${vec([s, n])})/${glsl(span)},e=smoothstep(vec2(0.),vec2(.06),q)*(1.-s
 return mix(c,texture2D(bSand,q).rgb/${glsl(BEACH.gain)},e.x*e.y);}`;
 };
 // white: the foam's own GLSL (film-water.js whiteGlsl).
-export const beachFragment = ({ pars, finish }, white) => {
+// landing: the falls' own mark on what they strike (film-falls.js landingGlsl).
+export const beachFragment = ({ pars, finish }, white, landing) => {
   const [s, n, span] = BEACH.box;
   return `${pars}
 uniform sampler2D wShore,wFoam,bSand,bGround,bLay,bGrit,bGrain;varying vec3 vN;varying vec2 vP;
 ${TURN}
 ${white}
+${landing}
 ${frothGlsl}
 void main(){
 vec3 V=vSeaW-cameraPosition;float L=length(V);V/=max(L,1e-4);float t=L;vec3 P=vSeaW,E=-V,n=normalize(vN);
@@ -185,6 +195,8 @@ vec2 g1=texture2D(bGrain,turned(p,.3).yx/2.4).rg-.5,g2=texture2D(bGrain,turned(p
 float wet=max(1.-smoothstep(.02,.34,h),exp(-max(since-1.5,0.)/7.)*(1.-smoothstep(20.,24.,since)));
 float film=max(exp(-since/3.4)*(1.-smoothstep(19.,24.,since))*(1.-smoothstep(1.6,2.,h)),1.-smoothstep(-.02,.12,h));
 wet=max(wet,.30*(1.-smoothstep(1.55,2.05,h+.5*g3)));
+// Where the falls strike it, it is always soaked, and their spray darkens it well past that.
+vec4 land=flowLanding(P.xz,seaTime);float struck=smoothstep(.02,.34,land.x+.10*g3);wet=max(wet,struck);film=max(film,smoothstep(.12,.5,land.x));
 relief+=(.013*g1.x+.006*g2.x+.036*g3)*(1.-.55*wet);lay=clamp(lay*(1.+1.2*g3),0.,1.)*1.12;
 ${[
   [4, 0.5, 1],
@@ -214,8 +226,8 @@ vec3 shine=seaEnv(normalize(R),.05+.25*(1.-film))*F*(1.+babelFlash.y*(1.-b));
 vec3 glit=seaGGX(normalize(mix(N,n,film)),E,mix(rough*rough,.035,film),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=1.4*(1.-exp(-gY/1.4))/max(gY,1e-5);
 glit*=mix(.35*wet,1.,film);c=c*(1.-F*film)+shine*film+glit;
 // The froth a sheet leaves behind it as it slides back.
-float foamed=0.,left=.58*now.y*(1.-smoothstep(-.01,.03,now.x))*smoothstep(-.42,-.06,now.x);left*=smoothstep(.10,.26,left);
-{vec2 dx=dFdx(vP),dy=dFdy(vP);vec4 f=whiteAt(vP,dx,dy,left,vec2(0.),0.);foamed=f.x;
+float foamed=0.,left=.58*now.y*(1.-smoothstep(-.01,.03,now.x))*smoothstep(-.42,-.06,now.x);left*=smoothstep(.10,.26,left);left=max(left,land.x*.9);
+{vec2 dx=dFdx(vP),dy=dFdy(vP);vec4 f=whiteAt(vP,dx,dy,left,land.zw*3.*land.x,seaTime);foamed=f.x;
 if(f.x>0.){float on=seaSun;seaSun=0.;vec3 sky=seaLight(n,babelFlash.x*(1.-b));seaSun=on;c=mix(c,frothLight(N,seaKey,seaKeyColor*on/SEA_PI,sky),f.x);}}
 ${finish.replace("seaSpray(P,vSeaY)", "seaSpray(P,vSeaY)*.35")}`;
 };
