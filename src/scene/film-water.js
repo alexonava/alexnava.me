@@ -205,7 +205,7 @@ export const FILM_WATER = Object.freeze({
   // How far up the coast's water looks for its sky: past the low band the haze burns orange.
   lift: 0.12,
   // How much of that sky it keeps, near and far (the owner's coast: a dark violet sea).
-  dusk: Object.freeze([Object.freeze([0.22, 0.22, 0.36]), Object.freeze([0.31, 0.31, 0.5])]),
+  dusk: Object.freeze([Object.freeze([0.2, 0.2, 0.37]), Object.freeze([0.3, 0.3, 0.54])]),
 });
 
 // The wind's waves for a patch: whole waves across its width, so it tiles; slopes as a calm
@@ -515,6 +515,8 @@ vec3 Ns=normalize(vec3(-g.x,1.,-g.y));Ns=normalize(Ns+E*max(.004-dot(Ns,E),0.));
 // Near the eye each glint stands alone and keeps its gold; only the far road runs to white.
 float gk=mix(.8,mix(1.35,5.,smoothstep(90.,380.,L)),1.-smoothstep(.1,.24,seaKey.y));// Seen from above each keeps its own light and dark: a soft shoulder, never one flat tone.
 glit*=mix(gk*(1.-exp(-gY/gk)),.30*gk*log(1.+gY/gk),smoothstep(.26,.50,E.y)*coastStudy)/max(gY,1e-5);
+// Far off the road gathers gold under the sun.
+glit*=mix(vec3(1.),vec3(1.5,1.28,.98),coastStudy*smoothstep(350.,1500.,L));
 glit*=1.-rockHides;
 refl*=1.-${glsl(shade)}*b;glit*=1.-${glsl(shade)}*b;
 // The water's own body: light gone down, scattered back up and dyed by its depth; the bed
@@ -565,7 +567,7 @@ vec3 Nf=normalize(vec3(-gw.x-sa.x*ka-fg.x,1.,-gw.y-sa.y*ka-fg.y));
 float keep=seaSun;seaSun=0.;vec3 skyOn=seaLight(normalize(Nf+vec3(0.,1.,0.)),babelFlash.x*(1.-b));seaSun=keep;
 float hollow=mix(.66,1.,smoothstep(.12,.72,f.w));
 vec3 white=frothLight(Nf,seaKey,seaKeyColor*seaSun/SEA_PI*mix(.7,1.,hollow),skyOn*hollow*1.3);
-foamed=clamp(f.x,0.,1.)*(1.-.7*b);
+foamed=clamp(f.x,0.,1.)*(1.-.45*b);
 // Under and about it the water is pale with drowned bubbles.
 c=mix(c,down*vec3(.045,.062,.058)+refl*.8+glit*.5,clamp(k*k*.8,0.,.5)*(1.-foamed)*(1.-own));
 c=mix(c,white,foamed);
@@ -610,7 +612,7 @@ float luck=wHash(vec3(aKind.y*1.7,mod(turn,977.),4.2)),size=aStrike.w/${glsl(BUR
 vec2 at=aStrike.yz,toward=normalize(at-cameraPosition.xz);
 float still=textureLod(wBayA,bayAt(at),1.).x;
 vFoot=still*.6;float flip=wHash(vec3(turn,aKind.y,9.1))>.5&&aKind.y>2.5?-1.:1.;
-vSeaW=vec3(at.x,y0+still*.6,at.y)+vec3(-toward.y,0.,toward.x)*position.x*${glsl(BURST.span[0])}*size+vec3(0.,position.y*${glsl(BURST.span[1])}-${glsl(BURST.sink)},0.)*size;
+vSeaW=vec3(at.x,y0+still*.6,at.y)+vec3(-toward.y,0.,toward.x)*position.x*${glsl(BURST.span[0])}*size*(aKind.x>1.5?.66:1.)+vec3(0.,position.y*(aKind.x>1.5?.98:1.)*${glsl(BURST.span[1])}-${glsl(BURST.sink)},0.)*size;
 vCard=vec3(position.x*flip+.5,1.-position.y,age/${glsl(BURST.step)}+aKind.x*${glsl(BURST.moments)});vSeaY=y0;
 gl_Position=age<${glsl(BURST.step * (BURST.moments - 1))}&&size>0.?projectionMatrix*viewMatrix*vec4(vSeaW,1.):vec4(2.,2.,2.,1.);
 vSlateClip=gl_Position;
@@ -622,9 +624,9 @@ void main(){
 float i=floor(vCard.z),f=vCard.z-i,own=step(${glsl(2 * BURST.moments)},vCard.z);
 float A,tone=1.;vec2 at=vCard.xy;
 if(own<.5)A=mix(moment(i,at),moment(i+1.,at),f);
-else{i-=${glsl(2 * BURST.moments)};vec2 to=vec2(1.12-at.x,at.y*.88+.11);float a=mix(moment(i,at),moment(i+1.,at),f),o=mix(moment(i+${glsl(BURST.moments)},to),moment(i+${glsl(BURST.moments + 1)},to),f);A=1.-pow((1.-a)*(1.-o),1.9);
+else{i-=${glsl(2 * BURST.moments)};vec2 to=vec2(1.02-at.x,at.y*.80+.19);float a=mix(moment(i,at),moment(i+1.,at),f),o=mix(moment(i+${glsl(BURST.moments)},to),moment(i+${glsl(BURST.moments + 1)},to),f);A=1.-pow((1.-a)*(1.-o),1.9);
 // Its foot is torn, not a line: it stands in the wave that threw it.
-A*=smoothstep(.04,.30,1.-at.y+.24*(seaNoise(vec2(at.x*9.,vCard.z*.6))-.5));tone=mix(.62,1.12,clamp(a-o*.6+.35,0.,1.));}
+A*=smoothstep(.04,.30,1.-at.y+.24*(seaNoise(vec2(at.x*9.,vCard.z*.6))-.5));tone=mix(.45,1.25,clamp(a-o*.6+.35,0.,1.));}
 if(A<.004)discard;
 float b=slateBehindText(),thick=-log(1.-min(A,.985)),inside=(1.-exp(-thick))/max(thick,1e-3);
 vec3 E=normalize(cameraPosition-vSeaW);seaSun=seaShadow(vSeaW,vec3(0.,1.,0.));
