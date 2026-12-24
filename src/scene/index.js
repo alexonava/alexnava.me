@@ -279,6 +279,8 @@ const GROUND_WAIT_S = 6;
       // The lean path is the device's, not the high profile's the renderer is built with.
       lean: qualityState.getProfile(qualityState.initialTier).lean === true,
       lighting: lightingConfig,
+      // Nor are its samples: only a startup that multisamples compiles the clean edges.
+      samples: qualityState.getProfile(qualityState.initialTier).postprocessSamples,
       onInvalidate() {
         invalidateContent();
       },

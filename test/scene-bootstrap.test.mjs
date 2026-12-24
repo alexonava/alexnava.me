@@ -590,9 +590,14 @@ test("the film's environment, the ground's text guard and the flame's bloom are 
     index,
     /createSceneRendering\(\{ bloom: qualityState\.getProfile\(qualityState\.initialTier\)\.postprocessBloom === true,/,
   );
+  // So is the clean edges' code: built with high's profile, only a multisampling startup compiles it.
+  assert.match(
+    index,
+    /samples: qualityState\.getProfile\(qualityState\.initialTier\)\.postprocessSamples,/,
+  );
   assert.match(
     flat(source("src/scene/rendering.js")),
-    /createPipeline\(renderer, homeScene, camera, profile, \{ bloom, lean, onInvalidate \}\)/,
+    /createPipeline\(renderer, homeScene, camera, profile, \{ bloom, lean, onInvalidate, samples \}\)/,
   );
   // sceneDebug reports the capture.
   assert.match(

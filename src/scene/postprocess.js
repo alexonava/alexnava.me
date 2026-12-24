@@ -141,6 +141,43 @@ float splitEdge(inout vec4 front, out vec4 back) {
   return share;
 }`;
 
+// One surface's grade, in two parts about the ink and the halation of its place: `texel`'s light as
+// the film shows it (`scene`: how far it is light, not a colour already shown), then the print's toe
+// and soft shoulder. Shared as text, so that a grade without CLEAN_EDGES is main() alone.
+const GRADE_TONE_GLSL = `  float scene = uLayerRelief * uTone.w * smoothstep(0.17, 0.25, texel.a);
+  vec3 color = mix(texel.rgb, filmTone(texel.rgb), scene);
+  float luma = dot(color, vec3(0.299, 0.587, 0.114));
+
+  // Contrast about mid-grey. In film it eases off toward black (FILM_LOOK.print.shade), so it
+  // takes nothing from the deep shade and the print's toe holds its form.
+  color = color * uContrast - 0.5 * (uContrast - 1.0) * mix(1.0, smoothstep(0.0, ${FILM_LOOK.print.shade.toFixed(3)}, luma), uLayerRelief);
+
+  vec3 shadowLift = vec3(0.045, 0.055, 0.09);
+  vec3 coolShadow = color * vec3(0.88, 0.94, 1.09);
+  vec3 warmMidtone = color * vec3(1.025, 1.012, 0.965);
+  vec3 parchmentHighlight = color * vec3(1.055, 1.025, 0.94);
+
+  float shadowMix = 1.0 - smoothstep(0.08, 0.32, luma);
+  float midMix = smoothstep(0.22, 0.46, luma) * (1.0 - smoothstep(0.62, 0.82, luma));
+  float highlightMix = smoothstep(0.72, 0.97, luma);
+
+  color = mix(color, max(coolShadow, shadowLift * (1.0 - scene)), uShadowCoolMix * shadowMix);
+  color = mix(color, warmMidtone, 0.3 * midMix);
+  color = mix(color, parchmentHighlight, uHighlightWarmMix * highlightMix);
+
+  float gradedLuma = max(0.02, dot(color, vec3(0.299, 0.587, 0.114)));
+  float tonalBand = floor(gradedLuma * 5.0 + 0.5) / 5.0;
+  vec3 celColor = color * (tonalBand / gradedLuma);
+  float groundLayer = uLayerRelief * (1.0 - smoothstep(0.04, 0.12, abs(texel.a - 0.6667)));
+  float starLayer = uLayerRelief * smoothstep(0.0005, 0.006, texel.a) * (1.0 - smoothstep(0.22, 0.28, texel.a));
+  float skyLayer = 1.0 - smoothstep(0.0, 0.3, texel.a);
+  float celWeight = mix(1.0, skyLayer, uLayerRelief);
+  color = mix(color, celColor, uCelMix * celWeight * (1.0 - groundLayer) * (1.0 - starLayer));
+  color = saturateColor(color, 1.04);`;
+const GRADE_PRINT_GLSL = `  color += uPrintTint * uPrint.x * (1.0 - smoothstep(0.0, uPrint.y, dot(color, vec3(0.299, 0.587, 0.114))));
+  vec3 over = max(color - 0.75, 0.0);
+  color = mix(color, min(color, 0.75) + 0.25 * (1.0 - exp(-over / 0.25)), uLayerRelief * (1.0 - scene));`;
+
 const GRADING_SHADER = {
   name: "BabelGradingShader",
   uniforms: {
@@ -199,53 +236,28 @@ vec3 saturateColor(vec3 color, float amount) {
 }
 #ifdef CLEAN_EDGES
 ${CLEAN_EDGES_GLSL}
-#endif
-
-// One surface's light as the film shows it, under the ink and the halation of its place (0 where off).
-vec3 develop(vec4 texel, float ink, vec3 halo) {
-  float scene = uLayerRelief * uTone.w * smoothstep(0.17, 0.25, texel.a);
-  vec3 color = mix(texel.rgb, filmTone(texel.rgb), scene);
-  float luma = dot(color, vec3(0.299, 0.587, 0.114));
-
-  // Contrast about mid-grey. In film it eases off toward black (FILM_LOOK.print.shade), so it
-  // takes nothing from the deep shade and the print's toe holds its form.
-  color = color * uContrast - 0.5 * (uContrast - 1.0) * mix(1.0, smoothstep(0.0, ${FILM_LOOK.print.shade.toFixed(3)}, luma), uLayerRelief);
-
-  vec3 shadowLift = vec3(0.045, 0.055, 0.09);
-  vec3 coolShadow = color * vec3(0.88, 0.94, 1.09);
-  vec3 warmMidtone = color * vec3(1.025, 1.012, 0.965);
-  vec3 parchmentHighlight = color * vec3(1.055, 1.025, 0.94);
-
-  float shadowMix = 1.0 - smoothstep(0.08, 0.32, luma);
-  float midMix = smoothstep(0.22, 0.46, luma) * (1.0 - smoothstep(0.62, 0.82, luma));
-  float highlightMix = smoothstep(0.72, 0.97, luma);
-
-  color = mix(color, max(coolShadow, shadowLift * (1.0 - scene)), uShadowCoolMix * shadowMix);
-  color = mix(color, warmMidtone, 0.3 * midMix);
-  color = mix(color, parchmentHighlight, uHighlightWarmMix * highlightMix);
-
-  float gradedLuma = max(0.02, dot(color, vec3(0.299, 0.587, 0.114)));
-  float tonalBand = floor(gradedLuma * 5.0 + 0.5) / 5.0;
-  vec3 celColor = color * (tonalBand / gradedLuma);
-  float groundLayer = uLayerRelief * (1.0 - smoothstep(0.04, 0.12, abs(texel.a - 0.6667)));
-  float starLayer = uLayerRelief * smoothstep(0.0005, 0.006, texel.a) * (1.0 - smoothstep(0.22, 0.28, texel.a));
-  float skyLayer = 1.0 - smoothstep(0.0, 0.3, texel.a);
-  float celWeight = mix(1.0, skyLayer, uLayerRelief);
-  color = mix(color, celColor, uCelMix * celWeight * (1.0 - groundLayer) * (1.0 - starLayer));
-  color = saturateColor(color, 1.04);
-
-  color = mix(color, vec3(0.035, 0.055, 0.095), ink);
-  color = 1.0 - (1.0 - color) * (1.0 - halo);
-  color += uPrintTint * uPrint.x * (1.0 - smoothstep(0.0, uPrint.y, dot(color, vec3(0.299, 0.587, 0.114))));
-  vec3 over = max(color - 0.75, 0.0);
-  color = mix(color, min(color, 0.75) + 0.25 * (1.0 - exp(-over / 0.25)), uLayerRelief * (1.0 - scene));
-  return clamp(color, 0.0, 1.0);
+// The same grade for the farther surface: before the ink and the halation, and after.
+vec3 develop(vec4 texel, out float light) {
+${GRADE_TONE_GLSL}
+  light = scene;
+  return color;
 }
+vec3 finish(vec3 color, float scene) {
+${GRADE_PRINT_GLSL}
+  return color;
+}
+#endif
 
 void main() {
   vec4 texel = texture2D(tDiffuse, vUv);
-  float ink = 0.0;
-  vec3 halo = vec3(0.0);
+#ifdef CLEAN_EDGES
+  vec4 back;
+  float share = splitEdge(texel, back), sceneBehind = 0.0;
+  vec3 behind = vec3(0.0);
+  if (share > 0.0) behind = develop(back, sceneBehind);
+#endif
+${GRADE_TONE_GLSL}
+
   if (uInkMix > 0.0) {
   vec3 Y = vec3(0.299, 0.587, 0.114);
   vec4 e1 = texture2D(tDiffuse, vUv + vec2(uTexelSize.x, 0.0)), e2 = texture2D(tDiffuse, vUv - vec2(uTexelSize.x, 0.0));
@@ -256,27 +268,30 @@ void main() {
   float nearest = max(max(e1.a, e2.a), max(e3.a, e4.a));
   float skyInk = mix(1.0, (1.0 - smoothstep(0.0, 0.006, texel.a)) * (1.0 - step(0.006, nearest)), uLayerRelief);
   float inkWeight = 1.0 + uInkVary.x * (2.0 * inkNoise(vUv * vec2(uTexelSize.y / uTexelSize.x, 1.0) * uInkVary.y) - 1.0);
-  ink = clamp(inkContour * uInkMix * skyInk * inkWeight, 0.0, 1.0);
+  color = mix(color, vec3(0.035, 0.055, 0.095), clamp(inkContour * uInkMix * skyInk * inkWeight, 0.0, 1.0));
+#ifdef CLEAN_EDGES
+  behind = mix(behind, vec3(0.035, 0.055, 0.095), clamp(inkContour * uInkMix * skyInk * inkWeight, 0.0, 1.0));
+#endif
   }
   if (uHalation != vec3(0.0)) {
-  halo = texture2D(tHalation, vUv).rgb;
+  vec3 halo = texture2D(tHalation, vUv).rgb;
   float warm = smoothstep(${FILM_LOOK.halation.warm[0].toFixed(3)}, ${FILM_LOOK.halation.warm[1].toFixed(3)}, (halo.r - halo.b) / max(halo.r, 1e-4));
   halo /= 1.0 + max(halo.r, max(halo.g, halo.b));
-  halo = clamp(halo * uHalation * warm, 0.0, 1.0);
-  }
+  color = 1.0 - (1.0 - color) * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));
 #ifdef CLEAN_EDGES
-  vec4 front = texel, back;
-  float share = splitEdge(front, back);
-  vec3 color = develop(front, ink, halo);
-  if (share > 0.0) {
-    color = mix(color, develop(back, ink, halo), share);
-    // The lens and the cut take the pixel for one layer: the subject, or whichever holds more of it.
-    texel.a = share < 0.5 || front.a > 0.8 ? front.a : back.a;
-  }
-#else
-  vec3 color = develop(texel, ink, halo);
+  behind = 1.0 - (1.0 - behind) * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));
 #endif
-  gl_FragColor = vec4(color, texel.a);
+  }
+${GRADE_PRINT_GLSL}
+
+#ifdef CLEAN_EDGES
+  if (share > 0.0) {
+    color = mix(clamp(color, 0.0, 1.0), clamp(finish(behind, sceneBehind), 0.0, 1.0), share);
+    // The lens and the cut take the pixel for one layer: the subject, or whichever holds more of it.
+    if (share >= 0.5 && texel.a <= 0.8) texel.a = back.a;
+  }
+#endif
+  gl_FragColor = vec4(clamp(color, 0.0, 1.0), texel.a);
 }
 `,
 };
@@ -1099,7 +1114,7 @@ function createBloomPass(renderer, size) {
 
 // options.bloom: whether any profile the pipeline takes can bloom (index.js: the
 // startup tier's, which the governor never climbs above); options.lean: whether the device takes
-// the lean path; the given profile's by default.
+// the lean path; options.samples: the startup tier's samples a pixel. The given profile's by default.
 export function createPostprocessPipeline(renderer, scene, camera, qualityProfile, options = {}) {
   const composer = new EffectComposer(renderer);
   const renderPass = new SceneRenderPass(scene, camera);
@@ -1113,8 +1128,10 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
   const gradingPass = new ShaderPass(GRADING_SHADER);
   // ShaderPass clones its uniforms: the tone curve's is the shared one.
   gradingPass.uniforms.uTone = FILM_TONE_UNIFORM;
-  // Only a startup tier that multisamples carries the clean edges' code (CLEAN_EDGES).
-  const cleanEdges = sampleCount(qualityProfile) > 0;
+  // Only a startup tier that multisamples carries the clean edges' code (CLEAN_EDGES): a driver
+  // may run both sides of its branches, so switched off by a uniform it still costs a frame.
+  const cleanEdges =
+    sampleCount({ postprocessSamples: options.samples ?? qualityProfile?.postprocessSamples }) > 0;
   if (cleanEdges) gradingPass.material.defines.CLEAN_EDGES = 1;
   const vignetteGrainPass = new ShaderPass(VIGNETTE_GRAIN_SHADER);
   // WebGL2 has explicit LOD; WebGL1 requests its optional equivalent. Without

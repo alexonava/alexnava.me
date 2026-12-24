@@ -112,6 +112,9 @@ function createPipeline(
   });
 }
 
+// The grade as balanced and lean compile it: without high's clean edges.
+const plainGrade = (shader) => shader.replace(/#ifdef CLEAN_EDGES[^]*?#endif\n/g, "");
+
 test("postprocess pipeline creates render, bloom, grading, and vignette-grain passes", () => {
   const pipeline = createPipeline({
     postprocessGrading: true,
@@ -510,11 +513,12 @@ test("a resolved pixel tells how many of its samples were sky, and its codes com
 test("the sky is marked and edges are taken apart only in film, while the scene multisamples", () => {
   const high = { postprocessGrading: true, postprocessSamples: 4 },
     balanced = { postprocessGrading: true, postprocessSamples: 0 };
-  const build = (profile) =>
+  const build = (profile, samples) =>
     createPostprocessPipeline(createWebGL2Renderer(), {}, {}, profile, {
       matchMedia: createMatchMedia(),
+      samples,
     });
-  const pipeline = build(high),
+  const pipeline = build(high, 4),
     { grading, render } = pipeline.passes,
     state = () => [grading.uniforms.uEdges.value, grading.uniforms.tCover.value, SKY_CODE.value];
   assert.equal(grading.material.defines.CLEAN_EDGES, 1);
@@ -537,16 +541,21 @@ test("the sky is marked and edges are taken apart only in film, while the scene 
   pipeline.setFilmTreatment(true);
   pipeline.dispose();
   assert.equal(SKY_CODE.value, 0, "a disposed pipeline leaves the sky unmarked");
-  // A startup tier without samples never carries the code, so balanced and lean pay nothing.
-  const lean = build(balanced);
+  // A startup tier without samples never carries the code, so balanced and lean pay nothing: not even
+  // built with high's profile, as index.js builds every pipeline before it applies the startup's.
+  build(balanced).dispose();
+  const lean = build(high, 0);
+  assert.equal(lean.passes.grading.material.defines.CLEAN_EDGES, undefined);
   lean.setFilmTreatment(true);
+  assert.deepEqual([lean.passes.grading.uniforms.uEdges.value, SKY_CODE.value], [0, 0]);
+  lean.setQualityProfile(balanced);
   assert.equal(lean.passes.grading.material.defines.CLEAN_EDGES, undefined);
   assert.equal(SKY_CODE.value, 0);
   const shader = lean.passes.grading.material.fragmentShader;
-  assert.ok(shader.includes("float share = splitEdge(front, back);"));
+  assert.ok(shader.includes("float share = splitEdge(texel, back)"));
   assert.doesNotMatch(
     shader.replace(/#ifdef CLEAN_EDGES[^]*?(?:#else|#endif)/g, ""),
-    /splitEdge|tCover|uEdges|textureSize/,
+    /splitEdge|tCover|uEdges|textureSize|share|behind|\bback\b|develop|finish/,
     "all of it stands behind the define",
   );
   lean.dispose();
@@ -563,9 +572,16 @@ test("an edge pixel shows its two surfaces' own tones laid together, not the ton
     `if (sky ? tap.a < ${CLEAN_EDGES.sky} : whole && tap.a > 0.3 && tap.a < code) {`,
     "if (n < 0.5) return 0.0; back = sum / n; if (!sky) share = (near - code) / (near - back.a);",
     "front = vec4(max(front.rgb - share * back.rgb, 0.0) / (1.0 - share), sky ? min(code / (1.0 - share), 1.0) : near);",
-    "vec4 front = texel, back; float share = splitEdge(front, back); vec3 color = develop(front, ink, halo);",
-    "color = mix(color, develop(back, ink, halo), share);",
-    "texel.a = share < 0.5 || front.a > 0.8 ? front.a : back.a;",
+    "vec4 back; float share = splitEdge(texel, back), sceneBehind = 0.0; vec3 behind = vec3(0.0); if (share > 0.0) behind = develop(back, sceneBehind);",
+    ...[
+      [
+        "mix(",
+        ", vec3(0.035, 0.055, 0.095), clamp(inkContour * uInkMix * skyInk * inkWeight, 0.0, 1.0));",
+      ],
+      ["1.0 - (1.0 - ", ") * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));"],
+    ].map(([a, b]) => `color = ${a}color${b} #ifdef CLEAN_EDGES behind = ${a}behind${b} #endif`),
+    "if (share > 0.0) { color = mix(clamp(color, 0.0, 1.0), clamp(finish(behind, sceneBehind), 0.0, 1.0), share);",
+    "if (share >= 0.5 && texel.a <= 0.8) texel.a = back.a;",
   ])
     assert.ok(shader.includes(line), line);
   // The star's code and its glow's still read as sky, a quarter of the ranges over the sky does not.
@@ -705,7 +721,7 @@ test("film grading survives quality changes and restores the current profile wit
 
 test("film keeps continuous cloud shade while preserving the classic grade's layer exclusions", () => {
   const pipeline = createPipeline({ postprocessGrading: true });
-  const shader = pipeline.passes.grading.material.fragmentShader,
+  const shader = plainGrade(pipeline.passes.grading.material.fragmentShader),
     g = pipeline.passes.grading.uniforms;
   assert.equal(g.uLayerRelief.value, 0, "outside film the grade is unchanged");
   pipeline.setFilmTreatment(true);
@@ -742,12 +758,7 @@ test("film keeps continuous cloud shade while preserving the classic grade's lay
   // The sky's soft highlight shoulder from 0.75 rolls off toward white before the clamp.
   assert.match(
     shader,
-    /vec3 over = max\(color - 0\.75, 0\.0\);\s*color = mix\(color, min\(color, 0\.75\) \+ 0\.25 \* \(1\.0 - exp\(-over \/ 0\.25\)\), uLayerRelief \* \(1\.0 - scene\)\);\s*return clamp\(color, 0\.0, 1\.0\);\s*\}/,
-  );
-  // One surface's grade (develop()), drawn once a pixel, with its layer's code passed on.
-  assert.match(
-    shader,
-    /#else\s*vec3 color = develop\(texel, ink, halo\);\s*#endif\s*gl_FragColor = vec4\(color, texel\.a\);\s*\}\s*$/,
+    /vec3 over = max\(color - 0\.75, 0\.0\);\s*color = mix\(color, min\(color, 0\.75\) \+ 0\.25 \* \(1\.0 - exp\(-over \/ 0\.25\)\), uLayerRelief \* \(1\.0 - scene\)\);\s*gl_FragColor = vec4\(clamp\(color, 0\.0, 1\.0\), texel\.a\);/,
   );
   // The post ink, in film, only where the pixel and its four neighbours are all
   // sky (the clouds' own edges): no outline on the subjects, mountains or ground.
@@ -756,8 +767,7 @@ test("film keeps continuous cloud shade while preserving the classic grade's lay
     shader,
     /float skyInk = mix\(1\.0, \(1\.0 - smoothstep\(0\.0, 0\.006, texel\.a\)\) \* \(1\.0 - step\(0\.006, nearest\)\), uLayerRelief\);/,
   );
-  assert.match(shader, /ink = clamp\(inkContour \* uInkMix \* skyInk \* inkWeight, 0\.0, 1\.0\);/);
-  assert.ok(shader.includes("color = mix(color, vec3(0.035, 0.055, 0.095), ink);"));
+  assert.match(shader, /clamp\(inkContour \* uInkMix \* skyInk \* inkWeight, 0\.0, 1\.0\)\);/);
   // With uLayerRelief 0 every film factor is 1: the grade of every other view is unchanged.
   pipeline.dispose();
 });
@@ -2329,18 +2339,15 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   pipeline.setQualityProfile({ ...profile, postprocessBloom: false });
   assert.deepEqual(g.uHalation.value.toArray(), [0, 0, 0], "none where the bloom is off");
   assert.ok(FILM_LOOK.halation.color[0] > FILM_LOOK.halation.color[1], "a warm, red-leaning glow");
-  const grading = pipeline.passes.grading.material.fragmentShader;
+  const grading = plainGrade(pipeline.passes.grading.material.fragmentShader);
   // Both land before the soft shoulder, which stays the last step.
   const shoulder = grading.indexOf("vec3 over = max(color - 0.75, 0.0);");
-  assert.ok(grading.indexOf("color = 1.0 - (1.0 - color) * (1.0 - halo);") > 0);
-  assert.ok(grading.indexOf("color = 1.0 - (1.0 - color) * (1.0 - halo);") < shoulder);
-  // Off, the ink and the halation are 0, and neither reads a texture.
-  assert.ok(
-    flat(grading).includes("float ink = 0.0; vec3 halo = vec3(0.0); if (uInkMix > 0.0) { vec3 Y"),
-  );
+  assert.ok(grading.indexOf("clamp(halo * uHalation * warm, 0.0, 1.0)") < shoulder);
   // Without halation (no bloom, or before the film) its tap is never read.
   assert.ok(
-    flat(grading).includes("if (uHalation != vec3(0.0)) { halo = texture2D(tHalation, vUv).rgb;"),
+    flat(grading).includes(
+      "if (uHalation != vec3(0.0)) { vec3 halo = texture2D(tHalation, vUv).rgb;",
+    ),
   );
   // Only warm light bleeds: the halo's weight eases in with its red's lead over its blue.
   assert.match(
@@ -2351,10 +2358,9 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   // It rolls off and is screened over the frame: never past white, never added raw.
   assert.ok(
     flat(grading).includes(
-      "halo /= 1.0 + max(halo.r, max(halo.g, halo.b)); halo = clamp(halo * uHalation * warm, 0.0, 1.0);",
+      "halo /= 1.0 + max(halo.r, max(halo.g, halo.b)); color = 1.0 - (1.0 - color) * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));",
     ),
   );
-  assert.ok(flat(grading).includes("color = 1.0 - (1.0 - color) * (1.0 - halo);"));
   assert.ok(grading.indexOf("uPrintTint * uPrint.x") < shoulder);
   // The film's contrast takes nothing from black: what little light the deep shade has stays
   // above it and rises with it, before the toe's lift. Out of film it turns about mid-grey.
