@@ -6,19 +6,21 @@ URL parameters, shots, pauses and the status objects used for review and capture
 
 Append them to the local preview, for example `http://127.0.0.1:4173/?view=tree&angle=1&tour=0`.
 
-| Parameter    | Values                                      | Effect                                             |
-| ------------ | ------------------------------------------- | -------------------------------------------------- |
-| `view`       | `watch`, `tree`                             | Opening subject                                    |
-| `angle`      | `1` (watch), `1` to `4` (tree)              | Shot within the view                               |
-| `tour`       | absent, `3`, `5`, `20`, `0`                 | Per-shot dwells, a fixed dwell in seconds, or none |
-| `quality`    | `auto` (default), `high`, `balanced`, `low` | Startup tier; an explicit tier pins the governor   |
-| `sceneDebug` | `1` or `true`                               | Publishes `BabelSite.sceneDebug`                   |
-| `perf`       | `1` or `true`                               | Shows the frame rate and resolution in a corner    |
+| Parameter    | Values                                      | Effect                                                                       |
+| ------------ | ------------------------------------------- | ---------------------------------------------------------------------------- |
+| `view`       | `watch`, `tree`                             | Opening subject                                                              |
+| `angle`      | `1` (watch), `1` to `4` (tree)              | Shot within the view                                                         |
+| `tour`       | absent, `3`, `5`, `20`, `0`                 | Per-shot dwells, a fixed dwell in seconds, or none                           |
+| `quality`    | `auto` (default), `high`, `balanced`, `low` | Startup tier; an explicit tier pins the governor                             |
+| `film`       | part names, comma separated, or `all`       | Shows new film content awaiting approval; absent, none loads. Parts: `water` |
+| `sceneDebug` | `1` or `true`                               | Publishes `BabelSite.sceneDebug`                                             |
+| `perf`       | `1` or `true`                               | Shows the frame rate and resolution in a corner                              |
 
 - With neither `view` nor `angle`, an ordinary live visit opens The watch on every device: main.js `chooseOpening()` chooses it once, before the loading line begins, unless a script has chosen first. The watch shows in about two seconds where Lantern study's ground takes far longer to build (about 8 s on a desktop, 27 s on a mid-range phone; the owner's call). An explicit `view=watch` or `view=tree` with a missing or invalid `angle` opens that subject's first shot. Any other explicit `view`, such as `view=tower`, opens the watch, and so does a bare `angle`. A `tour` value other than 3, 5 or 20 stays on the opening shot. At `tour=3` the dissolve takes 0.9 s. Any other `quality` value reads as `auto`.
 - `quality=high|balanced` loads the live scene past the reduced-motion, reduced-data and software-renderer gates, never without WebGL or while forced colours are active, and pins the tier: the governor takes no adaptive step, not even the resolution step (pixel ratio only).
 - `sceneDebug` loads the live scene past the reduced-motion and software-renderer gates only: with a reduced-data preference the startup tier is still low, which keeps the title card, except on the lean path (an integrated GPU on a mouse-and-keyboard machine), which is balanced before the data check (when the probe could not read the texture limits, main.js downloads the scene bundle first and `initHomeScene()` declines). It keeps the detected tier and the governor. Clearing reduced data alone does not recover a static startup selected under `sceneDebug`. Forced colours always block startup, including explicit quality or debug overrides; when they clear, main.js rechecks the remaining gates and starts once if eligible.
 - `quality=low` keeps the title card, with or without `sceneDebug`.
+- `film=water` gives the sea, its foam and the falls their film form ([film-water.js](../src/scene/film-water.js)) on the high tier. It loads at low priority after the reveal and lands on an unseen tour cut; before that, on lighter tiers and after a failed load the page's own water stands. Without the parameter no shader, request or picture changes ([film-switch.js](../src/scene/film-switch.js)).
 
 ## Shots
 
@@ -102,6 +104,7 @@ Its `opening` snapshot reports the preparation gate's `{ status, completed, tota
 | `rocks`                                   | `{ status, tier }`                                                                                                                                                                                                                                                                                 |
 | `mountains`                               | A plain string: `loading`, `ready` or `fallback`                                                                                                                                                                                                                                                   |
 | `sea`                                     | `ready` once the sea, the cliffs and the falls have landed with the film terrain ([ocean.js](../src/scene/ocean.js)); absent before landing and while film is inactive                                                                                                                             |
+| `filmWater`                               | With `film=water`, the water's load: `waiting`, `loading`, `ready` (until a tour cut), `landed` or `failed`; absent without the parameter                                                                                                                                                          |
 | `shaders`                                 | Warm-up per label (`scene`, `ground`, `watch`, `tree`, `lantern`, `mountains`, `lightning` in its season, `opening`): `ready` or `unwarmed`                                                                                                                                                        |
 | `cinematic`                               | `shot`, `selected`, `angle` (1-based), `current`, `film` and `tour`                                                                                                                                                                                                                                |
 | `programs`, `renderFps`                   | Linked program count; frames drawn per second                                                                                                                                                                                                                                                      |

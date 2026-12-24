@@ -78,6 +78,23 @@ The river and waterfall add no downloaded assets. Their geometry prepares in the
 
 The 512px lossy albedo tile is sRGB and is normalized in the shader by its measured linear RGB mean (`COAST_ALBEDO.mean`) before mixing with calibrated dark rock reflectance. It supplies the face, stacks and exposed shelf bedrock, returning to the slate ground inland. Its independent streamed-body limit is 96 KiB. The 256px lossless detail tile packs OpenGL normal X/Y in red/green (green is not inverted) and roughness in blue; the shader reconstructs positive normal Z. It is `NoColorSpace` data, with a 48 KiB streamed-body limit. Both use repeating mipmaps, an 8 s deadline and the same 6.56-unit tile, corresponding to the source's 2 m. The diffuse, normal and roughness sources are CC0 Poly Haven “Seaside Rock” by Dimitrios Savva ([Credits](CREDITS.md#coast-rock-detail)). `tools/bake-coast-albedo.py` produces the colour tile from the exact 1k diffuse source with its MD5 checked and reports the encoded tile's linear mean; it requires Pillow only for authoring. The data tile's independent 5-bit normal channels and 4-bit roughness channel are packed by `Assets/Materials/coast-detail-v1/make-coast-detail.py` in the private archive.
 
+## The film's water
+
+`images/film/`, own artwork behind `?film=water` ([film-water.js](../src/scene/film-water.js)); without the switch nothing here is requested. One channel each, linear data.
+
+| File                 |   Bytes | Size      | Tier | Holds                                                                             |
+| -------------------- | ------: | --------- | ---- | --------------------------------------------------------------------------------- |
+| `water-level.webp`   | 149,744 | 1872×1536 | high | The bay's water level: 96 moments, a quarter of a second apart                    |
+| `water-inshore.webp` |  93,276 | 1872×1536 | high | How fast it runs in toward the cliff                                              |
+| `water-along.webp`   |  95,944 | 1872×1536 | high | How fast it runs along the cliff                                                  |
+| `water-floor.webp`   |   5,094 | 312×384   | high | The bed, for depth and for where the water meets rock                             |
+| `water-white.webp`   | 112,960 | 1872×1536 | high | Its white water: below half what is left of old foam, above it the rolling fronts |
+| `water-lace.webp`    |  81,624 | 1024×1024 | high | How long foam lasts at each place: its holes and borders, tiling                  |
+| `water-froth.webp`   | 177,386 | 1024×1024 | high | The foam's height, tiling                                                         |
+| `water-burst.webp`   |  57,598 | 2048×1536 | high | Two waves bursting on stone, 24 moments each                                      |
+
+Together 773,626 bytes, fetched on the high tier alone after the reveal. The first five come from one run of a shallow-water solver over the page's own bay and stacks (`BAY`: 192 by 156 units, a 24-second loop fed by `SWELL`): a change to the cliffs, the stacks or the swell needs a new run. The wind's waves are not files: the card sums them each frame (`WIND`)
+
 ## The sky's plates
 
 `images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` is lit by the sun The watch shows, `moon` from the shared key's direction (the code keeps the night's name) for every shot without a sun of its own, and `close-up`, `root-and-lantern` and `broken-coast` by each shot's own sun. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.

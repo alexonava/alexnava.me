@@ -72,7 +72,8 @@ export function isFingerprintedSource(file) {
     /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|stack-light-512|cloud-[\w-]+)\.webp$/.test(
       path,
     ) ||
-    /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path)
+    /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path) ||
+    /^images\/film\/[^/]+\.(?:bin|webp)$/.test(path)
   );
 }
 export const BUILD_INPUT_FILES = [
@@ -165,6 +166,19 @@ async function fontAssetManifest() {
     const bytes = await readFile(join(__dirname, "fonts", name));
     const hashedName = name.replace(/\.woff2$/, `.${sha8(bytes)}.woff2`);
     urls[`/fonts/${name}`] = `/fonts/${hashedName}`;
+    files.push({ hashedName, bytes });
+  }
+  return { urls, files };
+}
+
+// The film's own models and maps (images/film/*), wanted only behind ?film= (film-switch.js).
+async function filmAssetManifest() {
+  const urls = {},
+    files = [];
+  for (const name of (await readdir(join(__dirname, "images", "film")).catch(() => [])).sort()) {
+    const bytes = await readFile(join(__dirname, "images", "film", name)),
+      hashedName = name.replace(/\.(\w+)$/, `.${sha8(bytes)}.$1`);
+    urls[name] = `/images/film/${hashedName}`;
     files.push({ hashedName, bytes });
   }
   return { urls, files };
@@ -316,7 +330,7 @@ const OPENING_CHUNKS = ["cloud-plate", "preparation-tasks"];
 // Returns the published scripts, entry first, as [{ name, text, lazy }].
 async function buildScriptBundle(
   { basename, entry, split },
-  { architecture, materials, paper },
+  { architecture, materials, paper, film },
   { modulePreloads = [], openingPreloads = [] },
   webglProbeUrl,
   doorsUrl,
@@ -341,6 +355,7 @@ async function buildScriptBundle(
           __BABEL_COAST_MATERIAL_URL__: JSON.stringify(materials.coastUrl),
           __BABEL_STACK_LIGHT_URL__: JSON.stringify(materials.stackLightUrl),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
+          __BABEL_FILM_URLS__: JSON.stringify(JSON.stringify(film.urls)),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
         }
       : {
@@ -447,9 +462,10 @@ async function writePayload(DIST_DIR) {
   const materials = await materialAssetManifest();
   const fonts = await fontAssetManifest();
   const paper = await paperAssetManifest();
+  const film = await filmAssetManifest();
 
   const scriptPaths = {};
-  for (const { script, chunks } of await buildScripts({ architecture, materials, paper })) {
+  for (const { script, chunks } of await buildScripts({ architecture, materials, paper, film })) {
     for (const { name, text } of chunks) await writeFile(join(DIST_SCRIPTS_DIR, name), text);
     scriptPaths[script.basename] = `/scripts/${chunks[0].name}`;
 
@@ -511,6 +527,10 @@ async function writePayload(DIST_DIR) {
   await mkdir(join(DIST_DIR, "images", "materials"), { recursive: true });
   for (const { hashedName, bytes } of materials.files) {
     await writeFile(join(DIST_DIR, "images", "materials", hashedName), bytes);
+  }
+  await mkdir(join(DIST_DIR, "images", "film"), { recursive: true });
+  for (const { hashedName, bytes } of film.files) {
+    await writeFile(join(DIST_DIR, "images", "film", hashedName), bytes);
   }
   await mkdir(join(DIST_DIR, "images", "paper"), { recursive: true });
   for (const { hashedName, bytes } of paper.files) {
@@ -588,6 +608,7 @@ async function main() {
       architecture: await architectureAssetManifest(),
       materials: await materialAssetManifest(),
       paper: await paperAssetManifest(),
+      film: await filmAssetManifest(),
     });
     console.log(`verified ${SCRIPT_ENTRIES.map(({ entry }) => entry).join(", ")}`);
   } else {

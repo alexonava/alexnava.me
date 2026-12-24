@@ -4727,7 +4727,10 @@ export function settleRoots(
         revealed,
         running: Boolean(tour?.running),
         cut: Boolean(tour?.transition.cut),
+        eye: camera.matrixWorld.elements.slice(12, 15),
       });
+    if (shore[0]?.film && globalThis.BabelSite?.sceneDebug)
+      globalThis.BabelSite.sceneDebug.filmWater = shore[0].film;
     const sun = rendering.lights?.sun;
     if (sun?.target)
       keyWorld
@@ -4797,7 +4800,14 @@ export function settleRoots(
       : null;
   const shore = seaside
     ? [
-        createSea({ lib, clock: seaClock, rendering, plunge: falls?.plunge, sheet: falls?.sheet }),
+        createSea({
+          lib,
+          clock: seaClock,
+          rendering,
+          plunge: falls?.plunge,
+          sheet: falls?.sheet,
+          curtain: falls,
+        }),
         createCliff({
           lib,
           clock: seaClock,

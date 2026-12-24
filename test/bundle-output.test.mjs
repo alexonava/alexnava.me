@@ -483,6 +483,22 @@ for (const [file, budget, owner] of [
     assert.equal(app.includes(opening ? url : file.slice(0, -5)), opening);
   });
 
+test("the film's files are named only in their own lazy chunks, behind the switch", async () => {
+  // The terrain's chunk imports them, one step past what the entry itself imports.
+  const names = await readdir(scriptsDir),
+    owners = names.filter((name) => name.startsWith("scene.film-water.")),
+    texts = await Promise.all(owners.map((name) => readFile(path.join(scriptsDir, name), "utf8")));
+  assert.equal(owners.length, 1);
+  for (const text of texts) assert.deepEqual(chunkImports(text).dynamic, []);
+  for (const name of await readdir(path.join(distDir, "images", "film")))
+    assert.ok(
+      texts.some((text) => text.includes(`/images/film/${name}`)),
+      name,
+    );
+  for (const name of names.filter((name) => !owners.includes(name)))
+    assert.doesNotMatch(await readFile(path.join(scriptsDir, name), "utf8"), /images\/film/, name);
+});
+
 test("dist/images publishes fingerprinted sources only under their hashed names", async () => {
   async function files(directory, prefix = "") {
     const out = [];
@@ -501,10 +517,10 @@ test("dist/images publishes fingerprinted sources only under their hashed names"
     assert.ok(!published.has(source), `${source} is also published under its plain name`);
     const bytes = await readFile(path.join(projectRoot, "images", source));
     const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
-    const hashed = source.replace(/\.(webp|glb)$/, `.${hash}.$1`);
+    const hashed = source.replace(/\.(webp|glb|bin)$/, `.${hash}.$1`);
     assert.ok(published.has(hashed), `${hashed} is published`);
   }
-  for (const name of published) assert.match(name, /\.[a-f0-9]{8}\.(webp|glb)$/, name);
+  for (const name of published) assert.match(name, /\.[a-f0-9]{8}\.(webp|glb|bin)$/, name);
   // No page or stylesheet names a plain source path.
   const css = (await readdir(path.join(distDir, "css"))).map((name) =>
     path.join(distDir, "css", name),

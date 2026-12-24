@@ -42,6 +42,7 @@ export async function loadCoastImage(
     maxBytes = COAST_DETAIL.maxBytes,
     fetcher = globalThis.fetch,
     decode = globalThis.createImageBitmap,
+    orientation = "flipY",
   } = {},
 ) {
   const response = await fetcher(url, { signal });
@@ -72,7 +73,7 @@ export async function loadCoastImage(
     reader.releaseLock();
   }
   return decode(new Blob(chunks, { type: "image/webp" }), {
-    imageOrientation: "flipY",
+    imageOrientation: orientation,
     premultiplyAlpha: "none",
     colorSpaceConversion: "none",
   });

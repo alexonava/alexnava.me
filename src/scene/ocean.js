@@ -20,7 +20,9 @@ import {
   createStackLight,
   createCoastAlbedo,
   createCoastDetail,
+  loadCoastImage,
 } from "./coast-detail.js";
+import { filmPart } from "./film-switch.js";
 
 // The sea beyond the fault. Only terrain-build.js imports this module, so it
 // ships in the terrain's lazy chunk and lands with the film terrain
@@ -668,6 +670,28 @@ gl_FragColor=vec4(c,${SEA_SHARED.layer});
 }`;
 }
 
+// What the film's sea (film-water.js) takes of this shader, word for word, so both stand in
+// one light, air and mirrored rock: its pars, the rock its mirror meets, the distance to the
+// stacks (`se`), and its last lines (the spray, the air, the output).
+export function filmSeaParts(fragment, sea = SEA) {
+  const main = fragment.indexOf("void main(){"),
+    mirror = fragment.indexOf("if(z>-", main),
+    mirrorEnd = fragment.indexOf("vec3 refl=sky*F;", mirror),
+    finish = fragment.lastIndexOf(sprayOver(FALLS, "P", "vSeaY"));
+  if (Math.min(main, mirror, mirrorEnd, finish) < 0) throw new Error("Sea shader seams");
+  return {
+    level: sea.level,
+    slope: sea.rim.slope,
+    f0: sea.f0,
+    mask: sea.mask,
+    shade: sea.shade,
+    pars: fragment.slice(0, main),
+    mirror: fragment.slice(mirror, mirrorEnd),
+    shore: stacksSurfGlsl(STACKS, sea, filmPart("rock")),
+    finish: fragment.slice(finish),
+  };
+}
+
 // How fast the water's clocks run in the coast's shots, a share of real time: big water
 // falls and heaves slowly, so a little slow motion gives the falls and the swell their
 // size (1 takes it away everywhere). The clocks themselves run at it (terrain-build.js
@@ -773,7 +797,15 @@ function sharedUniforms(lib, clock, plunge = null, falls = FALLS) {
 // shared GLSL and uniforms: SLATE_TEXT_GUARD, MIST_PARS and MIST_UNIFORMS (with
 // the text boxes), FLASH_GROUND and RANGE_MIST. clock: a drip clock
 // (terrain-build.js dripClock()) on the sea's own time.
-export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, sheet = null } = {}) {
+export function createSea({
+  lib,
+  clock,
+  rendering,
+  sea = SEA,
+  curtain = null,
+  plunge = null,
+  sheet = null,
+} = {}) {
   const uniforms = sharedUniforms(lib, clock, plunge);
   // Where the falls land (x, z, radius), if they do.
   uniforms.seaFalls = {
@@ -800,10 +832,47 @@ export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, she
     clock.tick(performance.now());
     update();
   };
+  // The film's sea, behind the page's switch: its module and maps are fetched only with it
+  // on, and it stands in this one's place, in this one's light and air (film-water.js).
+  let water = null,
+    waterActive = false,
+    disposed = false;
+  if (filmPart("water"))
+    void import("./film-water.js")
+      .then(({ createFilmWater }) => {
+        if (disposed) return;
+        water = createFilmWater({
+          uniforms,
+          glsl: filmSeaParts(material.fragmentShader, sea),
+          clock,
+          parent: () => mesh.parent,
+          stand: mesh,
+          curtain,
+          rendering,
+          loadImage: loadCoastImage,
+          light: (own, ownUniforms) => lighting(rendering, own, ownUniforms),
+        });
+        water.setActive(waterActive);
+      })
+      .catch((error) => {
+        globalThis.BabelSite?.sceneDebug && console.warn("film water", error);
+      });
   return {
     mesh,
     material,
+    setActive(active) {
+      waterActive = Boolean(active);
+      water?.setActive(waterActive);
+    },
+    get film() {
+      return water?.status ?? null;
+    },
+    take(state) {
+      water?.take(state);
+    },
     dispose() {
+      disposed = true;
+      water?.dispose();
       mesh.removeFromParent();
       mesh.geometry.dispose();
       material.dispose();
@@ -2924,7 +2993,7 @@ export function fallsGeometry(drop, height, falls = FALLS, level = SEA.level) {
   geometry.setAttribute("aFall", new BufferAttribute(course, 3));
   geometry.setAttribute("aTravel", new BufferAttribute(travel, 1));
   geometry.setIndex(new BufferAttribute(indices, 1));
-  geometry.userData.falls = { across, ring, rows };
+  geometry.userData.falls = { across, ring, rows, run: falls.run };
   geometry.computeVertexNormals();
   const out = falls.push * middle.fall;
   return {
@@ -3316,6 +3385,7 @@ vSlateClip=gl_Position;
     material,
     plunge,
     sheet,
+    half: drop.lip[2],
     splash: splash.points,
     dispose() {
       splash.dispose();
