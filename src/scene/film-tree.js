@@ -53,9 +53,9 @@ export const FILM_TREE = Object.freeze({
 export const FILM_TREE_PICTURES = Object.freeze({
   Portrait: {
     file: "portrait",
-    top: 2.182,
-    red: [0.1815, 0.6972],
-    blue: [0.0504, 0.5946],
+    top: 1.8637,
+    red: [0.1747, 0.6972],
+    blue: [0.0499, 0.6033],
     // prettier-ignore
     lens: [-0.8670634, 0.01778272, -0.122352, 0.4531511, -0.07345392, -0.9298276, 0.2258096, 0.9799775, -0.09055357, 0.03427826, 0.2783768, 1.0],
   },
@@ -70,9 +70,9 @@ export const FILM_TREE_PICTURES = Object.freeze({
   },
   "Close-up": {
     file: "close",
-    top: 1.4277,
-    red: [0.1798, 0.6206],
-    blue: [0.1292, 0.5967],
+    top: 1.3235,
+    red: [0.1881, 0.6203],
+    blue: [0.1294, 0.5863],
     // prettier-ignore
     lens: [0.009189946, 0.1303365, 1.070097, 0.555629, 0.6458555, -1.148199, 0.3014533, 1.291191, 0.6975996, 0.2176919, 0.3256049, 1.0],
   },
