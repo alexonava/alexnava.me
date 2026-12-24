@@ -23,6 +23,9 @@ import {
 } from "./cinematic.js";
 import {
   COAST_MOOD,
+  FILM_TONE,
+  FILM_TONE_UNIFORM,
+  filmExposure,
   GLINT_MOOD,
   GRASS_MOOD,
   GROWTH_SHOT,
@@ -69,9 +72,12 @@ import { createArchitectureAssetController, loadArchitectureAsset } from "./arch
 import { createLanternMount } from "./lantern.js";
 import {
   advanceTreeBreeze,
+  ARCHITECTURE,
   createTreeArchitecture,
   prepareArchitecture,
   setTreeBreezeTier,
+  SWAY_VERTEX,
+  TREE_BREEZE,
 } from "./architecture.js";
 import { createSceneAtmosphere } from "./atmosphere.js";
 import { createSceneEnvironment } from "./environment.js";
@@ -1013,6 +1019,36 @@ const GROUND_WAIT_S = 6;
         },
       });
       subsystemRegistry.register(lanternMount);
+      // The film level's tree (film-tree.js): off unless the address asks for it (?film=tree or
+      // ?film=1), fetched once the scene has opened and shown from the next cut.
+      let filmTree = null,
+        filmTreeAsked = /[?&]film=(?:tree|1)(?:&|$)/.test(window.location.search);
+      function startFilmTree() {
+        filmTreeAsked = false;
+        const report = (state) => qualityDebug && (qualityDebug.filmTree = state);
+        report("loading");
+        import("./film-tree.js")
+          .then(({ createFilmTree }) => {
+            if (runtimeDisposed) return;
+            filmTree = createFilmTree({
+              renderer,
+              anisotropy: chooseAnisotropy(8),
+              warm: (mesh) => warmShaders("film-tree", mesh),
+              onError: () => report("failed"),
+              lib: {
+                breeze: TREE_BREEZE,
+                exposure: filmExposure(),
+                sway: SWAY_VERTEX,
+                tone: FILM_TONE,
+                toneUniform: FILM_TONE_UNIFORM,
+                treeHeight: ARCHITECTURE.treeHeight,
+              },
+            });
+            subsystemRegistry.register(filmTree);
+            filmTree.ready.then((loaded) => loaded && report("ready"));
+          })
+          .catch(() => report("failed"));
+      }
       const architectureAssets = createArchitectureAssetController({
         async loadAsset(url, options) {
           const asset = await loadArchitectureAsset(url, options);
@@ -1413,6 +1449,7 @@ const GROUND_WAIT_S = 6;
           running: liveView.running,
           cut: transition.cut || !environmentRoot.visible,
         });
+        if (filmTreeAsked && canvasShown) startFilmTree();
         // The rocks appear on a cut too, with their ground contacts.
         if (rockScatter.take({ cut: transition.cut, running: liveView.running, nowMs })) {
           groundContacts.slateRockContact.value = 1;
@@ -1504,6 +1541,8 @@ const GROUND_WAIT_S = 6;
           const growthShown = !filmActive || Boolean(cinematic.shot?.growth);
           if (growthRoot) growthRoot.visible = growthShown;
           GROWTH_SHOT.value = growthShown ? 1 : 0;
+          if (filmTree?.show(filmActive ? cinematic.shot?.name : null, treeArchitecture))
+            rendering.invalidateShadows();
           shownShot = cinematic.shot;
         }
         // The shot's light mood.

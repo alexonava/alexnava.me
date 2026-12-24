@@ -133,6 +133,11 @@
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 
+# The film level's tree (?film=tree).
+/images/film/:name.:hash.:kind
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
 # The opening's paper (its detail and height maps), fingerprinted the same way.
 /images/paper/paper-:map.:hash.webp
   ! Cache-Control

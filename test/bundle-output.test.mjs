@@ -187,11 +187,12 @@ test("scene bundle stays under the deferred-payload budget", async () => {
   );
 });
 
-test("model and task preparation, optional effects, the lite ground's noise, October's lightning and the walk are the only lazy chunks, and Three.js ships once", async () => {
+test("model and task preparation, optional effects, the lite ground's noise, October's lightning, the walk and the film level's tree are the only lazy chunks, and Three.js ships once", async () => {
   const { entry, loaded, lazy } = await sceneScripts();
   assert.deepEqual(lazy.map((name) => name.replace(/\.[a-f0-9]{8}\.js$/, "")).sort(), [
     "scene.architecture-prepare",
     "scene.cloud-plate",
+    "scene.film-tree",
     "scene.lantern-flame",
     "scene.lightning",
     "scene.mountain-build",
@@ -317,6 +318,28 @@ test("the walk is a lazy chunk under 16 kB that imports nothing, fetched only on
   );
   const kb = (await stat(path.join(scriptsDir, walkName))).size / 1024;
   assert.ok(kb < 16, `the walk is ${kb.toFixed(1)} kB; budget is 16 kB`);
+});
+
+test("the film level's tree is a small lazy chunk that alone names its files", async () => {
+  const { loaded, lazy } = await sceneScripts();
+  const filmName = lazy.find((name) => name.startsWith("scene.film-tree."));
+  assert.ok(filmName, "the film tree has its own hashed lazy chunk");
+  const film = await readFile(path.join(scriptsDir, filmName), "utf8"),
+    statics = [...loaded.values()].join("\n"),
+    app = await readFile(await findHashedScript("app"), "utf8");
+  // The breeze and the tone arrive as arguments (film-tree.js createFilmTree()).
+  const { static: imports, dynamic } = chunkImports(film);
+  assert.ok(imports.length <= 1 && imports.every((name) => name.includes("scene.shared.")));
+  assert.deepEqual(dynamic, []);
+  const published = await readdir(path.join(distDir, "images", "film"));
+  assert.ok(published.includes((film.match(/tree\.[a-f0-9]{8}\.bin/) ?? [])[0]));
+  for (const name of published) {
+    assert.match(name, /^[a-z-]+\.[a-f0-9]{8}\.(?:bin|webp)$/);
+    assert.ok(film.includes(`/images/film/${name}`), name);
+    assert.ok(!statics.includes(name) && !app.includes(name), `${name} is named only there`);
+  }
+  const kb = (await stat(path.join(scriptsDir, filmName))).size / 1024;
+  assert.ok(kb < 12, `the film tree's chunk is ${kb.toFixed(1)} kB; budget is 12 kB`);
 });
 
 test("the film mountains' generator is a lazy chunk that imports only Three.js", async () => {
@@ -501,10 +524,10 @@ test("dist/images publishes fingerprinted sources only under their hashed names"
     assert.ok(!published.has(source), `${source} is also published under its plain name`);
     const bytes = await readFile(path.join(projectRoot, "images", source));
     const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
-    const hashed = source.replace(/\.(webp|glb)$/, `.${hash}.$1`);
+    const hashed = source.replace(/\.(webp|glb|bin)$/, `.${hash}.$1`);
     assert.ok(published.has(hashed), `${hashed} is published`);
   }
-  for (const name of published) assert.match(name, /\.[a-f0-9]{8}\.(webp|glb)$/, name);
+  for (const name of published) assert.match(name, /\.[a-f0-9]{8}\.(webp|glb|bin)$/, name);
   // No page or stylesheet names a plain source path.
   const css = (await readdir(path.join(distDir, "css"))).map((name) =>
     path.join(distDir, "css", name),

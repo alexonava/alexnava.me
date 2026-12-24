@@ -72,6 +72,7 @@ export function isFingerprintedSource(file) {
     /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|stack-light-512|cloud-[\w-]+)\.webp$/.test(
       path,
     ) ||
+    /^images\/film\/[^/]+\.(?:bin|webp)$/.test(path) ||
     /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path)
   );
 }
@@ -218,7 +219,17 @@ async function materialAssetManifest() {
       cloudPlateUrls[tier][key] = `/images/materials/${hashedName}`;
     }
   }
-  return { urls, files, ...coast, cloudPlateUrls };
+  // The film level's tree (images/film/, src/scene/film-tree.js): its lazy chunk alone names
+  // the files, so no other page or chunk changes with them.
+  const filmTreeUrls = {},
+    filmFiles = [];
+  for (const name of (await readdir(join(__dirname, "images", "film")).catch(() => [])).sort()) {
+    const bytes = await readFile(join(__dirname, "images", "film", name)),
+      hashedName = name.replace(/\.(\w+)$/, `.${sha8(bytes)}.$1`);
+    filmFiles.push({ hashedName, bytes });
+    filmTreeUrls[name] = `/images/film/${hashedName}`;
+  }
+  return { urls, files, ...coast, cloudPlateUrls, filmTreeUrls, filmFiles };
 }
 
 // The opening's paper (images/paper/paper-*.webp, a CC0 scan's detail and height) is
@@ -342,6 +353,7 @@ async function buildScriptBundle(
           __BABEL_STACK_LIGHT_URL__: JSON.stringify(materials.stackLightUrl),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
+          __BABEL_FILM_TREE_URLS__: JSON.stringify(JSON.stringify(materials.filmTreeUrls)),
         }
       : {
           __BABEL_ARCHITECTURE_PREFETCH_URLS__: JSON.stringify(
@@ -511,6 +523,10 @@ async function writePayload(DIST_DIR) {
   await mkdir(join(DIST_DIR, "images", "materials"), { recursive: true });
   for (const { hashedName, bytes } of materials.files) {
     await writeFile(join(DIST_DIR, "images", "materials", hashedName), bytes);
+  }
+  await mkdir(join(DIST_DIR, "images", "film"), { recursive: true });
+  for (const { hashedName, bytes } of materials.filmFiles) {
+    await writeFile(join(DIST_DIR, "images", "film", hashedName), bytes);
   }
   await mkdir(join(DIST_DIR, "images", "paper"), { recursive: true });
   for (const { hashedName, bytes } of paper.files) {

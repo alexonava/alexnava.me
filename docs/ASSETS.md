@@ -111,6 +111,29 @@ environment reflection publish only while hidden or on a tour cut. Disposal rest
 uniforms, aborts owned requests, frees textures and closes bitmaps; late decodes are freed
 without rebinding.
 
+## Film tree
+
+`images/film/`, the film level's tree: requested only with `?film=tree` in the address, after the scene has opened ([film-tree.js](../src/scene/film-tree.js)). Every file is fingerprinted by the build.
+
+| File              |     Bytes | Holds                                        |
+| ----------------- | --------: | -------------------------------------------- |
+| `tree.bin`        |   964,385 | the mesh: 118,793 points, 139,820 triangles  |
+| `close-c.webp`    |   261,836 | Close-up: colour, 2048 px                    |
+| `close-y.webp`    | 2,533,240 | Close-up: brightness, 4096 px                |
+| `portrait-c.webp` |   197,596 | Portrait: colour, 1536 px                    |
+| `portrait-y.webp` | 1,709,148 | Portrait: brightness, 3072 px                |
+| `root-c.webp`     |   238,152 | Root and lantern: colour, 2048 px            |
+| `root-f.webp`     |   176,040 | Root and lantern: the flame's light, 2048 px |
+| `root-y.webp`     | 2,066,246 | Root and lantern: brightness, 4096 px        |
+| `study-c.webp`    |   187,926 | Lantern study: colour, 2048 px               |
+| `study-f.webp`    |   139,166 | Lantern study: the flame's light, 2048 px    |
+| `study-y.webp`    | 1,396,142 | Lantern study: brightness, 4096 px           |
+
+- **The file.** `FT01`, the point, triangle and layout counts (uint32), then one raw-deflated run of byte planes: x, y, z (int16, 32767 for the master's 27.709 height), u and v (uint16, from the top), each the zigzagged difference from the point before, low bytes then high; then each corner as the zigzag of (next unseen point − corner) in three planes. `decodeFilmTree()` refuses anything else.
+- **The pictures.** `NAME-y.webp` is the square root of the light's brightness over `top`; `NAME-c.webp`, half the size, its red and blue shares between `red` and `blue`; `NAME-f.webp`, where a shot has one, the flame's light alone in the colour `flame`. `FILM_TREE_PICTURES` holds those numbers, printed by the script that makes the files.
+- **Cost.** At most 10 MB in all (`FILM_TREE.budget`, held by [film-tree.test.mjs](../test/film-tree.test.mjs)) and about 125 MiB of maps on the graphics card, one brightness and one half-size colour map a shot with their smaller copies.
+- **Remaking them.** `film_all.sh MESH` (kept with the full mesh outside this repository, `film/tree/source`) runs every step from the full mesh to this folder and `FILM_TREE_PICTURES`: cut, charts, atlas, each shot's light in Blender on the processor, denoise, pictures. It needs a few hours and keeps what is done, so it can be stopped and started again.
+
 ## The opening's paper
 
 `images/paper/`, two greyscale lossy WebP tiles of 768×768 that repeat, from the CC0 ambientCG "Paper 006" scan ([Credits](CREDITS.md#the-openings-paper)). The stylesheet's doors lay the detail tile over their paper with an overlay blend; it is not preloaded, so it never delays the UI script on a slow line, and until it lands the paper is its plain colour. Being the largest thing the title card paints, that tile is the page's largest contentful paint, so a heavier tile shows first in CI's Lighthouse LCP. The doors' drawing ([paper-doors.js](../src/doors/paper-doors.js)) reads both on the live path: the height for the sheet's relief and thickness (stored at half its contrast, which the shader restores), the detail for its specks. A missing or failed tile leaves the stylesheet's doors.
