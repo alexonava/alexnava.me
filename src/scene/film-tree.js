@@ -70,7 +70,7 @@ export const FILM_TREE_PICTURES = Object.freeze({
   },
   "Close-up": {
     file: "close",
-    top: 1.3235,
+    top: 1.3234,
     red: [0.1881, 0.6203],
     blue: [0.1294, 0.5863],
     // prettier-ignore
