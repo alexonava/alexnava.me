@@ -18,6 +18,7 @@ import {
 import {
   CLIFF,
   CLIFF_STONE,
+  COAST_GOLD,
   COAST,
   COAST_SHADOW,
   COAST_SHOTS,
@@ -373,6 +374,15 @@ test("the cliffs cover the terrain's drop with their shelf, fall below the sea, 
   // (a quarter) included.
   const [cliffSky, stackSky] = CLIFF_STONE.sky;
   assert.ok(STACKS.wet * 1.25 * (1 + stackSky) < 1 + cliffSky);
+  // Both follow the shot's exposure alike, so a dark shot's shaded rock still shows as stone; the
+  // haze that softens the stacks from inland never lies on them in the coast's own shots.
+  const [whole, follow] = CLIFF_STONE.shown,
+    rock = cliff.material.fragmentShader;
+  assert.ok(rock.includes(`*mix(1.,babelLimit.x/${whole},${follow})*(light-`));
+  assert.ok(rock.includes(`,${SEA.air.rock}*stack*(1.-coastStudy));`));
+  // Rock under the falls' and the fault's low sun is gold and no brighter.
+  const [r, g, b] = COAST_GOLD;
+  assert.ok(r > g && g > b && 0.2126 * r + 0.7152 * g + 0.0722 * b < 1);
   assert.ok(
     cliff.material.fragmentShader.includes(
       `alb*=mix(1.,${STACKS.wet},stack)*mix(vec3(1.),mix(vec3(`,

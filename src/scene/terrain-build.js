@@ -29,6 +29,7 @@ import {
   riverRunStart,
   SHORE,
   slateShoreEdits,
+  COAST_GOLD,
 } from "./ocean.js";
 
 // A lazy chunk: the film terrain with its foothills, the knoll under the tree
@@ -2677,6 +2678,8 @@ diffuseColor.rgb=mix(diffuseColor.rgb,rockColour,slateBedrock*.9);
 }
 // Beside the cliff's shelf it is as dark as the shelf, paling inland.
 diffuseColor.rgb*=mix(1.,mix(mix(${glsl(COAST_ROCK.shelf[3])},${glsl(COAST_ROCK.shelf[0])},smoothstep(.1,.5,babelKeyDir.y)),1.,smoothstep(${glsl(COAST_ROCK.shelf[1])},${glsl(COAST_ROCK.shelf[2])},rockIn)),slateBedrock);
+// Gold under the falls' and the fault's low sun, as the shelf's tops are.
+if(slateCoastStudy>.5)diffuseColor.rgb*=mix(vec3(1.),${glslVec(...COAST_GOLD)},slateBedrock*smoothstep(.1,.2,babelKeyDir.y)*(1.-smoothstep(.28,.42,babelKeyDir.y)));
 if(coastDetailOn>.5){
 // The second lookup's slope turned back into world x/z; the relief fades as a texel shrinks, as on the cliff.
 vec2 rockPx=fwidth(vMudWorld.xz);

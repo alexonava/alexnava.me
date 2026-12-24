@@ -162,7 +162,8 @@ export const landFactor = (d) => smooth(SHORE.shelf, SHORE.shelf + SHORE.hills, 
 // (still: the coast shots' own share of that). air: the one air over the water and the rock
 // (coastAir()), of the horizon's light (film-light.js HORIZON_AIR_UNIFORM): the most it covers,
 // the distance it gathers over, and low: the haze on the water, [its density there, the height
-// it thins by], gone 6 to 10 units up; warmth: how much of that light's colour it keeps, so no
+// it thins by], gone 6 to 10 units up; rock: the haze more on the stacks in the shots that look
+// out to them from inland, so they stand soft against the sea; warmth: how much of that light's colour it keeps, so no
 // water stands redder than its sky. shaded: the scattered light shaded water keeps. surf:
 // the white water at the cliffs' foot, struck by the swell itself (seaSurge()):
 // how far out it reaches; the swell heights at the rock (`sets`, the first
@@ -208,8 +209,8 @@ export const SEA = Object.freeze({
   turbid: Object.freeze([0.03, 0.045, 0.042]),
   turbidReach: Object.freeze([2, 16]),
   shaded: 0.4,
-  // How far out from a stack's waterline its foot stays in its own shadow: whole, then none.
-  foot: Object.freeze([0.6, 1.5]),
+  // How far out from a stack's waterline its foot stands in its own shadow, fading all the way.
+  foot: Object.freeze([0, 1.6]),
   sky: 2,
   f0: 0.02,
   knee: 0.5,
@@ -234,6 +235,7 @@ export const SEA = Object.freeze({
     amount: 0.9,
     distance: 4600,
     low: Object.freeze([0.016, 3.2]),
+    rock: 0.0012,
     warmth: 0.5,
   }),
   surf: Object.freeze({
@@ -396,13 +398,14 @@ export const COAST_SHADOW = Object.freeze({ bias: 0.0006, normal: 0.05, edge: 0.
 // seaShadow(w, n): the share of the moon reaching world point w (normal n),
 // filtered over 3x3 texels with bilinear weights (16 taps), so its edges slide
 // smoothly; where the corners and the middle agree (6 taps), no edge runs there.
-// 1 off the map, before its near plane and where shadows are off.
+// 1 off the map, before its near plane and where shadows are off. seaShadowStep: how many texels
+// (odd) lie between the taps, 1 unless a shader sets it: a wider, softer edge for the same taps.
 // seaSun: the share the key terms take (seaDiffuse(), seaGGX()), 1 unless a
 // shader sets it.
 const shadowGlsl = (shadow = COAST_SHADOW) => `uniform sampler2D seaShadowMap;
 uniform mat4 seaShadowMatrix;
 uniform vec2 seaShadowSet;
-float seaSun=1.;
+float seaSun=1.,seaShadowStep=1.;
 float seaShadowTap(vec2 uv,float z){return step(z,dot(texture2D(seaShadowMap,uv),vec4(255./256.)/vec4(16777216.,65536.,256.,1.)));}
 float seaShadowRow(vec2 uv,float z,float f,float d){return (1.-f)*seaShadowTap(uv,z)+seaShadowTap(uv+vec2(d,0.),z)+seaShadowTap(uv+vec2(2.*d,0.),z)+f*seaShadowTap(uv+vec2(3.*d,0.),z);}
 float seaShadow(vec3 w,vec3 n){
@@ -410,7 +413,7 @@ if(seaShadowSet.x<.5)return 1.;
 vec4 c=seaShadowMatrix*vec4(w+n*${glsl(shadow.normal)},1.);c.xyz/=c.w;
 vec2 e=min(c.xy,1.-c.xy);float k=smoothstep(0.,${glsl(shadow.edge)},min(e.x,e.y))*step(c.z,1.)*step(0.,c.z);
 if(k<=0.)return 1.;
-float d=1./seaShadowSet.y,z=c.z-${glsl(shadow.bias)};vec2 t=c.xy*seaShadowSet.y-.5,f=fract(t),b=(floor(t)-.5)*d;
+float d=seaShadowStep/seaShadowSet.y,z=c.z-${glsl(shadow.bias)};vec2 t=c.xy/d-.5,f=fract(t),b=(floor(t)-.5)*d;
 float q=seaShadowTap(b+d,z)+seaShadowTap(b+2.*d,z)+seaShadowTap(b,z)+seaShadowTap(b+3.*d,z)+seaShadowTap(b+vec2(3.*d,0.),z)+seaShadowTap(b+vec2(0.,3.*d),z);
 if(q<.5||q>5.5)return mix(1.,step(3.,q),k);
 return mix(1.,((1.-f.y)*seaShadowRow(b,z,f.x,d)+seaShadowRow(b+vec2(0.,d),z,f.x,d)+seaShadowRow(b+vec2(0.,2.*d),z,f.x,d)+f.y*seaShadowRow(b+vec2(0.,3.*d),z,f.x,d))/9.,k);}`;
@@ -430,10 +433,10 @@ uniform float coastStudy;
 // haze that thins upward by low[1] units, and a faint share of the plain distance; its light
 // is the horizon's own as the shot shows it, a little under the sky behind, and keeps only
 // a share (SEA.air warmth) of its colour, so no water stands redder than its sky.
-vec3 coastAir(vec3 c,vec3 w,float y0,float keep){
+vec3 coastAir(vec3 c,vec3 w,float y0,float keep,float haze){
 float l=length(w-cameraPosition),a=max(cameraPosition.y-y0,0.),z=max(w.y-y0,0.),dy=a-z;
 float low=abs(dy)<.05?exp(-z/${glsl(SEA.air.low[1])}):${glsl(SEA.air.low[1])}*(exp(-z/${glsl(SEA.air.low[1])})-exp(-a/${glsl(SEA.air.low[1])}))/dy;
-return mix(c,mix(vec3(dot(seaAir,vec3(.2126,.7152,.0722))),seaAir,${glsl(SEA.air.warmth)}),${glsl(SEA.air.amount)}*keep*(1.-exp(-l*(${glsl(SEA.air.low[0])}*low+${glsl(+(1 / SEA.air.distance).toFixed(7))}))));}
+return mix(c,mix(vec3(dot(seaAir,vec3(.2126,.7152,.0722))),seaAir,${glsl(SEA.air.warmth)}),${glsl(SEA.air.amount)}*keep*(1.-exp(-l*(${glsl(SEA.air.low[0])}*low+${glsl(+(1 / SEA.air.distance).toFixed(7))}+haze))));}
 ${shadowGlsl()}
 vec3 seaDiffuse(vec3 n){return seaKeyColor*max(dot(n,seaKey),0.)*seaSun+seaFillColor*max(dot(n,seaFill),0.)+seaAmbient+mix(seaHemiGround,seaHemiSky,.5*n.y+.5);}
 // The shore's subdued diffuse response: raw scene light intensities over pi,
@@ -617,8 +620,9 @@ vec3 c=mix(${glslVec(...sea.body)},${glslVec(...sea.turbid)},(1.-smoothstep(${gl
 float sf=0.,foamed=0.;
 ${stacksSurfGlsl()}
 // Where a stack meets the water its shadow map leaves a lit gap, the width of the map's own bias:
-// on the side away from the sun the foot keeps the shadow it stands in.
-if(se<${glsl(sea.foot[1])}){float foot=(1.-smoothstep(${glsl(sea.foot[0])},${glsl(sea.foot[1])},se))*smoothstep(.45,.85,-dot(normalize(sq+1e-4),normalize(seaKey.xz)));c-=glit*foot;seaSun*=1.-foot;}
+// on the side away from the sun the water there keeps the shadow it stands in, easing out from the
+// outline; the thin foam on it keeps its light, so the rock always meets the sea at a line.
+if(se<${glsl(sea.foot[1])}){float foot=(1.-smoothstep(${glsl(sea.foot[0])},${glsl(sea.foot[1])},se))*smoothstep(.45,.85,-dot(normalize(sq+1e-4),normalize(seaKey.xz)));c-=glit*foot;}
 if(z<${glsl(surf.reach)}||sf>0.||(seaFalls.w>0.&&length(P.xz-seaFalls.xy)<.95*seaFalls.z)){
 // The swell at the rock, z inland across the fault (the swell meets it nearly head on, so its
 // mean heading serves in the bays too): the last crest to strike there, and what it left.
@@ -671,7 +675,7 @@ vec3 lit=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));
 c=mix(c,${glsl(surf.albedo)}*lit,clamp(foam,0.,1.));}
 ${sprayOver(FALLS, "P", "vSeaY")}
 // The coast's air, to the horizon's own light: the drifting mist lies on the land.
-c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,clamp(max(foamed,dot(glit,vec3(.2126,.7152,.0722))/max(dot(c,vec3(.2126,.7152,.0722)),1e-4)),0.,1.))),P,vSeaY,1.-${glsl(sea.shade)}*b);
+c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,clamp(max(foamed,dot(glit,vec3(.2126,.7152,.0722))/max(dot(c,vec3(.2126,.7152,.0722)),1e-4)),0.,1.))),P,vSeaY,1.-${glsl(sea.shade)}*b,0.);
 gl_FragColor=vec4(c,${SEA_SHARED.layer});
 }`;
 }
@@ -1699,7 +1703,7 @@ if(t>0.){float w=${glsl(sea.mirror)}*sr*t+.3,fc=.85*(1.-smoothstep(seaFalls.z*${
 ha=mix(ha,vec3(${glsl(FALLS.albedo)}),fc);hn=normalize(mix(hn,vec3(0.,1.,0.),fc));hwet*=1.-fc;hw=max(hw,fc);}}`;
 // The stacks in the sea's mirror: each one's waterline section (an ellipse of its
 // mean outline), leaning with it, up to its crown, where the reflected ray first
-// enters it (water already inside that outline, at the real rock's foot, meets it at once); in front of the cliffs' face or behind it (face). The stack it meets
+// enters it, its sides torn by the ripples (torn) and thinning with distance, never a ruled edge; in front of the cliffs' face or behind it (face). The stack it meets
 // most is shaded: the cliffs' rock at STACKS.wet, its weedy band at the foot, wet up
 // to the cliffs' wet band.
 export function stacksMirrorGlsl(stacks = STACKS, sea = SEA) {
@@ -1715,11 +1719,10 @@ export function stacksMirrorGlsl(stacks = STACKS, sea = SEA) {
       top = height * Math.cos(lean * RAD);
     return `{vec2 o=P.xz-${glslVec(...profile.center)},dv=Rt.xz-${glslVec(h[0] * slope, h[1] * slope)}*Rt.y,a=vec2(dot(dv,${glslVec(...U)})/${glsl(A)},dot(dv,${glslVec(...h)})/${glsl(B)}),q=vec2(dot(o,${glslVec(...U)})/${glsl(A)},dot(o,${glslVec(...h)})/${glsl(B)});
 float qa=max(dot(a,a),1e-6),qb=dot(a,q),d2=max(dot(q,q)-qb*qb/qa,0.),t=-qb/qa-sqrt(max(1.-d2,0.)/qa);
-if(dot(q,q)<1.&&qb<0.)t=max(t,.1);
-if(t>0.){float w=${glsl(sea.mirror)}*sr*t,y=Rt.y*t,sc=(1.-smoothstep(1.-w/${glsl(Math.min(A, B))}-.04,1.+w/${glsl(Math.min(A, B))}+.04,sqrt(d2)))*(1.-smoothstep(${glsl(top - 1.2)}-w,${glsl(top + 0.6)}+w,y))*(t<th?1.:1.-face);
+if(t>0.){float w=${glsl(sea.mirror)}*sr*t,y=Rt.y*t,sc=(1.-smoothstep(.62-w/${glsl(Math.min(A, B))},1.22+w/${glsl(Math.min(A, B))},sqrt(d2)+tornBy))*(1.-.55*smoothstep(1.,22.,t))*(1.-smoothstep(${glsl(top - 1.2)}-w,${glsl(top + 0.6)}+w,y))*(t<th?1.:1.-face);
 if(sc>bs){vec2 m=a*t+q;bs=sc;by=y;bn=vec2(m.x*${glsl(U[0] / A)}+m.y*${glsl(h[0] / B)},m.x*${glsl(U[1] / A)}+m.y*${glsl(h[1] / B)});}}}`;
   });
-  return `float bs=0.,by=0.;vec2 bn=vec2(1.,0.);
+  return `float bs=0.,by=0.,tornBy=.5*(seaNoise(P.xz*.8+seaTime*vec2(.09,-.06))-.5)+.3*(seaNoise(P.zx*2.3-seaTime*vec2(.11,.08))-.5);vec2 bn=vec2(1.,0.);
 ${hits.join("\n")}
 if(bs>0.){ha=mix(ha,${glslVec(...rock)}*mix(${glslVec(...stacks.weedTone)},vec3(1.),smoothstep(${glsl(stacks.weed - 0.5)},${glsl(stacks.weed + 0.5)},by)),bs);
 hn=normalize(mix(hn,normalize(vec3(bn.x,-.05,bn.y)),bs));hwet=mix(hwet,1.-smoothstep(0.,${glsl(CLIFF.wet)},by),bs);hw=max(hw,bs);}`;
@@ -1773,12 +1776,19 @@ const landMist = (sea = SEA) =>
 {float ml=length(vW-cameraPosition);
 if(uMist.w>0.)c=mix(c,uMist.rgb,uMist.w*(1.-smoothstep(-2.,10.,-seaCoast(vW.xz)))*smoothstep(55.,190.,ml));}`;
 
+// Rock under the low evening sun of The falls and Over the fault turns gold, a little darker: the
+// shelf's tops, and the bedrock inland of them (terrain-build.js shadeCoastBedrock()).
+export const COAST_GOLD = Object.freeze([1.05, 0.86, 0.62]);
+
 // The cliffs' stone (the owner's pick of 2026-10-27, bedrock at the coast): the shelf keeps
 // only `dust` of the plain's dust at its break, so the rock's own beds run to the rim, and the
 // stone is darker, `tone` of its albedo, its tops darker still (`top`). beds: how far the broad
 // and the thin beds' own tones part. sky, bounce: what a face under the high key takes besides:
 // that much more of the sky's light [cliffs, stacks], and this share of the key's own light off
-// the lit shelf and the water. rake: under a low sun that rakes the stone (The falls,
+// the lit shelf and the water; the first in `fill`'s tint, warmed by the lit ground about, and by
+// the shot's own exposure (`shown`: [the highlight limit where that share is whole, how far it
+// follows]), so shaded rock shows as stone in the darkest shot too, without haze.
+// rake: under a low sun that rakes the stone (The falls,
 // Over the fault), [its tops' tone, their relief's share, so no pit in them falls black, that much
 // more of the sky's light on them, and at least this share of it on the stacks under any sun].
 export const CLIFF_STONE = Object.freeze({
@@ -1786,9 +1796,11 @@ export const CLIFF_STONE = Object.freeze({
   tone: 0.7,
   top: 0.8,
   beds: Object.freeze([0.42, 0.34]),
-  sky: Object.freeze([0.3, 0.6]),
+  sky: Object.freeze([1.6, 2.4]),
+  shown: Object.freeze([1.95, 0.75]),
+  fill: Object.freeze([0.98, 1.01, 0.84]),
   bounce: 0.14,
-  rake: Object.freeze([1, 0.55, 0.45, 0.9]),
+  rake: Object.freeze([1, 0.55, 0.45, 0.4]),
 });
 
 function cliffFragment(cliff, lib) {
@@ -1817,7 +1829,9 @@ ${coastGlsl()}
 ${coastRockGlsl()}
 void main(){
 vec3 n=normalize(vN);
-// The moon's shadow: the cliffs' ledges, ribs and walls, and the stacks, cast it.
+// The moon's shadow: the cliffs' ledges, ribs and walls, and the stacks, cast it, soft-edged on a
+// face that meets the falls' and the fault's low sun squarely.
+if(coastStudy>.5&&seaKey.y>.14&&dot(n,seaKey)>.45)seaShadowStep=3.;
 seaSun=seaShadow(vW,n);
 // The rock: beds of uneven thickness dipping along the fault, each jointed into
 // blocks (their own tone and facet, dark cracks between them, a lip catching the
@@ -1879,7 +1893,7 @@ alb*=1.-mix(.16,.07,stack)*side*smoothstep(.55,.85,seaNoise(vec2(run*1.4,up*mix(
 alb=mix(alb,${glslVec(...cliff.dust)}*(.85+.3*n3.x),top*smoothstep(.2,1.,-vC.z)*${glsl(CLIFF_STONE.dust)});
 // ...darker, wetter-looking stone, its tops darkest (CLIFF_STONE).
 alb*=${glsl(CLIFF_STONE.tone)}*mix(1.,mix(${glsl(CLIFF_STONE.top)},${glsl(CLIFF_STONE.rake[0])},rake),top);
-alb*=mix(vec3(1.),vec3(1.04,1.,.9),rake*top);
+alb*=mix(vec3(1.),${glslVec(...COAST_GOLD)},rake*top);
 float worn=mix(1.,${glsl(CLIFF_STONE.rake[1])},rake*top);
 // The stacks stand in the swell: a weedy band the tides keep up to STACKS.weed
 // over the sea, their own rock above it, darker than the cliffs' (wet).
@@ -1910,7 +1924,7 @@ float b=slateBehindText();
 vec3 light=seaLight(n,babelFlash.x*(1.-b));
 // Under the high key a face is lit by what stands before it too: more of the sky's own light,
 // and the key's off the lit shelf and the water (a low sun only skims them: the rock stands dark).
-if(side>0.)light+=side*(mix(${glsl(CLIFF_STONE.sky[0])},${glsl(CLIFF_STONE.sky[1])},stack)*max(smoothstep(.1,.5,seaKey.y),max(rake,${glsl(CLIFF_STONE.rake[3])}*stack))*(light-seaKeyColor*max(dot(n,seaKey),0.)*seaSun/SEA_PI)+${glsl(CLIFF_STONE.bounce)}*seaKeyColor*max(seaKey.y,0.)/SEA_PI);
+if(side>0.)light+=side*(mix(${glsl(CLIFF_STONE.sky[0])},${glsl(CLIFF_STONE.sky[1])},stack)*max(smoothstep(.1,.5,seaKey.y),max(rake,${glsl(CLIFF_STONE.rake[3])}*stack))*${glslVec(...CLIFF_STONE.fill)}*mix(1.,babelLimit.x/${glsl(CLIFF_STONE.shown[0])},${glsl(CLIFF_STONE.shown[1])})*(light-seaKeyColor*max(dot(n,seaKey),0.)*seaSun/SEA_PI)+${glsl(CLIFF_STONE.bounce)}*seaKeyColor*max(seaKey.y,0.)/SEA_PI);
 if(rake*top>0.)light+=rake*top*${glsl(CLIFF_STONE.rake[2])}*vec3(1.2,.92,.55)*(light-seaKeyColor*max(dot(n,seaKey),0.)*seaSun/SEA_PI);
 // The joints in the cliff face catch skylight on their upper edge and
 // deepen with the spray. Reuse the existing fracture and erosion samples.
@@ -1951,6 +1965,7 @@ ${landMist()}
 // A fixed model-space projector transfers only irradiance from the fine
 // sculpt. Geometry, moving water and silhouettes still come from this view.
 // Let the other bearings, low tide and a flash keep the dynamic lighting.
+float sculpted=0.;
 if(vC.y>4.5 && stackLightOn>.5 && coastStudy>.5 && seaKey.y<.14){
   // The bake camera saw the desktop estate translated down 7.5 feet.
   // Project the original mesh in that frame even when a portrait layout
@@ -1961,11 +1976,13 @@ if(vC.y>4.5 && stackLightOn>.5 && coastStudy>.5 && seaKey.y<.14){
     dot(P,vec4(0.47880382,-0.17530800,0.86024067,-76.43707289));
   float datum=texture2D(stackLight,clamp(uv,.002,.998)).r;
   float key=.16+3.*datum*datum*datum;
-  vec3 baked=.55*vec3(key,key*.625,key*.55)*mix(vec3(1.),vec3(1.,.82,.5),smoothstep(.43,1.1,key));
+  vec3 baked=vec3(key,key*.625,key*.55)*mix(vec3(1.),vec3(1.,.82,.5),smoothstep(.43,1.1,key));
   float blend=.91*smoothstep(.06,.26,datum)*smoothstep(-.1,.7,vW.y-vSeaY)*(1.-clamp(babelFlash.x,0.,1.));
   c=mix(c,baked,blend);
+  sculpted=blend;
 }
-c=coastAir(filmLimit(c,babelLimit.x),vW,vSeaY,1.-${glsl(SEA.shade)}*b);
+// The sculpt's sunlit crown may stand as bright as white water: its relief is the picture's.
+c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,sculpted)),vW,vSeaY,1.-${glsl(SEA.shade)}*b,${glsl(SEA.air.rock)}*stack*(1.-coastStudy));
 gl_FragColor=vec4(c,${SEA_SHARED.layer});
 }`;
 }
@@ -2241,7 +2258,11 @@ export const COAST_SHOTS = Object.freeze([
     after: "Lantern study",
     sun: COAST_SUN,
     light: Object.freeze({ ...COAST_LOOK.light, key: 2.4 }),
-    look: Object.freeze({ ...COAST_LOOK.look, tone: Object.freeze([1.3, 1.75, 0.3]) }),
+    look: Object.freeze({
+      tone: Object.freeze([1.3, 1.75, 0.3]),
+      ambient: 0.26,
+      hemisphere: 0.45,
+    }),
     frameFalls: true,
     aim: Object.freeze([80.5, -8, 82.3]),
     // Upright screens stand farther back, round toward the land and higher, so
@@ -2284,9 +2305,9 @@ export const COAST_SHOTS = Object.freeze([
     light: Object.freeze({ ...COAST_LOOK.light, key: 2.4, fill: 0.35 }),
     // A little under the night's exposure: the sunlit clifftop lies behind the name.
     look: Object.freeze({
-      tone: Object.freeze([1.08, 1.65, 0.3]),
-      ambient: 0.35,
-      hemisphere: 0.65,
+      tone: Object.freeze([0.54, 1.65, 0.3]),
+      ambient: 0.24,
+      hemisphere: 0.42,
     }),
     after: "Root and lantern",
     // The moon through a break in the cloud lights the fault and the falls; the
@@ -2297,8 +2318,8 @@ export const COAST_SHOTS = Object.freeze([
       clearing: Object.freeze({
         toward: 0,
         radius: Object.freeze([14, 30]),
-        light: Object.freeze([1, 1, 1]),
-        rest: 0.5,
+        light: Object.freeze([1.26, 0.97, 0.6]),
+        rest: 0.46,
         shade: Object.freeze([0, 22, 70]),
       }),
     }),
@@ -3092,7 +3113,7 @@ vec3 c=mix(water,lit,foam*(1.-${glsl(SEA.text)}*b));
 // Its sides turn away into shade, so the sheet reads rounded, not cut from paper.
 c*=mix(.4,1.,1.-smoothstep(.55,1.,a));
 ${landMist()}
-c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,max(white,clamp(foam,0.,1.)))),vW,vSeaY,1.-${glsl(SEA.shade)}*b);
+c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,max(white,clamp(foam,0.,1.)))),vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);
 gl_FragColor=vec4(c,${SEA_SHARED.layer});
 }`;
 }

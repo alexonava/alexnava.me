@@ -25,7 +25,13 @@ import { COAST_SHOTS, SEA } from "../src/scene/ocean.js";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const tidy = (value) =>
-  Array.isArray(value) ? value.map(tidy) : typeof value === "number" ? +value.toFixed(5) : value;
+  Array.isArray(value)
+    ? value.map(tidy)
+    : typeof value === "number"
+      ? +value.toFixed(5)
+      : value && typeof value === "object"
+        ? Object.fromEntries(Object.entries(value).map(([key, v]) => [key, tidy(v)]))
+        : value;
 const unit = (v) => v.map((c) => c / Math.hypot(...v));
 
 // The tiers' own light intensities (quality.js) and the fixed directions (world.js).

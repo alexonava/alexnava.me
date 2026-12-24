@@ -917,7 +917,7 @@ export function slateCalmFor(contacts, shot, distance, at) {
 // 2026-10-08 for Portrait: all three), each part of `ground` optional:
 // - clearing: a pool of moonlight through a break in the cloud, centred
 //   `toward` units from the subject toward the lens. Within radius[0] of it
-//   the slate takes `light` (rgb), easing over a wobbled edge (clearing.wobble
+//   the slate takes `light` (rgb; its tint reaches all the plain), easing over a wobbled edge (clearing.wobble
 //   of the distance, by a clearing.cell-unit noise) to `rest` of its light by
 //   radius[1]; shade: [amount, near, far] darkens the slate within near units
 //   of the lens by `amount`, gone by far. Keep the calm's `keep` about as wide,
@@ -926,7 +926,8 @@ export function slateCalmFor(contacts, shot, distance, at) {
 //   from mist.reach[0] to [1] units of view distance and varied by two noises
 //   (mist.cells, mist.wisp: [floor, swing]), and over the ranges' feet
 //   (hill-silhouette.js RANGE_MIST_GLSL), so the plain never meets them at a
-//   hard line.
+//   hard line. Far out (mist.air: [from, to, the air's share, how far the mist turns to it, how
+//   much of its colour it keeps]) it eases toward the horizon's air, never to the sky's orange.
 // - gloss: the plain after rain catches the sky. Its water film takes `film`
 //   of the soil (SLATE_WATER.film[0] elsewhere) and its sky `gain` (gain[0]),
 //   tinted from gloss.warm toward the cool gloss.tint by the shot's `cool`
@@ -951,7 +952,7 @@ export const SLATE_LOOK = Object.freeze({
     reach: Object.freeze([55, 190]),
     cells: Object.freeze([23, 7.1]),
     wisp: Object.freeze([0.75, 0.45]),
-    air: Object.freeze([70, 180, 0.72]),
+    air: Object.freeze([70, 180, 0.72, 0.5, 0.35]),
   }),
   gloss: Object.freeze({
     far: Object.freeze([400, 1100]),
@@ -1382,15 +1383,17 @@ const LOOK_AFTER = `
       if (slateClearShade.w > 0.) {
         float slateCR = length(vMudWorld.xz-slateClear.xy)*(1.+${glslNumber(LOOK.clearing.wobble)}*(slateNoise(vMudWorld.xz/${glslNumber(LOOK.clearing.cell)})-.5));
         float slateClearRest = slateClearLight.w;
+        vec3 slateClearHue = slateClearLight.rgb;
         #ifdef SLATE_MUD_FLAT
         // Beside the cliff's shelf, which takes no clearing, the bedrock takes none either (COAST_ROCK.lit).
+        slateClearHue = mix(slateClearHue, vec3(1.), SLATE_ROCK_LIT);
         slateClearRest = mix(slateClearRest, 1., SLATE_ROCK_LIT);
         #endif
-        gl_FragColor.rgb *= mix(1.-slateClearShade.x, 1., smoothstep(slateClearShade.y, slateClearShade.z, length(vViewPosition)))*mix(vec3(mix(slateClearRest, 1., ${PLAIN_EDGE})), slateClearLight.rgb, 1.-smoothstep(slateClear.z, slateClear.w, slateCR));
+        gl_FragColor.rgb *= mix(1.-slateClearShade.x, 1., smoothstep(slateClearShade.y, slateClearShade.z, length(vViewPosition)))*slateClearHue*mix(mix(slateClearRest, 1., ${PLAIN_EDGE}), 1., 1.-smoothstep(slateClear.z, slateClear.w, slateCR));
       }
       if (slateMist.w > 0.) {
         float slateMN = slateNoise(vMudWorld.xz/${glslNumber(LOOK.mist.cells[0])})*.65+slateNoise(vMudWorld.xz/${glslNumber(LOOK.mist.cells[1])}+3.7)*.35;
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(slateMist.rgb, slateAir*${glslNumber(LOOK.mist.air[2])}, smoothstep(${glslNumber(LOOK.mist.air[0])}, ${glslNumber(LOOK.mist.air[1])}, length(vViewPosition))), clamp(smoothstep(${LOOK.mist.reach.map(glslNumber)}, length(vViewPosition))*mix(${glslNumber(LOOK.mist.wisp[0])}+${glslNumber(LOOK.mist.wisp[1])}*slateMN, 1., ${PLAIN_EDGE}), 0., 1.)*slateMist.w);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(slateMist.rgb, mix(vec3(dot(slateAir, ${LUMA})), slateAir, ${glslNumber(LOOK.mist.air[4])})*${glslNumber(LOOK.mist.air[2])}, ${glslNumber(LOOK.mist.air[3])}*smoothstep(${glslNumber(LOOK.mist.air[0])}, ${glslNumber(LOOK.mist.air[1])}, length(vViewPosition))), clamp(smoothstep(${LOOK.mist.reach.map(glslNumber)}, length(vViewPosition))*mix(${glslNumber(LOOK.mist.wisp[0])}+${glslNumber(LOOK.mist.wisp[1])}*slateMN, 1., ${PLAIN_EDGE}), 0., 1.)*slateMist.w);
       }`;
 const WATER = SLATE_WATER,
   LIGHT = SLATE_LIGHT;

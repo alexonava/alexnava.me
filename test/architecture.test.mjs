@@ -18,6 +18,7 @@ import {
   materialFor,
   applyFilmGrade,
   BARK_EDGE,
+  BARK_LIMIT,
   BARK_EDGE_ROUGHNESS,
   BARK_TEXT_GLINT,
   BARK_TEXT_LIGHTS,
@@ -509,16 +510,22 @@ test("the bare tree takes no procedural film extras and the rocks darken above t
   assert.ok(g > r && g > b && (g - Math.min(r, b)) / g < 0.5, "a dull grey-green");
   // Its edges against the light: a turning normal widens the highlight, never past
   // fully rough. Then the shot's one highlight limit (film-light.js HIGHLIGHT) takes the wood's
-  // whole light, never its glow, and no limiter of the bark's own stands under it.
+  // whole light, never its glow, by the light on it: each texel keeps its own share, so the grain
+  // stands in the brightest wood, and what rolls off turns amber, never white.
   const bark = treeShader.fragmentShader,
     normals = bark.indexOf("#include <normal_fragment_maps>");
   assert.ok(normals > 0 && bark.indexOf(BARK_EDGE_ROUGHNESS) > normals);
   assert.ok(
     bark.indexOf(BARK_EDGE_ROUGHNESS) < bark.indexOf("#include <lights_physical_fragment>"),
   );
-  const limit =
-    "outgoingLight = filmLimit(outgoingLight-totalEmissiveRadiance, babelLimit.x)+totalEmissiveRadiance;";
+  const limit = "barkLit = filmLimit(barkLit, babelLimit.x);";
   assert.equal(bark.split(limit).length, 2);
+  assert.equal(bark.split("filmLimit(").length, 3, "its definition and this one use");
+  assert.ok(bark.includes("{vec3 barkLit = outgoingLight-totalEmissiveRadiance;"));
+  assert.ok(bark.includes("outgoingLight = barkLit*barkShare+totalEmissiveRadiance;}"));
+  assert.ok(BARK_LIMIT.most <= 1.15 && BARK_LIMIT.half > 0);
+  const [warmR, warmG, warmB] = BARK_LIMIT.warm;
+  assert.ok(warmR > warmG && warmG > warmB && 0.2126 * warmR + 0.7152 * warmG + 0.0722 * warmB < 1);
   assert.ok(bark.indexOf(limit) > bark.indexOf("#include <lights_fragment_end>"));
   assert.equal(treeShader.uniforms.babelLimit, HIGHLIGHT_UNIFORM);
   assert.doesNotMatch(bark, /woodPeak|reflectedLight\.direct(Diffuse|Specular) \/=/);

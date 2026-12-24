@@ -228,7 +228,7 @@ test("the open sea runs straight to the horizon, its air never past the horizon'
     fragment,
     /return mix\(c,mix\(vec3\(dot\(seaAir,[^)]+\)\)\),seaAir,[\d.]+\),[\d.]+\*keep\*\(1\.-exp\(/,
   );
-  assert.match(fragment, /c=coastAir\(filmLimit\(c,[^;]+\),P,vSeaY,1\.-[\d.]+\*b\);/);
+  assert.match(fragment, /c=coastAir\(filmLimit\(c,[^;]+\),P,vSeaY,1\.-[\d.]+\*b,0\.\);/);
   assert.ok(SEA.air.amount < 1);
   // It keeps part of the horizon's colour only, so no water stands redder than its sky; its
   // haze lies on the water, all but gone 10 units up.

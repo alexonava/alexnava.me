@@ -563,7 +563,7 @@ test("every lit film material takes the flash, and none of the scene's lights mo
   const architecture = flat(source("src/scene/architecture.js"));
   assert.ok(
     architecture.includes(
-      'flashHook(material, { sky: "babelEnvironment.x" }); return mistHook(material);',
+      'flashHook(material, { sky: "babelEnvironment.x", ...(role === "tree" && { limit: BARK_LIMIT_GLSL }) }); return mistHook(material);',
     ),
     "the tree and the rocks",
   );

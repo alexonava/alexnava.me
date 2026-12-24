@@ -157,6 +157,25 @@ if (babelGlintBehind > 0.0) reflectedLight.directSpecular = slateTextKnee(reflec
 // edge does not sparkle as one mirror. How bright it gets is the shot's one highlight
 // limit's (film-light.js HIGHLIGHT).
 export const BARK_EDGE = Object.freeze({ turn: 0.5 });
+// The bark meets that limit by its light, not its colour: each texel keeps its own
+// share of it (up to `most`, and half that at an albedo of `half`), so the grain stands in the
+// brightest wood; and as the light rolls off it takes the low sun's amber (`warm`), so a rim
+// against the sun is warm wood, never a white outline. Wood in plain sun takes a share of the
+// amber too (`lit`), so its moss reads gold in the evening light; shaded wood keeps its own colour.
+export const BARK_LIMIT = Object.freeze({
+  half: 0.04,
+  most: 1.12,
+  lit: 0.4,
+  warm: Object.freeze([1.22, 0.84, 0.46]),
+});
+const BARK_LIMIT_GLSL = `{vec3 barkLit = outgoingLight-totalEmissiveRadiance;
+float barkShare = max(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722)), .005);
+barkShare *= ${BARK_LIMIT.most.toFixed(2)}/(barkShare+${BARK_LIMIT.half.toFixed(2)});
+barkLit /= barkShare;
+float barkWas = max(dot(barkLit, vec3(.2126, .7152, .0722)), 1e-5);
+barkLit = filmLimit(barkLit, babelLimit.x);
+barkLit *= mix(vec3(1.0), vec3(${BARK_LIMIT.warm.map((v) => v.toFixed(2)).join(", ")}), babelFilm*max(1.0-dot(barkLit, vec3(.2126, .7152, .0722))/barkWas, ${BARK_LIMIT.lit.toFixed(2)}*smoothstep(.15, .6, barkWas/babelLimit.x)));
+outgoingLight = barkLit*barkShare+totalEmissiveRadiance;}`;
 export const BARK_EDGE_ROUGHNESS = `{vec3 babelTx=dFdx(normal),babelTy=dFdy(normal);
 roughnessFactor=sqrt(roughnessFactor*roughnessFactor+${BARK_EDGE.turn.toFixed(2)}*min(dot(babelTx,babelTx)+dot(babelTy,babelTy),1.));roughnessFactor=min(roughnessFactor,1.);}`;
 
@@ -558,7 +577,10 @@ diffuseColor.rgb *= mix(vec3(1.0), ${grooveVec(BARK_TONE.tint)}, babelFilm*smoot
     // A lightning flash after the lights (film-light.js flashHook(), the sky's
     // share as the role's own), then the
     // drifting mist after the fog (drifting-mist.js): the tree and the rocks.
-    flashHook(material, { sky: "babelEnvironment.x" });
+    flashHook(material, {
+      sky: "babelEnvironment.x",
+      ...(role === "tree" && { limit: BARK_LIMIT_GLSL }),
+    });
     return mistHook(material);
   } catch (error) {
     material.dispose();
