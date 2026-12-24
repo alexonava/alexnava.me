@@ -96,6 +96,40 @@ The 512px lossy albedo tile is sRGB and is normalized in the shader by its measu
 
 They are made in the private archive, `Assets/Film standard 20261222/rock/coast/source` (`work/r2-e.sh`, `r2-f.sh`, `r2-h.sh`, then `r2-fin.sh`), from our own sculpted forms; `rock/coast/slabs` (`slabs.py`, `apply.py`) then parts the shelf's flat into broken slabs under both suns and stores the pictures again; no scan or bought model is in them. The `.bin` is `CRK1`, three little-endian counts and six float32 bounds, then a raw-deflate body of byte planes (`unpackCoastRock()`).
 
+## The film's sea stacks
+
+`images/film/`, own artwork behind `?film=rock` ([film-rock.js](../src/scene/film-rock.js)); without the switch nothing here is requested. The five stacks are cut from one sculpt of several million triangles. `hero` is the pair in the middle of The broken coast and the block at its foot, `side` the other three.
+
+| File                            |   Bytes | Size             | Tier     |
+| ------------------------------- | ------: | ---------------- | -------- |
+| `rock-hero.bin`                 | 501,419 | 57,487 triangles | both     |
+| `rock-side.bin`                 | 382,761 | 44,993 triangles | both     |
+| `rock-hero-coast.webp`          | 947,964 | 2048, grey       | high     |
+| `rock-hero-coast-hue.webp`      | 123,712 | 1024             | high     |
+| `rock-hero-coast-1024.webp`     | 288,050 | 1024, grey       | balanced |
+| `rock-hero-coast-hue-1024.webp` |  39,132 | 512              | balanced |
+| `rock-hero-day.webp`            | 908,156 | 2048, grey       | high     |
+| `rock-hero-day-hue.webp`        |  66,538 | 1024             | high     |
+| `rock-hero-day-1024.webp`       | 262,484 | 1024, grey       | balanced |
+| `rock-hero-day-hue-1024.webp`   |  20,718 | 512              | balanced |
+| `rock-side-coast.webp`          | 910,440 | 2048, grey       | high     |
+| `rock-side-coast-hue.webp`      | 119,468 | 1024             | high     |
+| `rock-side-coast-1024.webp`     | 269,306 | 1024, grey       | balanced |
+| `rock-side-coast-hue-1024.webp` |  39,170 | 512              | balanced |
+| `rock-side-day.webp`            | 831,166 | 2048, grey       | high     |
+| `rock-side-day-hue.webp`        |  69,900 | 1024             | high     |
+| `rock-side-day-1024.webp`       | 244,416 | 1024, grey       | balanced |
+| `rock-side-day-hue-1024.webp`   |  21,898 | 512              | balanced |
+| `rock-shore.webp`               |  55,356 | 1024×768         | both     |
+
+Together 4,916,880 bytes on high and 2,124,710 on balanced, fetched after the reveal.
+
+A `.bin` holds one mesh: a 40-byte header (`CRK1`, points, faces, unpacked bytes, the box's two corners as floats), then one raw deflate stream of byte planes: triangle indices counted back from the highest used so far, then x, y, z, u and v as 16-bit differences.
+
+A light map stores the light leaving the full sculpt toward the lens, path-traced in Blender, not a surface colour: the page lights this stone with nothing else. It is two pictures. The grey one holds how much light: a stored value s is linear light 0.15·s²/(1−s²) (`FILM_ROCK.knee`), kept on the card as one channel. The `-hue` one, half its size, holds the square root of the light's colour over its strongest channel; the shader takes only its proportions. Apart they keep a crest one pixel wide in the sun its true colour, where one lossy colour picture halved the colour's detail and drew false red and green rims. `coast` is The broken coast's sun and `day` the 14° sun of The falls and Over the fault, there the bake of the sky alone and the bake of the sun alone, each with its own gain, added. A change to either shot's sun or camera, or to the sculpt, needs a new bake.
+
+`rock-shore.webp` is the distance from the stone's waterline with the sea half a foot under its mean (red), at it (green) and half a foot over (blue), for the torn foam and the dark water where the two meet (`FILM_SHORE`, `filmLapGlsl()` in [ocean.js](../src/scene/ocean.js)). It is lossless.
+
 ## The sky's plates
 
 `images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` is lit by the sun The watch shows, `moon` from the shared key's direction (the code keeps the night's name) for every shot without a sun of its own, and `close-up`, `root-and-lantern` and `broken-coast` by each shot's own sun. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.

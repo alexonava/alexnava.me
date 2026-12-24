@@ -4749,6 +4749,8 @@ export function settleRoots(
       });
     if (active && landed && coastShots.length && !shotList.includes(coastShots[0]) && landShots())
       tour?.prepareNext?.();
+    if (shore[1]?.film && globalThis.BabelSite?.sceneDebug)
+      globalThis.BabelSite.sceneDebug.filmRock = shore[1].film;
     const sun = rendering.lights?.sun;
     if (sun?.target)
       keyWorld
