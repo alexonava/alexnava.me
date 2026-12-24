@@ -1002,6 +1002,7 @@ for (const tier of ["high", "balanced"])
       shot: "Lantern study",
       deltaSeconds: 1 / 60,
     };
+    const treeShots = DIRECTED_SHOTS.tree.length;
     try {
       film.setActive(true);
       let prepared = false;
@@ -1115,9 +1116,26 @@ for (const tier of ["high", "balanced"])
           `no missing resized opening tile at ${tick / 20}s`,
         );
       }
-      assert.ok(
-        field.userData.foreground.shots.includes("The falls"),
-        "coastal providers and shots landed before coverage",
+      // The fault's shots join once their stone has loaded, here long after the first coverage:
+      // each is measured then, for every layout, and nothing is measured twice.
+      const foreground = field.userData.foreground,
+        views = () => Object.keys(foreground.views).filter((view) => view.endsWith(":The falls")),
+        beforeCoast = foreground.poses;
+      assert.equal(views().length, 0, "no stone, no coast shot");
+      DIRECTED_SHOTS.tree.push(...COAST_SHOTS.map((shot) => coastShot(shot, root)));
+      const coastDeadline = performance.now() + 15000;
+      while (!views().length && performance.now() < coastDeadline) {
+        film.update({ ...resized, preparing: false, revealed: true });
+        for (let n = 0; n < 8 && idle.length; n++)
+          idle.shift()({ didTimeout: true, timeRemaining: () => 0 });
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(views().length, FOREGROUND.layouts.length, "a late coast shot is measured");
+      assert.ok(foreground.shots.includes("The falls"));
+      assert.equal(
+        foreground.poses,
+        beforeCoast + COAST_SHOTS.length * FOREGROUND.layouts.length * 5,
+        "only the shots that joined are measured",
       );
       assert.ok(invalidations > 0);
       disposedGeometry = field.children[0].geometry;
@@ -1129,6 +1147,7 @@ for (const tier of ["high", "balanced"])
       assert.equal(ground.geometry, original, "the borrowed ground is restored");
       assert.equal(freed, 1, "terrain disposal frees the foreground chunk once");
     } finally {
+      DIRECTED_SHOTS.tree.splice(treeShots);
       film.dispose();
       for (let n = 0; n < 100 && (idle.length || animation.length); n++) {
         idle.splice(0).forEach((task) => task({ didTimeout: true, timeRemaining: () => 0 }));

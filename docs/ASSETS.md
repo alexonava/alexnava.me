@@ -66,17 +66,35 @@ The independent optional `slate-soil-roughness-512.webp` is 3,042 bytes, on high
 
 ## Coast detail
 
-`images/materials/`, three independent optional rock maps shared by high and balanced. [coast-detail.js](../src/scene/coast-detail.js) requests them only after reveal while the coast is active, then stages each until a cut or a still frame. Each can fail without blocking the others or the reveal. Procedural shading remains available for each missing input.
+`images/materials/`, two independent optional rock maps shared by high and balanced. [coast-detail.js](../src/scene/coast-detail.js) requests them only after reveal while the coast is active, then stages each until a cut or a still frame. Each can fail without blocking the others or the reveal. Procedural shading remains available for each missing input.
 
-The river and waterfall add no downloaded assets. Their geometry prepares in the lazy terrain owner. The river's upper water surface shares the ground's indexed geometry and material; the solid bed remains the height used by walking and planting. The current terrain ceiling is 78,000 solid-bed triangles plus 8,000 water-surface triangles, separately enforced by the river-channel regressions. The closed waterfall uses one opaque front-side draw. These water limits leave the existing combined cliff, stack and rubble ceilings of 45,000 triangles high and 25,000 balanced unchanged.
+The river and waterfall add no downloaded assets. Their geometry prepares in the lazy terrain owner. The river's upper water surface shares the ground's indexed geometry and material; the solid bed remains the height used by walking and planting. The current terrain ceiling is 78,000 solid-bed triangles plus 8,000 water-surface triangles, separately enforced by the river-channel regressions. The closed waterfall uses one opaque front-side draw. These water limits are separate from the coast's stone (26,000 triangles high, 12,000 balanced).
 
 | File                    |  Bytes | Size | Tier |
 | ----------------------- | -----: | ---- | ---- |
 | `coast-albedo-512.webp` | 77,902 | 512  | both |
-| `stack-light-512.webp`  | 21,470 | 512  | both |
 | `coast-detail-256.webp` | 48,186 | 256  | both |
 
-The 512px lossy albedo tile is sRGB and is normalized in the shader by its measured linear RGB mean (`COAST_ALBEDO.mean`) before mixing with calibrated dark rock reflectance. It supplies the face, stacks and exposed shelf bedrock, returning to the slate ground inland. Its independent streamed-body limit is 96 KiB. The 256px lossless detail tile packs OpenGL normal X/Y in red/green (green is not inverted) and roughness in blue; the shader reconstructs positive normal Z. It is `NoColorSpace` data, with a 48 KiB streamed-body limit. Both use repeating mipmaps, an 8 s deadline and the same 6.56-unit tile, corresponding to the source's 2 m. The diffuse, normal and roughness sources are CC0 Poly Haven “Seaside Rock” by Dimitrios Savva ([Credits](CREDITS.md#coast-rock-detail)). `tools/bake-coast-albedo.py` produces the colour tile from the exact 1k diffuse source with its MD5 checked and reports the encoded tile's linear mean; it requires Pillow only for authoring. The data tile's independent 5-bit normal channels and 4-bit roughness channel are packed by `Assets/Materials/coast-detail-v1/make-coast-detail.py` in the private archive.
+The 512px lossy albedo tile is sRGB and is normalized in the shader by its measured linear RGB mean (`COAST_ALBEDO.mean`) before mixing with calibrated dark rock reflectance. It supplies the coast's stone with close grain and the exposed bedrock inland of it with colour, returning to the slate ground. Its independent streamed-body limit is 96 KiB. The 256px lossless detail tile packs OpenGL normal X/Y in red/green (green is not inverted) and roughness in blue; the shader reconstructs positive normal Z. It is `NoColorSpace` data, with a 48 KiB streamed-body limit. Both use repeating mipmaps, an 8 s deadline and the same 6.56-unit tile, corresponding to the source's 2 m. The diffuse, normal and roughness sources are CC0 Poly Haven “Seaside Rock” by Dimitrios Savva ([Credits](CREDITS.md#coast-rock-detail)). `tools/bake-coast-albedo.py` produces the colour tile from the exact 1k diffuse source with its MD5 checked and reports the encoded tile's linear mean; it requires Pillow only for authoring. The data tile's independent 5-bit normal channels and 4-bit roughness channel are packed by `Assets/Materials/coast-detail-v1/make-coast-detail.py` in the private archive.
+
+## Coast stone
+
+`images/materials/`, the coast's stone (five stacks, cliff and shelf): one mesh, capped at 26,000 triangles on high and 12,000 on balanced (`test/coast-rock.test.mjs`), 25,946 and 11,945 today, and its baked light under two suns.
+
+| File                                 |   Bytes | Tier     |
+| ------------------------------------ | ------: | -------- |
+| `coast-rock-high.bin`                | 214,002 | high     |
+| `coast-rock-high-coast.webp`         | 219,718 | high     |
+| `coast-rock-high-coast-hue.webp`     |  37,662 | high     |
+| `coast-rock-high-day.webp`           | 211,690 | high     |
+| `coast-rock-high-day-hue.webp`       |  21,340 | high     |
+| `coast-rock-balanced.bin`            | 109,578 | balanced |
+| `coast-rock-balanced-coast.webp`     |  90,922 | balanced |
+| `coast-rock-balanced-coast-hue.webp` |  13,578 | balanced |
+| `coast-rock-balanced-day.webp`       |  89,726 | balanced |
+| `coast-rock-balanced-day-hue.webp`   |   7,554 | balanced |
+
+They are made in the private archive, `Assets/Film standard 20261222/rock/coast/source` (`work/r2-e.sh`, `r2-f.sh`, `r2-h.sh`, then `r2-fin.sh`), from our own sculpted forms; no scan or bought model is in them. The `.bin` is `CRK1`, three little-endian counts and six float32 bounds, then a raw-deflate body of byte planes (`unpackCoastRock()`).
 
 ## The sky's plates
 
@@ -172,17 +190,15 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 
 ## Budgets
 
-| Budget                                                                                                                 | Limit                                              | Now              | Enforced by                                                                               |
-| ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
-| Any one model, high                                                                                                    | 6 MiB (6,291,456)                                  | 2,243,148 (tree) | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
-| Any one model, balanced                                                                                                | 3 MiB (3,145,728)                                  | 948,364 (tree)   | The same                                                                                  |
-| Complete scene, high: seven models, five slate maps, soil roughness, three optional coast maps and the five sky plates | 7.25 MiB (7,602,176)                               | 4,856,382        | `bundle-output`: complete-scene budget, including all optional maps                       |
-| Complete scene, balanced                                                                                               | 3.5 MiB (3,670,016)                                | 2,082,614        | The same                                                                                  |
-| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                | under 36 KiB                                       |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
-| Scene entry and the chunks it imports statically                                                                       | under 844 KiB, exactly two files                   |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
-| `public/og.png`                                                                                                        | opaque, exactly 1200×630, at most 300 KB (300,000) | 299,419          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
-
-The cliff and stack meshes together are capped at 45,000 triangles on high and 25,000 on balanced (`coastGeometrySettings`, `test/coast-geometry.test.mjs`). The film uses 8,700 triangles for the sculpted stacks on both tiers, for totals of 41,262 high and 24,742 balanced with the falls notch. The simpler analytic generator remains available for synchronous construction. The terrain chunk carries 80,748 bytes before base64 encoding in `stack-sculpt.js`. A little-endian uint16 vertex count precedes seven bytes per vertex (three uint16 coordinates relative to [72, -20, 80] at 512, 2048, 512 steps per unit, seven visibility bits and one projected-light flag). Little-endian uint16 triangle indices follow. The builder expands faces cooperatively and keeps one stack draw.
+| Budget                                                                                                                                  | Limit                                              | Now              | Enforced by                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
+| Any one model, high                                                                                                                     | 6 MiB (6,291,456)                                  | 2,243,148 (tree) | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
+| Any one model, balanced                                                                                                                 | 3 MiB (3,145,728)                                  | 948,364 (tree)   | The same                                                                                  |
+| Complete scene, high: seven models, five slate maps, soil roughness, two optional coast maps, the coast's stone and the five sky plates | 7.25 MiB (7,602,176)                               | 5,539,324        | `bundle-output`: complete-scene budget, including all optional maps                       |
+| Complete scene, balanced                                                                                                                | 3.5 MiB (3,670,016)                                | 2,372,502        | The same                                                                                  |
+| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                 | under 36 KiB                                       |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
+| Scene entry and the chunks it imports statically                                                                                        | under 844 KiB, exactly two files                   |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
+| `public/og.png`                                                                                                                         | opaque, exactly 1200×630, at most 300 KB (300,000) | 299,419          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
 
 The optional 512px stack light field stores cube-root encoded illumination projected from the original sculpt in its fixed desktop bake frame, independent of the responsive estate offset. It contributes only on the featured formation under the low coast sun. The other angles, missing map and lightning retain live lighting. The original grids and offline preparation scripts live in the private rock archive, under `browser-8700` for the web conversion.
 

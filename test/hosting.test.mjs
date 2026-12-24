@@ -295,7 +295,8 @@ test("static headers separate immutable fingerprints from revalidated stable ass
     "/images/materials/slate-:map.:hash.webp",
     "/images/materials/coast-detail-256.:hash.webp",
     "/images/materials/coast-albedo-512.:hash.webp",
-    "/images/materials/stack-light-512.:hash.webp",
+    "/images/materials/coast-rock-:part.:hash.webp",
+    "/images/materials/coast-rock-:tier.:hash.bin",
     "/images/materials/cloud-:plate.:hash.webp",
   ]) {
     assert.match(
@@ -412,8 +413,8 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
   }
   assert.equal(
     fingerprintable,
-    37,
-    "14 models, 7 slate maps, optional soil roughness, 3 optional coast maps, 10 sky plates and 2 paper maps",
+    46,
+    "14 models, 7 slate maps, optional soil roughness, 2 optional coast maps, 10 files of the coast's stone, 10 sky plates and 2 paper maps",
   );
 });
 

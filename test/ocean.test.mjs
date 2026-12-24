@@ -16,9 +16,6 @@ import {
   Vector3,
 } from "three";
 import {
-  CLIFF,
-  CLIFF_STONE,
-  COAST_GOLD,
   COAST,
   COAST_SHADOW,
   COAST_SHOTS,
@@ -27,7 +24,6 @@ import {
   SEA_SHARED,
   SHORE,
   STACKS,
-  cliffGeometry,
   coastDistance,
   coastShot,
   coastGlsl,
@@ -41,7 +37,8 @@ import {
   landFactor,
   riverFalls,
   slateShoreEdits,
-  stackGeometry,
+  stackOutline,
+  stackOutlineGlsl,
   stacksMirrorGlsl,
   stacksSurfGlsl,
   stackWaterlineProfile,
@@ -77,6 +74,7 @@ import { compilePrograms } from "../src/scene/shader-programs.js";
 import { createRockScatter, ROCK_LIB } from "../src/scene/rock-scatter.js";
 import { createRocks, createRockLayout } from "../src/scene/rock-build.js";
 import { flat, source } from "./support/code.mjs";
+import { coastStone } from "./support/coast-stone.mjs";
 
 // What film-scene.js lends the sea (terrain-build.js settleRoots()'s `lib`).
 const lib = {
@@ -263,210 +261,96 @@ test("the sea reads raw light intensities and applies its subdued custom 1/pi no
   material.dispose();
 });
 
-test("the cliffs cover the terrain's drop with their shelf, fall below the sea, and carry the stacks", () => {
-  const height = () => 1.25,
-    geometry = cliffGeometry(height),
-    p = geometry.attributes.position,
-    a = geometry.attributes.aCliff;
-  assert.equal(a.itemSize, 3);
-  let inner = Infinity,
-    foot = Infinity;
-  for (let i = 0; i < p.count; i++) {
-    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)],
-      [v, off] = [a.getY(i), a.getZ(i)];
-    assert.ok(Number.isFinite(x + y + z));
-    if (v === 0) inner = Math.min(inner, off);
-    foot = Math.min(foot, y);
-    // The shelf lies just over the plain; nothing stands far above it, the ribs
-    // and the rubble included.
-    assert.ok(y < 1.25 + CLIFF.lip[1] + 0.2, `${y} at ${x},${z}`);
-  }
-  assert.ok(inner <= -SHORE.shelf, "the shelf reaches over the whole drop");
-  assert.ok(foot <= SEA.level - 3, "the face goes on under the sea");
-  geometry.dispose();
-  // The stacks stand out at sea clear of the cliffs' surf, under the bloom's light.
-  const stacks = stackGeometry(),
-    q = stacks.attributes.position;
-  assert.equal(stacks.attributes.aCliff.itemSize, 3);
-  // Every stack carries the stacks' mark (2), so the cliffs' material darkens it with spray.
-  for (let i = 0; i < stacks.attributes.aCliff.count; i += 97)
-    assert.equal(stacks.attributes.aCliff.getY(i), 2);
-  assert.ok(STACKS.wet > 0 && STACKS.wet < 1);
-  for (const [s, out, height, half, stretch] of STACKS.list) {
-    assert.ok(out - half * stretch > SEA.surf.reach + 6, `a stack at ${s} crowds the cliffs`);
-    // A stack is a remnant of the plateau: its cap no higher than about the plain.
-    if (stretch <= 2)
-      assert.ok(height <= -SEA.level + 1.5, `a stack at ${s} stands over the plain`);
-  }
-  let top = -Infinity;
-  for (let i = 0; i < q.count; i++) {
-    top = Math.max(top, q.getY(i));
-    assert.ok(coastDistance(q.getX(i), q.getZ(i)) < -SEA.surf.reach, "every stack is out at sea");
-  }
-  assert.ok(top < SEA.level + 25);
-  assert.equal(q.count, STACKS.list.length * STACKS.sides * (STACKS.rings * 6 + 3));
-  const normal = stacks.attributes.normal,
-    va = new Vector3(),
-    vb = new Vector3(),
-    vc = new Vector3(),
-    face = new Vector3(),
-    shade = new Vector3(),
-    joins = new Map();
-  let smoothed = 0,
-    sharp = false;
-  for (let i = 0; i < q.count; i += 3) {
-    va.fromBufferAttribute(q, i);
-    vb.fromBufferAttribute(q, i + 1);
-    vc.fromBufferAttribute(q, i + 2);
-    face.subVectors(vb, va).cross(vc.sub(va)).normalize();
-    for (let j = 0; j < 3; j++) {
-      shade.fromBufferAttribute(normal, i + j);
-      assert.ok(Math.abs(shade.length() - 1) < 1e-6, "finite unit normals");
-      const dot = shade.dot(face),
-        key = [q.getX(i + j), q.getY(i + j), q.getZ(i + j)].join(",");
-      assert.ok(dot >= Math.cos(Math.PI / 6) - 1e-4, "shading stays within the 30-degree crease");
-      if (dot < 1 - 1e-5) smoothed++;
-      if (!joins.has(key)) joins.set(key, []);
-      for (const other of joins.get(key)) if (shade.dot(other) < 0.5) sharp = true;
-      joins.get(key).push(shade.clone());
+test("the delivered coast covers the terrain's drop, goes on under the sea, and stands its stacks where the water expects them", async () => {
+  for (const tier of ["high", "balanced"]) {
+    const geometry = await coastStone(tier),
+      p = geometry.attributes.position,
+      tops = STACKS.list.map(() => -Infinity),
+      waterline = STACKS.list.map(() => 0);
+    let inner = -Infinity,
+      foot = Infinity;
+    for (let i = 0; i < p.count; i++) {
+      const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)],
+        out = -coastDistance(x, z);
+      if (out < SEA.surf.reach + 2) {
+        inner = Math.max(inner, -out);
+        foot = Math.min(foot, y);
+        assert.ok(y < 1.25 + 1.6, `the shelf stays near the plain: ${y} at ${x},${z}`);
+        continue;
+      }
+      let nearest = 0,
+        distance = Infinity;
+      // The slab leans over the pillar beside it: each in its own breadths.
+      STACKS.list.forEach(([, , , half, stretch], k) => {
+        const [cx, cz] = stackWaterlineProfile(STACKS, k).center,
+          d = Math.hypot(cx - x, cz - z) / (half * stretch);
+        if (d < distance) [nearest, distance] = [k, d];
+      });
+      tops[nearest] = Math.max(tops[nearest], y - SEA.level);
+      if (Math.abs(y - SEA.level) < 0.6) waterline[nearest]++;
     }
-  }
-  assert.ok(smoothed > q.count / 4, "shallow joins do not show every triangle");
-  assert.ok(sharp, "the broken rim and real fractures keep sharp normals");
-  // More rings refine the same geology instead of moving whole ledges to
-  // different heights. Check matching sections on all five authored stacks.
-  const dense = stackGeometry({ ...STACKS, rings: STACKS.rings * 2 }),
-    section = (geometry, rings, k, r, j) => {
-      const i =
-          k * STACKS.sides * (rings * 6 + 3) +
-          (Math.min(r, rings - 1) * STACKS.sides + j) * 6 +
-          (r === rings ? 2 : 0),
-        p = geometry.attributes.position;
-      return [p.getX(i), p.getY(i), p.getZ(i)];
-    };
-  for (let k = 0; k < STACKS.list.length; k++)
-    for (let r = 0; r <= STACKS.rings; r++)
-      for (let j = 0; j < STACKS.sides; j++)
-        assert.deepEqual(
-          section(stacks, STACKS.rings, k, r, j),
-          section(dense, STACKS.rings * 2, k, r * 2, j),
-          "ledge positions follow height, not mesh density",
+    assert.ok(inner >= SHORE.shelf - 1, "the shelf reaches over the whole drop");
+    assert.ok(foot <= SEA.level - 1, "the face goes on under the sea");
+    // Slab and pillar (2 and 3) stand as one group, the slab leaning over the pillar.
+    tops[2] = Math.max(tops[2], tops[3]);
+    STACKS.list.forEach(([, , height], k) => {
+      if (k !== 3)
+        assert.ok(
+          Math.abs(tops[k] - height) < 1.6,
+          `stack ${k} stands ${tops[k]}, authored ${height}`,
         );
-  dense.dispose();
-  stacks.dispose();
-  // One material for both: the stacks ride on the cliff's mesh, and go with it.
-  const cliff = createCliff({
-      lib,
-      clock: dripClock({ value: 0 }),
-      rendering: rendering(),
-      height,
-    }),
-    [child] = cliff.mesh.children;
-  assert.equal(child.name, "estate-stacks");
-  assert.equal(child.material, cliff.material);
-  // The stacks: their own rock darker than the cliffs', a weedy band about their foot.
-  assert.ok(cliff.material.fragmentShader.includes(`float hs=vW.y-vSeaY+`));
-  // Their beds run by their own height, leaning as they do.
-  assert.ok(
-    cliff.material.fragmentShader.includes("stack=step(1.5,vC.y),up=mix(vRock.y,vC.z,stack);"),
-  );
-  // In the shade a stack's face stays darker than a cliff's, its lift for the coast's studies
-  // (a quarter) included.
-  const [cliffSky, stackSky] = CLIFF_STONE.sky;
-  assert.ok(STACKS.wet * 1.25 * (1 + stackSky) < 1 + cliffSky);
-  // Both follow the shot's exposure alike, so a dark shot's shaded rock still shows as stone; the
-  // haze that softens the stacks from inland never lies on them in the coast's own shots.
-  const [whole, follow] = CLIFF_STONE.shown,
-    rock = cliff.material.fragmentShader;
-  assert.ok(rock.includes(`*mix(1.,babelLimit.x/${whole},${follow})*(light-`));
-  assert.ok(rock.includes(`,${SEA.air.rock}*stack*(1.-coastStudy));`));
-  // Rock under the falls' and the fault's low sun is gold and no brighter.
-  const [r, g, b] = COAST_GOLD;
-  assert.ok(r > g && g > b && 0.2126 * r + 0.7152 * g + 0.0722 * b < 1);
-  assert.ok(
-    cliff.material.fragmentShader.includes(
-      `alb*=mix(1.,${STACKS.wet},stack)*mix(vec3(1.),mix(vec3(`,
-    ),
-  );
-  assert.ok(STACKS.weed > 1 && STACKS.weedTone.every((v) => v > 0.3 && v < 1));
-  // A moon sheen: broad on dry rock, tighter where it is wet, held back behind the text.
-  assert.ok(
-    cliff.material.fragmentShader.includes(
-      "c+=seaGGX(n,E,mix(.6,.18,wet),.04)*mix(.2,1.,wet)*(1.-.8*b);",
-    ),
-  );
-  assert.equal(cliff.material.uniforms.cliffRiver.value.w, 0, "no falls without a drop");
-  let freed = 0;
-  cliff.mesh.geometry.addEventListener("dispose", () => freed++);
-  child.geometry.addEventListener("dispose", () => freed++);
-  cliff.dispose();
-  assert.equal(freed, 2);
+      assert.ok(waterline[k] > 3, `stack ${k} meets the water`);
+    });
+    geometry.dispose();
+  }
 });
 
-test("the cliff shelf is the cliff's own stone, keeps the ground's UV phase and neutral root attributes, and never owns the ground", () => {
-  const ground = new MeshStandardMaterial({ color: 0x5c5048 }),
-    view = rendering();
-  let groundFreed = 0;
+test("the stacks' contact wash and mirror read one periodic profile, in JavaScript and GLSL", () => {
+  const body = stackOutlineGlsl()
+    .replace("float stackOutline(float k,float angle,float v)", "function outline(k,angle,v)")
+    .replace(/\b(sin|cos)\(/g, "Math.$1(");
+  const shader = new Function(`${body};return outline;`)();
+  STACKS.list.forEach((stack, k) => {
+    const profile = stackWaterlineProfile(STACKS, k);
+    assert.ok(profile.v > 0 && profile.v < 1 && profile.taper > 0.9);
+    assert.ok(profile.center.every(Number.isFinite));
+    assert.ok(coastDistance(...profile.center) < -10);
+    let low = Infinity,
+      high = -Infinity;
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * Math.PI * 2,
+        value = stackOutline(k, a, profile.v);
+      assert.ok(Math.abs(shader(k, a, profile.v) - value) < 1e-12);
+      assert.ok(Math.abs(stackOutline(k, a + Math.PI * 2, profile.v) - value) < 1e-12);
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+    assert.ok(low > 0.6 && high < 1.3 && high - low > 0.15, "coarse rock shape is not an ellipse");
+  });
+});
+
+test("the shelf is the coast's own stone and never owns the ground", () => {
+  const ground = new MeshStandardMaterial({ color: 0x5c5048 });
+  let groundFreed = 0,
+    ownFreed = 0;
   ground.addEventListener("dispose", () => groundFreed++);
   configureGroundShading(ground, true, { contacts: createSlateContacts() });
   const cliff = createCliff({
-      lib,
-      clock: dripClock({ value: 0 }),
-      rendering: view,
-      height: () => 1.25,
-      groundMaterial: ground,
-      drop: riverFalls(RIVER_LINE),
-    }),
-    geometry = cliff.mesh.geometry,
-    { position, uv, aCliff, slateRoot, slateShade, slatePool, slateRiverSurface } =
-      geometry.attributes,
-    ownResources = [geometry, cliff.mesh.children[0].geometry, cliff.material],
-    ownFreed = new Map(ownResources.map((resource) => [resource, 0]));
-  for (const resource of ownResources)
-    resource.addEventListener("dispose", () => ownFreed.set(resource, ownFreed.get(resource) + 1));
-  let disposed = false;
-  try {
-    // The shelf is drawn in the cliff's stone (CLIFF_STONE): the borrowed ground, lit flat
-    // under the moon, read as snow along the rim (the owner's look of 2026-10-27).
-    assert.equal(cliff.mesh.material, cliff.material);
-    assert.equal(cliff.mesh.children[0].material, cliff.material);
-    assert.notEqual(cliff.material, ground);
-    assert.ok(
-      cliff.material.uniforms.cliffRiver.value.w > 0,
-      "the rock paints the river's last run",
-    );
-    assert.equal(slateRiverSurface.itemSize, 2);
-    assert.equal(slateRiverSurface.count, position.count);
-    assert.ok(slateRiverSurface.array.every((value) => value === 0));
-    const shelfCount = (geometry.userData.coastGeometry.columns - 1) * CLIFF.shelfRows * 6;
-    for (let i = 0; i < shelfCount; i += 3) {
-      const vertices = [0, 1, 2].map((j) => geometry.index.getX(i + j));
-      assert.ok(
-        vertices.every((v) => aCliff.getY(v) === 0),
-        "the shelf lies first, flat",
-      );
-    }
-    for (const attribute of [uv, slateRoot, slateShade, slatePool])
-      assert.equal(attribute.count, position.count);
-    for (let i = 0; i < position.count; i++) {
-      assert.ok(Math.abs(uv.getX(i) - (position.getX(i) / 384 + 0.5)) < 1e-7);
-      assert.ok(Math.abs(uv.getY(i) - (0.5 - position.getZ(i) / 384)) < 1e-7);
-      assert.deepEqual(
-        [slateRoot.getX(i), slateRoot.getY(i), slateRoot.getZ(i), slateRoot.getW(i)],
-        [0, 0, 0, 1],
-      );
-    }
-    cliff.dispose();
-    disposed = true;
-    assert.equal(groundFreed, 0, "the ground material remains owned by the ground");
-    assert.ok(
-      [...ownFreed.values()].every((count) => count === 1),
-      "only the derived geometry and cliff material are released, once each",
-    );
-  } finally {
-    if (!disposed) cliff.dispose();
-    ground.dispose();
-  }
+    lib,
+    clock: dripClock({ value: 0 }),
+    rendering: rendering(),
+    groundMaterial: ground,
+    drop: riverFalls(RIVER_LINE),
+  });
+  assert.equal(cliff.mesh.material, cliff.material);
+  assert.notEqual(cliff.material, ground);
+  assert.ok(cliff.material.uniforms.cliffRiver.value.w > 0, "the rock paints the river's last run");
+  for (const resource of [cliff.mesh.geometry, cliff.material])
+    resource.addEventListener("dispose", () => ownFreed++);
+  cliff.dispose();
+  assert.equal(ownFreed, 2);
+  assert.equal(groundFreed, 0, "the ground material remains owned by the ground");
+  ground.dispose();
 });
 
 test("the river pours off the cliffs where it meets the fault, into white water at their foot", () => {
@@ -492,7 +376,7 @@ test("the river pours off the cliffs where it meets the fault, into white water 
     assert.ok(f.getY(i) >= 0 && f.getY(i) <= 2);
   }
   assert.ok(low <= SEA.level, "the sheet reaches the sea");
-  // At most the shelf's last row over the land (cliffGeometry(): 0.04 + 0.1 of its relief).
+  // At most a hand over the land.
   assert.ok(high <= 1.25 + 0.14 + FALLS.lift + 1e-6, "and starts on the shelf");
   assert.ok(coastDistance(plunge[0], plunge[1]) < 0, "it lands out at sea");
   assert.ok(Math.hypot(plunge[0] - x, plunge[1] - z) < 8, "at the cliffs' foot");
@@ -549,10 +433,11 @@ test("the moon's shadow on the coast: the rock casts it, and the cliffs, the sta
   // ground's material, receives as the plain does; the water and the falls cast none.
   assert.equal(cliff.mesh.castShadow, true);
   assert.equal(cliff.mesh.receiveShadow, true);
-  assert.equal(cliff.mesh.children[0].castShadow, true);
   assert.equal(sea.mesh.castShadow, false);
   assert.equal(falls.mesh.castShadow, false);
-  for (const { mesh, material } of [sea, cliff, falls]) {
+  // The stone's own light and shadow are baked (coast-rock.js): only the water reads the map.
+  assert.ok(!cliff.material.fragmentShader.includes("seaSun=seaShadow("));
+  for (const { mesh, material } of [sea, falls]) {
     const u = material.uniforms,
       fragment = material.fragmentShader;
     // Lent per draw: the map, its matrix and its size; off with the renderer's shadows.
@@ -573,7 +458,6 @@ test("the moon's shadow on the coast: the rock casts it, and the cliffs, the sta
     assert.ok(fragment.includes("seaSun=1.;{float sprayA=seaSpray("));
     assert.ok(fragment.includes("if(sprayA>0.)c=mix(c,"));
   }
-  assert.ok(cliff.material.fragmentShader.includes("seaSun=seaShadow(vW,n);"));
   assert.ok(falls.material.fragmentShader.includes("vec3 shadowPoint=vW,shadowNormal=n;"));
   assert.ok(falls.material.fragmentShader.includes("seaSun=seaShadow(shadowPoint,shadowNormal);"));
   assert.ok(falls.material.fragmentShader.includes("seaKeyColor*seaSun*(.25/SEA_PI+"));
@@ -635,15 +519,20 @@ test("the sea, the cliffs and the falls land with the film terrain, sink the ran
   });
   film.setActive(true);
   const height = await film.ready;
-  assert.equal(height.shore(80, 80), coastDistance(80, 80), "the walk's edge");
+  assert.equal(
+    height.shore(80, 80),
+    coastDistance(80, 80) - SHORE.shelf,
+    "until its stone stands, the walk stops short of the coast's shelf",
+  );
   const names = root.children.map((child) => child.name);
   for (const name of ["estate-sea", "estate-cliff", "estate-falls"])
     assert.ok(names.includes(name), `${name} in ${names}`);
-  // The fault's shots join the tree's list with the sea, framed from the ground's parent.
+  // The fault's shots stay out of the tree's list while the coast's stone is missing (no
+  // network here): a coast without its rock is never shown.
   const treeShots = () => DIRECTED_SHOTS.tree.map((shot) => shot.name),
     coastNames = COAST_SHOTS.map((shot) => shot.name),
     landNames = treeShots().filter((name) => !coastNames.includes(name));
-  assert.deepEqual(treeShots(), [...landNames, ...coastNames]);
+  assert.deepEqual(treeShots(), landNames);
   assert.deepEqual(
     [SEA_SINK.value.x, SEA_SINK.value.y, SEA_SINK.value.z, SEA_SINK.value.w],
     [...coastPlane(), 1],
@@ -658,9 +547,8 @@ test("the sea, the cliffs and the falls land with the film terrain, sink the ran
   assert.equal(SEA_SINK.value.w, 0);
   assert.equal(height(100, 40), 0, "the live sampler follows the borrowed ground");
   assert.equal(height.shore(80, 80), Infinity, "the inactive coast cannot constrain the walk");
-  assert.deepEqual(treeShots(), landNames, "the fault's shots leave with the sea");
   film.setActive(true);
-  assert.deepEqual(treeShots(), [...landNames, ...coastNames], "and join it again, once");
+  assert.deepEqual(treeShots(), landNames);
   assert.ok(
     meshes.every((mesh) => mesh.parent === root),
     "reuse the shore on reactivation",
@@ -752,12 +640,21 @@ test("the ranges sink past the fault in both mountain programs, off until the se
   assert.equal(silhouette.match(/uSea: SEA_SINK|uniforms\.uSea = SEA_SINK/g)?.length, 2);
   assert.equal(silhouette.match(/\$\{SINK_GLSL\}/g)?.length, 2);
   // The sea's module is the terrain chunk's own (terrain-build.js imports it), and imports
-  // only its optional texture owner: nothing first-party enters from the
+  // only its optional texture and stone owners: nothing first-party enters from the
   // entry, and what it shares with that entry is restated or lent.
   const imports = (path) =>
     [...flat(source(path)).matchAll(/import [^;]*? from "([^"]+)";/g)].map((match) => match[1]);
   assert.ok(imports("src/scene/terrain-build.js").includes("./ocean.js"));
-  assert.deepEqual(imports("src/scene/ocean.js"), ["three", "./coast-detail.js"]);
+  assert.deepEqual(imports("src/scene/ocean.js"), [
+    "three",
+    "./coast-detail.js",
+    "./coast-rock.js",
+  ]);
+  assert.deepEqual(imports("src/scene/coast-rock.js"), [
+    "three",
+    "./coast-detail.js",
+    "./coast-stand-in.js",
+  ]);
   assert.deepEqual(imports("src/scene/coast-detail.js"), ["three"]);
 });
 
@@ -831,7 +728,7 @@ test("the sea, the cliffs and the falls link with the slate's root shading and l
     );
     // One batch: the slate's stand-in beside the sea, the cliffs (with their stacks) and the falls.
     assert.equal(batches.length, 1);
-    for (const name of ["estate-sea", "estate-cliff", "estate-stacks", "estate-falls"])
+    for (const name of ["estate-sea", "estate-cliff", "estate-falls"])
       assert.ok(batches[0].includes(name), `${name} in ${batches[0]}`);
     await step(3);
     assert.deepEqual(landed(), [], "linked, but nothing lands mid-shot");
@@ -975,7 +872,7 @@ test("the reveal keeps borrowed terrain until coastal geometry, shore, sink and 
     assert.equal(r.shore().length, 3);
     assert.equal(SEA_SINK.value.w, 1);
     assert.ok(Math.abs(r.sampler(100, 40) - filmHeight(() => 0, true)(100, 40)) < 1e-10);
-    assert.equal(r.sampler.shore(80, 80), coastDistance(80, 80));
+    assert.equal(r.sampler.shore(80, 80), coastDistance(80, 80) - SHORE.shelf);
   } finally {
     await r.dispose();
   }
@@ -1235,7 +1132,7 @@ test("disposing a film with pending coastal programs settles ready and releases 
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
         if (material !== r.ground.material) resources.add(material);
     }
-    assert.equal(resources.size, 7, "four shore geometries and three owned materials");
+    assert.equal(resources.size, 6, "three shore geometries and three owned materials");
     const freed = new Map([...resources].map((resource) => [resource, 0]));
     for (const resource of resources)
       resource.addEventListener("dispose", () => freed.set(resource, freed.get(resource) + 1));

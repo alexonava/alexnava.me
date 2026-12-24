@@ -2,6 +2,7 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
+  ConstantAlphaFactor,
   CustomBlending,
   Matrix4,
   Mesh,
@@ -17,10 +18,10 @@ import {
 import {
   COAST_ALBEDO,
   COAST_DETAIL,
-  createStackLight,
   createCoastAlbedo,
   createCoastDetail,
 } from "./coast-detail.js";
+import { coastRockStub, createCoastRock } from "./coast-rock.js";
 
 // The sea beyond the fault. Only terrain-build.js imports this module, so it
 // ships in the terrain's lazy chunk and lands with the film terrain
@@ -824,52 +825,15 @@ export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, she
   };
 }
 
-// The cliffs: a shelf over the plain's last `shelf` units (it hides the
-// terrain's step, SHORE.drop), a broken lip, then the face falling
-// from the plain to `foot` below the sea, leaning out `lean` over its height
-// and broken by ledges and recesses `jag` deep (noise `cell` units along the
-// fault and `band` tall). bed: the face's beds' thickness, each standing out or
-// back by up to `ledge`, so ledges and overhangs break it; crag: its fine
-// broken relief ([along, tall, depth]); beds: the thinner beds its rock shows,
-// jointed into blocks. step: its columns' spacing along the fault; rows: the
-// face's. lip: the broken edge's teeth (their least and most height over
-// the shelf). rock: its albedo's dark and pale (strata) tones; dust: the
-// plain's dusty tone the shelf's top takes up to the break, so it meets the
-// terrain with no rim; wet: the band above the sea the spray keeps dark.
+// What the water and the falls restate of the cliffs (their stone is coast-rock.js's mesh).
+// shelfRows: the shelf's steps in from the lip, as the falls' brink counts them; rock: the
+// stone's dark and pale tones, as the sea mirrors them; wet: the band above the sea the
+// spray keeps dark.
 export const CLIFF = Object.freeze({
-  step: 0.8,
   shelfRows: 6,
-  rows: 30,
-  foot: -16,
-  lean: 2.6,
-  jag: 2.4,
-  cell: 7,
-  band: 2.6,
-  bed: 2.2,
-  ledge: 0.8,
-  crag: Object.freeze([2.3, 0.9, 0.55]),
-  beds: 1.1,
-  lip: Object.freeze([0.04, 0.48]),
-  sink: 0.35,
   rock: Object.freeze([Object.freeze([0.1, 0.09, 0.088]), Object.freeze([0.24, 0.215, 0.205])]),
-  dust: Object.freeze([0.3, 0.25, 0.25]),
   wet: 3.5,
-  buttressColumns: 24,
-  buttressRows: 12,
-  rubble: 18,
 });
-// Ribs of the broken plateau left jutting from the face (the owner's call of
-// 2026-10-17: sharp ribs below the clifftop, never rounded masses above it):
-// along-shore centre, half-width, drop (how far, in thirds, their crest falls
-// under the plain toward their broken ends) and their seaward reach. The
-// falls keep their open slot.
-export const COAST_BUTTRESSES = Object.freeze(
-  [
-    [-88, 14, 5.6, 3.8],
-    [1, 13, 7.5, 4.6],
-    [42, 16, 4.8, 4],
-  ].map(Object.freeze),
-);
 const hash = (x, y) => {
   const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
   return s - Math.floor(s);
@@ -892,67 +856,6 @@ const fbm = (x, y) =>
   0.3 * noise2(x * 2.07 + 5.1, y * 2.07 + 1.3) +
   0.15 * noise2(x * 4.3 + 9.7, y * 4.3 + 3.9);
 
-// Retain the established modest lip through the waterfall's protected collar.
-function modestLipProfile(s) {
-  const knot = (j) => j * 8 + (hash(j, 5.7) - 0.5) * 2,
-    ramp = (j) => 1.2 + 0.8 * hash(j, 8.3),
-    block = (j) =>
-      hash(j, 18.2) < 0.24
-        ? [0.65 + 0.55 * hash(j, 3.7), 0.25 + 0.2 * hash(j, 6.1)]
-        : [-0.2 + 0.13 * hash(j, 7.6), 0.65 + 0.15 * hash(j, 9.4)];
-  let j = Math.floor(s / 8);
-  if (s < knot(j)) j--;
-  else if (s >= knot(j + 1)) j++;
-  let a = block(j),
-    b = a,
-    t = 0;
-  if (s - knot(j) < ramp(j) / 2) {
-    a = block(j - 1);
-    b = block(j);
-    t = 0.5 + (s - knot(j)) / ramp(j);
-  } else if (knot(j + 1) - s < ramp(j + 1) / 2) {
-    b = block(j + 1);
-    t = 0.5 - (knot(j + 1) - s) / ramp(j + 1);
-  }
-  return a.map((v, i) => v + (b[i] - v) * t);
-}
-
-// Faulted slabs: reach, crown loss, face width and face-depth fraction.
-// Quiet 6–10-unit blocks meet over short angular ramps, independent of LOD.
-function lipProfile(s) {
-  const knot = (j) => j * 8 + (hash(j, 5.7) - 0.5) * 2,
-    ramp = (j) => 1.2 + 0.8 * hash(j, 8.3),
-    block = (j) =>
-      hash(j, 18.2) < 0.28
-        ? [
-            1.7 + 0.7 * hash(j, 3.7),
-            0.26 + 0.18 * hash(j, 6.1),
-            0.55 + 0.45 * hash(j, 7.6),
-            0.42 + 0.12 * hash(j, 9.4),
-          ]
-        : [
-            0.7 + 0.45 * hash(j, 3.7),
-            0.05 + 0.12 * hash(j, 6.1),
-            0.12 + 0.22 * hash(j, 7.6),
-            0.68 + 0.13 * hash(j, 9.4),
-          ];
-  let j = Math.floor(s / 8);
-  if (s < knot(j)) j--;
-  else if (s >= knot(j + 1)) j++;
-  let a = block(j),
-    b = a,
-    t = 0;
-  if (s - knot(j) < ramp(j) / 2) {
-    a = block(j - 1);
-    b = block(j);
-    t = 0.5 + (s - knot(j)) / ramp(j);
-  } else if (knot(j + 1) - s < ramp(j + 1) / 2) {
-    b = block(j + 1);
-    t = 0.5 - (knot(j + 1) - s) / ramp(j + 1);
-  }
-  return a.map((v, i) => v + (b[i] - v) * t);
-}
-
 // A point on the fault at along-shore s.
 function faultPoint(s) {
   const [w] = wobble(s);
@@ -968,458 +871,13 @@ function faultNormal(s, reach = 2.5) {
 }
 // The fault's along-shore coordinate at a world point.
 export const faultAlong = (x, z) => x * TX + z * TZ;
-// Analytic bedding and joint fields are shared with the rock shader. Unlike
-// noise hashes their CPU/GPU phases agree, including through layout lifts.
-export function coastBedPhase(s, y, bed = CLIFF.bed) {
-  return (
-    (y * (1 + 0.13 * Math.sin(s / 47 + 0.4)) +
-      1.1 * Math.sin(y * 0.29 + s * 0.017) +
-      1.5 * Math.sin(s / 31 + 0.7) +
-      0.45 * Math.sin(s / 9.3 + 1.1) +
-      s * 0.02 +
-      0.15 * Math.sin(y * 0.91 + s * 0.035)) /
-    bed
-  );
-}
-export function coastFracture(s, y, v) {
-  const joint = Math.floor(s / 13),
-    seam = (joint + 0.5 + 0.16 * Math.sin(joint * 1.7 + 4)) * 13 + 0.35 * Math.sin(y * 0.7 + joint),
-    width = 0.6 + 0.35 * (0.5 + 0.5 * Math.sin(joint * 2.1 + 2)),
-    end = 0.45 + 0.25 * (0.5 + 0.5 * Math.sin(joint * 0.9 + 7));
-  return (
-    (1 - smooth(0, width, Math.abs(s - seam))) * smooth(0.03, 0.15, v) * (1 - smooth(end, 0.9, v))
-  );
-}
-export const coastRockGlsl = () => `
-float coastBedPhase(float s,float y,float bed){return (y*(1.+.13*sin(s/47.+.4))+1.1*sin(y*.29+s*.017)+1.5*sin(s/31.+.7)+.45*sin(s/9.3+1.1)+s*.02+.15*sin(y*.91+s*.035))/bed;}
-float coastFracture(float s,float y,float v){float j=floor(s/13.),seam=(j+.5+.16*sin(j*1.7+4.))*13.+.35*sin(y*.7+j),width=.6+.35*(.5+.5*sin(j*2.1+2.)),end=.45+.25*(.5+.5*sin(j*.9+7.));return (1.-smoothstep(0.,width,abs(s-seam)))*smoothstep(.03,.15,v)*(1.-smoothstep(end,.9,v));}
-`;
-
-// The cliff's geometry, given the land's height at x/z (the terrain's sampler):
-// rows across the fault from the shelf's inner edge to the face's foot, every
-// `step` along it, within the terrain's square `half` (with a margin). notch:
-// the slot the falls have cut (fallsNotch()): there the face stands
-// straighter and set back, and under the river's run to the falls' brink the
-// lip sinks `sink` beneath the water.
-export function cliffGeometry(height, cliff = CLIFF, half = 190, notch = null) {
-  return finishGeometry(cliffGeometrySteps(height, cliff, half, notch));
-}
-function finishGeometry(steps) {
-  for (;;) {
-    const next = steps.next();
-    if (next.done) return next.value;
-  }
-}
-function* cliffGeometrySteps(height, cliff = CLIFF, half = 190, notch = null) {
-  // The fault's along-shore span inside the square.
-  const span = [];
-  for (let column = 0; column * cliff.step <= half * 3; column++) {
-    const s = -half * 1.5 + column * cliff.step;
-    const [w] = wobble(s),
-      x = TX * s + NX * (COAST.offset + w),
-      z = TZ * s + NZ * (COAST.offset + w);
-    if (Math.abs(x) <= half && Math.abs(z) <= half) span.push(s);
-  }
-  const shelfRows = cliff.shelfRows,
-    lipRows = 2,
-    cols = span.length,
-    rows = shelfRows + lipRows + cliff.rows;
-  const positions = new Float32Array(cols * rows * 3),
-    attrs = new Float32Array(cols * rows * 3),
-    uvs = new Float32Array(cols * rows * 2),
-    roots = new Float32Array(cols * rows * 4);
-  for (let i = 0; i < span.length; i++) {
-    const s = span[i];
-    const [ox, oz] = faultNormal(s),
-      [px, pz] = faultPoint(s),
-      slot = notch ? 1 - smooth(notch[1], notch[1] + 3, Math.abs(s - notch[0])) : 0;
-    // Across the fault: the shelf from inland to the edge, the lip, then the face.
-    const at = (off, y, row, v) => {
-      const k = (i * rows + row) * 3;
-      positions[k] = px + ox * off;
-      positions[k + 1] = y;
-      positions[k + 2] = pz + oz * off;
-      attrs.set([s, v, off], (i * rows + row) * 3);
-      uvs.set([positions[k] / 384 + 0.5, 0.5 - positions[k + 2] / 384], (i * rows + row) * 2);
-      roots[(i * rows + row) * 4 + 3] = 1;
-    };
-    const ground = (off) => height(px + ox * off, pz + oz * off);
-    const inner = -SHORE.shelf - 1.2 * fbm(s / 9, 0.3);
-    for (let r = 0; r < shelfRows; r++) {
-      const off = inner * (1 - r / shelfRows);
-      at(off, ground(off) + 0.04 + 0.12 * (r / shelfRows) * fbm(s / 3, r), r, 0);
-    }
-    // The broken edge: low teeth along it (ridged noise) and a crisp, ragged break.
-    const tooth = 1 - Math.abs(2 * fbm(s / 3.4, 7.1) - 1),
-      top =
-        ground(-1) +
-        (cliff.lip[0] + (cliff.lip[1] - cliff.lip[0]) * tooth) * (1 - slot) +
-        0.05 * slot,
-      bevel = 0.25 + 0.35 * fbm(s / 1.1, 2),
-      // Under the river's run to the falls' brink the lip sinks beneath the
-      // water; beside it the rock stays, the banks its edges tuck under.
-      under = (off) => {
-        if (!notch || notch.length < 7) return 0;
-        const [, , lx, lz, hx, hz, half] = notch,
-          across = Math.abs((px + ox * off - lx) * -hz + (pz + oz * off - lz) * hx) / half;
-        return cliff.sink * (1 - smooth(0.75, 0.95, across));
-      };
-    at(-0.9, top - under(-0.9), shelfRows, 0);
-    at(bevel, top - 0.35 - 0.5 * fbm(s / 2.3, 4.2) - under(bevel), shelfRows + 1, 0.02);
-    // A bed's step out (or back), varying along the fault.
-    const bedOut = (b) =>
-      (hash(b, 3.3) - 0.5) *
-      2 *
-      cliff.ledge *
-      (0.4 + 0.6 * fbm(s / 11, b * 0.37)) *
-      smooth(0.28, 0.58, noise2(s / 15, b * 0.7));
-    for (let r = 0; r < cliff.rows; r++) {
-      const v = (r + 1) / cliff.rows,
-        y = top - 0.6 + (cliff.foot - top + 0.6) * v ** 0.9,
-        jag = cliff.jag * (fbm(s / cliff.cell, y / cliff.band) - 0.5) * 2,
-        // The beds dip gently along the fault; each meets the next over its top fifth.
-        dip = coastBedPhase(s, y, cliff.bed),
-        bed = Math.floor(dip),
-        ledge = bedOut(bed) + (bedOut(bed + 1) - bedOut(bed)) * smooth(0.8, 1, dip - bed),
-        crag = cliff.crag[2] * (fbm(s / cliff.crag[0], y / cliff.crag[1]) - 0.5) * 2,
-        fissure = coastFracture(s, y, v);
-      at(
-        0.2 +
-          cliff.lean * v * (1 - 0.8 * slot) +
-          (jag + ledge + crag - fissure * 0.8) * (0.35 + 0.65 * Math.min(1, v * 3)) * (1 - slot) -
-          1.2 * slot * Math.min(1, v * 4),
-        y,
-        shelfRows + lipRows + r,
-        v,
-      );
-    }
-    // Construct the established lip first, retaining its exact outer-neighbour
-    // geometry about the waterfall before blending in stronger fractures.
-    const modestDry = notch ? Math.abs(s - notch[0]) - notch[1] - 3 - 1.2 : Infinity;
-    if (modestDry > 0) {
-      const [off, fraction] = modestLipProfile(s),
-        strength = Math.min(1, modestDry / 2),
-        crest = positions[(i * rows + shelfRows) * 3 + 1],
-        face = top - 0.6 + (cliff.foot - top + 0.6) * (1 / CLIFF.rows) ** 0.9,
-        y = crest + (face - crest) * fraction,
-        move = (row, offset, level, v) => {
-          at(offset, level, row, v);
-          const k = (i * rows + row) * 3,
-            x = positions[k],
-            z = positions[k + 2],
-            [, slope] = wobble(faultAlong(x, z)),
-            push = Math.max(0, coastDistance(x, z) - 0.2799) * Math.sqrt(1 + slope * slope);
-          positions[k] = x + NX * push;
-          positions[k + 2] = z + NZ * push;
-          attrs[k + 2] = offset + push * (NX * ox + NZ * oz);
-          uvs.set([positions[k] / 384 + 0.5, 0.5 - positions[k + 2] / 384], (i * rows + row) * 2);
-        },
-        bevelY = positions[(i * rows + shelfRows + 1) * 3 + 1];
-      move(shelfRows + 1, bevel + (off - bevel) * strength, bevelY + (y - bevelY) * strength, 0.02);
-      for (let r = 0; (r + 1) / cliff.rows < 0.12; r++) {
-        const v = (r + 1) / cliff.rows,
-          row = shelfRows + lipRows + r,
-          k = (i * rows + row) * 3;
-        move(row, attrs[k + 2] + (off - bevel) * strength * (1 - v / 0.12), positions[k + 1], v);
-      }
-    }
-    // Leave the inner shelf and the river's entire feather intact.
-    // An extra coarsest column keeps the full 1.2-unit collar's incident
-    // normals stable too. The same world-space band is used on both tiers.
-    const dry = notch ? Math.abs(s - notch[0]) - notch[1] - 3 - 1.2 - 1.2001 : Infinity;
-    if (dry > 0) {
-      const [reach, cut, width, fraction] = lipProfile(s),
-        strength = Math.min(1, dry / 2),
-        crown = (i * rows + shelfRows) * 3,
-        innerCrown = crown - 3,
-        faceCrown = crown + 3,
-        crest = positions[crown + 1],
-        // A fixed point on the continuous face, not the current LOD's first
-        // row, gives both tiers the same slab height and keeps row7 above row8.
-        face = top - 0.6 + (cliff.foot - top + 0.6) * (1 / CLIFF.rows) ** 0.9,
-        oldD = coastDistance(positions[crown], positions[crown + 2]),
-        innerD = coastDistance(positions[innerCrown], positions[innerCrown + 2]),
-        slope = (crest - positions[innerCrown + 1]) / (innerD - oldD),
-        // A crown already lower than its inner neighbour must lose enough
-        // height that extending it cannot lift the old walk-side top plane.
-        loss = Math.max(cut, Math.max(0, -slope) * reach),
-        scale = Math.min(1, Math.max(0, crest - face - 0.36) / loss),
-        out = reach * scale,
-        targetCrest = crest - loss * scale,
-        targetX = positions[crown] + NX * out,
-        targetZ = positions[crown + 2] + NZ * out,
-        targetFace = Math.max(
-          face + 0.12,
-          Math.min(targetCrest - 0.12, targetCrest + (face - targetCrest) * fraction),
-        ),
-        dx = targetX + NX * width - positions[faceCrown],
-        dz = targetZ + NZ * width - positions[faceCrown + 2],
-        move = (row, x, level, z, project) => {
-          const k = (i * rows + row) * 3,
-            [, slope] = wobble(faultAlong(x, z)),
-            // Keep even a collapsed ledge outside the walk's body. A tiny
-            // margin retains d <= .28 after storing world positions as floats.
-            push = project
-              ? Math.max(0, coastDistance(x, z) - 0.2799) * Math.sqrt(1 + slope * slope)
-              : 0;
-          positions[k] = x + NX * push;
-          positions[k + 1] = level;
-          positions[k + 2] = z + NZ * push;
-          attrs[k + 2] = (positions[k] - px) * ox + (positions[k + 2] - pz) * oz;
-          uvs.set([positions[k] / 384 + 0.5, 0.5 - positions[k + 2] / 384], (i * rows + row) * 2);
-        },
-        bevelY = positions[(i * rows + shelfRows + 1) * 3 + 1];
-      // N preserves faultAlong and decreases coastDistance exactly. Never
-      // project this fading crown: its original D is above the face limit.
-      move(
-        shelfRows,
-        positions[crown] + NX * out * strength,
-        crest + (targetCrest - crest) * strength,
-        positions[crown + 2] + NZ * out * strength,
-        false,
-      );
-      move(
-        shelfRows + 1,
-        positions[faceCrown] + dx * strength,
-        bevelY + (targetFace - bevelY) * strength,
-        positions[faceCrown + 2] + dz * strength,
-        true,
-      );
-      for (let r = 0; (r + 1) / cliff.rows < 0.12; r++) {
-        const v = (r + 1) / cliff.rows,
-          row = shelfRows + lipRows + r,
-          k = (i * rows + row) * 3;
-        const blend = strength * (1 - v / 0.12);
-        move(row, positions[k] + dx * blend, positions[k + 1], positions[k + 2] + dz * blend, true);
-      }
-    }
-    if (i % 8 === 7) yield;
-  }
-  const indices = new Uint32Array((cols - 1) * (rows - 1) * 6);
-  const shelfCount = (cols - 1) * shelfRows * 6;
-  let topIndex = 0,
-    faceIndex = shelfCount;
-  for (let i = 0; i < cols - 1; i++) {
-    for (let r = 0; r < rows - 1; r++) {
-      const a = i * rows + r,
-        b = a + 1,
-        c = a + rows,
-        d = c + 1;
-      const k = r < shelfRows ? topIndex : faceIndex;
-      indices.set([a, c, b, b, c, d], k);
-      if (r < shelfRows) topIndex += 6;
-      else faceIndex += 6;
-    }
-    if (i % 8 === 7) yield;
-  }
-  // Added rock stays wholly seaward of the walk's body. Projection along N
-  // keeps the fault coordinate unchanged, so this bound is exact at cusps too.
-  const extra = [],
-    marks = [],
-    extraUv = [],
-    extraIndices = [],
-    parts = [];
-  const vertex = (x, y, z, v) => {
-    const s = faultAlong(x, z),
-      [, slope] = wobble(s),
-      push = Math.max(0, coastDistance(x, z) - 0.28) * Math.sqrt(1 + slope * slope),
-      px = Math.fround(x + NX * push),
-      pz = Math.fround(z + NZ * push),
-      index = cols * rows + extra.length / 3;
-    extra.push(px, y, pz);
-    marks.push(s, v, Math.max(0.1, -coastDistance(px, pz)));
-    extraUv.push(px / 384 + 0.5, 0.5 - pz / 384);
-    return index;
-  };
-  const open = (s, reach = 0) => !notch || Math.abs(s - notch[0]) >= notch[1] + 3 + reach;
-  for (const [centre, width, rise, out] of COAST_BUTTRESSES) {
-    if (
-      !cliff.buttressColumns ||
-      !cliff.buttressRows ||
-      !open(centre, width + out + 2.5) ||
-      !span.length ||
-      centre - width < span[0] ||
-      centre + width > span.at(-1)
-    )
-      continue;
-    const first = cols * rows + extra.length / 3,
-      sections = [],
-      columns = cliff.buttressColumns,
-      levels = cliff.buttressRows;
-    for (let column = 0; column <= columns; column++) {
-      const t = column / columns,
-        s = centre + (t * 2 - 1) * width,
-        [px, pz] = faultPoint(s),
-        [ox, oz] = faultNormal(s),
-        // Steep, ragged ends: the rib breaks off, it never rounds over.
-        envelope =
-          smooth(0, 0.09, t) * (1 - smooth(0.91, 1, t)) * (0.78 + 0.22 * fbm(s / 1.7, 3.1)),
-        ground = height(px, pz),
-        split = (1 - smooth(0.5, 1.4, Math.abs(s - centre + 3))) * envelope,
-        // The crest stays below the clifftop (`rise` at most), jagged along the rib
-        // and dropping toward its broken ends.
-        crest =
-          ground -
-          0.5 -
-          rise * 0.32 * (1 - envelope) -
-          1.1 * fbm(s / 2.1, 8.3) -
-          0.5 * Math.abs(2 * fbm(s / 0.9, 2.7) - 1) -
-          split * 1.1,
-        section = [],
-        at = (off, y, v) => section.push(vertex(px + ox * off, y, pz + oz * off, v));
-      // A broken crown under the lip, its seaward edge stepping down: solid rock
-      // jutting from the face, not a thin fin, nor a mass over the plain.
-      at(0.6, crest - 0.3, 0);
-      at(0.9, crest - 0.05, 0);
-      at(1.4 + envelope * 0.5, crest - 0.2 * envelope - 0.35 * fbm(s / 1.3, 5.7), 0);
-      at(1.5 + envelope * (out + 0.8), crest - 0.55 * envelope - 0.5 * fbm(s / 1.1, 6.2), 0);
-      for (let r = 1; r <= levels; r++) {
-        const v = r / levels,
-          y = crest + (cliff.foot - crest) * v,
-          bed = coastBedPhase(s, y, cliff.bed),
-          b = Math.floor(bed),
-          fullness = (n) => (hash(n, centre) - 0.5) * 0.7 * smooth(0.25, 0.65, noise2(s / 9, n)),
-          ledge = fullness(b) + (fullness(b + 1) - fullness(b)) * smooth(0.75, 1, bed - b),
-          fissure =
-            (1 - smooth(0.5, 1.4, Math.abs(s - centre + 3 + 0.3 * Math.sin(y)))) *
-            (1 - smooth(0.4, 0.85, v));
-        at(
-          1.5 +
-            envelope *
-              (out +
-                0.8 +
-                1.4 * Math.sin((v * Math.PI) / 2) +
-                ledge -
-                fissure * 0.8 +
-                0.35 * (fbm(s / 3, y / 2) - 0.5)),
-          y,
-          v,
-        );
-      }
-      at(0.6, cliff.foot, 1);
-      sections.push(section);
-      if (column % 8 === 7) yield;
-    }
-    const n = sections[0].length;
-    for (let c = 0; c < columns; c++)
-      for (let r = 0; r < n; r++) {
-        const next = (r + 1) % n,
-          a = sections[c][r],
-          b = sections[c][next],
-          d = sections[c + 1][r],
-          e = sections[c + 1][next];
-        extraIndices.push(a, d, b, b, d, e);
-      }
-    // End caps close the attached fragments, including their submerged backs.
-    for (const c of [0, columns])
-      for (let r = 1; r < n - 1; r++) {
-        const face = [sections[c][0], sections[c][r], sections[c][r + 1]];
-        extraIndices.push(...(c === 0 ? face : face.reverse()));
-      }
-    parts.push({
-      kind: "buttress",
-      along: centre,
-      first,
-      count: cols * rows + extra.length / 3 - first,
-      columns,
-      rows: n,
-    });
-  }
-  // A few detached fragments seat the face in its wash, not a repeated apron.
-  for (let k = 0; k < cliff.rubble; k++) {
-    const s = -119 + k * 13.1 + 3 * hash(k, 8),
-      size = 0.45 + hash(k, 5) * 1.05;
-    if (!open(s, size * 2) || !span.length || s < span[0] || s > span.at(-1)) continue;
-    const [px, pz] = faultPoint(s),
-      [ox, oz] = faultNormal(s),
-      out = 4 + 3 * hash(k, 2),
-      first = cols * rows + extra.length / 3,
-      rings = [],
-      sides = 7;
-    if (!open(faultAlong(px + ox * out, pz + oz * out), size * 2)) continue;
-    for (let r = 0; r < 3; r++) {
-      const v = r / 2,
-        ring = [];
-      for (let j = 0; j < sides; j++) {
-        const a = (j / sides) * Math.PI * 2,
-          radius =
-            size * (r === 1 ? 1 : 0.55) * (0.8 + 0.3 * noise2(k * 3 + Math.cos(a), Math.sin(a))),
-          x = px + ox * out + Math.cos(a) * radius * 1.4,
-          z = pz + oz * out + Math.sin(a) * radius;
-        ring.push(
-          vertex(x, SEA.level - size + v * size * 2 + 0.12 * size * Math.sin(a * 2 + k), z, 0.85),
-        );
-      }
-      rings.push(ring);
-    }
-    for (let r = 0; r < 2; r++)
-      for (let j = 0; j < sides; j++) {
-        const next = (j + 1) % sides,
-          a = rings[r][j],
-          b = rings[r][next],
-          c = rings[r + 1][j],
-          d = rings[r + 1][next];
-        extraIndices.push(a, c, b, b, c, d);
-      }
-    for (const r of [0, 2])
-      for (let j = 1; j < sides - 1; j++) {
-        const face = [rings[r][0], rings[r][j], rings[r][j + 1]];
-        extraIndices.push(...(r === 2 ? face.reverse() : face));
-      }
-    parts.push({ kind: "rubble", along: s, first, count: sides * 3 });
-    if (k % 4 === 3) yield;
-  }
-  yield;
-  const join = (base, added) => {
-    const result = new Float32Array(base.length + added.length);
-    result.set(base);
-    result.set(added, base.length);
-    return result;
-  };
-  const extraRoots = new Float32Array((extra.length / 3) * 4);
-  for (let i = 3; i < extraRoots.length; i += 4) extraRoots[i] = 1;
-  const allIndices = new Uint32Array(indices.length + extraIndices.length);
-  allIndices.set(indices);
-  allIndices.set(extraIndices, indices.length);
-  const geometry = new BufferGeometry();
-  let finished = false;
-  try {
-    geometry.setAttribute("position", new BufferAttribute(join(positions, extra), 3));
-    geometry.setAttribute("aCliff", new BufferAttribute(join(attrs, marks), 3));
-    // The shelf shares the ground's complete material and UV phase. Neutral
-    // root attributes leave the estate's root treatment away from the fault.
-    geometry.setAttribute("uv", new BufferAttribute(join(uvs, extraUv), 2));
-    geometry.setAttribute("slateRoot", new BufferAttribute(join(roots, extraRoots), 4));
-    geometry.setAttribute(
-      "slateShade",
-      new BufferAttribute(new Float32Array(cols * rows * 3 + extra.length), 3),
-    );
-    geometry.setAttribute(
-      "slatePool",
-      new BufferAttribute(new Float32Array(cols * rows + extra.length / 3), 1),
-    );
-    geometry.setIndex(new BufferAttribute(allIndices, 1));
-    geometry.addGroup(0, shelfCount, 0);
-    geometry.addGroup(shelfCount, allIndices.length - shelfCount, 1);
-    geometry.userData.coastGeometry = { columns: cols, rows, baseVertices: cols * rows, parts };
-    yield;
-    geometry.computeVertexNormals();
-    finished = true;
-    return geometry;
-  } finally {
-    if (!finished) geometry.dispose();
-  }
-}
-
 // What the break left standing off the cliffs: sea stacks (remnants of the
 // plateau, their caps at about its height) and tilted slabs (blocks that fell
 // and rose on one edge), all dark with spray. Each: [along the fault (s), out
 // (seaward of it), height (along its axis above the sea), half-thickness,
 // stretch (its length over its thickness; past 2 a slab), lean (degrees), turn
 // (degrees: the lean's heading off the fault's seaward normal)]. base: how far
-// under the sea each stands from; sides, rings: the faceted prism each is; bed:
-// its beds' thickness, each a little fuller or leaner than the next;
-// surf: how far its white water reaches; wet: its rock's share of the cliffs'
+// under the sea each stands from; surf: how far its white water reaches; wet: its rock's share of the cliffs'
 // albedo, so seen through the mist it never stands paler than the sea; weed,
 // weedTone: the weedy band the tides keep about its foot (its top over the
 // sea, its tint).
@@ -1434,56 +892,11 @@ export const STACKS = Object.freeze({
     ].map((stack) => Object.freeze(stack)),
   ),
   base: 6,
-  sides: 24,
-  rings: 36,
-  bed: 1.8,
   surf: 3.5,
   wet: 0.6,
   weed: 3,
   weedTone: Object.freeze([0.55, 0.6, 0.42]),
 });
-const COAST_GEOMETRY = Object.freeze({
-  high: Object.freeze({ cliff: CLIFF, stacks: STACKS, maxTriangles: 45000 }),
-  balanced: Object.freeze({
-    cliff: Object.freeze({
-      ...CLIFF,
-      step: 1.2,
-      rows: 20,
-      buttressColumns: 16,
-      buttressRows: 8,
-      rubble: 12,
-    }),
-    stacks: Object.freeze({ ...STACKS, sides: 16, rings: 24 }),
-    maxTriangles: 25000,
-  }),
-});
-// Both tiers sample the same fields; density changes never redraw the geology.
-export const coastGeometrySettings = (tier = "high") =>
-  COAST_GEOMETRY[tier] ?? COAST_GEOMETRY.balanced;
-
-// The film's existing slice scheduler prepares this exact pair while detached.
-// Closing the iterator frees completed or partly packed geometry; a successful
-// return transfers both buffers to the coastal owner, with no later rebuild.
-export function* coastGeometrySteps(height, tier = "high", drop = null, sculpt = null) {
-  const settings = coastGeometrySettings(tier),
-    notch = fallsNotch(drop);
-  let cliff,
-    stacks,
-    finished = false;
-  try {
-    cliff = yield* cliffGeometrySteps(height, settings.cliff, 190, notch);
-    yield;
-    stacks = yield* stackGeometrySteps(settings.stacks, SEA.level, sculpt);
-    finished = true;
-    return { cliff, stacks };
-  } finally {
-    if (!finished) {
-      cliff?.dispose();
-      stacks?.dispose();
-    }
-  }
-}
-
 // A stack's frame: its waterline centre c (x/z) and axes U (its length,
 // level), Y (up its lean) and W (its thickness, tipped with it), and how far
 // its waterline section stretches along the lean's heading h.
@@ -1532,166 +945,6 @@ export function stackWaterlineProfile(stacks, k) {
       frame.c[1] + frame.U[2] * du + frame.h[1] * dw * frame.tilt,
     ],
   };
-}
-
-// The stacks' fractured geometry (shallow joins smooth, deep creases sharp), with the cliff's
-// attributes: around each (for its grain), a stack's mark (2: past the face's
-// 0 to 1, so it takes STACKS.wet), and across (1: none of the shelf's dust).
-export function stackGeometry(stacks = STACKS, level = SEA.level) {
-  return finishGeometry(stackGeometrySteps(stacks, level));
-}
-function* stackGeometrySteps(stacks = STACKS, level = SEA.level, sculpt = null) {
-  const positions = [],
-    attrs = [],
-    normals = [],
-    crease = Math.cos(Math.PI / 6),
-    edgeA = new Vector3(),
-    edgeB = new Vector3(),
-    average = new Vector3();
-  if (sculpt) yield* sculpt(positions, attrs, normals);
-  else
-    for (let k = 0; k < stacks.list.length; k++) {
-      const stack = stacks.list[k];
-      const [, , height, half, stretch] = stack,
-        { c, U, Y, W } = stackFrame(stack),
-        { base, sides, rings } = stacks,
-        slab = stretch > 2;
-      const point = (lu, ly, lw) => [
-        c[0] + U[0] * lu + Y[0] * ly + W[0] * lw,
-        level + U[1] * lu + Y[1] * ly + W[1] * lw,
-        c[1] + U[2] * lu + Y[2] * ly + W[2] * lw,
-      ];
-      // Ring r's points: a ragged section (broad lumps and fine fractures, so the
-      // outline never reads as a polygon, even veiled in mist), its middle
-      // wandering, ledged now and then, a stack tapering up. Broad ledges follow
-      // height, independent of tessellation, and end unevenly around the rock.
-      const ring = (r) => {
-        const v = r / rings,
-          ly = -base + (height + base) * v,
-          taper = slab ? 1 : 1 - 0.28 * v * v,
-          ledge = smooth(0.42, 0.7, fbm(k * 3.1, v * 3)),
-          // Its beds, by height: each a little fuller or leaner, meeting over its top fifth.
-          du = (fbm(k * 5.3, v * 3.1) - 0.5) * half * stretch * 0.35,
-          dw = (fbm(k * 6.1 + 2, v * 3.1) - 0.5) * half * 0.35;
-        const points = [...Array(sides).keys()].map((j) => {
-          const a = (j / sides) * 2 * Math.PI,
-            ca = Math.cos(a),
-            sa = Math.sin(a),
-            bedAt = (ly + 9 * k + 0.35 * sa) / stacks.bed,
-            bi = Math.floor(bedAt),
-            full = (b) =>
-              1 +
-              0.16 *
-                (hash(k * 17 + b, 8.1) - 0.5) *
-                smooth(0.2, 0.65, noise2(k * 3 + ca, b * 0.7 + sa)),
-            bed = full(bi) + (full(bi + 1) - full(bi)) * smooth(0.8, 1, bedAt - bi),
-            cover = smooth(
-              0.3,
-              0.7,
-              noise2(k * 7.2 + Math.cos(a) * 1.3, Math.sin(a) * 1.3 + v * 1.1),
-            ),
-            rad =
-              (stackOutline(k, a, v) +
-                0.12 * (fbm(k * 13 + ca * 1.8, v * 4.1 + sa * 1.8) - 0.5) +
-                0.06 * (noise2(k * 31 + ca * 3.1, v * 9.3 + sa * 3.1) - 0.5)) *
-              taper *
-              bed *
-              (1 - 0.12 * ledge * cover),
-            // The top ring is broken: its points stand at ragged heights.
-            crown =
-              smooth(0.78, 1, v) *
-              ((fbm(k * 7 + ca * 1.3, 5.1 + sa * 1.3) - 0.5) * (slab ? 5 : 3.4) +
-                (k === 3 ? 1.8 * Math.cos(2 * (a - 0.4)) - 1.1 : 0));
-          return {
-            p: point(
-              du + Math.cos(a) * half * stretch * rad,
-              ly + crown,
-              dw + Math.sin(a) * half * rad,
-            ),
-            arc: k * 50 + a * half * (1 + stretch),
-            up: ly + crown,
-          };
-        });
-        // The last column closes on the first point, its grain carried on round
-        // (no seam); it shades as that point.
-        points.forEach((point) => (point.key = point));
-        return [
-          ...points,
-          {
-            p: points[0].p,
-            arc: k * 50 + 2 * Math.PI * half * (1 + stretch),
-            up: points[0].up,
-            key: points[0],
-          },
-        ];
-      };
-      const faces = [],
-        adjoining = new Map();
-      const face = (a, b, d) => {
-        edgeA.fromArray(b.p).sub(edgeB.fromArray(a.p));
-        edgeB.fromArray(d.p).sub(average.fromArray(a.p));
-        const points = [a, b, d],
-          normal = edgeA.cross(edgeB).normalize().clone();
-        faces.push({ points, normal });
-        points.forEach((vertex) => {
-          const { p, arc, up } = vertex;
-          positions.push(...p);
-          // Its height up the stack itself (always past 1), so its beds lean as it does.
-          attrs.push(arc, 2, 1 + stacks.base + Math.max(up, -stacks.base));
-          const key = vertex.key ?? vertex;
-          if (!adjoining.has(key)) adjoining.set(key, []);
-          adjoining.get(key).push(normal);
-        });
-      };
-      let below = ring(0);
-      for (let r = 1; r <= rings; r++) {
-        const above = ring(r);
-        for (let j = 0; j < sides; j++) {
-          face(below[j], below[j + 1], above[j]);
-          face(below[j + 1], above[j + 1], above[j]);
-        }
-        below = above;
-        if (r % 2 === 0) yield;
-      }
-      // The cap: broken, a little domed.
-      // Its peak follows the top ring's wandering middle. Separate vertices
-      // keep the cap's broken rim sharp even where a side join is shallow.
-      const rim = below.slice(0, sides),
-        mid = [0, 1, 2].map((i) => rim.reduce((sum, { p }) => sum + p[i], 0) / sides),
-        top = {
-          p: [mid[0], mid[1] + (k === 3 ? -2.1 : 0.4 * fbm(k, 9.1)) * Y[1], mid[2]],
-          arc: k * 50,
-          up: rim.reduce((sum, { up }) => sum + up, 0) / sides,
-        },
-        cap = rim.map(({ p, arc, up }) => ({ p, arc, up }));
-      cap.push({ p: cap[0].p, arc: below[sides].arc, up: cap[0].up, key: cap[0] });
-      for (let j = 0; j < sides; j++) face(cap[j], cap[j + 1], top);
-      yield;
-      for (let i = 0; i < faces.length; i++) {
-        const { points, normal } = faces[i];
-        for (const vertex of points) {
-          average.set(0, 0, 0);
-          for (const other of adjoining.get(vertex.key ?? vertex))
-            if (normal.dot(other) >= crease) average.add(other);
-          average.normalize();
-          normals.push(average.x, average.y, average.z);
-        }
-        if (i % 96 === 95) yield;
-      }
-    }
-  yield;
-  const geometry = new BufferGeometry();
-  let finished = false;
-  try {
-    geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-    geometry.setAttribute("aCliff", new BufferAttribute(new Float32Array(attrs), 3));
-    geometry.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
-    yield;
-    finished = true;
-    return geometry;
-  } finally {
-    if (!finished) geometry.dispose();
-  }
 }
 
 // The falls in the sea's mirror (seaFragment(), its ray Rt from P): a plane across
@@ -1780,45 +1033,53 @@ if(uMist.w>0.)c=mix(c,uMist.rgb,uMist.w*(1.-smoothstep(-2.,10.,-seaCoast(vW.xz))
 // shelf's tops, and the bedrock inland of them (terrain-build.js shadeCoastBedrock()).
 export const COAST_GOLD = Object.freeze([1.05, 0.86, 0.62]);
 
-// The cliffs' stone (the owner's pick of 2026-10-27, bedrock at the coast): the shelf keeps
-// only `dust` of the plain's dust at its break, so the rock's own beds run to the rim, and the
-// stone is darker, `tone` of its albedo, its tops darker still (`top`). beds: how far the broad
-// and the thin beds' own tones part. sky, bounce: what a face under the high key takes besides:
-// that much more of the sky's light [cliffs, stacks], and this share of the key's own light off
-// the lit shelf and the water; the first in `fill`'s tint, warmed by the lit ground about, and by
-// the shot's own exposure (`shown`: [the highlight limit where that share is whole, how far it
-// follows]), so shaded rock shows as stone in the darkest shot too, without haze.
-// rake: under a low sun that rakes the stone (The falls,
-// Over the fault), [its tops' tone, their relief's share, so no pit in them falls black, that much
-// more of the sky's light on them, and at least this share of it on the stacks under any sun].
-export const CLIFF_STONE = Object.freeze({
-  dust: 0.15,
-  tone: 0.7,
-  top: 0.8,
-  beds: Object.freeze([0.42, 0.34]),
-  sky: Object.freeze([1.6, 2.4]),
-  shown: Object.freeze([1.95, 0.75]),
-  fill: Object.freeze([0.98, 1.01, 0.84]),
-  bounce: 0.14,
-  rake: Object.freeze([1, 0.55, 0.45, 0.4]),
+// The coast's stone (coast-rock.js): its light is baked, so nothing here lights it again. knee: a
+// stored value s is light knee*s*s/(1-s*s). low: the key's height that parts the two suns.
+// contrast, exposure: the low sun's light was graded at the first contrast and the shot is at the
+// other; the stone alone makes up the difference. air: the thin air of the low sun's picture, per
+// foot, with the salt mist's strength and height; airColour, airSun: its colours; airFoot: how much
+// of it clears off the wet foot, and up to what height. sharpen: the maps are read a little sharper
+// than their footprint face-on, a little softer where a face turns edge-on. grain: how far the
+// scan's colour shows, close to the lens only.
+export const ROCK_LOOK = Object.freeze({
+  knee: 0.15,
+  low: Object.freeze([0.14, 0.18]),
+  contrast: Object.freeze([1.9, 1.75]),
+  exposure: 0.549,
+  air: Object.freeze([0.0074, 0.034, 2.6]),
+  airColour: Object.freeze([0.376, 0.241, 0.214]),
+  airSun: Object.freeze([0.09, 0.038, 0.007]),
+  airFoot: Object.freeze([0.7, 1.6]),
+  sharpen: Object.freeze([-0.5, 0.4]),
+  grain: 0.45,
+  // How much of the scan's own hue its grain keeps; the relief of the plain's own detail map near the lens.
+  scanHue: 0.3,
+  relief: 0.5,
+  // Feet from the lens at which that grain and relief begin to fade, and are gone: the land has them, the stacks
+  // stand past it in their own baked detail.
+  near: Object.freeze([45, 74]),
+  // The land's level top beside the stacks' light: under the low sun, by day, and wet with the plain's soil at the seam.
+  top: Object.freeze([0.62, 0.8]),
+  // Feet in from the fault: the plain's soil begins to lie over the shelf, and covers it (STONE_SEAT). Nearer the
+  // fault the ground, on its wide cells, may already be falling to the sea.
+  soil: Object.freeze([7.4, 9.7]),
+  stain: 0.42,
 });
 
-function cliffFragment(cliff, lib) {
-  const [dark, pale] = cliff.rock;
+function cliffFragment(lib) {
   return `#define SEA_PI 3.1415927
 uniform float seaTime;
 uniform vec4 uMist, babelFlash, cliffRiver;
 uniform vec2 cliffFlow;
-uniform sampler2D coastDetail;
-uniform float coastDetailOn;
+uniform sampler2D rockCoast, rockCoastHue, rockDay, rockDayHue;
 uniform sampler2D coastAlbedo;
-uniform float coastAlbedoOn;
-uniform sampler2D stackLight;
-uniform float stackLightOn;
+uniform sampler2D coastDetail;
+uniform float coastAlbedoOn, coastDetailOn, rockOn;
 uniform mat4 projectionMatrix;
 varying vec3 vW, vN, vRock;
+varying float vSeam;
+varying vec2 vRockUv;
 varying vec4 vSlateClip;
-varying vec3 vC;
 varying float vSeaY;
 ${lib.SLATE_TEXT_GUARD}
 ${lib.HIGHLIGHT_GLSL}
@@ -1826,133 +1087,56 @@ ${ENV_PARS}
 ${NOISE_GLSL}
 ${sprayGlsl(FALLS)}
 ${coastGlsl()}
-${coastRockGlsl()}
+vec3 rockScan(vec2 p,vec2 px,vec2 py){vec3 a=textureGrad(coastAlbedo,p,px,py).rgb/${glslVec(...COAST_ALBEDO.mean)};return mix(vec3(dot(a,vec3(.2126,.7152,.0722))),a,${glsl(ROCK_LOOK.scanHue)});}
 void main(){
-vec3 n=normalize(vN);
-// The moon's shadow: the cliffs' ledges, ribs and walls, and the stacks, cast it, soft-edged on a
-// face that meets the falls' and the fault's low sun squarely.
-if(coastStudy>.5&&seaKey.y>.14&&dot(n,seaKey)>.45)seaShadowStep=3.;
-seaSun=seaShadow(vW,n);
-// The rock: beds of uneven thickness dipping along the fault, each jointed into
-// blocks (their own tone and facet, dark cracks between them, a lip catching the
-// light over a shadowed underside), fractures and grain over all and across the
-// top. Detail finer than the pixel fades to its mean.
-float top=smoothstep(.55,.85,n.y),side=1.-top,rake=smoothstep(.1,.2,seaKey.y)*(1.-smoothstep(.28,.42,seaKey.y));
-// The stacks (vC.y 2) are toppled blocks: their beds run by their own height, leaning as they do.
-float stack=step(1.5,vC.y),up=mix(vRock.y,vC.z,stack);
-// Along the face; round a rib's flanks, which run out to sea, the way out carries it on, so
-// the grain never smears where the along-shore line stands still.
-float run=vC.x-(1.-stack)*side*max(vC.z,0.)*clamp(1.6*dot(vN.xz,${glslVec(TX, TZ)}),-1.,1.);
-vec2 q=mix(vec2(run/3.,up/1.3),vRock.xz/2.2,top);
-float px=max(fwidth(run),fwidth(up)),f1=1.-smoothstep(.35,1.1,px/1.3),f2=1.-smoothstep(.35,1.1,px*3.1/1.3),f3=1.-smoothstep(.35,1.1,px*9.7/1.3);
-// Each noise only where the pixel can still show it: past that it is its mean either way.
-vec3 n1=vec3(0.),n2=n1,n3=n1;if(f1>0.)n1=seaNoiseD(q);if(f2>0.)n2=seaNoiseD(q*3.1+7.);if(f3>0.)n3=seaNoiseD(q*9.7+3.);
-n1=vec3(mix(.5,n1.x,f1),n1.yz*f1);n2=vec3(mix(.5,n2.x,f2),n2.yz*f2);n3=vec3(mix(.5,n3.x,f3),n3.yz*f3);
-float yb=coastBedPhase(vC.x,up,${glsl(cliff.bed)});
-// Weathering eats into each bed at different rates. Break up the seams
-// with the same band-limited noise as the worn faces, without moving the lip.
-yb+=(1.-stack)*side*(.23*(n1.x-.5)+.09*(n2.x-.5)+.036*(n3.x-.5));
-float bi=floor(yb),bf=fract(yb);
-float detail=(1.-smoothstep(.06,.3,px))*side,exposed=smoothstep(.25,.75,seaNoise(vec2(vC.x/11.,up/3.7)));
-// The beds' own tones hold out to the farthest stacks, where the joints have gone.
-float strata=(1.-smoothstep(.3,.8,px))*side*(.45+.55*max(exposed,stack));
-// The joints only on a face near enough to show them: the tops and the far rock skip the work.
-float hb=.5,hc=.5,crack=0.;
-if(detail>0.){
-// Long fractures run across several beds, with short splinters between them.
-// They interrupt strata instead of making a staggered masonry grid.
-float fracture=run/7.3+.24*seaNoise(vec2(up*.23,2.7))+.12*seaNoise(vec2(run*.29,up*.4));
-// On the stacks, a joint or so across a face, each bed takes its own, shifted and mostly tight: never one crack from cap to foot.
-float ub=fracture+(seaHash(vec2(floor(up/5.7),4.4))-.5)*.16+stack*(seaHash(vec2(bi,6.1))-.5)*.8;
-float ji=floor(ub),jf=fract(ub);hb=seaHash(vec2(bi*1.31,ji));hc=seaHash(vec2(ji,bi*.73+5.));
-// Joints: some open, some tight; the bedding planes open only here and there.
-float joint=min(jf,1.-jf)*7.3*(.6+.8*seaNoise(vec2(up*1.7,ji))),plane=min(bf,1.-bf)*${glsl(cliff.bed)}*(.6+.8*seaNoise(vec2(vC.x*.9,bi)));
-float fu=ub*3.1+hb,fine=(1.-smoothstep(.01,.04+px,min(fract(fu),1.-fract(fu))*7.3/3.1))*smoothstep(.5,.8,seaHash(vec2(floor(fu),bi*2.)))*.5*(1.-smoothstep(.02,.06,px));
-crack=max(fine,max((1.-smoothstep(.02,.11+2.*px,joint))*smoothstep(.15+.4*stack,.55+.4*stack,seaHash(vec2(ji,mix(floor(bi/3.),bi,stack)+1.5))),(1.-smoothstep(.015,.07+2.*px,plane))*exposed*smoothstep(.3,.75,seaNoise(vec2(vC.x/5.,bi))))*(1.-smoothstep(.03,.16,px)))*detail;
-}
-if(side>0.){
-  float eroded=vC.x+(.42*(n1.x-.5)+.24*(n2.x-.5))*(1.-stack);
-  crack=max(crack,coastFracture(eroded,up,vC.y)*side*(.22+.67*n2.x));
-  crack*=mix(.4,1.,smoothstep(.15,.76,.62*n1.x+.38*n3.x));
-}
-vec3 alb=mix(${glslVec(...dark)},${glslVec(...pale)},.5+.16*(hb-.5)*detail+.16*(n2.x-.5))*(.94+.12*n3.x);
-// The scan is already linear from sRGB storage. Normalize its measured mean
-// to the same stone reflectance as the shelf, preserving local colour and
-// mineral variation without multiplying the night stone into black.
-if(coastAlbedoOn>.5){vec3 scan=mix(texture2D(coastAlbedo,vec2(run,up)/${glsl(COAST_ALBEDO.tile)}).rgb,texture2D(coastAlbedo,vRock.xz/${glsl(COAST_ALBEDO.tile)}).rgb,top);
-vec3 relative=clamp(scan/${glslVec(...COAST_ALBEDO.mean)},vec3(.5),vec3(1.8));alb=mix(alb,${glslVec(...dark.map((value, i) => (value + pale[i]) * 0.5))}*mix(vec3(1.),relative,.6),.9);}
-// Thinner beds of uneven thickness within the broad ones, each its own tone, so the face never reads as regular stripes.
-if(strata>0.){float yt=(up+.45*seaNoise(vec2(vC.x/6.,4.1))+.6*seaNoise(vec2(vC.x/23.,1.7))+.25*seaNoise(vec2(up*.37,9.3)))/${glsl(cliff.beds)};
-float ft=fract(yt),thin=mix(seaHash(vec2(floor(yt),4.7)),seaHash(vec2(floor(yt)+1.,4.7)),smoothstep(.82,1.,ft));
-alb*=1.+(${glsl(CLIFF_STONE.beds[0])}*(mix(seaHash(vec2(bi,3.3)),seaHash(vec2(bi+1.,3.3)),smoothstep(.88,1.,bf))-.5)+${glsl(CLIFF_STONE.beds[1])}*(thin-.5))*strata;}
-// Broad weathering over the face, then the cracks and each bed's shaded underside.
-alb*=(1.+(.12+.24*side)*(seaNoise(vec2(vC.x/8.,up/5.))-.5))*(1.-.5*crack)*mix(1.,.86+.14*smoothstep(0.,.35,bf),strata);
-// Stains washed down the face under its ledges.
-alb*=1.-mix(.16,.07,stack)*side*smoothstep(.55,.85,seaNoise(vec2(run*1.4,up*mix(.13,.4,stack))));
-// The shelf takes the plain's dust up to the break, so it meets the terrain without a seam; the stacks stand dark with spray.
-alb=mix(alb,${glslVec(...cliff.dust)}*(.85+.3*n3.x),top*smoothstep(.2,1.,-vC.z)*${glsl(CLIFF_STONE.dust)});
-// ...darker, wetter-looking stone, its tops darkest (CLIFF_STONE).
-alb*=${glsl(CLIFF_STONE.tone)}*mix(1.,mix(${glsl(CLIFF_STONE.top)},${glsl(CLIFF_STONE.rake[0])},rake),top);
-alb*=mix(vec3(1.),${glslVec(...COAST_GOLD)},rake*top);
-float worn=mix(1.,${glsl(CLIFF_STONE.rake[1])},rake*top);
-// The stacks stand in the swell: a weedy band the tides keep up to STACKS.weed
-// over the sea, their own rock above it, darker than the cliffs' (wet).
-float hs=vW.y-vSeaY+.7*seaNoise(vec2(vC.x*.6,vRock.y*.2+3.3));
-alb*=mix(1.,${glsl(STACKS.wet)},stack)*mix(vec3(1.),mix(${glslVec(...STACKS.weedTone)},vec3(1.),smoothstep(${glsl(STACKS.weed - 0.5)},${glsl(STACKS.weed + 0.5)},hs)),stack);
-vec3 t=normalize(mix(cross(n,vec3(0.,1.,0.)),cross(n,vec3(0.,0.,1.)),top)+1e-4),bt=cross(t,n);
-// Each block's own facet, and the bed's lip tipped up to the light, its underside down.
-n=normalize(n+(t*(hb-.5)*.24+bt*(hc-.5)*.2+vec3(0.,smoothstep(.72,1.,bf)*.16-(1.-smoothstep(0.,.3,bf))*.12,0.)*exposed)*detail+(t*(n1.y*.5+n2.y*.35+n3.y*.15)+bt*(n1.z*.5+n2.z*.35+n3.z*.15))*mix(.42,.24,stack)*worn);
-// A single small, mipmapped scan adds pitting and worn stone, in the rock's
-// existing basis. The data map never changes the established stone colours.
-float rockRough=.8;
-if(coastDetailOn>.5){
-// On the face and on the tops each its own projection, blended by the slope, so it never stretches.
-vec3 scan=mix(texture2D(coastDetail,vec2(run,up)/${glsl(COAST_DETAIL.tile)}).rgb,texture2D(coastDetail,vRock.xz/${glsl(COAST_DETAIL.tile)}).rgb,top);vec2 xy=scan.rg*2.-1.;
-float relief=(1.-smoothstep(.06,.24,px))*mix(.66,.48,stack)*worn;
-n=normalize(n*sqrt(max(.15,1.-dot(xy,xy)*relief*relief))+(t*xy.x+bt*xy.y)*relief);
-rockRough=scan.b;}
-// The fault studies reveal the dry upper mineral planes with the existing
-// moon/sky lights. The spray-darkened foot and ground's dust seam stay put.
-if(coastStudy>.5){float mineral=clamp(.5+.55*(n1.x-.5)+.3*(hc-.5)+.2*(n2.x-.5),0.,1.);
-alb*=mix(vec3(1.),mix(vec3(.84,.88,.94),vec3(1.14,1.07,.96),mineral),side);
-alb*=mix(1.,1.+.25*smoothstep(${glsl(STACKS.weed + 1)},${glsl(STACKS.weed + 6)},hs),stack);
-rockRough=clamp(rockRough*(.86+.28*mineral),.45,.95);}
-// Spray darkens and wets the foot.
-float wet=1.-smoothstep(vSeaY,vSeaY+${glsl(cliff.wet)},vW.y);
-alb*=1.-.45*wet;
-float b=slateBehindText();
-vec3 light=seaLight(n,babelFlash.x*(1.-b));
-// Under the high key a face is lit by what stands before it too: more of the sky's own light,
-// and the key's off the lit shelf and the water (a low sun only skims them: the rock stands dark).
-if(side>0.)light+=side*(mix(${glsl(CLIFF_STONE.sky[0])},${glsl(CLIFF_STONE.sky[1])},stack)*max(smoothstep(.1,.5,seaKey.y),max(rake,${glsl(CLIFF_STONE.rake[3])}*stack))*${glslVec(...CLIFF_STONE.fill)}*mix(1.,babelLimit.x/${glsl(CLIFF_STONE.shown[0])},${glsl(CLIFF_STONE.shown[1])})*(light-seaKeyColor*max(dot(n,seaKey),0.)*seaSun/SEA_PI)+${glsl(CLIFF_STONE.bounce)}*seaKeyColor*max(seaKey.y,0.)/SEA_PI);
-if(rake*top>0.)light+=rake*top*${glsl(CLIFF_STONE.rake[2])}*vec3(1.2,.92,.55)*(light-seaKeyColor*max(dot(n,seaKey),0.)*seaSun/SEA_PI);
-// The joints in the cliff face catch skylight on their upper edge and
-// deepen with the spray. Reuse the existing fracture and erosion samples.
-// Scoured recesses retain moisture in broken vertical runs below the ledges.
-float scour=smoothstep(.22,.74,.48*n1.x+.32*n2.x+.2*n3.x);
-alb*=1.-side*(1.-stack)*detail*(.21*crack+.39*(1.-scour));
-vec3 c=alb*light;
-// A wet foot's dull sheen of the sky.
-vec3 E=normalize(cameraPosition-vW),R=reflect(-E,n);R.y=max(R.y,.1);
-c+=wet*seaEnv(normalize(R),.25+.4*rockRough)*(.09+.04*(1.-rockRough))*pow(1.-max(dot(n,E),0.),3.);
-// The moon's sheen: broad on the dry rock, tighter and brighter where it is wet.
-c+=seaGGX(n,E,mix(.6,.18,wet),.04)*mix(.2,1.,wet)*(1.-.8*b);
-// Skylight reaches exposed ledges while the recessed seams lose diffuse bounce.
-// A thin rim of low sunlight grazes the crests and broken edges.
-if(vC.y>2.5){
-  float exposure=clamp(vC.y-(vC.y>4.5?5.:3.),0.,1.);
-  float ridge=smoothstep(.35,.86,exposure);
-  float rim=pow(1.-clamp(dot(E,n),0.,1.),3.)*max(dot(n,seaKey),0.);
-  c*=mix(.16,1.25,exposure)*(.87+.3*n.y);
-  c+=seaKeyColor*(.03+mix(1.5,.64,smoothstep(.12,.25,seaKey.y))*rim)*ridge*max(dot(n,seaKey),0.)*seaSun*(1.-b);
-}
+vec3 N=normalize(vN),E=normalize(cameraPosition-vW);float l=length(vW-cameraPosition),b=slateBehindText(),day=smoothstep(${glsl(ROCK_LOOK.low[0])},${glsl(ROCK_LOOK.low[1])},seaKey.y);
+// The light that leaves the full sculpt for the lens (coast-rock.js), under the sun of the shot.
+float edge=1.-abs(dot(N,E)),bias=mix(${glsl(ROCK_LOOK.sharpen[0])},${glsl(ROCK_LOOK.sharpen[1])},smoothstep(.62,.95,edge)),s=day>.5?texture2D(rockDay,vRockUv,bias).r:texture2D(rockCoast,vRockUv,bias).r;
+vec3 hue=day>.5?texture2D(rockDayHue,vRockUv).rgb:texture2D(rockCoastHue,vRockUv).rgb;s*=s;hue*=hue;
+vec3 c=${glsl(ROCK_LOOK.knee)}*s/max(1.-s,.02)*hue/max(dot(hue,vec3(.2126,.7152,.0722)),.02);
+// Until the stone is here its stand-in takes a plain light (coastRockStub()).
+if(rockOn<.5){float br=seaNoise(vec2(vRock.x+vRock.z*.7,vRock.y*1.5)*.8)*.55+seaNoise(vec2(vRock.x-vRock.z,vRock.y*1.9)*2.1)*.45,bed=abs(fract(vRock.y/2.4+.5*br)-.5)*2.;
+c=vec3(.40,.245,.165)*(.5+1.7*max(dot(normalize(N+vec3(br-.5,.6*(bed-.5),.5-br)*1.3),normalize(seaKey.xyz)),0.))*(.55+.9*br)*(1.-.4*smoothstep(.8,.97,bed));}
+// The plain's own ground (drawn before this mesh) shows through where its soil has drifted over the shelf:
+// long tongues, small drifts and grit, so the seam has no line of its own.
+float tongue=seaNoise(vRock.xz/3.1+4.)*.55+seaNoise(vRock.xz/1.05)*.28+seaNoise(vRock.xz/.34)*.17-.5;
+float cover=1.;
+float inland=vSeam+tongue*5.2;
+if(vSeam>2.5){float w=.06+.0012*l;
+// Along the river's banks the stone keeps its cover: the ground falls away to the bed there.
+float bank=1.-smoothstep(cliffRiver.w+1.8,cliffRiver.w+4.2,abs((vW.x-cliffRiver.x)*cliffFlow.y-(vW.z-cliffRiver.y)*cliffFlow.x)+tongue);cover=1.-smoothstep(${glsl(ROCK_LOOK.soil[0])},${glsl(ROCK_LOOK.soil[1])},vSeam+tongue*2.8-4.5*bank);
+cover=smoothstep(.5-w*2.2,.5+w*2.2,cover+(seaNoise(vRock.xz/.11)-.5)*.55*(1.-smoothstep(25.,70.,l)));
+// The shelf's own inner end, and joints no light reaches, lie under the soil.
+vec3 flat_=cross(dFdx(vRock),dFdy(vRock));float buried=smoothstep(7.8,8.6,vSeam);
+cover*=1.-buried*(1.-smoothstep(.3,.6,abs(flat_.y)/max(length(flat_),1e-9))*smoothstep(.02,.1,dot(c,vec3(.2126,.7152,.0722))));
+// Far off, seen along the ground, the sea stands behind this edge and is not drawn yet: there the stone is
+// wholly here or not at all, or it would mix with black.
+if(l>90.)cover=step(.5,cover);
+if(cover<.02)discard;}
+float level=smoothstep(.25,.8,N.y)*smoothstep(-4.,-1.5,vRock.y)*smoothstep(-3.,1.,vSeam);
+c*=mix(1.,day>.5?${glsl(ROCK_LOOK.top[1])}:${glsl(ROCK_LOOK.top[0])},level)*(1.-${glsl(ROCK_LOOK.stain)}*level*smoothstep(1.5,7.5,inland));
+// On the land the page's own scan carries the grain a map cannot hold.
+float close=1.-smoothstep(${glsl(ROCK_LOOK.near[0])},${glsl(ROCK_LOOK.near[1])},l);
+if(coastAlbedoOn>.5&&close>0.){vec3 dx=dFdx(vRock),dy=dFdy(vRock),a=cross(dx,dy);a=abs(a)/max(length(a),1e-9);ivec3 ma=a.x>a.y&&a.x>a.z?ivec3(0,1,2):a.y>a.z?ivec3(1,2,0):ivec3(2,0,1);
+vec2 p=vec2(vRock[ma.y],vRock[ma.z])/${glsl(COAST_DETAIL.tile)},px=vec2(dx[ma.y],dx[ma.z])/${glsl(COAST_DETAIL.tile)},py=vec2(dy[ma.y],dy[ma.z])/${glsl(COAST_DETAIL.tile)};
+c*=mix(vec3(1.),clamp(rockScan(p,px,py),vec3(.5),vec3(1.8)),${glsl(ROCK_LOOK.grain)}*close*(1.-.6*b));
+if(coastDetailOn>.5){vec2 g=textureGrad(coastDetail,p,px,py).rg*2.-1.;vec3 t=vec3(0.);t[ma.y]=g.x;t[ma.z]=g.y;c*=clamp(1.+${glsl(ROCK_LOOK.relief)}*close*(1.-.6*b)*dot(t,normalize(seaKey.xyz)+vec3(0.,.4,0.)),.55,1.6);}}
+// The swell wets the foot as it rises and drains back between crests.
+float hs=vW.y-vSeaY;
+if(hs<4.){float line=.8+.35*sin(seaTime*.55+vW.x*.21+vW.z*.17)+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);c*=1.-.34*(1.-smoothstep(line-.12,line+.16,hs));}
+c*=1.+babelFlash.x*(1.-b)*2.5;
+if(day<.5){c*=pow(max(dot(c,vec3(.2126,.7152,.0722))*${glsl(ROCK_LOOK.exposure)},1e-4),${glsl(ROCK_LOOK.contrast[0] / ROCK_LOOK.contrast[1] - 1)});
+float y0=max(cameraPosition.y-vSeaY,0.),y1=max(hs,0.),dh=y0-y1;dh=abs(dh)<.05?.05:dh;
+float tau=l*${glsl(ROCK_LOOK.air[0])}+${glsl(ROCK_LOOK.air[1] * ROCK_LOOK.air[2])}*l*(exp(-y1/${glsl(ROCK_LOOK.air[2])})-exp(-y0/${glsl(ROCK_LOOK.air[2])}))/dh;
+tau*=1.-${glsl(ROCK_LOOK.airFoot[0])}*exp(-y1*y1/${glsl(ROCK_LOOK.airFoot[1] ** 2)});
+c=mix(c,${glslVec(...ROCK_LOOK.airColour)}+${glslVec(...ROCK_LOOK.airSun)}*pow(max(-dot(E,seaKey),0.),40.),1.-exp(-tau));}
 // The river's last run over the shelf to the lip (riverFalls(): lip xz, half-width; flow), dark fast
 // water whitening at the lip, across the whole shelf (inland of it the terrain paints the river).
-if(cliffRiver.w>0.&&vC.y<.03){
+if(cliffRiver.w>0.&&N.y>.35&&vRock.y>-2.7){
 vec2 rd=vW.xz-cliffRiver.xy;float ra=-dot(rd,cliffFlow),rx=abs(rd.x*cliffFlow.y-rd.y*cliffFlow.x);
 // It stays inside the water's own edges (the cap's and the falls'): past them it painted the banks' slopes
 // as dark mirror water with white streaks.
-float river=1.-smoothstep(cliffRiver.w-1.4,cliffRiver.w-.6,rx+.35*(seaNoise(vec2(ra*.9,3.1))-.5));
+float river=(1.-smoothstep(cliffRiver.w-1.4,cliffRiver.w-.6,rx+.35*(seaNoise(vec2(ra*.9,3.1))-.5)))*step(-1.5,ra)*(1.-smoothstep(10.,12.,ra));
 if(river>0.){
 float rush=seaNoise(vec2(rx*1.7,ra*.6+seaTime*2.6))*.6+seaNoise(vec2(rx*4.3,ra*1.5+seaTime*4.))*.4;
 vec3 rn=normalize(vec3(cliffFlow.x*(rush-.5)*.3,1.,cliffFlow.y*(rush-.5)*.3)),RR=reflect(-E,rn);RR.y=max(RR.y,.08);
@@ -1961,30 +1145,25 @@ vec3 water=seaEnv(normalize(RR),.25)*(.02+.98*pow(1.-max(dot(rn,E),0.),5.))*${gl
 float white=(1.-smoothstep(0.,2.2,ra))*(.45+.55*rush)+smoothstep(.62,.92,rush)*.2;
 water=mix(water,${glsl(FALLS.albedo)}*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b)),clamp(white,0.,1.)*(1.-${glsl(SEA.text)}*b));
 c=mix(c*(1.-.45*smoothstep(-.3,.3,river)),water,smoothstep(.35,.65,river));}}
+// Inland of the edge the shot's low mist lies as it does on the ground (the stand-in's shots and the
+// day sun's); the low sun's picture has its own air above. The low sun's crown may stand as bright
+// as white water: its relief is the picture's.
+c=filmLimit(c,day>.5?babelLimit.x:babelLimit.y);
+if(day>.5){
 ${landMist()}
-// A fixed model-space projector transfers only irradiance from the fine
-// sculpt. Geometry, moving water and silhouettes still come from this view.
-// Let the other bearings, low tide and a flash keep the dynamic lighting.
-float sculpted=0.;
-if(vC.y>4.5 && stackLightOn>.5 && coastStudy>.5 && seaKey.y<.14){
-  // The bake camera saw the desktop estate translated down 7.5 feet.
-  // Project the original mesh in that frame even when a portrait layout
-  // lifts the entire estate. Using vW here paints a dark band on the crown.
-  vec4 P=vec4(vRock.x,vRock.y-7.5,vRock.z,1.);
-  vec2 uv=vec2(dot(P,vec4(-2.38209382,-0.05487018,1.67851798,82.99488254)),
-    dot(P,vec4(0.45872711,2.77535410,0.82416996,-75.43947698))) /
-    dot(P,vec4(0.47880382,-0.17530800,0.86024067,-76.43707289));
-  float datum=texture2D(stackLight,clamp(uv,.002,.998)).r;
-  float key=.16+3.*datum*datum*datum;
-  vec3 baked=vec3(key,key*.625,key*.55)*mix(vec3(1.),vec3(1.,.82,.5),smoothstep(.43,1.1,key));
-  float blend=.91*smoothstep(.06,.26,datum)*smoothstep(-.1,.7,vW.y-vSeaY)*(1.-clamp(babelFlash.x,0.,1.));
-  c=mix(c,baked,blend);
-  sculpted=blend;
+c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,${glsl(SEA.air.rock)}*step(vSeam,-3.)*(1.-coastStudy));
 }
-// The sculpt's sunlit crown may stand as bright as white water: its relief is the picture's.
-c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,sculpted)),vW,vSeaY,1.-${glsl(SEA.shade)}*b,${glsl(SEA.air.rock)}*stack*(1.-coastStudy));
-gl_FragColor=vec4(c,${SEA_SHARED.layer});
+gl_FragColor=vec4(c,cover);
 }`;
+}
+
+// Each point's distance in from the fault (coastDistance()), for the seam with the plain.
+function withSeam(geometry) {
+  const p = geometry.attributes.position,
+    seam = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++) seam[i] = coastDistance(p.getX(i), p.getZ(i));
+  geometry.setAttribute("seam", new BufferAttribute(seam, 1));
+  return geometry;
 }
 
 // The cliffs for a scene, beside the sea: their mesh (in the estate's frame,
@@ -1996,25 +1175,19 @@ export function createCliff({
   lib,
   clock,
   rendering,
-  height,
   groundMaterial = null,
-  cliff: suppliedCliff = null,
-  prepared = null,
   drop = null,
   plunge = null,
 } = {}) {
-  const settings = coastGeometrySettings(
-      prepared?.tier ?? rendering?.assetTier ?? rendering?.tier ?? "high",
-    ),
-    cliff = suppliedCliff ?? settings.cliff,
-    uniforms = sharedUniforms(lib, clock, plunge),
-    notch = fallsNotch(drop);
-  uniforms.stackLight = { value: null };
-  uniforms.stackLightOn = { value: 0 };
-  uniforms.coastDetail = { value: null };
-  uniforms.coastDetailOn = { value: 0 };
+  const uniforms = sharedUniforms(lib, clock, plunge),
+    tier = rendering?.assetTier ?? rendering?.tier ?? "high";
+  for (const name of ["rockCoast", "rockCoastHue", "rockDay", "rockDayHue"])
+    uniforms[name] = { value: null };
   uniforms.coastAlbedo = { value: null };
   uniforms.coastAlbedoOn = { value: 0 };
+  uniforms.rockOn = { value: 0 };
+  uniforms.coastDetail = { value: null };
+  uniforms.coastDetailOn = { value: 0 };
   uniforms.cliffRiver = {
     // The borrowed ground already draws the river up to the lip. Painting it
     // again on the rock bevel makes the notch read as folded flat panels.
@@ -2029,55 +1202,55 @@ export function createCliff({
   const material = new ShaderMaterial({
     name: "EstateCliff",
     uniforms,
-    vertexShader: `attribute vec3 aCliff;
+    // The seam's cover is the source's alpha; the picture's own alpha stays the ground's layer.
+    blending: CustomBlending,
+    blendSrc: SrcAlphaFactor,
+    blendDst: OneMinusSrcAlphaFactor,
+    blendSrcAlpha: ConstantAlphaFactor,
+    blendDstAlpha: OneMinusSrcAlphaFactor,
+    blendAlpha: +SEA_SHARED.layer,
+    vertexShader: `attribute float seam;
 varying vec3 vW, vN, vRock;
+varying float vSeam;
+varying vec2 vRockUv;
 varying vec4 vSlateClip;
-varying vec3 vC;
 varying float vSeaY;
 void main(){
 vec4 w=modelMatrix*vec4(position,1.);
-vW=w.xyz;vRock=position;vN=normalize(mat3(modelMatrix)*normal);vC=aCliff;if(aCliff.y>1.5)vC.x*=.5;vSeaY=modelMatrix[3].y+${glsl(SEA.level)};
+vW=w.xyz;vRock=position;vSeam=seam;vRockUv=uv;vN=normalize(mat3(modelMatrix)*normal);vSeaY=modelMatrix[3].y+${glsl(SEA.level)};
 gl_Position=projectionMatrix*viewMatrix*w;
 vSlateClip=gl_Position;
 }`,
-    fragmentShader: cliffFragment(cliff, lib),
+    fragmentShader: cliffFragment(lib),
     extensions: { derivatives: true },
   });
   const update = lighting(rendering, material, uniforms);
-  const geometry = prepared?.cliff ?? cliffGeometry(height, cliff, 190, notch);
-  if (groundMaterial && !geometry.getAttribute("slateRiverSurface"))
-    geometry.setAttribute(
-      "slateRiverSurface",
-      new BufferAttribute(new Float32Array(geometry.attributes.position.count * 2), 2),
-    );
-  if (!groundMaterial) geometry.clearGroups();
-  // The shelf is drawn in the cliff's own stone (CLIFF_STONE), not the borrowed ground, which
-  // lit flat under the moon read as snow along the rim; it paints the river's last run itself.
-  const mesh = new Mesh(geometry, material),
-    stacks = new Mesh(prepared?.stacks ?? stackGeometry(settings.stacks), material);
+  // The stacks, the cliff and its shelf are one mesh (coast-rock.js); a stub
+  // holds its place, and links its program, until the stone is here.
+  const mesh = new Mesh(withSeam(coastRockStub()), material);
+  // After the ground, which shows through the shelf's inland edge.
+  mesh.renderOrder = 0.1;
   mesh.name = "estate-cliff";
-  stacks.name = "estate-stacks";
-  // The rock casts the moon's shadow (its own shader reads it back, seaShadow());
-  // the shelf, the ground's material, receives it as the plain does.
-  stacks.castShadow = mesh.castShadow = mesh.receiveShadow = true;
-  stacks.receiveShadow = false;
-  mesh.add(stacks);
-  mesh.onBeforeRender = stacks.onBeforeRender = update;
-  const stackLight = createStackLight({
-    tier: rendering?.assetTier ?? rendering?.tier ?? "high",
-    apply(texture) {
-      uniforms.stackLight.value = texture;
-      uniforms.stackLightOn.value = 1;
-    },
-    reset() {
-      uniforms.stackLightOn.value = 0;
-      uniforms.stackLight.value = null;
+  // The rock casts the moon's shadow; its own shader reads it back (seaShadow()).
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.onBeforeRender = update;
+  const rock = createCoastRock({
+    tier,
+    apply({ geometry, maps }) {
+      mesh.geometry.dispose();
+      mesh.geometry = withSeam(geometry);
+      uniforms.rockOn.value = 1;
+      uniforms.rockCoast.value = maps.coast;
+      uniforms.rockCoastHue.value = maps.coastHue;
+      uniforms.rockDay.value = maps.day;
+      uniforms.rockDayHue.value = maps.dayHue;
     },
   });
+  let detailMap = null;
   const detail = createCoastDetail({
     tier: rendering?.assetTier ?? rendering?.tier ?? "high",
     apply(texture) {
-      uniforms.coastDetail.value = texture;
+      detailMap = uniforms.coastDetail.value = texture;
       uniforms.coastDetailOn.value = 1;
       const ground = groundMaterial?.userData.coastRockUniforms;
       if (ground) {
@@ -2086,9 +1259,9 @@ vSlateClip=gl_Position;
       }
     },
     reset() {
-      const texture = uniforms.coastDetail.value;
+      const texture = detailMap;
+      detailMap = uniforms.coastDetail.value = null;
       uniforms.coastDetailOn.value = 0;
-      uniforms.coastDetail.value = null;
       const ground = groundMaterial?.userData.coastRockUniforms;
       if (ground && ground.coastDetail.value === texture) {
         ground.coastDetailOn.value = 0;
@@ -2118,29 +1291,29 @@ vSlateClip=gl_Position;
       }
     },
   });
-  // The detached terrain owns these buffers until the complete shore owner
-  // exists. Clearing its record transfers disposal to this owner exactly once.
-  if (prepared) prepared.cliff = prepared.stacks = null;
   return {
     mesh,
     material,
+    // False until the stone is here: the fault's shots wait for it (terrain-build.js landShots()).
+    get ready() {
+      return rock.ready;
+    },
     setActive(active) {
+      rock.setActive(active);
       detail.setActive(active);
-      stackLight.setActive(active);
       albedo.setActive(active);
     },
     take(state) {
+      rock.take(state);
       detail.take(state);
-      stackLight.take(state);
       albedo.take(state);
     },
     dispose() {
-      stackLight.dispose();
+      rock.dispose();
       albedo.dispose();
       detail.dispose();
       mesh.removeFromParent();
       mesh.geometry.dispose();
-      stacks.geometry.dispose();
       material.dispose();
     },
   };
@@ -2544,14 +1717,6 @@ export function riverFalls(line) {
   };
 }
 
-// The slot the falls cut in the cliffs (null without them): its along-shore
-// centre and half-width, then the river's run to the brink (the lip, the flow's
-// heading and its half-width) that the lip sinks under.
-export const fallsNotch = (drop) =>
-  drop
-    ? [drop.along, drop.lip[2] + 1.5, drop.lip[0], drop.lip[1], ...drop.heading, drop.lip[2]]
-    : null;
-
 // How far along the heading [hx, hz] from (x, z) the fault's distance is `d`.
 export function alongToFault(x, z, [hx, hz], d) {
   let u = 0;
@@ -2792,8 +1957,8 @@ export function fallsGeometry(drop, height, falls = FALLS, level = SEA.level) {
     [hx, hz] = heading,
     falling = falls.rows - falls.run,
     reach = (x, z, d) => alongToFault(x, z, heading, d),
-    // The shelf's last row (cliffGeometry()) at along-shore s: its distance
-    // inland of the fault and its height over the land.
+    // The inland edge of the shelf's rock at along-shore s, which the river's
+    // last run leaves: its distance inland of the fault, its height over the land.
     last = CLIFF.shelfRows - 1,
     shelfEdge = (s) => [
       (SHORE.shelf + 1.2 * fbm(s / 9, 0.3)) / CLIFF.shelfRows,

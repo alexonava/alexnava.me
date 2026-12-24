@@ -6,18 +6,16 @@ import { FrontSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from "three";
 import {
   FALLS,
   SEA,
-  cliffGeometry,
   coastDistance,
-  coastGeometrySettings,
   createFalls,
   fallsGeometry,
-  fallsNotch,
   rapidsTravel,
   riverFalls,
   riverRunStart,
 } from "../src/scene/ocean.js";
 import { filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
 import { flat } from "./support/code.mjs";
+import { coastStone } from "./support/coast-stone.mjs";
 
 // Use the live dune sampler and the actual river/fault intersection, rather
 // than a flat substitute: the water must start under the delivered notch's
@@ -38,12 +36,8 @@ const lib = {
 };
 
 for (const tier of ["high", "balanced"])
-  test(`${tier} falls run from under the real shelf over the sunken lip to their brink, clear of the rock`, () => {
-    const settings = coastGeometrySettings(tier),
-      cliff = new Mesh(
-        cliffGeometry(height, settings.cliff, 190, fallsNotch(drop)),
-        new MeshBasicMaterial({ side: 2 }),
-      ),
+  test(`${tier} falls run from under the real shelf over the sunken lip to their brink, clear of the rock`, async () => {
+    const cliff = new Mesh(await coastStone(tier), new MeshBasicMaterial({ side: 2 })),
       { geometry, plunge } = fallsGeometry(drop, height),
       positions = geometry.attributes.position,
       normals = geometry.attributes.normal,

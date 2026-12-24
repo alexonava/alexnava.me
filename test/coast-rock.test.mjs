@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import {
+  COAST_STONE,
+  coastRockGeometry,
+  coastRockStub,
+  createCoastRock,
+  unpackCoastRock,
+} from "../src/scene/coast-rock.js";
+import { SEA, STACKS } from "../src/scene/ocean.js";
+
+const asset = (name) => new URL(`../images/materials/coast-rock-${name}`, import.meta.url);
+const arrayBuffer = (bytes) =>
+  bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length);
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("each tier's stone keeps its triangle and byte budget and stands in the sea", async () => {
+  for (const [tier, triangles, total] of [
+    ["high", 26000, 720 * 1024],
+    ["balanced", 12000, 320 * 1024],
+  ]) {
+    const bytes = await readFile(asset(`${tier}.bin`)),
+      lights = {},
+      rock = await unpackCoastRock(arrayBuffer(bytes)),
+      { position, uv, index } = rock;
+    assert.ok(index.length / 3 <= triangles, `${tier}: ${index.length / 3} triangles`);
+    for (const [kind, name] of [
+      ["coast", "coast"],
+      ["coastHue", "coast-hue"],
+      ["day", "day"],
+      ["dayHue", "day-hue"],
+    ]) {
+      lights[kind] = (await readFile(asset(`${tier}-${name}.webp`))).length;
+      assert.ok(lights[kind] <= COAST_STONE.maxBytes[kind], `${tier} ${kind}: ${lights[kind]}`);
+    }
+    const all = Object.values(lights).reduce((sum, size) => sum + size, bytes.length);
+    assert.ok(all <= total, `${tier}: ${all} bytes`);
+    assert.ok(bytes.length <= COAST_STONE.maxBytes.mesh);
+    assert.equal(uv.length / 2, position.length / 3);
+    assert.ok(index.every((i) => i < position.length / 3));
+    assert.ok(position.every(Number.isFinite));
+    let low = Infinity,
+      high = -Infinity;
+    for (let i = 1; i < position.length; i += 3) {
+      low = Math.min(low, position[i]);
+      high = Math.max(high, position[i]);
+    }
+    assert.ok(low < SEA.level - 0.9, "the stone goes on under the water");
+    assert.ok(high < SEA.level + Math.max(...STACKS.list.map(([, , height]) => height)) + 1);
+    const geometry = coastRockGeometry(rock),
+      normal = geometry.attributes.normal.array;
+    for (let i = 0; i < normal.length; i += 3)
+      assert.ok(Math.abs(Math.hypot(normal[i], normal[i + 1], normal[i + 2]) - 1) < 1e-3);
+    geometry.dispose();
+  }
+});
+
+test("a damaged mesh file is refused", async () => {
+  const bytes = arrayBuffer(await readFile(asset("balanced.bin")));
+  await assert.rejects(unpackCoastRock(bytes.slice(0, 20)));
+  await assert.rejects(unpackCoastRock(bytes.slice(0, bytes.byteLength >> 1)));
+  const wrong = bytes.slice(0);
+  new DataView(wrong).setUint32(8, 70000, true);
+  await assert.rejects(unpackCoastRock(wrong));
+});
+
+const rock = () => {
+  const freed = [],
+    owned = (name) => ({ dispose: () => freed.push(name) });
+  return {
+    freed,
+    geometry: owned("geometry"),
+    maps: {
+      coast: owned("coast"),
+      coastHue: owned("coastHue"),
+      day: owned("day"),
+      dayHue: owned("dayHue"),
+    },
+  };
+};
+
+test("the stone loads after the reveal and lands whole on an unseen cut", async () => {
+  const stone = rock(),
+    applied = [];
+  let loads = 0;
+  const owner = createCoastRock({
+    apply: (next) => applied.push(next),
+    load: async () => (loads++, stone),
+  });
+  owner.setActive(true);
+  owner.take({ revealed: false, running: true, cut: true });
+  assert.equal(loads, 0);
+  owner.take({ revealed: true, running: true, cut: false });
+  assert.equal(owner.ready, false);
+  await settle();
+  assert.equal(loads, 1);
+  assert.equal(owner.take({ revealed: true, running: true, cut: false }), false);
+  // Here, not yet shown: the fault's shots may join the tour, whose cut to one lands it.
+  assert.equal(owner.ready, true);
+  assert.equal(applied.length, 0);
+  assert.equal(owner.take({ revealed: true, running: true, cut: true }), true);
+  assert.equal(owner.ready, true);
+  assert.equal(owner.take({ revealed: true, running: true, cut: true }), false);
+  assert.deepEqual(applied, [stone]);
+  owner.dispose();
+  assert.deepEqual(stone.freed, ["geometry", "coast", "coastHue", "day", "dayHue"]);
+});
+
+test("the Next button's change of view lands the stone as a cut does", async () => {
+  const owner = createCoastRock({ apply() {}, load: async () => rock() });
+  owner.setActive(true);
+  owner.take({ revealed: true, eye: [0, 5, 30] });
+  await settle();
+  assert.equal(owner.take({ eye: [0, 5.1, 29.9] }), false);
+  assert.equal(owner.take({ eye: [90, 8, 60] }), true);
+  owner.dispose();
+});
+
+test("a failed stone is tried once more, then the coast stays out", async () => {
+  let loads = 0;
+  const owner = createCoastRock({
+    apply: () => assert.fail("nothing to land"),
+    load: async () => {
+      loads++;
+      throw new Error("offline");
+    },
+  });
+  owner.setActive(true);
+  for (let i = 0; i < 5; i++) {
+    owner.take({ revealed: true, running: true, cut: true });
+    await settle();
+    await settle();
+  }
+  assert.equal(loads, 2);
+  assert.equal(owner.ready, false);
+  owner.dispose();
+});
+
+test("a stone that arrives after its scene is gone is freed", async () => {
+  const stone = rock();
+  let arrive;
+  const owner = createCoastRock({
+    apply: () => assert.fail("the scene is gone"),
+    load: () => new Promise((resolve) => (arrive = resolve)),
+  });
+  owner.setActive(true);
+  owner.take({ revealed: true });
+  owner.dispose();
+  arrive(stone);
+  await settle();
+  assert.deepEqual(stone.freed, ["geometry", "coast", "coastHue", "day", "dayHue"]);
+});
+
+test("the stub links the program with the mesh's own attributes", () => {
+  const stub = coastRockStub();
+  assert.deepEqual(Object.keys(stub.attributes).sort(), ["normal", "position", "uv"]);
+  assert.equal(stub.attributes.uv.normalized, true);
+  stub.dispose();
+});

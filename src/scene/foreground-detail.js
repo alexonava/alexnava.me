@@ -570,6 +570,7 @@ export function* foregroundCoverageSteps({
   shots = null,
   layouts = FOREGROUND.layouts,
   onlyShot = null,
+  joined = null,
   tier = "high",
   helpers,
 }) {
@@ -637,7 +638,7 @@ export function* foregroundCoverageSteps({
     ];
     for (const [width, height] of layouts)
       for (const { kind, shot, angle } of courses.filter(
-        ({ shot }) => !onlyShot || shot.name === onlyShot,
+        ({ shot }) => (!onlyShot || shot.name === onlyShot) && (!joined || joined.has(shot.name)),
       )) {
         const view = `${width}:${height}:${shot.name}`;
         views.set(view, 0);
@@ -904,7 +905,16 @@ export async function prepareForegroundDetail(options) {
     openingSignature = null,
     coverageVersion = 0,
     openingCoveragePending = false,
-    fullCoverage = !openingFrame;
+    fullCoverage = !openingFrame,
+    covering = false;
+  // The shots measured in full: one that joins the list later (the fault's, once their stone is
+  // here) is measured then, by itself.
+  const listed = () => options.shots ?? options.helpers.DIRECTED_SHOTS.tree,
+    measured = new Set(
+      fullCoverage
+        ? Object.keys(coverage.views ?? {}).map((view) => view.split(":").slice(2).join(":"))
+        : [],
+    );
   const state = {
     tiles: tiles.length,
     poses: coverage.poses,
@@ -971,15 +981,20 @@ export async function prepareForegroundDetail(options) {
     state.views = { ...state.views, ...next.views };
   }
   function completeCoverage() {
-    if (fullCoverage || disposed) return;
-    fullCoverage = true;
-    void slices(foregroundCoverageSteps(options), () => disposed || cancelled())
-      .then((next) => {
-        if (!next || disposed) return;
-        mergeCoverage(next);
+    if (covering || disposed) return;
+    const next = listed().filter((shot) => !measured.has(shot.name));
+    if (fullCoverage && !next.length) return;
+    const joined = fullCoverage ? new Set(next.map((shot) => shot.name)) : null;
+    fullCoverage = covering = true;
+    for (const shot of next) measured.add(shot.name);
+    void slices(foregroundCoverageSteps({ ...options, joined }), () => disposed || cancelled())
+      .then((found) => {
+        if (!found || disposed) return;
+        mergeCoverage(found);
         options.invalidate?.();
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => (covering = false));
   }
   async function work() {
     if (busy || disposed || !active || state.failed) return;

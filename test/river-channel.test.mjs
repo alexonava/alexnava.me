@@ -3,11 +3,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { BufferGeometry, Mesh, MeshStandardMaterial, Raycaster, ShaderLib, Vector3 } from "three";
 import {
-  cliffGeometry,
-  coastGeometrySettings,
   coastDistance,
   fallsGeometry,
-  fallsNotch,
   FALLS,
   riverFalls,
   riverRunStart,
@@ -32,6 +29,7 @@ import {
 import { configureGroundShading } from "../src/scene/mud-ground.js";
 import { WALK, integrate, land } from "../src/scene/walk.js";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
+import { coastStone } from "./support/coast-stone.mjs";
 
 function groundBase() {
   const window = {};
@@ -230,14 +228,9 @@ test("the old foreground river is dry ground and the broad water stays six units
 });
 
 for (const tier of ["high", "balanced"])
-  test(`${tier} actual coastal bed and closed head continue the inland water without submerging a landing eye`, () => {
+  test(`${tier} actual coastal bed and closed head continue the inland water without submerging a landing eye`, async () => {
     const drop = riverFalls(RIVER_LINE),
-      cliff = cliffGeometry(
-        terrain.userData.riverCoastHeight,
-        coastGeometrySettings(tier).cliff,
-        undefined,
-        fallsNotch(drop),
-      ),
+      cliff = await coastStone(tier),
       { geometry: fall } = fallsGeometry(drop, terrain.userData.riverCoastHeight),
       cliffMesh = new Mesh(cliff, material),
       fallMesh = new Mesh(fall, material);

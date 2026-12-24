@@ -202,22 +202,6 @@ test("model and task preparation, optional effects, the lite ground's noise, Oct
     "scene.walk",
   ]);
   const statics = [...loaded.values()].join("\n");
-  const sculpt = (
-    await readFile(path.join(projectRoot, "src/scene/stack-sculpt.js"), "utf8")
-  ).match(/"([A-Za-z0-9+/=]{80,})"/)[1];
-  assert.equal(Buffer.from(sculpt, "base64").length, 80748);
-  assert.ok(!statics.includes(sculpt.slice(0, 100)));
-  assert.ok(
-    (
-      await readFile(
-        path.join(
-          scriptsDir,
-          lazy.find((file) => file.startsWith("scene.terrain-build.")),
-        ),
-        "utf8",
-      )
-    ).includes(sculpt),
-  );
   const threeMarker = "Multiple instances of Three.js being imported";
   assert.equal(statics.split(threeMarker).length - 1, 1, "Three.js ships exactly once");
   // A statically imported chunk evaluates before the entry's ordered imports
@@ -436,14 +420,15 @@ test("the scene requests only slate maps and the optional maps in their lazy own
     materials.every(
       (name) =>
         name.startsWith("slate-") ||
-        /^(?:coast-(?:detail-256|albedo-512)|stack-light-512|cloud-[\w-]+)\.webp$/.test(name),
+        /^(?:coast-(?:detail-256|albedo-512)|cloud-[\w-]+)\.webp$/.test(name) ||
+        /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name),
     ),
     materials.join(", "),
   );
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:slate-[\w-]+|coast-detail-256|coast-albedo-512|stack-light-512|cloud-[\w-]+)\.[a-f0-9]{8}\.webp$/.test(
+      /^(?:slate-[\w-]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-rock-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
         name,
       ),
     ),
@@ -453,7 +438,12 @@ test("the scene requests only slate maps and the optional maps in their lazy own
 
 for (const [file, budget, owner] of [
   ["coast-detail-256.webp", 48 * 1024, "scene.terrain-build."],
-  ["stack-light-512.webp", 48 * 1024, "scene.terrain-build."],
+  ...["high", "balanced"].flatMap((tier) => [
+    [`coast-rock-${tier}-coast.webp`, 256 * 1024, "scene.terrain-build."],
+    [`coast-rock-${tier}-coast-hue.webp`, 48 * 1024, "scene.terrain-build."],
+    [`coast-rock-${tier}-day.webp`, 256 * 1024, "scene.terrain-build."],
+    [`coast-rock-${tier}-day-hue.webp`, 48 * 1024, "scene.terrain-build."],
+  ]),
   ["coast-albedo-512.webp", 96 * 1024, "scene.terrain-build."],
   ...["watch", "moon", "broken-coast", "close-up", "root-and-lantern"].flatMap((key) => [
     [`cloud-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
@@ -501,10 +491,10 @@ test("dist/images publishes fingerprinted sources only under their hashed names"
     assert.ok(!published.has(source), `${source} is also published under its plain name`);
     const bytes = await readFile(path.join(projectRoot, "images", source));
     const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
-    const hashed = source.replace(/\.(webp|glb)$/, `.${hash}.$1`);
+    const hashed = source.replace(/\.(webp|glb|bin)$/, `.${hash}.$1`);
     assert.ok(published.has(hashed), `${hashed} is published`);
   }
-  for (const name of published) assert.match(name, /\.[a-f0-9]{8}\.(webp|glb)$/, name);
+  for (const name of published) assert.match(name, /\.[a-f0-9]{8}\.(webp|glb|bin)$/, name);
   // No page or stylesheet names a plain source path.
   const css = (await readdir(path.join(distDir, "css"))).map((name) =>
     path.join(distDir, "css", name),
@@ -811,7 +801,7 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
 
 test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
   // A live scene downloads the tree, lantern, both rocks, the three
-  // massifs, the slate maps its tier requests, both optional coastal maps and five sky plates.
+  // massifs, the slate maps its tier requests, both optional coastal maps, the coast's stone and five sky plates.
   // Photographic materials have an explicit aggregate allowance; deferring
   // their requests never removes them from this full-scene accounting.
   for (const [tier, budget] of [
@@ -832,7 +822,10 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
     for (const file of [
       ...slateMaps(tier),
       "coast-detail-256.webp",
-      "stack-light-512.webp",
+      `coast-rock-${tier}.bin`,
+      ...["coast", "coast-hue", "day", "day-hue"].map(
+        (light) => `coast-rock-${tier}-${light}.webp`,
+      ),
       "coast-albedo-512.webp",
       ...["watch", "moon", "close-up", "root-and-lantern", "broken-coast"].map(
         (key) => `cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,

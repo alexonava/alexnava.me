@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Scene } from "three";
-import {
-  createCliff,
-  coastGeometrySettings,
-  cliffGeometry,
-  fallsNotch,
-  riverFalls,
-  stackGeometry,
-} from "../src/scene/ocean.js";
+import { createCliff, riverFalls } from "../src/scene/ocean.js";
 import {
   createEarthGeometry,
   dripClock,
@@ -88,7 +81,7 @@ const renderingFor = (tier) => ({
 });
 
 for (const tier of ["high", "balanced"])
-  test(`${tier} actual idle preparation owns detached coast buffers until consumed or disposed`, async () => {
+  test(`${tier} actual idle preparation seats the ground under the coast's stone and publishes nothing`, async () => {
     const idle = idleQueue(),
       rendering = renderingFor(tier),
       tour = { running: true, transition: { cut: false } };
@@ -104,14 +97,8 @@ for (const tier of ["high", "balanced"])
       await idle.flush(pending);
       terrain = await pending;
       assert.ok(idle.slices > 1);
-      const record = terrain.userData.coastGeometry,
-        cliff = record.cliff,
-        stacks = record.stacks,
-        cliffFreed = disposalCount(cliff),
-        stacksFreed = disposalCount(stacks);
-      assert.equal(record.tier, tier, "startup asset tier wins over the adaptive profile");
-      assert.ok(cliff.isBufferGeometry && stacks.isBufferGeometry);
-      assert.equal(stacks.attributes.position.count, 8700 * 3, "both tiers use the full sculpt");
+      const freed = disposalCount(terrain);
+      assert.ok(terrain.userData.seatedUnderStone > 100, "the bed gives way to the slabs");
       assert.deepEqual(
         rendering.homeScene.children,
         [],
@@ -119,10 +106,7 @@ for (const tier of ["high", "balanced"])
       );
       terrain.dispose();
       terrain.dispose();
-      assert.equal(cliffFreed(), 1);
-      assert.equal(stacksFreed(), 1);
-      assert.equal(record.cliff, null);
-      assert.equal(record.stacks, null);
+      assert.ok(freed() >= 1);
       await idle.flush();
       assert.deepEqual(rendering.homeScene.children, []);
     } finally {
@@ -131,72 +115,31 @@ for (const tier of ["high", "balanced"])
     }
   });
 
-test("createCliff takes the supplied buffers only after its complete owner exists", () => {
-  const settings = coastGeometrySettings("balanced"),
-    drop = riverFalls(RIVER_LINE),
-    height = filmHeight(base, true),
-    prepared = {
-      tier: "balanced",
-      cliff: cliffGeometry(height, settings.cliff, 190, fallsNotch(drop)),
-      stacks: stackGeometry(settings.stacks),
-    },
-    cliff = prepared.cliff,
-    stacks = prepared.stacks,
-    cliffFreed = disposalCount(cliff),
-    stacksFreed = disposalCount(stacks),
-    borrowed = new MeshStandardMaterial(),
-    borrowedFreed = disposalCount(borrowed);
-  let owner;
-  try {
-    assert.throws(
-      () =>
-        createCliff({
-          prepared,
-          clock: dripClock({ value: 0 }),
-          lib: {
-            get MIST_UNIFORMS() {
-              throw new Error("uniform binding failed");
-            },
-          },
-        }),
-      /uniform binding failed/,
-    );
-    assert.equal(prepared.cliff, cliff, "failed construction leaves ownership with the producer");
-    assert.equal(prepared.stacks, stacks);
+test("the coastal owner frees its own stub once and never the borrowed ground", () => {
+  const borrowed = new MeshStandardMaterial(),
+    borrowedFreed = disposalCount(borrowed),
     owner = createCliff({
       lib,
-      prepared,
       clock: dripClock({ value: 0 }),
       rendering: renderingFor("high"),
-      height,
       groundMaterial: borrowed,
-      drop,
-    });
-    assert.equal(owner.mesh.geometry, cliff);
-    assert.equal(owner.mesh.getObjectByName("estate-stacks").geometry, stacks);
-    assert.equal(owner.mesh.material, owner.material, "the shelf is the cliff's own stone");
-    assert.equal(prepared.cliff, null);
-    assert.equal(prepared.stacks, null);
-    assert.equal(cliffFreed() + stacksFreed(), 0);
-    owner.setActive(false);
-    owner.setActive(true);
-    owner.setActive(false);
-    assert.equal(owner.mesh.geometry, cliff, "withdrawal caches the same buffers");
-    assert.equal(owner.mesh.getObjectByName("estate-stacks").geometry, stacks);
-    owner.dispose();
-    owner = null;
-    assert.equal(cliffFreed(), 1);
-    assert.equal(stacksFreed(), 1);
-    assert.equal(borrowedFreed(), 0, "the coast never owns the slate material");
-  } finally {
-    owner?.dispose();
-    if (prepared.cliff) prepared.cliff.dispose();
-    if (prepared.stacks) prepared.stacks.dispose();
-    borrowed.dispose();
-  }
+      drop: riverFalls(RIVER_LINE),
+    }),
+    stub = owner.mesh.geometry,
+    stubFreed = disposalCount(stub);
+  assert.equal(owner.mesh.material, owner.material, "the shelf is the cliff's own stone");
+  owner.setActive(false);
+  owner.setActive(true);
+  owner.setActive(false);
+  assert.equal(owner.mesh.geometry, stub);
+  assert.equal(stubFreed(), 0);
+  owner.dispose();
+  assert.equal(stubFreed(), 1);
+  assert.equal(borrowedFreed(), 0, "the coast never owns the slate material");
+  borrowed.dispose();
 });
 
-test("actual prepared terrain hands buffers to settlement, caches withdrawal and frees the shore once", async () => {
+test("actual prepared terrain lands its shore on a cut, caches withdrawal and frees the shore once", async () => {
   const idle = idleQueue(),
     oldFrame = globalThis.requestAnimationFrame,
     frames = [],
@@ -220,18 +163,11 @@ test("actual prepared terrain hands buffers to settlement, caches withdrawal and
     const pending = createEarthGeometry(base, EARTH, rendering, tour, () => false, true);
     await idle.flush(pending);
     terrain = await pending;
-    const record = terrain.userData.coastGeometry,
-      cliff = record.cliff,
-      stacks = record.stacks,
-      cliffFreed = disposalCount(cliff),
-      stacksFreed = disposalCount(stacks);
     configureGroundShading(material, true, { detail: { isTexture: true } });
     const height = settleRoots(terrain, ground, rendering, base, () => {}, tour, {
       ...lib,
       originalGeometry: original,
     });
-    assert.equal(record.cliff, null);
-    assert.equal(record.stacks, null);
     assert.equal(ground.geometry, original);
     assert.equal(
       root.getObjectByName("estate-cliff"),
@@ -241,13 +177,12 @@ test("actual prepared terrain hands buffers to settlement, caches withdrawal and
     tour.transition.cut = true;
     await frame();
     assert.equal(await height.ready, true);
-    const shore = root.getObjectByName("estate-cliff");
-    assert.equal(shore.geometry, cliff);
-    assert.equal(shore.getObjectByName("estate-stacks").geometry, stacks);
+    const shore = root.getObjectByName("estate-cliff"),
+      freed = disposalCount(shore.geometry);
     height.setActive(false);
     assert.equal(ground.geometry, original);
     assert.equal(root.getObjectByName("estate-cliff"), undefined);
-    assert.equal(cliffFreed() + stacksFreed(), 0);
+    assert.equal(freed(), 0);
     height.setActive(true);
     await frame();
     assert.equal(
@@ -258,12 +193,7 @@ test("actual prepared terrain hands buffers to settlement, caches withdrawal and
     terrain.dispose();
     terrain.dispose();
     await frame();
-    assert.equal(
-      cliffFreed(),
-      1,
-      "producer cleanup sees cleared keys; the shore releases its lease once",
-    );
-    assert.equal(stacksFreed(), 1);
+    assert.equal(freed(), 1);
     assert.equal(root.getObjectByName("estate-cliff"), undefined);
     assert.equal(ground.geometry, original);
     assert.equal(originalFreed() + materialFreed(), 0);
@@ -293,9 +223,9 @@ test("synchronous and non-scene producers retain the terrain-only compatibility 
     for (const terrain of built) {
       assert.ok(terrain.isBufferGeometry);
       assert.equal(
-        terrain.userData.coastGeometry,
+        terrain.userData.seatedUnderStone,
         undefined,
-        "no unused coastal cache without a real prepared-scene consumer",
+        "no seat for a stone that never comes",
       );
     }
   } finally {

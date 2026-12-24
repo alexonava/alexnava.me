@@ -1,4 +1,3 @@
-import { STACK_SCULPT } from "./stack-sculpt.js";
 import { Box3, BufferAttribute, BufferGeometry, Group, Mesh, Sphere, Vector3 } from "three";
 import { COAST_ALBEDO } from "./coast-detail.js";
 import {
@@ -6,7 +5,6 @@ import {
   coastDistance,
   coastLand,
   coastPlane,
-  coastGeometrySteps,
   COAST,
   COAST_PACE,
   COAST_SHOTS,
@@ -2605,8 +2603,8 @@ export const PLAIN_MUD = Object.freeze({
 // (mud-ground.js SLATE_LOOK), which the shelf does not take, leaves it alone. Wherever the maps are not on it is dark layered stone: beds along
 // the fault (`bed` apart), each its own tone about `tone`, crossed by two sets of joints. It
 // keeps `film` less of the plain's wet film and is `rough` and `dry` (mud-ground.js, by the
-// SLATE_ROCK_* defines). The cliff shelf is drawn in the cliff's own stone (ocean.js
-// CLIFF_STONE).
+// SLATE_ROCK_* defines). The cliff and its shelf are the coast's own stone
+// (coast-rock.js, lit by ocean.js ROCK_LOOK).
 export const COAST_ROCK = Object.freeze({
   band: Object.freeze([24, 28]),
   ragged: Object.freeze([1.5, 14, 22]),
@@ -4538,7 +4536,8 @@ export function settleRoots(
     coastDistance(x, z) < SHORE.shelf ? coastHeight(x, z) : landHeight(x, z) + liftAt(x, z);
   const height = Object.assign((x, z) => (landed ? film(x, z) : groundHeight(x, z)), {
     film,
-    shore: (x, z) => (landed ? coastDistance(x, z) : Infinity),
+    // Until the stone stands the walk keeps to the plain behind the shelf.
+    shore: (x, z) => (landed ? coastDistance(x, z) - (stoneHere() ? 0 : SHORE.shelf) : Infinity),
     ready: new Promise((resolve) => (resolveReady = resolve)),
     openingState,
   });
@@ -4732,7 +4731,10 @@ export function settleRoots(
         revealed,
         running: Boolean(tour?.running),
         cut: Boolean(tour?.transition.cut),
+        eye: camera.matrixWorld.elements.slice(12, 15),
       });
+    if (active && landed && coastShots.length && !shotList.includes(coastShots[0]) && landShots())
+      tour?.prepareNext?.();
     const sun = rendering.lights?.sun;
     if (sun?.target)
       keyWorld
@@ -4807,9 +4809,7 @@ export function settleRoots(
           lib,
           clock: seaClock,
           rendering,
-          height: coastHeight,
           groundMaterial: material,
-          prepared: terrain.userData.coastGeometry,
           drop,
           plunge: falls?.plunge,
         }),
@@ -4955,13 +4955,20 @@ export function settleRoots(
     if (!checking) check();
     return opening;
   };
+  // The fault's shots join the tour once its stone is here (coast-rock.js).
+  const stoneHere = () => shore.length > 0 && shore.every((part) => part.ready !== false),
+    landShots = () => {
+      if (!stoneHere()) return false;
+      for (const shot of coastShots) if (!shotList.includes(shot)) shotList.push(shot);
+      return true;
+    };
   const landShore = () => {
     if (!shore.length || shore[0].mesh.parent || !ground.parent) return;
     for (const part of shore) {
       ground.parent.add(part.mesh);
       part.setActive?.(true);
     }
-    for (const shot of coastShots) if (!shotList.includes(shot)) shotList.push(shot);
+    landShots();
     const sink = lib.SEA_SINK?.value;
     if (sink) [sink.x, sink.y, sink.z, sink.w] = [...coastPlane(), 1];
     if (globalThis.BabelSite?.sceneDebug) globalThis.BabelSite.sceneDebug.sea = "ready";
@@ -6206,57 +6213,26 @@ function inSlices(
   );
 }
 
-// The cliff's shelf (ocean.js cliffGeometry()) lies a little above the ground along the fault,
-// its height sampled at its own coarse vertices. Between them the ground's finer detail, the
-// river's banks beside the falls, rose through it in ragged pale patches (Alex's report of
-// 2026-10-28). Settle every bed vertex under the shelf to `margin` beneath its top surface;
-// the water's cap (its own vertices) keeps its height.
-export function* tuckUnderShelf(geometry, cliff, margin = 0.06) {
-  if (!cliff?.index) return 0;
-  const cp = cliff.attributes.position.array,
-    ci = cliff.index.array,
-    bins = new Map(),
-    cell = 1,
-    key = (x, z) => (Math.floor(x / cell) + 32768) * 65536 + Math.floor(z / cell) + 32768;
-  for (let t = 0; t < ci.length; t += 3) {
-    const a = ci[t] * 3,
-      b = ci[t + 1] * 3,
-      c = ci[t + 2] * 3;
-    for (
-      let x = Math.floor(Math.min(cp[a], cp[b], cp[c]) / cell);
-      x <= Math.floor(Math.max(cp[a], cp[b], cp[c]) / cell);
-      x++
-    )
-      for (
-        let z = Math.floor(Math.min(cp[a + 2], cp[b + 2], cp[c + 2]) / cell);
-        z <= Math.floor(Math.max(cp[a + 2], cp[b + 2], cp[c + 2]) / cell);
-        z++
-      ) {
-        const id = (x + 32768) * 65536 + z + 32768;
-        if (!bins.has(id)) bins.set(id, []);
-        bins.get(id).push(a, b, c);
-      }
-    if (t % 3000 === 0) yield;
-  }
-  // The highest cliff surface over (x, z), or -Infinity where it has none.
-  const top = (x, z) => {
-    const list = bins.get(key(x, z)) ?? [];
-    let best = -Infinity;
-    for (let i = 0; i < list.length; i += 3) {
-      const a = list[i],
-        b = list[i + 1],
-        c = list[i + 2],
-        det = (cp[b + 2] - cp[c + 2]) * (cp[a] - cp[c]) + (cp[c] - cp[b]) * (cp[a + 2] - cp[c + 2]);
-      if (Math.abs(det) < 1e-12) continue;
-      const u = ((cp[b + 2] - cp[c + 2]) * (x - cp[c]) + (cp[c] - cp[b]) * (z - cp[c + 2])) / det,
-        v = ((cp[c + 2] - cp[a + 2]) * (x - cp[c]) + (cp[a] - cp[c]) * (z - cp[c + 2])) / det;
-      if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
-      best = Math.max(best, u * cp[a + 1] + v * cp[b + 1] + (1 - u - v) * cp[c + 1]);
-    }
-    return best;
-  };
+// The coast's stone (coast-rock.js) lies over the ground along the fault. Under it the bed sinks
+// `under`, so the plain's finer detail never rises through the slabs, and it comes back up by
+// `back` [from, wholly by] in from the fault, where the stone's own inner edge dips beneath it:
+// they meet in drifts of the plain's own soil (ocean.js ROCK_LOOK.soil). Nearer the fault it falls away `rim` more, from
+// `slope` [from, wholly by]: until the stone is here the plain ends in a low bank, not a raw edge.
+// The bed's own fall to the sea starts further in than that (SHORE.drop), and on its wide cells
+// further still: from `edge` in it keeps the land's height, so no wall of it stands in a cove
+// where the stone's inner edge has dipped.
+// The water's cap (its own vertices) keeps its height.
+export const STONE_SEAT = Object.freeze({
+  under: 0.5,
+  back: Object.freeze([6.4, 9.4]),
+  rim: 2.4,
+  slope: Object.freeze([5.4, 2.2]),
+  edge: 2,
+});
+export function* seatUnderStone(geometry, { under, back, rim, slope, edge } = STONE_SEAT) {
   const p = geometry.attributes.position.array,
     index = geometry.index.array,
+    land = geometry.userData.riverCoastHeight,
     bed = new Set();
   for (let i = 0; i < (geometry.userData.riverBedIndexCount ?? index.length); i++)
     bed.add(index[i]);
@@ -6264,46 +6240,21 @@ export function* tuckUnderShelf(geometry, cliff, margin = 0.06) {
     n = 0;
   for (const v of bed) {
     // The ground's positions are (x, -z, height) before its turn into the estate's frame.
-    const y = top(p[v * 3], -p[v * 3 + 1]);
-    if (y > -Infinity && p[v * 3 + 2] > y - margin) {
-      p[v * 3 + 2] = y - margin;
+    const d = coastDistance(p[v * 3], -p[v * 3 + 1]);
+    if (d < back[1]) {
+      if (land && d > edge) {
+        const height = land(p[v * 3], -p[v * 3 + 1]);
+        if (p[v * 3 + 2] < height - 1) p[v * 3 + 2] = height;
+      }
+      p[v * 3 + 2] -=
+        under * (1 - ease(back[0], back[1], d)) + rim * (1 - ease(slope[1], slope[0], d));
       settled++;
     }
     if (++n % 4000 === 0) yield;
   }
   if (settled) geometry.attributes.position.needsUpdate = true;
-  geometry.userData.tuckedUnderShelf = settled;
+  geometry.userData.seatedUnderStone = settled;
   return settled;
-}
-
-// Packed in the lazy terrain chunk. The two main remnants share a waterline
-// with the analytic masks, but their actual windows and ledges are open mesh.
-export function* sculptSteps(positions, attrs, normals) {
-  const raw = atob(STACK_SCULPT);
-  const u16 = (i) => raw.charCodeAt(i) + 256 * raw.charCodeAt(i + 1);
-  const end = 2 + u16(0) * 7;
-  const a = new Vector3(),
-    b = new Vector3(),
-    c = new Vector3();
-  function corner(dst, off) {
-    const i = 2 + u16(off) * 7;
-    dst.set(72 + u16(i) / 512, -20 + u16(i + 2) / 2048, 80 + u16(i + 4) / 512);
-    positions.push(dst.x, dst.y, dst.z);
-    // The integral part distinguishes these faces from the other stacks.
-    attrs.push(
-      2 * (dst.x * 0.83 - dst.z * 0.55),
-      (raw.charCodeAt(i + 6) & 128 ? 5 : 3) + (raw.charCodeAt(i + 6) & 127) / 127,
-      dst.y + 12,
-    );
-  }
-  for (let i = end; i < raw.length; i += 6) {
-    corner(a, i);
-    corner(b, i + 2);
-    corner(c, i + 4);
-    b.sub(a).cross(c.sub(a)).normalize();
-    for (let j = 0; j < 3; j++) normals.push(b.x, b.y, b.z);
-    if ((i - end) % 576 === 0) yield;
-  }
 }
 
 // The film terrain. Given the scene's rendering, it builds in slices
@@ -6312,39 +6263,17 @@ export function* sculptSteps(positions, attrs, normals) {
 // is gone, so the build stops, or the finished geometry is freed, and it
 // resolves to nothing. prepareOnly leaves publication and shadow invalidation
 // to settleRoots()'s atomic commit, so detached preparation never waits a cut.
-function* preparedEarthSteps(groundHeight, EARTH, rendering) {
-  const tier = rendering.assetTier ?? rendering.tier ?? "high";
+function* preparedEarthSteps(groundHeight, EARTH) {
   let geometry,
-    prepared,
     complete = false;
-  const release = () => {
-    for (const key of ["cliff", "stacks"]) {
-      prepared?.[key]?.dispose();
-      if (prepared) prepared[key] = null;
-    }
-  };
   try {
     geometry = yield* earthSteps(groundHeight, EARTH);
     yield;
-    // Reuse the terrain's idle scheduler for the much denser coast. No map or
-    // shader starts here, and the same arithmetic produces the same buffers.
-    prepared = yield* coastGeometrySteps(
-      geometry.userData.riverCoastHeight ?? filmHeight(groundHeight, true),
-      tier,
-      riverFalls(RIVER_LINE),
-      sculptSteps,
-    );
-    yield* tuckUnderShelf(geometry, prepared.cliff);
-    prepared.tier = tier;
-    geometry.userData.coastGeometry = prepared;
-    geometry.addEventListener("dispose", release);
+    yield* seatUnderStone(geometry);
     complete = true;
     return geometry;
   } finally {
-    if (!complete) {
-      geometry?.dispose();
-      release();
-    }
+    if (!complete) geometry?.dispose();
   }
 }
 
@@ -6358,7 +6287,7 @@ export function createEarthGeometry(
 ) {
   const steps =
     prepareOnly && rendering?.homeScene
-      ? preparedEarthSteps(groundHeight, EARTH, rendering)
+      ? preparedEarthSteps(groundHeight, EARTH)
       : earthSteps(groundHeight, EARTH);
   if (!rendering) {
     for (;;) {

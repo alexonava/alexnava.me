@@ -10,11 +10,8 @@ import { build } from "esbuild";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
 import { compilePrograms } from "../src/scene/shader-programs.js";
 import {
-  cliffGeometry,
   coastDistance,
-  coastGeometrySettings,
   coastLand,
-  fallsNotch,
   RAPIDS,
   rapidsGlsl,
   riverFalls,
@@ -119,7 +116,8 @@ import {
   TREE_SINK,
   TRUNK,
   TUFTS,
-  tuckUnderShelf,
+  seatUnderStone,
+  STONE_SEAT,
   valleyGap,
   zoneDistance,
 } from "../src/scene/terrain-build.js";
@@ -154,6 +152,7 @@ import { createEstateGroundDetail } from "../src/scene/estate-ground-detail.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
 import { plainDunes } from "./support/terrain.mjs";
 import { plantRushes, poolField, scatterBanks, scatterLitter } from "./support/steps.mjs";
+import { coastStone } from "./support/coast-stone.mjs";
 
 test("rain stands where the soil lies below its neighbours, never on the pinned ground", () => {
   // The cavity is the local mean height less the height: a bowl holds water
@@ -3954,7 +3953,8 @@ test("the film's ready resolves to the root-aware ground once the roots settle",
   }
   assert.ok(height(-120, 30) < film(-120, 30) - 0.2, "the published walk height follows the bed");
   assert.ok(height(TREE_FOOTING.x + 30, TREE_FOOTING.z) > 0);
-  assert.equal(height.shore(80, 80), coastDistance(80, 80));
+  // The coast's stone is not up yet: the walk stops short of its shelf.
+  assert.equal(height.shore(80, 80), coastDistance(80, 80) - SHORE.shelf);
   const geometry = r.ground.geometry;
   r.film.dispose();
   assert.equal(r.ground.material.userData.slateRoot, undefined, "disposal withdraws the shading");
@@ -4402,69 +4402,82 @@ test("a tree opening links the slate's shaded program early on a stand-in it rel
   assert.equal(prelinkSlateGround(ground, rendering), null, "a serial driver links on its draw");
 });
 
-test("the ground settles under the cliff's shelf beside the falls, and its water keeps its height", () => {
+test("the ground lies under the coast's stone wherever the stone covers it, and its water keeps its height", async () => {
   const terrain = createEarthGeometry(groundBase()),
-    drop = riverFalls(RIVER_LINE),
-    cliff = cliffGeometry(
-      terrain.userData.riverCoastHeight,
-      coastGeometrySettings("high").cliff,
-      190,
-      fallsNotch(drop),
-    );
-  const p = terrain.attributes.position.array,
+    p = terrain.attributes.position.array,
     index = terrain.index.array,
     first = terrain.userData.riverBedIndexCount,
     capVertices = new Set(index.subarray(first)),
     bedVertices = new Set(index.subarray(0, first)),
-    before = Float32Array.from(p);
-  const steps = tuckUnderShelf(terrain, cliff);
+    before = Float32Array.from(p),
+    steps = seatUnderStone(terrain);
   let next;
   do next = steps.next();
   while (!next.done);
-  assert.ok(next.value > 0, "the river's banks rose through the shelf beside the falls");
-  // The highest cliff surface over a point, by brute force near the falls' lip.
-  const cp = cliff.attributes.position.array,
-    ci = cliff.index.array,
-    [lx, lz] = drop.lip,
-    near = [];
-  for (let t = 0; t < ci.length; t += 3) {
-    const tri = [ci[t], ci[t + 1], ci[t + 2]].map((v) => [cp[v * 3], cp[v * 3 + 2], cp[v * 3 + 1]]);
-    if (tri.some(([x, z]) => Math.hypot(x - lx, z - lz) < 16)) near.push(tri);
-  }
-  const top = (x, z) => {
-    let best = -Infinity;
-    for (const [a, b, c] of near) {
-      const det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-      if (Math.abs(det) < 1e-12) continue;
-      const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (z - c[1])) / det,
-        w = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (z - c[1])) / det;
-      if (u >= -1e-6 && w >= -1e-6 && u + w <= 1 + 1e-6)
-        best = Math.max(best, u * a[2] + w * b[2] + (1 - u - w) * c[2]);
-    }
-    return best;
-  };
-  let checked = 0;
+  assert.ok(next.value > 100);
   for (let v = 0; v < p.length / 3; v++) {
-    const x = p[v * 3],
-      z = -p[v * 3 + 1];
-    if (Math.hypot(x - lx, z - lz) > 14) continue;
-    if (capVertices.has(v)) {
-      assert.equal(p[v * 3 + 2], before[v * 3 + 2], "the water's cap is untouched");
-      continue;
-    }
-    const y = top(x, z);
-    if (y === -Infinity || !bedVertices.has(v)) continue;
-    checked++;
-    assert.ok(
-      p[v * 3 + 2] <= y - 0.059,
-      `ground at ${x.toFixed(2)}, ${z.toFixed(2)} clears the shelf`,
-    );
+    const d = coastDistance(p[v * 3], -p[v * 3 + 1]);
+    if (capVertices.has(v) || d > STONE_SEAT.back[1])
+      assert.equal(p[v * 3 + 2], before[v * 3 + 2], "the water and the plain are untouched");
+    else if (
+      bedVertices.has(v) &&
+      d > STONE_SEAT.slope[0] &&
+      d < STONE_SEAT.back[0] &&
+      before[v * 3 + 2] > 0
+    )
+      assert.ok(Math.abs(before[v * 3 + 2] - p[v * 3 + 2] - STONE_SEAT.under) < 1e-5);
+    else if (bedVertices.has(v) && d > STONE_SEAT.edge && d < 7)
+      assert.ok(p[v * 3 + 2] > -5, "the bed's fall to the sea starts under the stone's face");
   }
-  assert.ok(checked > 50, `${checked} bed vertices under the shelf near the falls`);
-  // Away from the coast nothing moves.
-  for (let v = 0; v < p.length / 3; v++)
-    if (coastDistance(p[v * 3], -p[v * 3 + 1]) < -SHORE.shelf - 3)
-      assert.equal(p[v * 3 + 2], before[v * 3 + 2]);
+  // The stone's highest surface over each bed vertex, by brute force along the coast's shots.
+  for (const tier of ["high", "balanced"]) {
+    const stone = await coastStone(tier),
+      cp = stone.attributes.position.array,
+      ci = stone.index.array,
+      cells = new Map(),
+      cell = (x, z) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
+    for (let t = 0; t < ci.length; t += 3) {
+      const tri = [ci[t], ci[t + 1], ci[t + 2]].map((v) => [
+          cp[v * 3],
+          cp[v * 3 + 2],
+          cp[v * 3 + 1],
+        ]),
+        xs = tri.map(([x]) => x),
+        zs = tri.map(([, z]) => z);
+      for (let a = Math.floor(Math.min(...xs) / 4); a <= Math.floor(Math.max(...xs) / 4); a++)
+        for (let b = Math.floor(Math.min(...zs) / 4); b <= Math.floor(Math.max(...zs) / 4); b++) {
+          const key = `${a},${b}`;
+          if (!cells.has(key)) cells.set(key, []);
+          cells.get(key).push(tri);
+        }
+    }
+    const top = (x, z) => {
+      let best = -Infinity;
+      for (const [a, b, c] of cells.get(cell(x, z)) ?? []) {
+        const det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+        if (Math.abs(det) < 1e-12) continue;
+        const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (z - c[1])) / det,
+          w = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (z - c[1])) / det;
+        if (u >= -1e-6 && w >= -1e-6 && u + w <= 1 + 1e-6)
+          best = Math.max(best, u * a[2] + w * b[2] + (1 - u - w) * c[2]);
+      }
+      return best;
+    };
+    let checked = 0,
+      through = 0;
+    for (const v of bedVertices) {
+      const x = p[v * 3],
+        z = -p[v * 3 + 1],
+        d = coastDistance(x, z);
+      if (d < 0.5 || d > 6) continue;
+      const y = top(x, z);
+      if (y === -Infinity) continue;
+      checked++;
+      if (p[v * 3 + 2] > y) through++;
+    }
+    assert.ok(checked > 200, `${checked} bed vertices under the stone`);
+    assert.ok(through / checked < 0.01, `${tier}: ${through} of ${checked} rise through the slabs`);
+    stone.dispose();
+  }
   terrain.dispose();
-  cliff.dispose();
 });

@@ -5,7 +5,6 @@ import {
   FLOW_RMS,
   RAPIDS,
   SEA,
-  coastBedPhase,
   createFalls,
   createSea,
   fallsGeometry,
@@ -28,27 +27,6 @@ const lib = {
   MIST_PARS: "",
 };
 const clock = () => ({ uniform: { value: 0 }, tick: () => 0 });
-
-test("coastal beds vary their thickness without folding or introducing a height discontinuity", () => {
-  const thicknesses = [];
-  for (let s = -150; s <= 150; s += 9.5) {
-    let previous = coastBedPhase(s, -16),
-      lastBoundary;
-    for (let y = -15.99; y <= 8; y += 0.01) {
-      const phase = coastBedPhase(s, y),
-        slope = (phase - previous) / 0.01;
-      assert.ok(slope > 0.15 && slope < 0.8, `ordered, bounded strata at ${s},${y}`);
-      if (Math.floor(phase) > Math.floor(previous)) {
-        if (lastBoundary !== undefined) thicknesses.push(y - lastBoundary);
-        lastBoundary = y;
-      }
-      previous = phase;
-    }
-  }
-  assert.ok(thicknesses.length > 250);
-  assert.ok(Math.max(...thicknesses) / Math.min(...thicknesses) > 1.8, "not an equal-pitch stack");
-  assert.ok(Math.min(...thicknesses) > 1 && Math.max(...thicknesses) < 5.2);
-});
 
 test("the delivered rapids keep crossing waves at the banks and coherent downstream flow in the centre", () => {
   const shader = flat(rapidsGlsl("probe", rapidsFrame(riverFalls(RIVER_LINE)))),

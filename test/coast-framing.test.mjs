@@ -26,14 +26,12 @@ import {
   SEA,
   SHORE,
   SPRAY_FIT,
+  STACKS,
   coastShot,
   coastDistance,
   createFalls,
   riverFalls,
-  coastGeometrySettings,
-  cliffGeometry,
-  fallsNotch,
-  stackGeometry,
+  stackWaterlineProfile,
 } from "../src/scene/ocean.js";
 import { dripClock, filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
 import { MIST_UNIFORMS } from "../src/scene/drifting-mist.js";
@@ -42,6 +40,7 @@ import {
   createCoastObservation,
   assertCoastObservation,
 } from "./support/preferred-coast-signatures.mjs";
+import { coastStone } from "./support/coast-stone.mjs";
 
 // Actual page layout measurements for phones, with short/full desktop boxes.
 const layouts = [
@@ -357,18 +356,11 @@ test("The broken coast's sun stands whole over the sea, or wholly behind the bar
 });
 
 for (const tier of ["high", "balanced"])
-  test(`${tier} portrait broken coast shows two separate offshore forms through its full move`, () => {
-    const settings = coastGeometrySettings(tier),
+  test(`${tier} portrait broken coast shows two separate offshore forms through its full move`, async () => {
+    const stone = await coastStone(tier),
       estate = new Group(),
       material = new MeshBasicMaterial({ side: 2 }),
-      cliff = new Mesh(
-        cliffGeometry(
-          filmHeight(() => 0, true),
-          settings.cliff,
-        ),
-        material,
-      ),
-      stacks = new Mesh(stackGeometry(settings.stacks), material),
+      coast = new Mesh(stone, material),
       watch = new Mesh(new BoxGeometry(10, 30, 10), material),
       tree = new Mesh(new BoxGeometry(10, 20, 10), material),
       base = COAST_SHOTS[0],
@@ -378,7 +370,7 @@ for (const tier of ["high", "balanced"])
       area = cinematicSafeArea(390, 844, layouts[0][2], layouts[0][3]),
       controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area });
     estate.position.y = -6.8;
-    estate.add(cliff, stacks, watch, tree);
+    estate.add(coast, watch, tree);
     DIRECTED_SHOTS.tree.push(shot);
     for (const [kind, root] of [
       ["watch", watch],
@@ -387,16 +379,17 @@ for (const tier of ["high", "balanced"])
       controller.setSubject(kind, root);
       controller.setStatus({ kind, status: "ready" });
     }
-    const p = stacks.geometry.attributes.position,
-      count = settings.stacks.sides * (settings.stacks.rings * 6 + 3),
-      forms = [1, 2].map((k) => {
-        const points = [];
-        for (let i = k * count; i < (k + 1) * count; i++) {
-          const point = new Vector3().fromBufferAttribute(p, i);
-          if (point.y >= SEA.level) points.push(point);
-        }
-        return points;
-      });
+    // The stone's own points over the water, nearest each of the shot's two stacks.
+    const p = stone.attributes.position,
+      centers = STACKS.list.map((stack, k) => stackWaterlineProfile(STACKS, k).center),
+      points = STACKS.list.map(() => []);
+    for (let i = 0; i < p.count; i++) {
+      const point = new Vector3().fromBufferAttribute(p, i);
+      if (point.y < SEA.level || coastDistance(point.x, point.z) > -SEA.surf.reach - 2) continue;
+      const far = centers.map(([x, z]) => Math.hypot(x - point.x, z - point.z));
+      points[far.indexOf(Math.min(...far))].push(point);
+    }
+    const forms = [points[1], points[2]];
     try {
       // The variant changes only portrait phones, preserving desktop, tablet,
       // short landscape and squat compositions and their existing motion.
@@ -474,7 +467,8 @@ for (const tier of ["high", "balanced"])
               direction = world.clone().sub(camera.position);
             ray.set(camera.position, direction.clone().normalize());
             ray.far = direction.length() - 0.1;
-            if (!ray.intersectObject(cliff).length) visible++;
+            const hit = ray.intersectObject(coast)[0];
+            if (!hit || coastDistance(hit.point.x, hit.point.z) < -SEA.surf.reach) visible++;
           }
           assert.ok(visible >= 6, "actual headland geometry leaves the stack crown visible");
           return b;
@@ -488,7 +482,7 @@ for (const tier of ["high", "balanced"])
         assert.ok(distance > 0);
         ray.far = distance - 0.1;
         assert.equal(
-          ray.intersectObjects([cliff, stacks]).length,
+          ray.intersectObject(coast).length,
           0,
           "the projected gap reaches open water without foreground rock",
         );
@@ -509,7 +503,7 @@ for (const tier of ["high", "balanced"])
     } finally {
       DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
       controller.dispose();
-      for (const mesh of [cliff, stacks, watch, tree]) mesh.geometry.dispose();
+      for (const mesh of [coast, watch, tree]) mesh.geometry.dispose();
       material.dispose();
     }
   });
@@ -525,7 +519,7 @@ for (const tier of ["high", "balanced"])
           [...layouts[5], true],
         ]
       : [[...layouts[0], false]])
-      test(`${tier} ${width}x${height} ${shotName} retains the before framing of the brink, curtain and plunge${shifted ? " in a transformed estate" : ""}`, () => {
+      test(`${tier} ${width}x${height} ${shotName} retains the before framing of the brink, curtain and plunge${shifted ? " in a transformed estate" : ""}`, async () => {
         const context = { window: { BabelSite: {} } };
         vm.runInNewContext(
           readFileSync(new URL("../src/scene/helpers.js", import.meta.url), "utf8"),
@@ -539,10 +533,7 @@ for (const tier of ["high", "balanced"])
             filmHeight(context.window.BabelSite.scene.groundHeight, true),
           ).bed,
           drop = riverFalls(RIVER_LINE),
-          cliff = new Mesh(
-            cliffGeometry(terrainHeight, coastGeometrySettings(tier).cliff, 190, fallsNotch(drop)),
-            material,
-          ),
+          cliff = new Mesh(await coastStone(tier), material),
           falls = createFalls({
             lib: {
               MIST_UNIFORMS,

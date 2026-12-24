@@ -69,7 +69,7 @@ export function isFingerprintedSource(file) {
   return (
     /^fonts\/[^/]+\.woff2$/.test(path) ||
     /^images\/architecture\/[^/]+\.glb$/.test(path) ||
-    /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|stack-light-512|cloud-[\w-]+)\.webp$/.test(
+    /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-rock-[\w-]+)\.(?:webp|bin)$/.test(
       path,
     ) ||
     /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path)
@@ -199,7 +199,6 @@ async function materialAssetManifest() {
   const coast = {};
   for (const [key, name] of [
     ["coastUrl", "coast-detail-256.webp"],
-    ["stackLightUrl", "stack-light-512.webp"],
     ["coastAlbedoUrl", "coast-albedo-512.webp"],
   ]) {
     const bytes = await readFile(join(__dirname, "images", "materials", name)),
@@ -218,7 +217,24 @@ async function materialAssetManifest() {
       cloudPlateUrls[tier][key] = `/images/materials/${hashedName}`;
     }
   }
-  return { urls, files, ...coast, cloudPlateUrls };
+  // The coast's stone (src/scene/coast-rock.js): each tier's mesh and its two lights.
+  const coastRockUrls = {};
+  for (const tier of ["high", "balanced"]) {
+    coastRockUrls[tier] = {};
+    for (const [key, name] of [
+      ["mesh", `coast-rock-${tier}.bin`],
+      ["coast", `coast-rock-${tier}-coast.webp`],
+      ["coastHue", `coast-rock-${tier}-coast-hue.webp`],
+      ["day", `coast-rock-${tier}-day.webp`],
+      ["dayHue", `coast-rock-${tier}-day-hue.webp`],
+    ]) {
+      const bytes = await readFile(join(__dirname, "images", "materials", name)),
+        hashedName = name.replace(/\.(?=\w+$)/, `.${sha8(bytes)}.`);
+      files.push({ hashedName, bytes });
+      coastRockUrls[tier][key] = `/images/materials/${hashedName}`;
+    }
+  }
+  return { urls, files, ...coast, cloudPlateUrls, coastRockUrls };
 }
 
 // The opening's paper (images/paper/paper-*.webp, a CC0 scan's detail and height) is
@@ -339,7 +355,7 @@ async function buildScriptBundle(
           __BABEL_ARCHITECTURE_URLS__: JSON.stringify(JSON.stringify(urls)),
           __BABEL_MATERIAL_URLS__: JSON.stringify(JSON.stringify(materials.urls)),
           __BABEL_COAST_MATERIAL_URL__: JSON.stringify(materials.coastUrl),
-          __BABEL_STACK_LIGHT_URL__: JSON.stringify(materials.stackLightUrl),
+          __BABEL_COAST_ROCK_URLS__: JSON.stringify(JSON.stringify(materials.coastRockUrls)),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
         }
