@@ -92,8 +92,9 @@ The 512px lossy albedo tile is sRGB and is normalized in the shader by its measu
 | `water-lace.webp`    |  81,624 | 1024×1024 | high | How long foam lasts at each place: its holes and borders, tiling                  |
 | `water-froth.webp`   | 177,386 | 1024×1024 | high | The foam's height, tiling                                                         |
 | `water-burst.webp`   |  73,378 | 2048×1536 | high | Two waves bursting on stone, 24 moments each                                      |
+| `water-plain.webp`   | 164,920 | 512×2048  | high | Four tiles, one above another: sand, where water lies first, stones, which stone  |
 
-Together 789,406 bytes, fetched on the high tier alone after the reveal. The first five come from one run of a shallow-water solver over the page's own bay and stacks (`BAY`: 192 by 156 units, a 24-second loop fed by `SWELL`): a change to the cliffs, the stacks or the swell needs a new run. The wind's waves are not files: the card sums them each frame (`WIND`)
+Together 954,326 bytes, fetched on the high tier alone after the reveal. The first five come from one run of a shallow-water solver over the page's own bay and stacks (`BAY`: 192 by 156 units, a 24-second loop fed by `SWELL`): a change to the cliffs, the stacks or the swell needs a new run. The wind's waves are not files: the card sums them each frame (`WIND`). `water-plain.webp` becomes two 512px mipmapped maps on the card, a slope, a height and a rank each ([film-plain.js](../src/scene/film-plain.js) `plainTiles()`).
 
 ## The sky's plates
 

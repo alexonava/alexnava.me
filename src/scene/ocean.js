@@ -805,6 +805,7 @@ export function createSea({
   curtain = null,
   plunge = null,
   sheet = null,
+  land = null,
 } = {}) {
   const uniforms = sharedUniforms(lib, clock, plunge);
   // Where the falls land (x, z, radius), if they do.
@@ -848,6 +849,7 @@ export function createSea({
           parent: () => mesh.parent,
           stand: mesh,
           curtain,
+          land,
           rendering,
           loadImage: loadCoastImage,
           light: (own, ownUniforms) => lighting(rendering, own, ownUniforms),
@@ -2172,6 +2174,8 @@ vSlateClip=gl_Position;
   return {
     mesh,
     material,
+    // The water it paints on its own lip (its half-width, w): the film's water takes its place.
+    river: uniforms.cliffRiver.value,
     setActive(active) {
       detail.setActive(active);
       stackLight.setActive(active);

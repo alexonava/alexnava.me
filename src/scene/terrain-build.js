@@ -4807,6 +4807,18 @@ export function settleRoots(
           plunge: falls?.plunge,
           sheet: falls?.sheet,
           curtain: falls,
+          // The ground and its river, for the film's wet shore (film-plain.js).
+          land: {
+            ground,
+            geometry: terrain,
+            riverAt,
+            water: terrain.userData.riverWater,
+            tree: TREE_FOOTING,
+            foot: LANTERN_FOOT,
+            level: film(LANTERN_FOOT.x, LANTERN_FOOT.z) + PUDDLE_MIRROR.water,
+            lantern,
+            run: () => shore[1]?.river,
+          },
         }),
         createCliff({
           lib,

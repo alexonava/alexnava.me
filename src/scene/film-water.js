@@ -29,6 +29,15 @@ import {
   WebGLRenderTarget,
   ZeroFactor,
 } from "three";
+import {
+  createMirror,
+  createPlain,
+  glsl,
+  lipGeometry,
+  plainSteps,
+  plainTiles,
+  vec,
+} from "./film-plain.js";
 
 // The film's sea (?film=water): real moving water in every shot that sees the sea, for the
 // high tier. Three things make its shape, all on the page's own sea clock:
@@ -147,12 +156,24 @@ export const FALL = Object.freeze({
   ]),
   // The water thrown up where it lands: seconds between throws, and how high (feet).
   throws: Object.freeze([1.72, 2.8]),
+  // The mist standing where it lands, feet across and high.
+  mist: Object.freeze([17, 11]),
 });
 export const FILM_WATER = Object.freeze({
   timeoutMs: 30000,
   maxBytes: 420 * 1024,
   grid: Object.freeze([420, 330]),
-  files: Object.freeze(["level", "white", "inshore", "along", "floor", "burst", "lace", "froth"]),
+  files: Object.freeze([
+    "level",
+    "white",
+    "inshore",
+    "along",
+    "floor",
+    "burst",
+    "lace",
+    "froth",
+    "plain",
+  ]),
   // What a foot of this water takes; what its depth gives back; its bed; its lit crests.
   absorb: Object.freeze([0.08, 0.062, 0.096]),
   bed: Object.freeze([0.03, 0.036, 0.032]),
@@ -161,9 +182,6 @@ export const FILM_WATER = Object.freeze({
   sky: 1.05,
   lace: 14,
 });
-
-const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(+value.toFixed(6))),
-  vec = (values) => `vec${values.length}(${values.map(glsl).join(",")})`;
 
 // The wind's waves for a patch: whole waves across its width, so it tiles; slopes as a calm
 // evening's breeze lays them. Returns rows of [x, y whole waves, height, speed].
@@ -454,7 +472,7 @@ float wetEdge=.8+1.7*smoothstep(-.8,1.6,eta),rim=min(z,se);
 float lap=(1.-smoothstep(0.,wetEdge*2.2,rim))*(.35+.65*smoothstep(.3,.62,seaNoise(vP*.33+seaTime*vec2(.03,.02))));
 old=max(old,lap*.8);
 vec2 flow=B.xy;flow*=min(1.,6./max(length(flow),.01));
-if(pool<1.7){float churn=1.-smoothstep(.25,1.6,pool);vec2 r=pq/max(pool,.05);flow+=(r*2.6+vec2(-r.y,r.x)*1.2*sin(pool*9.+seaTime*.4))*churn;old=max(old,.92*(1.-smoothstep(.2,1.5,pool+.35*(seaNoise(pq*2.3-r*seaTime*.35)-.5))));roll=max(roll,1.-smoothstep(.16,.5,pool+.2*(seaNoise(pq*6.-seaTime*.6)-.5)));}
+if(pool<1.7){float churn=1.-smoothstep(.25,1.6,pool);vec2 r=pq/max(pool,.05);flow+=(r*2.6+vec2(-r.y,r.x)*1.2*sin(pool*9.+seaTime*.4))*churn;old=max(old,.74*(1.-smoothstep(.10,1.35,pool+.55*(seaNoise(pq*2.3-r*seaTime*.35)-.5)+.25*(seaNoise(pq*6.5-r*seaTime*.8)-.5))));roll=max(roll,.94*(1.-smoothstep(.10,.46,pool+.24*(seaNoise(pq*6.-seaTime*.6)-.5))));}
 float k=clamp(max(old*.88,roll*.97),0.,.97),foamed=0.;
 if(k>.004){
 float ph=seaTime*.34,p0=fract(ph),p1=fract(ph+.5),w0=abs(1.-2.*p0);
@@ -474,13 +492,16 @@ vec3 up_=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))+seaKeyColor*seaSun*(flat_+
 up_=mix(up_,vec3(dot(up_,vec3(.2126,.7152,.0722)))*vec3(1.03,1.,.96),.5);
 float hollow=clamp(mix(1.,smoothstep(.12,.8,froth)+fizz*.9,.75*(1.-blur)),0.,1.2);
 vec3 thru=seaKeyColor*seaSun*seaHG(dot(-seaKey,E),.5)*.05*(1.-deepFroth)*froth;
-vec3 white=(up_*mix(.3,1.,hollow)+thru)*.7;
+vec3 white=(up_*mix(.13,1.,hollow*hollow)+thru)*mix(.7,.56,smoothstep(1.6,.5,pool));
 foamed=clamp(cover*body_,0.,1.)*(1.-.9*b);
 // Under and about it the water is pale with drowned bubbles.
 c=mix(c,down*vec3(.07,.095,.095)+refl*.8+glit*.6,clamp(k*.8,0.,.6)*(1.-foamed));
 c=mix(c,white,foamed);
 }
-${finish}`;
+${
+  // The standing mist (mistFragment()) takes the place of most of the page's own spray here.
+  finish.replace("seaSpray(P,vSeaY)", "seaSpray(P,vSeaY)*.35")
+}`;
 }
 
 // Where the falls land (foot: middle x, z, heading x, z, half-width) water is thrown up
@@ -574,9 +595,9 @@ gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;}`;
 const backingFragment = ({ pars }) => `${pars}
 varying vec4 vF;
 void main(){
-float n=seaNoise(vec2(vF.x*5.,vSeaW.y*2.3))*.6+seaNoise(vec2(vF.x*17.,vSeaW.y*8.))*.4;seaSun=0.;
-vec3 c=vec3(.34,.27,.2)*(.45+n)*dot(seaLight(vec3(0.,1.,0.),0.),vec3(.2126,.7152,.0722));
-gl_FragColor=vec4(c,1.-smoothstep(.62,1.,vF.y+.3*(n-.5)));
+float n=seaNoise(vec2(vF.x*5.,vSeaW.y*2.3))*.6+seaNoise(vec2(vF.x*17.,vSeaW.y*8.))*.4;seaSun=.5;
+vec3 c=vec3(.42,.27,.155)*(.3+.8*n)*dot(seaLight(vec3(0.,1.,0.),0.),vec3(.2126,.7152,.0722));
+gl_FragColor=vec4(c,1.-smoothstep(.45,1.,vF.y+.35*(n-.5)+.9*smoothstep(.62,.95,abs(vF.x))));
 }`;
 export const fallVertex = ({ level }, { heading: [hx, hz], half }) => `uniform float seaTime;
 attribute vec4 aFall;varying vec3 vSeaW,vN;varying vec4 vSlateClip,vF;varying float vSeaY;
@@ -591,26 +612,30 @@ vN=normalize(vec3(${glsl(hx)},.0,${glsl(hz)})*(1.+aFall.y*3.)+vec3(0.,.55/(.25+a
 gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;
 }`;
 export const fallFragment = ({ pars }, { heading: [hx, hz], half }) => `${pars}
-varying vec3 vN;varying vec4 vF;
+uniform sampler2D wFoam;varying vec3 vN;varying vec4 vF;
 void main(){
 // Each drop keeps the instant it left the lip (vF.y less the clock), so what is torn stays
 // torn, stretches as it speeds up, and never slides against the water about it.
 float t=vF.y,L=t-seaTime,id=vF.z*17.3,b=slateBehindText(),go=smoothstep(.05,.75,t);
 vec3 bend=seaFlowD(vec2(vF.x*.55+id,L*2.2),seaTime*.2);
-float q=vF.x+bend.x*.42*go;
+float q=vF.x+bend.x*.2*go;
 vec2 px=vec2(fwidth(q),fwidth(L));
-float D=0.,G=0.,W=0.;vec3 n;float e;
+float D=0.,G=0.,H=0.,W=0.;vec3 n;float e;
 ${FALL.torn
   .map(
     ([rate, wide, share], i) =>
       `e=${glsl(share)}*(1.-smoothstep(.35,1.1,max(px.x*${glsl(wide)},px.y*${glsl(rate)})))*${
         i ? `mix(${glsl(0.5 / i)},1.,go)` : "1."
-      };n=seaFlowD(vec2(q*${glsl(wide)}+id*${glsl(1.3 + i)},L*${glsl(rate)}+${glsl(i * 3.7)}),seaTime*${glsl(0.35 + 0.3 * i)});D+=n.x*e;G+=n.y*e*${glsl(Math.sqrt(wide))};W+=e*e;`,
+      };n=seaFlowD(vec2(q*${glsl(wide)}+id*${glsl(1.3 + i)},L*${glsl(rate)}+${glsl(i * 3.7)}),seaTime*${glsl(0.35 + 0.3 * i)});D+=n.x*e;G+=n.y*e*${glsl(Math.sqrt(wide))};H+=n.z*e*${glsl(Math.sqrt(rate) * 0.5)};W+=e*e;`,
   )
   .join("\n")}
 D/=max(sqrt(W),.12)*1.5;
+// What tears first tears as foam does: along threads, with holes between them that open as it falls.
+vec2 lq=vec2(q*.105+id*.13,L*.40),lp=vec2(q*.29-id*.11,L*1.05+.3);
+float web=(texture2D(wFoam,lq).x-.5)*1.2+(texture2D(wFoam,lp).x-.5)*.9;
+D+=web*mix(.2,1.25,go);
 // Whole at the brink, the water parts into clumps, ropes and shreds as it falls; its sides first.
-float a=abs(vF.x)/${glsl(half)},gone=mix(-1.1,.06,smoothstep(.0,.62,t))+.9*smoothstep(.55,1.02,a+.12*bend.x)*mix(.7,1.4,go)+1.5*smoothstep(.74,1.,a+.16*D);
+float a=abs(vF.x)/${glsl(half)},gone=mix(-1.1,mix(.04,.66,smoothstep(.4,1.05,t)),smoothstep(.0,.62,t))+.9*smoothstep(.55,1.02,a+.12*bend.x)*mix(.7,1.4,go)+1.5*smoothstep(.74,1.,a+.16*D);
 float body=(D-gone)*mix(2.4,3.4,go)*(1.-smoothstep(.93,1.04,a+.05*D));
 // Shreds let fall drops of their own about them.
 vec2 cell=vec2(q*15.,L*66.),ci=floor(cell),cf=fract(cell)-.5;float pick=seaHash(ci+floor(id));
@@ -619,21 +644,43 @@ float drop=(1.-smoothstep(.10,.26,length((cf-off*.5)*vec2(1.,.55))))*step(pick,.
 float thick=max(body,0.)*.95+drop*.5;
 // It meets the pool in its own froth.
 float foot=smoothstep(vSeaY-.1,vSeaY+1.1+.6*D,vSeaW.y);thick*=foot;
-float A=1.-exp(-thick);A*=smoothstep(.04,.15,t);
+float A=1.-exp(-thick);A*=smoothstep(.0,.03,t);
 if(A<.004)discard;
-vec3 E=normalize(cameraPosition-vSeaW),N=normalize(normalize(vN)+vec3(${glsl(-hz)},0.,${glsl(hx)})*clamp(-G*.95,-1.6,1.6));
+vec3 E=normalize(cameraPosition-vSeaW),N=normalize(normalize(vN)+vec3(${glsl(-hz)},0.,${glsl(hx)})*clamp(-G*.62,-1.3,1.3)+vec3(0.,clamp(H*.14,-.5,.5),0.));
 seaSun=seaShadow(vSeaW,normalize(vN));
-float white=smoothstep(.16,.46,t+.16*D),inside=(1.-exp(-thick*1.4))/max(thick*1.4,1e-3);
+float white=smoothstep(.06,.46,t+.13*D+.22*web*smoothstep(0.,.2,t)),inside=(1.-exp(-thick*1.4))/max(thick*1.4,1e-3);
 // Lit through as well as on: thin edges glow toward the sun, thick clumps take shade in their folds.
-vec3 lit=mix(seaLight(N,babelFlash.x*(1.-b)),seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b)),.35)*.5*mix(1.,.5,smoothstep(.2,1.5,thick)*(.6+.4*clamp(-D,0.,1.)))*(.8+.4*vF.z);
-lit=mix(lit,vec3(dot(lit,vec3(.2126,.7152,.0722))),.6);
-vec3 thru=seaKeyColor*seaSun*(seaHG(dot(-seaKey,E),.6)*.42+.035)*inside;
+vec3 lit=mix(seaLight(N,babelFlash.x*(1.-b)),seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b)),.25)*.36*.86*mix(1.,.46,smoothstep(.3,2.4,thick)*(1.-smoothstep(-.6,.5,G)))*(.55+.65*vF.z);
+lit=mix(lit,vec3(dot(lit,vec3(.2126,.7152,.0722))),.42);
+vec3 thru=seaKeyColor*seaSun*(seaHG(dot(-seaKey,E),.6)*.55+.04)*inside*mix(1.4,.7,smoothstep(.1,1.,thick));
 vec3 c=lit+thru;
 // Near the brink it is still clear water: dark, with the sky on it.
 vec3 R=reflect(-E,normalize(vN));R.y=max(R.y,.3);float F=.02+.14*pow(1.-max(dot(normalize(vN),E),0.),5.);
-vec3 clear=vec3(.02,.034,.034)*seaLight(vec3(0.,1.,0.),0.)*2.+seaEnv(normalize(R),.35)*F;
+vec3 clear=vec3(.055,.050,.040)*seaLight(vec3(0.,1.,0.),0.)*2.2+seaEnv(normalize(R),.35)*F;
 c=mix(clear,c,white);
 float cY=dot(c,vec3(.2126,.7152,.0722));c*=2.2*(1.-exp(-cY/2.2))/max(cY,1e-4);
+gl_FragColor=vec4(c,A*(1.-.9*b));
+}`;
+
+// Mist stands where the falls land: one soft card turned to the lens, its smoke folded by the
+// falls' own wind, thrown up and out and thinning as it rises.
+export const mistVertex = ({ level }, { foot: [x, z, hx, hz] }) => `
+varying vec3 vSeaW;varying vec4 vSlateClip;varying float vSeaY;varying vec2 vCard;
+void main(){
+float y0=modelMatrix[3].y+${glsl(level)};vec2 at=vec2(${glsl(x + hx * 1.6)},${glsl(z + hz * 1.6)}),to=normalize(at-cameraPosition.xz);
+vCard=position.xy;vSeaW=vec3(at.x-to.x*2.2,y0-.6,at.y-to.y*2.2)+vec3(-to.y,0.,to.x)*position.x*${glsl(FALL.mist[0])}+vec3(0.,position.y*${glsl(FALL.mist[1])},0.);
+vSeaY=y0;gl_Position=projectionMatrix*viewMatrix*vec4(vSeaW,1.);vSlateClip=gl_Position;
+}`;
+export const mistFragment = ({ pars }) => `${pars}
+varying vec2 vCard;
+float fold(vec2 p,float t){vec3 a=seaFlowD(p*.5+vec2(0.,-t*.32),t*.16),b=seaFlowD(p*1.1+a.yz*.10+vec2(.3*t,-t*.62),t*.3),c=seaFlowD(p*2.7+b.yz*.05+vec2(0.,-t*1.1),t*.5);return .5+.5*(a.x*.55+b.x*.33+c.x*.2);}
+void main(){
+vec2 q=vec2(vCard.x*${glsl(FALL.mist[0])},vCard.y*${glsl(FALL.mist[1])});
+float n=fold(q*.42,seaTime),h=vCard.y,wide=length(vec2(vCard.x*2.,0.));
+float body=exp(-h*3.1)*smoothstep(1.,.15,wide+.35*(n-.5)+h*.25)*smoothstep(0.,.10,h+.06*n)*smoothstep(1.,.6,h);
+float A=clamp(body*smoothstep(.22,.85,n+.25*(1.-h))*1.6,0.,.62)*smoothstep(.0,1.7,vSeaW.y-vSeaY);if(A<.004)discard;
+float b=slateBehindText();vec3 E=normalize(cameraPosition-vSeaW);seaSun=seaShadow(vSeaW,vec3(0.,1.,0.));
+vec3 c=.46*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))+seaKeyColor*seaSun*(seaHG(dot(-seaKey,E),.55)*.42+.03)*(1.-.5*A);
 gl_FragColor=vec4(c,A*(1.-.9*b));
 }`;
 
@@ -911,6 +958,7 @@ export function createFilmWater({
   parent,
   stand,
   curtain = null,
+  land = null,
   rendering,
   light = () => () => {},
   loadImage,
@@ -938,6 +986,7 @@ export function createFilmWater({
         set() {},
       });
   swap(stand, () => kept && !shown());
+  if (curtain?.splash) swap(curtain.splash, () => !shown());
   // The page's falls keep their lip; below it the film's sheets fall.
   const lip = curtain?.mesh.geometry.userData.falls,
     whole = curtain?.mesh.geometry.index.count,
@@ -945,9 +994,12 @@ export function createFilmWater({
   if (curtain)
     curtain.mesh.onBeforeRender = (...seen) => {
       before.apply(curtain.mesh, seen);
-      curtain.mesh.geometry.setDrawRange(0, shown() ? (lip.run + FALL.keep) * lip.ring * 6 : whole);
+      curtain.mesh.geometry.setDrawRange(
+        0,
+        shown() ? (land ? 0 : (lip.run + FALL.keep) * lip.ring * 6) : whole,
+      );
     };
-  function build({ passes, maps }) {
+  function build({ passes, maps, skin, tiles, mirror }) {
     const own = {
         ...uniforms,
         ...Object.fromEntries(
@@ -1005,6 +1057,43 @@ export function createFilmWater({
       part.onBeforeRender = light(part.material, part.material.uniforms);
       mesh.add(part);
     };
+    // The wet shore and the river, on the ground's own points (film-plain.js).
+    if (skin) {
+      const { ground } = land,
+        lipAt = curtain?.sheet,
+        lay = (name, geometry, over, looks, order) => {
+          const part = createPlain({
+            name,
+            geometry,
+            own,
+            glsl: lent,
+            land,
+            tiles,
+            mirror: looks,
+            light,
+            lip: lipAt,
+          });
+          part.matrix.copy(over.matrix);
+          part.renderOrder = order;
+          mesh.add(part);
+        };
+      ground.updateMatrix();
+      lay("FilmPlain", skin, ground, mirror, 0.6);
+      if (curtain) {
+        const { run } = lip,
+          [x, z, hx, hz] = lipAt;
+        lay(
+          "FilmLip",
+          lipGeometry(
+            { ...lip, body: curtain.mesh.geometry.attributes.position.array },
+            { heading: [hx, hz], lip: [x, z], riverAt: land.riverAt, rows: run },
+          ),
+          curtain.mesh,
+          null,
+          0.62,
+        );
+      }
+    }
     let foot = null;
     if (curtain) {
       const { sheet, plunge, half } = curtain,
@@ -1032,6 +1121,15 @@ export function createFilmWater({
         fallFragment(lent, frame),
         0.65,
       );
+    }
+    if (foot) {
+      const card = new BufferGeometry();
+      card.setAttribute(
+        "position",
+        new BufferAttribute(new Float32Array([-0.5, 0, 0, 0.5, 0, 0, -0.5, 1, 0, 0.5, 1, 0]), 3),
+      );
+      card.setIndex([0, 1, 2, 1, 3, 2]);
+      veil("FilmMist", card, {}, mistVertex(lent, { foot }), mistFragment(lent), 0.69);
     }
     veil(
       "FilmBursts",
@@ -1072,6 +1170,22 @@ export function createFilmWater({
           delete maps[name];
         }
         owned = { maps, passes };
+        if (land) {
+          owned.tiles = plainTiles(rendering.renderer, maps.plain);
+          owned.mirror = createMirror({ renderer: rendering.renderer });
+          maps.plain.dispose();
+          maps.plain.image?.close?.();
+          delete maps.plain;
+          for (const steps = plainSteps(land); ;) {
+            const { done, value } = steps.next();
+            if (done) {
+              owned.skin = value;
+              break;
+            }
+            if (frame) await new Promise((next) => frame(next));
+            if (disposed) return;
+          }
+        }
         status = "ready";
       })
       .catch((error) => {
@@ -1104,8 +1218,20 @@ export function createFilmWater({
       // The Next button is no cut of the tour's, but its eye jumps.
       const jumped = Boolean(eye && last && Math.hypot(...eye.map((v, k) => v - last[k])) > 3);
       last = eye;
-      if (landed || disposed || !active || !owned || (running && !cut && !jumped)) return false;
+      if (landed || disposed || !active || status !== "ready" || (running && !cut && !jumped))
+        return false;
       sea = build(owned);
+      // The cliff paints no water on its lip while the film's own runs over it.
+      const run = land?.run?.();
+      if (run) {
+        const { w } = run;
+        Object.defineProperty(run, "w", {
+          configurable: true,
+          enumerable: true,
+          get: () => (shown() ? 0 : w),
+          set() {},
+        });
+      }
       parent().add(sea);
       landed = true;
       status = "landed";
@@ -1128,6 +1254,9 @@ export function createFilmWater({
       }
       if (owned) {
         owned.passes.dispose();
+        owned.mirror?.dispose();
+        for (const tile of owned.tiles ?? []) tile.dispose();
+        if (!sea) owned.skin?.dispose();
         releaseMaps(owned.maps);
       }
       owned = null;

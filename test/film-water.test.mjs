@@ -3,7 +3,16 @@ import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { BufferAttribute, BufferGeometry, Mesh, Object3D, Texture } from "three";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Mesh,
+  Object3D,
+  PerspectiveCamera,
+  Scene,
+  Texture,
+  Vector4,
+} from "three";
 import {
   BAY,
   BURST,
@@ -21,8 +30,10 @@ import {
   WIND,
   windWaves,
 } from "../src/scene/film-water.js";
+import { createMirror, FILM_PLAIN, lipGeometry, plainSteps } from "../src/scene/film-plain.js";
 import { filmPart } from "../src/scene/film-switch.js";
 import { createFalls, createSea, FALLS, filmSeaParts, SEA } from "../src/scene/ocean.js";
+import { RIVER_LINE, riverAt } from "../src/scene/terrain-build.js";
 
 const lib = {
     MIST_UNIFORMS: {},
@@ -148,6 +159,117 @@ test("the falls' sheets start at the brink and reach the sea", () => {
     "just under the lip",
   );
   falls.dispose();
+});
+
+test("the shore's skin keeps the ground's own points and knows the river on each", () => {
+  // A square of ground about the river's lip end and one cap triangle.
+  const [x, z] = RIVER_LINE[Math.floor(RIVER_LINE.length / 2)],
+    geometry = new BufferGeometry(),
+    points = [
+      [x - 1, z - 1, 0],
+      [x + 1, z - 1, 0],
+      [x, z + 1, 0],
+      [x + 9000, z, 0],
+      [x + 9001, z, 0],
+      [x + 9000, z + 1, 0],
+    ];
+  geometry.setAttribute(
+    "position",
+    new BufferAttribute(new Float32Array(points.flatMap(([a, b, h]) => [a, -b, h])), 3),
+  );
+  geometry.setAttribute("normal", new BufferAttribute(new Float32Array(18).fill(1), 3));
+  geometry.setAttribute(
+    "slateRiverSurface",
+    new BufferAttribute(new Float32Array([1, 0.7, 1, 0.7, 1, 0.7, 0, 0, 0, 0, 0, 0]), 2),
+  );
+  geometry.setIndex([3, 4, 5, 0, 1, 2]);
+  geometry.userData.riverBedIndexCount = 3;
+  const steps = plainSteps({ geometry, riverAt, tree: { x, z }, water: () => -0.25 });
+  let step;
+  do step = steps.next();
+  while (!step.done);
+  const { attributes, index } = step.value;
+  assert.deepEqual([...index.array], [0, 1, 2], "far ground is left out, the river's cap kept");
+  assert.equal(attributes.position.getX(0), geometry.attributes.position.getX(0));
+  assert.ok(Math.abs(attributes.aFlow.getZ(0) - 0.7) < 1e-6);
+  assert.equal(attributes.aFlow.getW(0), 1);
+  assert.equal(attributes.aRiver.getW(0), 0.25);
+  const at = riverAt(x - 1, z - 1);
+  assert.ok(Math.abs(attributes.aRiver.getX(0) - at.s) < 1e-3);
+  assert.ok(Math.abs(Math.abs(attributes.aRiver.getY(0)) - at.d) < 1e-3);
+});
+
+test("the river runs whole over the lip in the river's own frame", () => {
+  const end = RIVER_LINE[0],
+    { dx, dz, w } = riverAt(end[0], end[1]),
+    falls = createFalls({
+      lib,
+      clock: { uniform: { value: 0 } },
+      drop: { lip: [end[0], end[1], w], heading: [-dx, -dz], along: 0 },
+      height: () => 0,
+    }),
+    { geometry } = falls.mesh,
+    { run } = geometry.userData.falls,
+    lip = lipGeometry(
+      { ...geometry.userData.falls, body: geometry.attributes.position.array },
+      { heading: [-dx, -dz], lip: [end[0], end[1]], riverAt, rows: run },
+    ),
+    { position, aRiver, normal } = lip.attributes;
+  assert.equal(position.count, (run + 1) * 15);
+  assert.ok(lip.index.array.every((i) => i < position.count));
+  for (const name of Object.keys(lip.attributes))
+    assert.ok(lip.attributes[name].array.every(Number.isFinite), name);
+  for (let i = 0; i < position.count; i++) assert.ok(normal.getY(i) > 0.5, "it faces up");
+  // Along the river's own way from the point before it, toward the brink.
+  for (let r = 1; r <= run; r++)
+    assert.ok(aRiver.getX(r * 15 + 7) < aRiver.getX((r - 1) * 15 + 7), "s falls to the brink");
+  falls.dispose();
+});
+
+test("the pools' mirror is one half-size picture, drawn only near the tree and over its level", () => {
+  let target = null,
+    drawn = [];
+  const renderer = {
+      autoClear: true,
+      info: { autoReset: true },
+      shadowMap: { autoUpdate: true },
+      getRenderTarget: () => target,
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      setRenderTarget: (next) => (target = next),
+      getCurrentViewport: (v) => v.set(0, 0, 1600, 900),
+      getClearColor: (c) => c,
+      getClearAlpha: () => 1,
+      setClearColor() {},
+      clear() {},
+      render: (scene, camera) => drawn.push([target.width, target.height, camera]),
+      state: { viewport() {} },
+    },
+    mirror = createMirror({ renderer }),
+    scene = new Scene(),
+    camera = new PerspectiveCamera(40, 16 / 9, 0.1, 500),
+    tree = { x: 0, z: 0 };
+  camera.position.set(0, 3, 20);
+  camera.lookAt(0, 3, 0);
+  camera.updateMatrixWorld();
+  assert.equal(mirror.update(scene, camera, 5, tree), false, "never from under its level");
+  assert.equal(mirror.update(scene, camera, 1, { x: 900, z: 0 }), false, "never far from the tree");
+  assert.equal(drawn.length, 0);
+  assert.notEqual(mirror.update(scene, camera, 1, tree), false);
+  assert.equal(drawn.length, 1);
+  const [width, height, eye] = drawn[0];
+  assert.deepEqual([width, height], [1600 * FILM_PLAIN.mirror.size, 900 * FILM_PLAIN.mirror.size]);
+  assert.equal(target, null, "the shot's own target is put back");
+  assert.ok(Math.abs(eye.matrixWorld.elements[13] - (2 * 1 - 3)) < 1e-9, "as far under as over");
+  // A point on the level meets its own reflection; one over it is drawn as from below.
+  const at = (v) => new Vector4(...v, 1).applyMatrix4(mirror.matrix),
+    own = new Vector4(2, 1, 0, 1)
+      .applyMatrix4(camera.matrixWorldInverse)
+      .applyMatrix4(camera.projectionMatrix),
+    met = at([2, 1, 0]);
+  assert.ok(Math.abs(Math.abs(met.x / met.w) - own.x / own.w) < 1e-6);
+  assert.ok(at([0, 0.5, 0]).z < -at([0, 0.5, 0]).w, "nothing under the water is drawn");
+  mirror.dispose();
 });
 
 function rig({ load, tier = "high" } = {}) {
