@@ -224,8 +224,16 @@ test("the open sea runs straight to the horizon, its air never past the horizon'
   // The air is the horizon's own, shared with the shot's tone and never copied; a mix toward
   // it can reach that light but not pass it.
   assert.equal(uniforms.seaAir, air);
-  assert.match(fragment, /c=mix\(c,seaAir,[\d.]+\*\(1\.-exp\(-t\/[\d.]+\)\)\*\(1\.-[\d.]+\*b\)\);/);
-  assert.ok(SEA.air.amount < 1 && SEA.air.rock[0] < SEA.air.amount);
+  assert.match(
+    fragment,
+    /return mix\(c,mix\(vec3\(dot\(seaAir,[^)]+\)\)\),seaAir,[\d.]+\),[\d.]+\*keep\*\(1\.-exp\(/,
+  );
+  assert.match(fragment, /c=coastAir\(filmLimit\(c,[^;]+\),P,vSeaY,1\.-[\d.]+\*b\);/);
+  assert.ok(SEA.air.amount < 1);
+  // It keeps part of the horizon's colour only, so no water stands redder than its sky; its
+  // haze lies on the water, all but gone 10 units up.
+  assert.ok(SEA.air.warmth > 0 && SEA.air.warmth <= 1);
+  assert.ok(Math.exp(-10 / SEA.air.low[1]) < 0.05);
   // The stacks' and the bay's water keeps its depth: little air within 300 units.
   assert.ok(SEA.air.amount * (1 - Math.exp(-300 / SEA.air.distance)) < 0.06);
   // Behind the text the mirror and the sun's road take one even shade, no knee of their own.

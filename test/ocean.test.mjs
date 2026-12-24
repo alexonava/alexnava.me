@@ -185,13 +185,12 @@ test("the sea is one program: the film's environment its only texture, the groun
   assert.equal(material.uniforms.seaTime, clock.uniform, "on the sea's own clock");
   // Shared, not copied: the lightning, the shot's mist, and the text boxes.
   assert.equal(material.uniforms.babelFlash, FLASH_GROUND.babelFlash);
-  assert.equal(material.uniforms.uMist, RANGE_MIST);
   assert.equal(material.uniforms.slateText, MIST_UNIFORMS.mistText);
   assert.equal(material.uniforms.slateAbout, MIST_UNIFORMS.mistAbout);
   assert.ok(fragment.includes(SLATE_TEXT_GUARD));
   assert.ok(fragment.includes("slateBehindText()") && fragment.includes("slateTextKnee("));
-  assert.equal(fragment.includes("mistOver("), mistOn);
-  if (mistOn) assert.ok(fragment.includes(MIST_PARS));
+  // The drifting mist lies on the land; the sea stands in the coast's own air (SEA.air).
+  assert.ok(!fragment.includes("mistOver(") && fragment.includes("c=coastAir("));
   // The ground's depth layer, as the entry's (depth-layers.js).
   assert.equal(SEA_SHARED.layer, DEPTH_LAYER.ground);
   assert.ok(fragment.includes(`gl_FragColor=vec4(c,${DEPTH_LAYER.ground});`));

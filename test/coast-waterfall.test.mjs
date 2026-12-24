@@ -553,7 +553,7 @@ test("mist renders at its full rising trajectory while drops retain both shutter
   }
 });
 
-test("the splash goes up in shared bursts under one torn veil, with today's counts on every tier", () => {
+test("the splash goes up in shared bursts under one torn veil, few and small on every tier", () => {
   const rendering = { tier: "high" },
     falls = createFalls({
       lib,
@@ -572,7 +572,7 @@ test("the splash goes up in shared bursts under one torn veil, with today's coun
     assert.deepEqual(
       [drops, mist],
       [
-        [3200, 1100],
+        [500, 180],
         [260, 100],
       ],
     );
