@@ -9,6 +9,7 @@ import {
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
+  MeshBasicMaterial,
   NearestFilter,
   NoColorSpace,
   OneFactor,
@@ -36,21 +37,34 @@ import {
   beachFloor,
   beachFragment,
   beachGeometry,
-  beachHeight,
   beachVertex,
   BEACH,
   bedGlsl,
+  digPool,
+  poolLevel,
   frothGlsl,
   PAIR,
   readBeach,
+  shoreHeight,
   shoreFragment,
 } from "./film-beach.js";
+import {
+  createBursts,
+  createLeap,
+  LEAP,
+  runoffFragment,
+  runoffGeometry,
+  runoffVertex,
+  runsAt,
+} from "./film-burst.js";
 import {
   fallsGeometryFilm,
   footFragment,
   footGeometry,
   footVertex,
   landingGlsl,
+  landingLeap,
+  landingLine,
   wetStoneFragment,
   wetStoneVertex,
   wideFallFragment,
@@ -130,44 +144,6 @@ export const BREAK = Object.freeze({
   lean: 2.8,
   bay: 1.05,
 });
-// Where and when the bay's waves strike stone in its loop (read from the run itself): the
-// second, place (s, n), how high the water is thrown, and which of the filmed bursts
-// (2: both at once, the great stack's own, lit from behind).
-// Each comes back at its own height, and now and then not at all, so no two sets repeat.
-export const BURSTS = Object.freeze(
-  [
-    [1.95, -40.9, 161.2, 7, 2],
-    [8.0, -40.4, 161.2, 11, 2],
-    [14.0, -40.8, 161.2, 9.4, 2],
-    [2.4, -26.5, 159.5, 6, 0],
-    [8.4, -56.5, 151.5, 5, 1],
-    [13.6, -64.5, 154, 6, 0],
-    [4.4, 4.5, 143.5, 6.5, 0],
-    [5.4, 19.5, 134.5, 6.5, 1],
-    [9.65, 8.5, 142.5, 6, 1],
-    [10.4, 19.5, 134.5, 7.5, 0],
-    [15.65, 19.5, 134.5, 6, 1],
-    [20.9, 25.5, 132.5, 5, 0],
-    [4.4, -87.5, 128.5, 6, 1],
-    [10.15, -87.5, 128.5, 7.5, 0],
-    [15.65, -87.5, 128.5, 8, 1],
-    [9.65, -98.5, 134.5, 6, 0],
-    [15.15, -100.5, 134.5, 7, 1],
-    [11.4, -99.5, 177.5, 6, 0],
-    [10.15, -8.5, 134.5, 5, 1],
-    [19.2, -40.9, 161.2, 5, 2],
-  ].map(Object.freeze),
-);
-// The filmed bursts: cells across and down, moments each, seconds between, and the feet a cell spans.
-export const BURST = Object.freeze({
-  columns: 8,
-  rows: 6,
-  moments: 24,
-  step: 0.068,
-  span: Object.freeze([16, 13.5]),
-  sink: 0.8,
-  height: 9,
-});
 export const FILM_WATER = Object.freeze({
   timeoutMs: 30000,
   maxBytes: 640 * 1024,
@@ -178,7 +154,6 @@ export const FILM_WATER = Object.freeze({
     "inshore",
     "along",
     "floor",
-    "burst",
     "foam",
     "plain",
     "beach-sand",
@@ -321,6 +296,8 @@ return s0.y*(s0.x*texture(t,a).r+s1.x*texture(t,vec2(b.x,a.y)).r)+s1.y*(s0.x*tex
 float plain(sampler2D t,vec2 p,float f){return texture(t,cell(p,f).xy/SIZE).r;}
 vec2 flow(vec2 p,float f){vec2 v=vec2(smoothRead(wAlong,p,f),smoothRead(wInshore,p,f))*2.-1.;return sign(v)*v*v*${glsl(speed)};}
 float at(vec2 p,vec2 go,float f,float i){return mix(smoothRead(wLevel,p-go*f,i),smoothRead(wLevel,p+go*(1.-f),i+1.),f)*${glsl(level[1])}-${glsl(level[0] * level[1])};}
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.547);}
+float lump(vec2 p){vec2 i=floor(p),f=p-i;f*=f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y)-.5;}
 void main(){
 vec2 p=vUv*${vec([out, along])};float i=floor(wFrame),f=wFrame-i;
 float bed=texture(wFloor,vUv).r*${glsl(floor[1])}${floor[0] < 0 ? "-" : "+"}${glsl(Math.abs(floor[0]))};
@@ -329,8 +306,10 @@ float run=sqrt(32.2*clamp(-bed,.6,12.))/${glsl(rate)};vec2 go=vec2(-run,.15*run)
 float e=at(p,go,f,i),e1=at(p+vec2(1.,0.),go,f,i),e2=at(p-vec2(1.,0.),go,f,i),e3=at(p+vec2(0.,1.),go,f,i),e4=at(p-vec2(0.,1.),go,f,i);
 vec2 u=mix(flow(p,i),flow(p,i+1.),f);
 vec2 slip=vec2(-u.y,u.x)/${glsl(rate)};
-float w0=mix(smoothRead(wWhite,p-slip*f,i),smoothRead(wWhite,p+slip*(1.-f),i+1.),f);
-float r=mix(smoothRead(wWhite,p-go*f,i),smoothRead(wWhite,p+go*(1.-f),i+1.),f);
+// (The run broke whole cells at once: its white water is bent and frayed, so no patch ends square.)
+vec2 c=p+vec2(3.2*lump(p/6.7)+1.6*lump(p/2.6+9.),7.*lump(p/7.9+31.)+3.*lump(p/2.9+57.));float fray=.34*max(lump(p/4.3+17.)+.6*lump(p/1.9+3.)+.12,0.);
+float w0=mix(smoothRead(wWhite,c-slip*f,i),smoothRead(wWhite,c+slip*(1.-f),i+1.),f)*(1.-fray);
+float r=mix(smoothRead(wWhite,c-go*f,i),smoothRead(wWhite,c+go*(1.-f),i+1.),f)*(1.-.7*fray);
 float old=min(w0*2.,1.),roll=smoothstep(.5,.9,r);
 // How steeply the water climbs toward where it runs.
 vec2 grad=vec2(e1-e2,e3-e4)*.5,way=vec2(-u.y,u.x);float pace=length(way);
@@ -339,7 +318,7 @@ oA=vec4(e,old,roll,bed);
 oB=vec4(${glsl(TX)}*u.x-${glsl(NX)}*u.y,${glsl(TZ)}*u.x-${glsl(NZ)}*u.y,front,pace);
 // Back along the water that is here now: where each front it has met broke, it still carries
 // that front's foam; and how high the water has stood here of late, falling as it drains.
-vec2 q=p;float trail=0.,high=e;
+vec2 q=c;float trail=0.,high=e;
 for(int k=0;k<${TRAIL};k++){float a=wFrame-.5-float(k),j=floor(a);vec2 v=(vec2(plain(wAlong,q,j),plain(wInshore,q,j))*2.-1.);v=sign(v)*v*v*${glsl(speed)};
 q-=vec2(-v.y,v.x)*${glsl(1 / rate)};float age=(float(k)+.5)*${glsl(1 / rate)},b=smoothstep(.52,.86,mix(plain(wWhite,q,j),plain(wWhite,q,j+1.),a-j));
 trail=max(trail,b*exp(-age/1.9));high=max(high,plain(wLevel,p,j)*${glsl(level[1])}-${glsl(level[0] * level[1])}-age*.42);}
@@ -362,13 +341,13 @@ if(k<.012)return vec4(0.);
 float A=clamp(k+1.5*(whiteTile(p,dx,dy,.9,17.3,vec2(0.)).x-.5)*k*(1.-k),0.,1.)*smoothstep(.012,.10,k),px=max(length(dx),length(dy));
 vec2 o=p+.62*(vec2(whiteTile(p,dx,dy,.2,10.4,vec2(0.)).w,whiteTile(p,dx,dy,1.7,10.4,vec2(.4,.2)).w)-.5);
 // Far off a pixel holds the whole pattern: its share of white is then the cover itself.
-float w=mix(.085+.10*A,.5,smoothstep(3.,40.,px*160.)),op=0.,milk=0.;vec3 h=vec3(0.);
+float w=mix(.17+.15*A,.5,smoothstep(3.,40.,px*160.)),op=0.,milk=0.;vec3 h=vec3(0.);
 for(int i=0;i<2;i++){float x=t/3.+.5*float(i),j=floor(x),ph=x-j,m=1.-abs(2.*ph-1.),a=i==0?.35:1.75;
 vec2 off=fract(vec2(.37,.71)*j+vec2(.61,.23)*float(i)),q=o-flow*(ph-.5)*1.65;
-vec4 r=whiteTile(q,dx,dy,a,3.2,off);float fine=whiteTile(q,dx,dy,a+1.1,.83,off).x-.5;
-r.x=clamp(r.x+.20*fine*(.4+A),0.,1.);
-op+=m*smoothstep(1.-A-w,1.-A+w,r.x)*mix(.40+.38*A,1.,smoothstep(0.,.22+.35*A,r.x-1.+A+w));milk+=m*clamp(.75+1.1*fine,0.,1.2);h+=m*r.yzw;}
-milk=min(milk,1.)*.55*smoothstep(.22,.95,A);h.xy*=1.-smoothstep(.02,.2,px);
+vec4 r=whiteTile(q,dx,dy,a,3.2,off);float fine=whiteTile(q,dx,dy,a+1.1,.83,off).x-.5,bead=(whiteTile(q,dx,dy,a+2.3,.27,off).x-.5)*(1.-smoothstep(.006,.03,px));
+r.x=clamp(r.x+(.34*fine+.22*bead)*(.45+.55*A),0.,1.);
+float at_=smoothstep(1.-A-w,1.-A+w*1.25,r.x);op+=m*at_*mix(.22+.45*A,1.,at_*smoothstep(0.,.40+.35*A,r.x-1.+A+w));milk+=m*clamp(.75+1.1*fine+.5*bead,0.,1.2);h+=m*vec3(r.yz,r.w+.55*fine+.35*bead);}
+milk=min(milk,1.)*.80*smoothstep(.25,.90,A);h.xy*=1.-smoothstep(.02,.2,px);
 return vec4((1.-(1.-min(op,1.))*(1.-milk))*.97,h);}`;
 
 // The large water at p (world x, z), shared by the mesh and its shading: seaBig() moves the
@@ -557,6 +536,11 @@ old=max(old,(1.-smoothstep(1.,11.,rim+7.*(heave-.5)))*smoothstep(.36,.62,heave)*
 old=max(old,own*max(S.y,.6*(1.-smoothstep(.02,.09,S.x))*(.45+S.y)));
 vec2 flow=B.xy;flow*=min(1.,7./max(length(flow),.01));
 flow+=land.zw*3.*land.x;old=max(old,land.x*.86);roll=max(roll,smoothstep(.62,1.,land.x)*.9);
+// What the breakers leave hangs together: torn at its edges, and joined by thin lines along the crests.
+if(in_>0.){float torn=seaNoise(vP/3.7+4.)*.6+seaNoise(vP/1.7-seaTime*.05)*.4;float sea=in_*(1.-own)*(1.-land.x);old*=mix(1.,smoothstep(.22,.70,torn+.5*old),sea);roll*=mix(1.,smoothstep(.34,.80,torn+.48*roll),sea);
+vec2 l=vec2(dot(vP,${vec([TX, TZ])}),dot(vP,${vec([NX, NZ])}));l.y+=2.6*seaNoise(vec2(l.x/11.+3.,l.y/17.));
+float line=seaNoise(vec2(l.x/13.-seaTime*.02,l.y/1.9+seaTime*.11))*.62+seaNoise(vec2(l.x/5.+7.,l.y/.9+seaTime*.11))*.38;
+old=max(old,smoothstep(.52,.80,line)*.40*in_*(1.-own)*(1.-smoothstep(5.,10.,depth)));}
 float k=clamp(max(old,roll*.97),0.,.97),foamed=0.;
 if(k>.012){
 vec4 f=whiteAt(vP,dx,dy,k,flow,seaTime);
@@ -568,7 +552,8 @@ float keep=seaSun;seaSun=0.;vec3 skyOn=seaLight(normalize(Nf+vec3(0.,1.,0.)),bab
 float hollow=mix(.66,1.,smoothstep(.12,.72,f.w));
 vec3 white=frothLight(Nf,seaKey,seaKeyColor*seaSun/SEA_PI*mix(.7,1.,hollow),skyOn*hollow*1.3);
 // Behind the text it stands in shade, not thinner: past the frame's text knee it would go one flat tone.
-white*=mix(1.,.5*hollow*hollow,b);foamed=clamp(f.x,0.,1.)*(1.-.2*b);
+{float wY=max(dot(white,vec3(.2126,.7152,.0722)),1e-4),deep_=mix(.42,1.,smoothstep(.15,.85,f.w+.25*(f.x-.5)));white*=mix(1.,.40*deep_*deep_/(.55+.45*wY),smoothstep(0.,.45,b));}
+foamed=clamp(f.x,0.,1.)*(1.-.12*b);
 // Under and about it the water is pale with drowned bubbles.
 c=mix(c,down*vec3(.045,.062,.058)+refl*.8+glit*.5,clamp(k*k*.8,0.,.5)*(1.-foamed)*(1.-own));
 c=mix(c,white,foamed);
@@ -578,65 +563,6 @@ ${
   finish.replace("seaSpray(P,vSeaY)", "seaSpray(P,vSeaY)*.35")
 }`;
 }
-
-// The bursts: a card each, turned to the lens about its foot, standing on the water's level.
-export function burstGeometry(bursts = BURSTS) {
-  const position = new Float32Array(bursts.length * 12),
-    strike = new Float32Array(bursts.length * 16),
-    kind = new Float32Array(bursts.length * 12),
-    index = new Uint16Array(bursts.length * 6);
-  bursts.forEach(([time, s, n, height, which], i) => {
-    for (let k = 0; k < 4; k++) {
-      position.set([(k & 1) - 0.5, k >> 1, 0], (i * 4 + k) * 3);
-      strike.set([time, s * TX + n * NX, s * TZ + n * NZ, height], (i * 4 + k) * 4);
-      kind.set([which, i, BAY.loop], (i * 4 + k) * 3);
-    }
-    index.set(
-      [0, 1, 2, 1, 3, 2].map((k) => i * 4 + k),
-      i * 6,
-    );
-  });
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(position, 3));
-  geometry.setAttribute("aStrike", new BufferAttribute(strike, 4));
-  geometry.setAttribute("aKind", new BufferAttribute(kind, 3));
-  geometry.setIndex(new BufferAttribute(index, 1));
-  return geometry;
-}
-export const burstVertex = ({ level }) => `uniform float seaTime;
-attribute vec4 aStrike;attribute vec3 aKind;
-varying vec3 vSeaW;varying vec4 vSlateClip;varying float vSeaY,vFoot;varying vec3 vCard;
-${bigGlsl()}
-void main(){
-float y0=modelMatrix[3].y+${glsl(level)},age=mod(seaTime-aStrike.x,aKind.z),turn=floor((seaTime-aStrike.x)/aKind.z);
-float luck=wHash(vec3(aKind.y*1.7,mod(turn,977.),4.2)),size=aStrike.w/${glsl(BURST.height)}*(aKind.y<2.5?mix(.8,1.12,luck):mix(.55,1.18,luck)*step(.12,luck));
-vec2 at=aStrike.yz,toward=normalize(at-cameraPosition.xz);
-float still=textureLod(wBayA,bayAt(at),1.).x;
-vFoot=still*.6;float flip=wHash(vec3(turn,aKind.y,9.1))>.5&&aKind.y>2.5?-1.:1.;
-vSeaW=vec3(at.x,y0+still*.6,at.y)+vec3(-toward.y,0.,toward.x)*position.x*${glsl(BURST.span[0])}*size*(aKind.x>1.5?.66:1.)+vec3(0.,position.y*(aKind.x>1.5?.98:1.)*${glsl(BURST.span[1])}-${glsl(BURST.sink)},0.)*size;
-vCard=vec3(position.x*flip+.5,1.-position.y,age/${glsl(BURST.step)}+aKind.x*${glsl(BURST.moments)});vSeaY=y0;
-gl_Position=age<${glsl(BURST.step * (BURST.moments - 1))}&&size>0.?projectionMatrix*viewMatrix*vec4(vSeaW,1.):vec4(2.,2.,2.,1.);
-vSlateClip=gl_Position;
-}`;
-export const burstFragment = ({ pars }) => `${pars}
-uniform sampler2D wBurst;varying vec3 vCard;varying float vFoot;
-float moment(float f,vec2 at){vec2 cell=vec2(mod(f,${glsl(BURST.columns)}),floor(f/${glsl(BURST.columns)}));return texture2D(wBurst,(cell+clamp(at,.004,.996))/${vec([BURST.columns, BURST.rows])}).r;}
-void main(){
-float i=floor(vCard.z),f=vCard.z-i,own=step(${glsl(2 * BURST.moments)},vCard.z);
-float A,tone=1.;vec2 at=vCard.xy;
-if(own<.5)A=mix(moment(i,at),moment(i+1.,at),f);
-else{i-=${glsl(2 * BURST.moments)};vec2 to=vec2(1.02-at.x,at.y*.80+.19);float a=mix(moment(i,at),moment(i+1.,at),f),o=mix(moment(i+${glsl(BURST.moments)},to),moment(i+${glsl(BURST.moments + 1)},to),f);A=1.-pow((1.-a)*(1.-o),1.9);
-// Its foot is torn, not a line: it stands in the wave that threw it.
-A*=smoothstep(.04,.30,1.-at.y+.24*(seaNoise(vec2(at.x*9.,vCard.z*.6))-.5));tone=mix(.45,1.25,clamp(a-o*.6+.35,0.,1.));}
-if(A<.004)discard;
-float b=slateBehindText(),thick=-log(1.-min(A,.985)),inside=(1.-exp(-thick))/max(thick,1e-3);
-vec3 E=normalize(cameraPosition-vSeaW);seaSun=seaShadow(vSeaW,vec3(0.,1.,0.));
-// Drops pass the sun on, forward most of all: thin edges burn, the thick heart takes the sky's light.
-vec3 sun=seaKeyColor*seaSun*(seaHG(dot(-seaKey,E),.72)*.34+.04)*mix(mix(.12,1.,inside),mix(.6,1.9,inside),own);
-sun*=tone;float sY=dot(sun,vec3(.2126,.7152,.0722)),top=mix(1.15,1.02,own);sun*=top*(1.-exp(-sY/top))/max(sY,1e-4);
-vec3 c=.42*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))+sun;A*=smoothstep(-.5,1.5,vSeaW.y-vSeaY-vFoot+1.4*(seaNoise(vSeaW.xz*1.7+vCard.z*.05)-.5));
-gl_FragColor=vec4(c,min(A*1.05,1.)*(1.-.9*b));
-}`;
 
 // A picture sent to the card as one channel (or, colour: as it is).
 function plane(image, { repeat = false, colour = false, mips = false } = {}) {
@@ -677,7 +603,7 @@ export async function loadFilmWater({ signal, fetcher = globalThis.fetch, loadIm
       (async () => {
         const response = await fetcher(urls[`water-${FILM_WATER.mesh}.bin`], { signal });
         if (!response.ok) throw new Error("Beach response");
-        const shape = await readBeach(await response.arrayBuffer());
+        const shape = digPool(await readBeach(await response.arrayBuffer()), landingLine());
         made.shore = beachFloor(shape);
         made.shore.userData.shape = shape;
       })(),
@@ -928,7 +854,8 @@ export function createFilmWater({
     owned = null,
     status = "waiting",
     last = null,
-    sea = null;
+    sea = null,
+    fitStone = () => {};
   const shown = () => landed && active && (rendering?.tier ?? "high") === "high",
     kept = stand.visible,
     swap = (object, get) =>
@@ -1001,7 +928,7 @@ export function createFilmWater({
           side: DoubleSide,
           transparent: true,
           depthWrite: false,
-          polygonOffset: name === "FilmWetStone",
+          polygonOffset: name === "FilmWetStone" || name === "FilmRunoff",
           polygonOffsetFactor: -1,
           polygonOffsetUnits: -2,
           blending: CustomBlending,
@@ -1017,7 +944,40 @@ export function createFilmWater({
       part.renderOrder = order;
       part.onBeforeRender = light(part.material, part.material.uniforms);
       mesh.add(part);
+      return part;
     };
+    // What runs back down the great stack, on whichever of its forms stands there now: the
+    // film's own rock may land on a later cut than the water.
+    let stone = null,
+      drain = null;
+    const runs = [new Vector4(-1), new Vector4(-1)];
+    fitStone = () => {
+      const root = stand.parent,
+        rock = root?.getObjectByName("film-rock-hero") ?? root?.getObjectByName("estate-stacks");
+      if (!rock?.geometry || rock === stone) return;
+      stone = rock;
+      rock.updateWorldMatrix(true, false);
+      mesh.updateWorldMatrix(true, false);
+      drain?.geometry.dispose();
+      drain?.material.dispose();
+      drain?.removeFromParent();
+      const geometry = runoffGeometry(rock, mesh.matrixWorld.elements[13] + lent.level);
+      if (!geometry) return void (drain = null);
+      drain = veil(
+        "FilmRunoff",
+        geometry,
+        { wRun: { value: runs } },
+        runoffVertex(lent),
+        runoffFragment(lent, BAY.box),
+        0.62,
+      );
+      const relit = drain.onBeforeRender;
+      drain.onBeforeRender = (...seen) => {
+        relit(...seen);
+        runsAt(clock.uniform.value, BAY.loop, runs);
+      };
+    };
+    fitStone();
     // The wet shore and the river, on the ground's own points (film-plain.js).
     if (skin) {
       const { ground } = land,
@@ -1042,17 +1002,26 @@ export function createFilmWater({
       lay("FilmPlain", skin, ground, mirror, 0.6);
       if (curtain) {
         const [x, z] = lipAt;
-        lay(
-          "FilmLip",
-          wideLip(
+        const last = wideLip(
             { ...lip, body: curtain.mesh.geometry.attributes.position.array },
             { lip: [x, z], riverAt: land.riverAt },
             RISE,
           ),
-          curtain.mesh,
-          null,
-          0.62,
+          over = new BufferGeometry();
+        lay("FilmLip", last, curtain.mesh, null, 0.62);
+        // The river hides what falls behind its edge: up to the brink it stands in the depth too.
+        over.setAttribute("position", last.attributes.position);
+        over.setIndex(last.userData.over);
+        const screen = new Mesh(
+          over,
+          new MeshBasicMaterial({ colorWrite: false, side: DoubleSide }),
         );
+        screen.name = "FilmLipDepth";
+        screen.frustumCulled = false;
+        screen.matrixAutoUpdate = false;
+        screen.matrix.copy(curtain.mesh.matrix);
+        screen.renderOrder = 0.63;
+        mesh.add(screen);
       }
     }
     const pairs = Object.fromEntries(
@@ -1104,24 +1073,23 @@ export function createFilmWater({
         footGeometry(
           (x, z) =>
             lent.level +
-            (maps.shore
-              ? Math.max(BEACH.pool, beachHeight(maps.shore.userData.shape, x, z) ?? 0)
-              : 0),
+            (maps.shore ? (shoreHeight(maps.shore.userData.shape, x, z) ?? BEACH.pool) : 0),
         ),
         { wSplash: pairs.splash ?? { value: null } },
         footVertex(lent),
         footFragment(lent),
         0.69,
       );
+      mesh.add(
+        createLeap({
+          own,
+          glsl: lent,
+          light,
+          ...landingLeap(LEAP.line, maps.shore ? poolLevel : () => 0),
+        }),
+      );
     }
-    veil(
-      "FilmBursts",
-      burstGeometry(),
-      { wBurst: { value: maps.burst } },
-      burstVertex(lent),
-      burstFragment(lent),
-      0.7,
-    );
+    mesh.add(createBursts({ own, glsl: lent, bay: BAY.box, loop: BAY.loop, light, clock }));
     return mesh;
   }
   function start() {
@@ -1201,6 +1169,7 @@ export function createFilmWater({
       // The Next button is no cut of the tour's, but its eye jumps.
       const jumped = Boolean(eye && last && Math.hypot(...eye.map((v, k) => v - last[k])) > 3);
       last = eye;
+      if (landed && !disposed && (cut || jumped)) fitStone();
       if (landed || disposed || !active || status !== "ready" || (running && !cut && !jumped))
         return false;
       sea = build(owned);

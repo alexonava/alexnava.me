@@ -97,6 +97,8 @@ export function fallsGeometryFilm(rise = 0, shape = FALLS_FILM) {
   );
 }
 
+// Rows of the river's own skin that follow the water over the lip, and fade into the falling sheet.
+const PAST = 7;
 // The river's last feet, from the page's own first row over the shelf (body: its points, by rows
 // of `ring`) to the slanted lip and a little past it, in the river's own frame (film-plain.js).
 export function wideLip({ body, across }, { lip, riverAt }, rise = 0, shape = FALLS_FILM) {
@@ -106,7 +108,8 @@ export function wideLip({ body, across }, { lip, riverAt }, rise = 0, shape = FA
     position = [],
     aRiver = [],
     aFlow = [],
-    index = [];
+    index = [],
+    over = [];
   for (let i = 0; i <= columns; i++) {
     const u = i / columns,
       b = mix(FORM.lo, FORM.hi, u),
@@ -116,9 +119,9 @@ export function wideLip({ body, across }, { lip, riverAt }, rise = 0, shape = FA
       brink = flight(b, 0),
       depth = table(FORM.depth, b);
     brink[1] += rise;
-    for (let j = 0; j <= rows + 2; j++) {
+    for (let j = 0; j <= rows + PAST; j++) {
       const a = Math.min(j / rows, 1),
-        past = j > rows ? (j - rows) * 0.05 : 0,
+        past = j > rows ? ((j - rows) / PAST) * 0.24 : 0,
         p = past
           ? flight(b, past).map((v, n) => v + (n === 1 ? rise : 0))
           : [0, 1, 2].map((n) => mix(start[n], brink[n], n === 1 ? a * a : a)),
@@ -129,19 +132,20 @@ export function wideLip({ body, across }, { lip, riverAt }, rise = 0, shape = FA
         end.s + off[0] * end.dx + off[1] * end.dz,
         ((start[2] - lip[1]) * end.dx - (start[0] - lip[0]) * end.dz) * side,
         end.w * 1.25,
-        0,
+        past / 0.24,
       );
       // It thins toward the lip, most at its sides, and is gone where the falling sheet begins.
       aFlow.push(
         end.dx,
         end.dz,
-        mix(1.45 * (1 - (2 * u - 1) ** 8), depth, a ** 1.5) * (1 - 0.6 * (past / 0.1)),
-        1,
+        mix(1.45 * (1 - (2 * u - 1) ** 8), depth, a ** 1.5) * (1 - 0.35 * (past / 0.24)),
+        2,
       );
-      if (i === columns || j === rows + 2) continue;
-      const at = i * (rows + 3) + j,
-        next = at + rows + 3;
+      if (i === columns || j === rows + PAST) continue;
+      const at = i * (rows + PAST + 1) + j,
+        next = at + rows + PAST + 1;
       index.push(at, next, at + 1, at + 1, next, next + 1);
+      if (j < rows) over.push(at, next, at + 1, at + 1, next, next + 1);
     }
   }
   const geometry = made(
@@ -153,6 +157,8 @@ export function wideLip({ body, across }, { lip, riverAt }, rise = 0, shape = FA
     },
     index,
   );
+  // The part of it that is still the river, for what stands behind it.
+  geometry.userData.over = over;
   geometry.computeVertexNormals();
   const { array } = geometry.attributes.normal;
   // Whichever way its faces wind, its water faces up.
@@ -194,9 +200,9 @@ vec2 d=flowWater(${glsl((FORM.lo + FORM.hi) / 2)}+(abs(fract((vF.x+3.1)*.21)*2.-
 float rim=m.x*(1.-m.x)*4.;m.x=clamp(m.x+(d.x-.45)*.40*rim*smoothstep(.12,.35,age),0.,1.);m.y*=1.+(d.y-.7)*.22;
 // The layers behind and before begin where the water has torn; the lip belongs to one skin.
 m.x*=mix(smoothstep(.13,.32,age),1.,step(.99,vF.w));
-float white=max(m.x-.07,0.)/.93*vF.w*smoothstep(.02,.20,age),light=m.y*vLight;
+float white=max(m.x-.07,0.)/.93*vF.w*smoothstep(.02+.10*d.x,.24+.10*d.x,age),light=m.y*vLight;
 float wide=smoothstep(${glsl(FORM.wet[0])},${glsl(FORM.wet[0] + 1.6)},vF.x)*(1.-smoothstep(${glsl(FORM.wet[1] - 0.9)},${glsl(FORM.wet[1])},vF.x));
-float glass=wide*smoothstep(-.01,.035,age)*(1.-smoothstep(.10,.36,age))*step(.99,vF.w);
+float glass=wide*smoothstep(.06,.17,age)*(1.-smoothstep(.14,.38,age))*step(.99,vF.w);
 vec3 E=normalize(cameraPosition-vSeaW),N=normalize(vN);if(dot(N,E)<0.)N=-N;white*=flowRim(N,E,white,vF.x,left);
 float A=max(white,glass*.85);A*=smoothstep(vSeaY-.05,vSeaY+.7,vSeaW.y);if(A<.004)discard;
 seaSun=seaShadow(vSeaW,N);float on=seaSun;vec3 sun=seaKeyColor*on*.80/SEA_PI;
@@ -233,7 +239,7 @@ export function footGeometry(ground, shape = FALLS_FILM) {
       ),
       much = Math.max(discharge(b) ** 0.3, 0.62),
       [x, , z] = flight(b, FORM.fall),
-      out = mist ? 0.7 + random() * 1.4 : (random() - 0.35) * 0.9,
+      out = mist ? 0.2 + random() * 0.9 : (random() - 0.35) * 0.9,
       px = x + FORM.along[0] * out,
       pz = z + FORM.along[1] * out,
       at = [px, ground(px, pz), pz],
@@ -267,7 +273,7 @@ vec3 v=vAt;vec2 q=vec2(v.x*.5*(vCard.w<0.?-1.:1.)+.5,1.-v.y),dx=dFdx(q)*vec2(.12
 bool mist=abs(vCard.w)<.5;
 if(mist){float r=length(vec2(v.x,(v.y-.42)*1.75)),t=seaTime,z=vCard.z;
 float n=.5*seaNoise(v.xy*vec2(1.5,2.)+z*31.+vec2(0.,-t*.25))+.3*seaNoise(v.xy*vec2(3.6,4.4)+z*57.+vec2(t*.2,-t*.5))+.2*seaNoise(v.xy*vec2(8.,9.)+z*11.-vec2(0.,t*.8));
-m=vec2(smoothstep(1.,.15,r)*smoothstep(.28,.85,n)*sin(3.14159*v.z)*.62,.80);
+m=vec2(smoothstep(1.,.1,r)*smoothstep(.34,.9,n)*sin(3.14159*v.z)*.34,.80);
 }else{float k=min(v.z*vCard.y*24.,31.999),j=floor(k),e=k-j;q=clamp(q,.01,.99);
 for(int i=0;i<2;i++){float c=min(j+float(i),31.);m+=textureGrad(wSplash,(vec2(mod(c,8.),floor(c/8.))+q)/vec2(8.,4.),dx,dy).rg*(i==0?1.-e:e);}
 m.x*=step(v.z*vCard.y,31./24.)*smoothstep(0.,.12,v.y-.07*seaNoise(vec2(v.x*4.,vCard.z*37.)));m.y=min(m.y*m.y*1.6,.72);}
@@ -283,6 +289,22 @@ gl_FragColor=vec4(c,min(A,1.)*(1.-.9*b));}`;
 const LAND = Array.from({ length: 9 }, (_, i) => {
   const b = mix(FORM.wet[0] + 0.1, FORM.wet[1] - 0.1, i / 8);
   return [...drift(b, FORM.fall), Math.max(discharge(b) ** 0.35, 0.7)];
+});
+// Where it lands, end to end, in the page's x and z: the pool in the sand is dug along it.
+export const landingLine = () =>
+  Array.from({ length: 13 }, (_, i) => {
+    const [x, , z] = flight(mix(FORM.wet[0], FORM.wet[1], i / 12), FORM.fall);
+    return [x, z];
+  });
+// The same line for the drops that leap from it: [x, z, how much water lands, how high the pool
+// stands (level: by the share of the line)], and the way it heads.
+export const landingLeap = (count, level = () => 0) => ({
+  line: Array.from({ length: count }, (_, i) => {
+    const b = mix(FORM.wet[0] + 0.1, FORM.wet[1] - 0.1, i / (count - 1)),
+      [x, , z] = flight(b, FORM.fall - 0.07);
+    return [x, z, Math.max(discharge(b) ** 0.35, 0.6), level(i / (count - 1))];
+  }),
+  out: FORM.along,
 });
 export const landingGlsl = `const vec3 LAND[9]=vec3[](${LAND.map(vec).join(",")});
 vec4 flowLanding(vec2 xz,float t){vec2 d=xz-${vec(FORM.lip)},A=${vec(FORM.across)},S=${vec(FORM.along)},p=vec2(dot(d,A),dot(d,S)),g=vec2(0.);float r=99.,q=0.,sum=0.;

@@ -82,29 +82,28 @@ The 512px lossy albedo tile is sRGB and is normalized in the shader by its measu
 
 `images/film/`, own artwork behind `?film=water` ([film-water.js](../src/scene/film-water.js)); without the switch nothing here is requested. One channel each and linear data unless named otherwise; two planes stand one above the other.
 
-| File                      |   Bytes | Size      | Tier | Holds                                                                                        |
-| ------------------------- | ------: | --------- | ---- | -------------------------------------------------------------------------------------------- |
-| `water-level.webp`        | 137,684 | 1872×1536 | high | The bay's water level: 96 moments, a quarter of a second apart                               |
-| `water-inshore.webp`      |  96,198 | 1872×1536 | high | How fast it runs in toward the cliff                                                         |
-| `water-along.webp`        | 102,070 | 1872×1536 | high | How fast it runs along the cliff                                                             |
-| `water-floor.webp`        |   5,144 | 312×384   | high | The bed, for depth and for where the water meets rock                                        |
-| `water-white.webp`        |  56,252 | 1872×1536 | high | Its white water: below half what is left of old foam, above it the rolling fronts            |
-| `water-foam.webp`         |  83,124 | 512×1024  | high | White water, tiling, two planes: which of it whitens first, and its height                   |
-| `water-burst.webp`        |  73,378 | 2048×1536 | high | Two waves bursting on stone, 24 moments each; the great stack's own burst lays both together |
-| `water-plain.webp`        | 164,920 | 512×2048  | high | Four tiles, one above another: sand, where water lies first, stones, which stone             |
-| `water-beach.bin`         |  13,170 | deflated  | high | The beach's heights, a quarter of a unit apart, deflated (`readBeach()`)                     |
-| `water-beach-sand.webp`   |  21,358 | 1024×1024 | high | The dry sand's colour (RGB, sRGB)                                                            |
-| `water-beach-ground.webp` |  56,946 | 1024×1024 | high | Its relief, and where stones lie                                                             |
-| `water-beach-lay.webp`    |   5,672 | 256×256   | high | How thick pebbles and shell grit lie                                                         |
-| `water-beach-grit.webp`   |  86,282 | 512×1024  | high | Pebbles, tiling, two planes: height, and a number for each stone                             |
-| `water-beach-grain.webp`  |  44,306 | 256×512   | high | Sand, tiling, two planes: grain and speckle                                                  |
-| `water-bay-sand.webp`     |   2,396 | 156×192   | high | How far the beach's sand runs out over the bay's stone                                       |
-| `water-beach-wash.webp`   |  81,078 | 1152×1536 | high | The run-up on the beach, 96 moments, two planes: depth, white water                          |
-| `water-beach-dry.webp`    |  10,654 | 576×384   | high | Seconds since each place was last wet, 24 moments                                            |
-| `water-falls.webp`        | 381,064 | 2304×2048 | high | The falls' water at six ages of its fall, two planes: cover and light, a 5.12-second loop    |
-| `water-splash.webp`       |  32,386 | 1024×1024 | high | Water thrown up where they land, 32 moments, two planes: cover and light                     |
+| File                      |   Bytes | Size      | Tier | Holds                                                                                     |
+| ------------------------- | ------: | --------- | ---- | ----------------------------------------------------------------------------------------- |
+| `water-level.webp`        | 137,684 | 1872×1536 | high | The bay's water level: 96 moments, a quarter of a second apart                            |
+| `water-inshore.webp`      |  96,198 | 1872×1536 | high | How fast it runs in toward the cliff                                                      |
+| `water-along.webp`        | 102,070 | 1872×1536 | high | How fast it runs along the cliff                                                          |
+| `water-floor.webp`        |   5,144 | 312×384   | high | The bed, for depth and for where the water meets rock                                     |
+| `water-white.webp`        |  67,984 | 1872×1536 | high | Its white water: below half what is left of old foam, above it the rolling fronts         |
+| `water-foam.webp`         |  83,124 | 512×1024  | high | White water, tiling, two planes: which of it whitens first, and its height                |
+| `water-plain.webp`        | 164,920 | 512×2048  | high | Four tiles, one above another: sand, where water lies first, stones, which stone          |
+| `water-beach.bin`         |  13,170 | deflated  | high | The beach's heights, a quarter of a unit apart, deflated (`readBeach()`)                  |
+| `water-beach-sand.webp`   |  21,358 | 1024×1024 | high | The dry sand's colour (RGB, sRGB)                                                         |
+| `water-beach-ground.webp` |  56,946 | 1024×1024 | high | Its relief, and where stones lie                                                          |
+| `water-beach-lay.webp`    |   5,672 | 256×256   | high | How thick pebbles and shell grit lie                                                      |
+| `water-beach-grit.webp`   |  86,282 | 512×1024  | high | Pebbles, tiling, two planes: height, and a number for each stone                          |
+| `water-beach-grain.webp`  |  44,306 | 256×512   | high | Sand, tiling, two planes: grain and speckle                                               |
+| `water-bay-sand.webp`     |   2,396 | 156×192   | high | How far the beach's sand runs out over the bay's stone                                    |
+| `water-beach-wash.webp`   |  81,078 | 1152×1536 | high | The run-up on the beach, 96 moments, two planes: depth, white water                       |
+| `water-beach-dry.webp`    |  10,654 | 576×384   | high | Seconds since each place was last wet, 24 moments                                         |
+| `water-falls.webp`        | 381,064 | 2304×2048 | high | The falls' water at six ages of its fall, two planes: cover and light, a 5.12-second loop |
+| `water-splash.webp`       |  32,386 | 1024×1024 | high | Water thrown up where they land, 32 moments, two planes: cover and light                  |
 
-Together 1,454,082 bytes, fetched on the high tier alone after the reveal. The bay's five maps and the beach's run-up and drying come from one run of a shallow-water solver over the page's own bay, stacks and beach (`BAY`: 192 by 156 units, a 24-second loop fed by `SWELL`; `BEACH`: 48 units square, on the same clock): a change to the cliffs, the stacks, the beach or the swell needs a new run. The falls' pictures belong to the measured shape in [film-falls-form.js](../src/scene/film-falls-form.js), which one script writes with them. The wind's waves are not files: the card sums them each frame (`WIND`). Maps of two planes become two-channel mipmapped maps on the card once, and `water-plain.webp` two 512px ones, a slope, a height and a rank each ([film-plain.js](../src/scene/film-plain.js) `plainTiles()`).
+Together 1,392,436 bytes, fetched on the high tier alone after the reveal. The bay's five maps and the beach's run-up and drying come from one run of a shallow-water solver over the page's own bay, stacks and beach (`BAY`: 192 by 156 units, a 24-second loop fed by `SWELL`; `BEACH`: 48 units square, on the same clock): a change to the cliffs, the stacks, the beach or the swell needs a new run. The falls' pictures belong to the measured shape in [film-falls-form.js](../src/scene/film-falls-form.js), which one script writes with them. The wind's waves are not files: the card sums them each frame (`WIND`), and so are the bursts on the rocks, whose drops the card throws itself ([film-burst.js](../src/scene/film-burst.js)). In `water-white.webp` each breaker is reworked after the run to begin as a thin line on its front and to open over a second and a half. Maps of two planes become two-channel mipmapped maps on the card once, and `water-plain.webp` two 512px ones, a slope, a height and a rank each ([film-plain.js](../src/scene/film-plain.js) `plainTiles()`).
 
 ## The sky's plates
 

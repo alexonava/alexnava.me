@@ -15,9 +15,6 @@ import {
 } from "three";
 import {
   BAY,
-  BURST,
-  BURSTS,
-  burstGeometry,
   createFilmWater,
   FILM_WATER,
   filmSeaFragment,
@@ -27,12 +24,29 @@ import {
   WIND,
   windWaves,
 } from "../src/scene/film-water.js";
-import { BEACH, beachFloor, beachGeometry, fromBeach, readBeach } from "../src/scene/film-beach.js";
+import {
+  BURSTS,
+  RUNOFF,
+  runoffGeometry,
+  runsAt,
+  strikesAt,
+  THROW,
+} from "../src/scene/film-burst.js";
+import {
+  BEACH,
+  beachFloor,
+  beachGeometry,
+  digPool,
+  fromBeach,
+  readBeach,
+} from "../src/scene/film-beach.js";
 import {
   discharge,
   fallsGeometryFilm,
   flight,
   footGeometry,
+  landingLeap,
+  landingLine,
   wideLip,
 } from "../src/scene/film-falls.js";
 import { FORM } from "../src/scene/film-falls-form.js";
@@ -132,18 +146,71 @@ test("the grid and the bursts are whole, and each burst strikes inside the bay's
   assert.equal(grid.index.count, columns * rows * 6);
   assert.ok(grid.index.array.every((i) => i < grid.attributes.position.count));
   const [s0, n0, along, out] = BAY.box;
-  for (const [time, s, n, height, kind] of BURSTS) {
+  for (const [time, s, n, s1, n1, height, kind] of BURSTS) {
     assert.ok(time >= 0 && time < BAY.loop && height > 0 && height <= 12);
-    assert.ok(s > s0 && s < s0 + along && n > n0 && n < n0 + out);
-    assert.ok([0, 1, 2].includes(kind));
+    for (const [a, b] of [
+      [s, n],
+      [s1, n1],
+    ])
+      assert.ok(a > s0 && a < s0 + along && b > n0 && b < n0 + out);
+    assert.ok([0, 1].includes(kind));
   }
-  assert.equal(BURST.columns * BURST.rows, 2 * BURST.moments);
-  assert.equal(burstGeometry().index.count, BURSTS.length * 6);
+});
+
+test("only the strikes in the air are drawn, never more than the card's mesh holds", () => {
+  const lines = Array.from({ length: THROW.most }, () => new Vector4()),
+    throws = Array.from({ length: THROW.most }, () => new Vector4());
+  let most = 0,
+    quiet = 0;
+  for (let time = 0; time < BAY.loop * 6; time += 0.1) {
+    const count = strikesAt(time, BAY.loop, lines, throws);
+    most = Math.max(most, count);
+    quiet += count ? 0 : 1;
+    for (let i = 0; i < count; i++) {
+      assert.ok(throws[i].x >= 0 && throws[i].x < THROW.life && throws[i].y > 0);
+      assert.ok([lines[i].x, lines[i].y, lines[i].z, lines[i].w].every(Number.isFinite));
+    }
+  }
+  assert.ok(most > THROW.blocks[1] && most <= THROW.most, `${most} blocks at once`);
+  assert.ok(quiet > 0, "between the waves nothing is drawn");
+  // The great stack's strikes come back every loop, each at its own height.
+  const at = (time) => {
+    strikesAt(time, BAY.loop, lines, throws);
+    return throws[0].y;
+  };
+  assert.ok(at(8.4) > 0 && at(8.4) !== at(8.4 + BAY.loop));
+  // What they leave on the stone drains away, and starts again with the next.
+  const runs = [new Vector4(), new Vector4()];
+  assert.ok(Math.abs(runsAt(9, BAY.loop, runs)[0].x - 1) < 1e-6 && runs[0].y > 0);
+  assert.ok(runsAt(8 - 0.1, BAY.loop, runs)[0].x < 0 || runs[0].x < RUNOFF.life);
+});
+
+test("the running water takes only the stone it can reach, facing as the stone does", () => {
+  const rock = new Mesh(new BufferGeometry()),
+    [x, z] = [-38 * -Math.sqrt(0.75) + 160 * 0.5, -38 * 0.5 + 160 * Math.sqrt(0.75)];
+  rock.geometry.setAttribute(
+    "position",
+    new BufferAttribute(
+      new Float32Array([x, 1, z, x, 2, z, x + 1, 1, z, x, 40, z, x, 41, z, x + 1, 40, z]),
+      3,
+    ),
+  );
+  rock.geometry.setAttribute(
+    "normal",
+    new BufferAttribute(new Float32Array(Array(6).fill([0, 0, 1]).flat()), 3),
+  );
+  const own = runoffGeometry(rock, 0);
+  assert.deepEqual([own.attributes.position.count, own.index.count], [3, 3]);
+  assert.deepEqual([...own.attributes.normal.array.slice(0, 3)], [0, 0, 1]);
+  assert.equal(runoffGeometry(rock, 100), null, "nothing in reach, nothing drawn");
 });
 
 const beach = async () => {
   const bytes = await readFile(path.join(folder, `water-${FILM_WATER.mesh}.bin`));
-  return readBeach(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  return digPool(
+    await readBeach(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)),
+    landingLine(),
+  );
 };
 test("the beach lies in the bay's head, faces up and runs on under the sea", async () => {
   const shape = await beach(),
@@ -160,6 +227,14 @@ test("the beach lies in the bay's head, faces up and runs on under the sea", asy
   assert.ok(shape.n >= n - 1 && shape.n + shape.span <= n + width + 1);
   const floor = beachFloor(shape);
   assert.equal(floor.image.width, shape.size);
+  // The falls' pool is dug into it; away from the pool and its stream it is the beach as made.
+  let dug = 0;
+  shape.heights.forEach((h, i) => {
+    if (!Number.isFinite(h)) return;
+    assert.ok(h <= shape.before[i] + 1e-4, "sand is taken away, never heaped");
+    if (shape.before[i] - h > 0.1) dug++;
+  });
+  assert.ok(dug / known.length > 0.02 && dug / known.length < 0.2, `${dug / known.length} dug`);
   assert.ok(floor.image.data.every(Number.isFinite), "no hole reaches the card");
   await assert.rejects(readBeach(new ArrayBuffer(64)), /height file/);
 });
@@ -192,6 +267,19 @@ test("the falls leave the whole slanted lip and land in the pool the sand holds"
       if (Number.isFinite(h) && far < near[0]) near = [far, h];
     }
   assert.ok(near[0] < 1 && near[1] < BEACH.pool, `the bed at the landing lies at ${near[1]}`);
+  // Every strand meets standing water, from end to end of the lip.
+  for (const [lx, lz] of landingLeap(9).line) {
+    let best = [Infinity, 0];
+    for (let i = 0; i < shape.size; i++)
+      for (let j = 0; j < shape.size; j++) {
+        const [bx, bz] = fromBeach(shape.s + i * step, shape.n + j * step),
+          far = Math.hypot(bx - lx, bz - lz),
+          k = i * shape.size + j;
+        if (Number.isFinite(shape.heights[k]) && far < best[0])
+          best = [far, shape.still[k] - shape.heights[k]];
+      }
+    assert.ok(best[1] > 0.1, `${best[1]} feet of water where it lands`);
+  }
   const foot = footGeometry(() => SEA.level);
   assert.ok(foot.index.array.every((i) => i < foot.attributes.position.count));
 });
@@ -228,7 +316,7 @@ test("the shore's skin keeps the ground's own points and knows the river on each
   assert.equal(attributes.position.getX(0), geometry.attributes.position.getX(0));
   assert.ok(Math.abs(attributes.aFlow.getZ(0) - 0.7) < 1e-6);
   assert.equal(attributes.aFlow.getW(0), 1);
-  assert.equal(attributes.aRiver.getW(0), 0.25);
+  assert.equal(attributes.aRiver.getW(0), 0, "a point on the river's own side lies no way in");
   const at = riverAt(x - 1, z - 1);
   assert.ok(Math.abs(attributes.aRiver.getX(0) - at.s) < 1e-3);
   assert.ok(Math.abs(Math.abs(attributes.aRiver.getY(0)) - at.d) < 1e-3);

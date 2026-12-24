@@ -4,7 +4,7 @@ import {
   DataTexture,
   FloatType,
   LinearFilter,
-  RedFormat,
+  RGBAFormat,
   SRGBColorSpace,
 } from "three";
 import { glsl, vec } from "./film-plain.js";
@@ -18,8 +18,23 @@ import { glsl, vec } from "./film-plain.js";
 export const BEACH = Object.freeze({
   // The square the beach's own maps cover: its least s and n, its width.
   box: Object.freeze([-62, 98, 48]),
-  // Still water in the saucer the falls keep dug in the sand, feet over the sea.
-  pool: 2.14,
+  // The pool the falls keep dug in the sand: its water stands `pool` feet over the sea under the
+  // far strands and climbs to `head` under the near ones, where it runs down to it over `slope`
+  // of the landing; how deep, how far its floor reaches, how steeply its sides climb.
+  pool: 2.02,
+  head: 3.1,
+  slope: 0.66,
+  dig: Object.freeze([0.36, 1.35, 0.3]),
+  // The stream that lets it out: its course to the sea (s, n), its half-width, its bed under the sand.
+  stream: Object.freeze([
+    Object.freeze([-28.6, 116]),
+    Object.freeze([-27.2, 119]),
+    Object.freeze([-28.4, 122.5]),
+    Object.freeze([-30.6, 126]),
+    Object.freeze([-30.2, 131]),
+  ]),
+  wide: 0.7,
+  bed: 0.27,
   loop: 24,
   // The relief map: feet = [0] + value * [1]; the dry colour is held times `gain`.
   relief: Object.freeze([-0.045, 0.09]),
@@ -67,6 +82,66 @@ export async function readBeach(buffer) {
     }
   return { size, s, n, span, heights };
 }
+// How high the pool stands at a share of the landing, from its near end (0) to its far one (1).
+export const poolLevel = (at) =>
+  BEACH.pool + (BEACH.head - BEACH.pool) * Math.max(1 - at / BEACH.slope, 0) ** 1.15;
+// The pool the falls dig where they land, and the stream that drains it over the beach: the sand
+// lowered (heights), with what the shore's water needs to know of it: the sand as the run-up
+// knew it (before), the still water's own level (still; far under where there is none), and how
+// far a place is the pool's alone (own). line: where the water lands, (x, z) from end to end.
+export function digPool(shape, line) {
+  const { size, s: s0, n: n0, span, heights } = shape,
+    step = span / (size - 1),
+    [deep, wide, climb] = BEACH.dig,
+    to = ([x, z]) => [x * TX + z * TZ, x * 0.5 - z * TX],
+    land = line.map(to),
+    still = new Float32Array(size * size).fill(-9),
+    own = new Float32Array(size * size),
+    dug = heights.slice(),
+    // The nearest place on a line: how far, how far along it, and on which side.
+    near = (path, s, n) => {
+      let best = [Infinity, 0, 0];
+      for (let i = 0; i + 1 < path.length; i++) {
+        const [a, b] = path[i],
+          [u, v] = [path[i + 1][0] - a, path[i + 1][1] - b],
+          k = Math.min(Math.max(((s - a) * u + (n - b) * v) / (u * u + v * v), 0), 1),
+          [x, y] = [s - a - u * k, n - b - v * k],
+          far = Math.hypot(x, y);
+        if (far < best[0])
+          best = [far, (i + k) / (path.length - 1), (u * y - v * x) / Math.hypot(u, v)];
+      }
+      return best;
+    },
+    soft = (v) => 0.35 * Math.log1p(Math.exp(v / 0.35)),
+    lower = (a, b) => -0.12 * Math.log(Math.exp(-a / 0.12) + Math.exp(-b / 0.12));
+  for (let i = 0; i < size; i++)
+    for (let j = 0; j < size; j++) {
+      const k = i * size + j,
+        h = heights[k],
+        s = s0 + i * step,
+        n = n0 + j * step;
+      if (Number.isNaN(h)) continue;
+      const [far, at, side] = near(land, s, n);
+      if (far > 14 && n < 114) continue;
+      const wave = 0.34 * Math.sin(s * 1.3 + n * 0.7) + 0.24 * Math.sin(n * 2.1 - s * 0.9 + 1.7),
+        // Toward the cliff it has worn the sand away farther than toward the sea.
+        back = at > 0 && at < 1 ? Math.min(Math.max(-side / 1.6, 0), 1) : 0,
+        r = far * (1 - 0.58 * back) + wave,
+        level = poolLevel(at),
+        bed = level - deep + climb * soft(r - wide);
+      dug[k] = lower(h, bed);
+      still[k] = Math.max(-9, level - 0.5 * Math.max(r - wide - 1.9, 0));
+      own[k] = Math.min(Math.max((wide + 4.2 - r) / 1.2, 0), 1);
+      const [off, along] = near(BEACH.stream, s, n),
+        run = Math.min(h - 0.1, BEACH.pool),
+        out = Math.max(off + wave * 0.5 - BEACH.wide * (1 + 1.6 * along), 0);
+      if (along > 0 || off < 2) {
+        dug[k] = lower(dug[k], run + 0.1 - BEACH.bed + 0.32 * soft(out));
+        still[k] = Math.max(still[k], run - 0.5 * out);
+      }
+    }
+  return { ...shape, heights: dug, before: heights, still, own };
+}
 // The sand's mesh, its still sea at `level`. Its rim runs on inside the stone and under the sea.
 export function beachGeometry({ size, s, n, span, heights }, level) {
   const step = span / (size - 1),
@@ -104,14 +179,22 @@ export function beachHeight({ size, s, n, span, heights }, x, z) {
     h = i < 0 || j < 0 || i >= size || j >= size ? NaN : heights[i * size + j];
   return Number.isNaN(h) ? null : h;
 }
-export function beachFloor({ size, heights }) {
-  const map = new DataTexture(
-    heights.map((h) => (Number.isNaN(h) ? BEACH.deep : h)),
-    size,
-    size,
-    RedFormat,
-    FloatType,
-  );
+// Where the water, or else the sand, stands there.
+export function shoreHeight(shape, x, z) {
+  const step = shape.span / (shape.size - 1),
+    i = Math.round((x * TX + z * TZ - shape.s) / step),
+    j = Math.round((x * 0.5 - z * TX - shape.n) / step);
+  if (i < 0 || j < 0 || i >= shape.size || j >= shape.size) return null;
+  const k = i * shape.size + j,
+    h = shape.heights[k];
+  return Number.isNaN(h) ? null : Math.max(h, shape.still?.[k] ?? h);
+}
+export function beachFloor({ size, heights, before = heights, still = null, own = null }) {
+  const data = new Float32Array(size * size * 4),
+    solid = (h) => (Number.isNaN(h) ? BEACH.deep : h);
+  for (let i = 0; i < size * size; i++)
+    data.set([solid(heights[i]), still?.[i] ?? -9, solid(before[i]), own?.[i] ?? 0], i * 4);
+  const map = new DataTexture(data, size, size, RGBAFormat, FloatType);
   map.minFilter = map.magFilter = LinearFilter;
   map.needsUpdate = true;
   return map;
@@ -141,9 +224,16 @@ vec2 q=at*96.-.5,i=floor(q),f=q-i,f2=f*f,f3=f2*f,w0=(1.-3.*f+3.*f2-f3)/6.,w1=(4.
 float k=t*4.,j=floor(k),e1=k-j;vec2 r=vec2(0.);
 for(int e=0;e<2;e++){r+=(e==0?1.-e1:e1)*(a.y*(a.x*cell(u,j)+b.x*cell(vec2(v.x,u.y),j))+b.y*(a.x*cell(vec2(u.x,v.y),j)+b.x*cell(v,j)));j+=1.;}
 return vec2((r.x-${glsl(wash)})*${glsl(scale)},r.y);}
+// The sand turns the sheet's edge a little everywhere: it comes on in scallops, never as a straight line.
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.547);}
+float lump(vec2 p){vec2 i=floor(p),f=p-i;f*=f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y)-.5;}
 void main(){
-vec2 w=water(vUv,wTime);float j=floor(wTime),e=wTime-j,a=dry(vUv,j),b=dry(vUv,j+1.);
-o=vec4(w,b<a-1.5?a+e:mix(a,b,e),texture(wGround,(vUv.yx*(wSide-1.)+.5)/wSide).r);}`;
+vec2 bent=vUv+vec2(1.7*lump(vUv*9.)+.7*lump(vUv*27.+3.),1.7*lump(vUv*9.+31.)+.7*lump(vUv*27.+57.))/48.;
+vec2 w=water(bent,wTime);float j=floor(wTime),e=wTime-j,a=dry(bent,j),b=dry(bent,j+1.);
+// g: the sand now, the pool's and its stream's own level, the sand the run-up ran over, the pool's share.
+vec4 g=texture(wGround,(vUv.yx*(wSide-1.)+.5)/wSide);float since=b<a-1.5?a+e:mix(a,b,e);
+float level=max(mix(mix(g.r,g.b,smoothstep(0.,.08,w.x))+w.x,g.g,g.a),g.g);
+o=vec4(level-g.r,w.y*(1.-g.a),since*(1.-smoothstep(-1.1,-.1,g.g-g.r)),g.r);}`;
 };
 // Two grey planes, one above the other, become one map the card can tile and shrink.
 export const PAIR = `precision highp float;precision highp sampler2D;in vec2 vUv;out vec4 o;uniform sampler2D wTile;
@@ -157,7 +247,7 @@ gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;}`;
 // Froth's light: sun, its colour after shadow; sky, the light from all round. Half its sun has lost
 // the shape of its lumps, and much comes through from behind. The sky's share leans to a warm grey,
 // the return of the sunlit cliff.
-export const frothGlsl = `vec3 frothLight(vec3 n,vec3 sunTo,vec3 sun,vec3 sky){float d=dot(n,sunTo);sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*vec3(1.22,1.06,.92),.6);
+export const frothGlsl = `vec3 frothLight(vec3 n,vec3 sunTo,vec3 sun,vec3 sky){float d=dot(n,sunTo);sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*vec3(1.16,1.04,.92),.82);
 return ${vec(BEACH.foam)}*(sun*(.58*(.55*max(d,0.)+.45*max(sunTo.y,0.))+.42*max(-d,0.))+sky);}`;
 const TURN = `vec2 turned(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c-p.y*s,p.x*s+p.y*c);}`;
 // The bed the sea sees through its shallows, anywhere in the bay (box: the bay's): the beach's own
