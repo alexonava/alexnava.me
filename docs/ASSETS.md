@@ -110,7 +110,7 @@ A `.bin` holds one mesh: a 40-byte header (`CRK1`, points, faces, unpacked bytes
 
 A light map stores the light leaving the full sculpt toward the lens, path-traced in Blender, not a surface colour: the page lights this stone with nothing else. It is two pictures. The grey one holds how much light: a stored value s is linear light 0.15·s²/(1−s²) (`FILM_ROCK.knee`), kept on the card as one channel. The `-hue` one, half its size, holds the square root of the light's colour over its strongest channel; the shader takes only its proportions. Apart they keep a crest one pixel wide in the sun its true colour, where one lossy colour picture halved the colour's detail and drew false red and green rims. `coast` is The broken coast's sun and `day` the 14° sun of The falls and Over the fault, there the bake of the sky alone and the bake of the sun alone, each with its own gain, added. A change to either shot's sun or camera, or to the sculpt, needs a new bake.
 
-`rock-shore.webp` is the distance from the stone's waterline with the sea half a foot under its mean (red), at it (green) and half a foot over (blue), for the foam and the dark water where the two meet (`FILM_SHORE`, `filmLapGlsl()` in [ocean.js](../src/scene/ocean.js)). It is lossless.
+`rock-shore.webp` is the distance from the stone's waterline with the sea half a foot under its mean (red), at it (green) and half a foot over (blue), for the torn foam and the dark water where the two meet (`FILM_SHORE`, `filmLapGlsl()` in [ocean.js](../src/scene/ocean.js)). It is lossless.
 
 ## The sky's plates
 

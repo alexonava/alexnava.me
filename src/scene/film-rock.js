@@ -180,9 +180,11 @@ c=mix(c,${vec(airColour)}+${vec(airSun)}*pow(max(dot(v,seaKey),0.),40.),1.-exp(-
 ${weather}
 }
 // Where the water stands against it now, the stone goes under its film: the same dark lap and
-// the same torn foam as the sea draws there (filmLap()), so no edge shows between the two.
+// the same torn foam as the sea draws there (filmLap()), in the shade of the water before it,
+// so no edge shows between the two.
 hs-=filmHeave(vW.xz);
-if(hs<1.2)c=filmLap(c,vW.xz,-1.5*max(hs,0.),l*.7*length(fwidth(v)),wash,b);
+float fp=l*length(fwidth(v))/max(-v.y,.01);
+if(hs<.4){seaSun=seaShadow(vec3(vW.x-1.2*v.x,vSeaY,vW.z-1.2*v.z),vec3(0.,1.,0.));c=filmLap(c,vW.xz,-4.*max(hs,0.),normalize(v.xz+1e-6)*fp,fp*max(-v.y,.01),wash,b);}
 gl_FragColor=vec4(c,LAYER);
 }`;
 }

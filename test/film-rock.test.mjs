@@ -7,7 +7,7 @@ import { BufferAttribute, BufferGeometry, Object3D, Texture } from "three";
 import { createFilmRock, FILM_ROCK, unpackFilmRock } from "../src/scene/film-rock.js";
 import { filmPart } from "../src/scene/film-switch.js";
 import { dripClock } from "../src/scene/terrain-build.js";
-import { createSea, FILM_SHORE } from "../src/scene/ocean.js";
+import { createSea, FILM_SHORE, STACKS } from "../src/scene/ocean.js";
 
 const lib = {
   MIST_UNIFORMS: {},
@@ -241,6 +241,22 @@ test("without the switch the sea's shader names nothing of the film's", () => {
   try {
     const film = createSea({ lib, clock: dripClock({ value: 0 }) });
     assert.match(film.material.fragmentShader, /texture2D\(filmShore,/);
+    // The stone's image is met by the ripples' own ray, so it breaks up with them, and every
+    // number of the film's reached the shader.
+    assert.match(film.material.fragmentShader, /vec3 Rt=filmRay;/);
+    // The foam's lace is averaged along the pixel's long footprint, by the sea and the stone's
+    // foot with one function, and heaps up in every pocket.
+    assert.match(film.material.fragmentShader, /for\(int i=0;i<4;i\+\+\)\{vec2 at=p\+al\*/);
+    assert.equal(
+      film.material.fragmentShader.split("pocket=max(pocket,").length - 1,
+      FILM_SHORE.foam.pockets.length,
+    );
+    // Each stack's hit yields inside the page's own outline.
+    assert.equal(
+      film.material.fragmentShader.split("+filmOutside);if(sc>bs)").length - 1,
+      STACKS.list.length,
+    );
+    assert.doesNotMatch(film.material.fragmentShader, /\$\{|undefined|NaN/);
     assert.equal(film.material.uniforms.filmShore, FILM_SHORE.uniforms.filmShore);
     // The sea and the stone change from the low sun to the bay's at one height.
     assert.deepEqual(FILM_SHORE.low, FILM_ROCK.low);
