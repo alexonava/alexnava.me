@@ -33,7 +33,13 @@ test("the stacks' files keep inside their loader's limits and the film's budget"
   let high = 0;
   for (const name of await readdir(folder)) {
     const { size } = await stat(path.join(folder, name)),
-      kind = name.endsWith(".bin") ? "mesh" : name === "rock-shore.webp" ? "shore" : "light";
+      kind = name.endsWith(".bin")
+        ? "mesh"
+        : name === "rock-shore.webp"
+          ? "shore"
+          : name.includes("-hue")
+            ? "hue"
+            : "light";
     if (!name.startsWith("rock-")) continue;
     assert.ok(size <= FILM_ROCK.maxBytes[kind], `${name} is ${size} bytes`);
     if (!name.endsWith("-1024.webp")) high += size;
@@ -42,8 +48,8 @@ test("the stacks' files keep inside their loader's limits and the film's budget"
 });
 
 for (const [name, faces] of [
-  ["rock-hero.bin", 57588],
-  ["rock-side.bin", 41000],
+  ["rock-hero.bin", 57487],
+  ["rock-side.bin", 44993],
 ])
   test(`${name} unpacks to whole triangles standing in the sea`, async () => {
     const file = await readFile(path.join(folder, name)),
@@ -76,15 +82,20 @@ function rig({ load } = {}) {
       geometry.setAttribute("position", new BufferAttribute(new Float32Array(9), 3));
       return {
         geometry: watch(`${name} mesh`, geometry),
-        coast: watch(`${name} coast`, new Texture()),
-        day: watch(`${name} day`, new Texture()),
+        maps: Object.fromEntries(
+          ["coast", "coastHue", "day", "dayHue"].map((map) => [
+            map,
+            watch(`${name} ${map}`, new Texture()),
+          ]),
+        ),
       };
     },
     parent = new Object3D(),
     stand = new Object3D(),
     mood = { value: 0 },
     landed = [],
-    sent = [];
+    sent = [],
+    page = { revealed: false };
   let calls = 0,
     shadows = 0;
   const owner = createFilmRock({
@@ -95,6 +106,7 @@ function rig({ load } = {}) {
     parent,
     stand,
     frame: null,
+    isRevealed: () => page.revealed,
     rendering: {
       renderer: { initTexture: (map) => sent.push(map) },
       invalidateShadows: () => shadows++,
@@ -110,6 +122,7 @@ function rig({ load } = {}) {
   });
   return {
     owner,
+    page,
     parent,
     stand,
     mood,
@@ -121,20 +134,42 @@ function rig({ load } = {}) {
   };
 }
 
-test("the stacks load after the opening, land on a cut and stand in the coast's shots alone", async () => {
+const reveal = async (t, r) => {
+  r.page.revealed = true;
+  t.mock.timers.tick(FILM_ROCK.watchMs);
+  t.mock.timers.tick(FILM_ROCK.settleMs);
+  await settle();
+};
+
+test("the stacks load soon after the opening, wherever the tour is, and never before it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const r = rig();
-  r.owner.setActive(true);
-  r.owner.take({ revealed: false, cut: true });
+  r.owner.setActive(false);
+  r.owner.take({ cut: true });
+  t.mock.timers.tick(60000);
   await settle();
   assert.equal(r.calls(), 0, "nothing before the opening is revealed");
-  r.owner.take({ revealed: true });
-  await settle();
-  assert.equal(r.calls(), 1);
-  assert.equal(r.sent.length, 5, "every map is on the card before the cut");
-  assert.equal(r.owner.take({ revealed: true, running: true, cut: false }), false);
+  await reveal(t, r);
+  assert.equal(r.calls(), 1, "asked for without a coast shot, or the shore, on screen");
+  assert.equal(r.owner.status, "ready");
+  assert.equal(r.sent.length, 9, "every map is on the card before it lands");
+  assert.equal(r.owner.take({ cut: true }), false, "it stands with the shore alone");
+  r.owner.dispose();
+  assert.equal(r.freed.length, 11);
+});
+
+test("the stacks take their place only unseen and stand in the coast's shots alone", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const r = rig();
+  r.owner.setActive(true);
+  await reveal(t, r);
+  r.mood.value = 1;
+  assert.equal(r.owner.take({ eye: [0, 0, 0] }), false, "a coast shot is on screen");
+  assert.equal(r.owner.take({ eye: [0.1, 0, 0] }), false);
   assert.equal(r.parent.children.length, 0);
   assert.equal(r.stand.visible, true);
-  assert.equal(r.owner.take({ revealed: true, running: true, cut: true }), true);
+  r.mood.value = 0;
+  assert.equal(r.owner.take({ eye: [0.2, 0, 0] }), true, "another shot hides the change");
   assert.deepEqual([r.owner.status, r.landed, r.shadows()], ["landed", ["land"], 1]);
   assert.equal(r.stand.visible, true, "another shot keeps the page's stacks");
   assert.ok(r.parent.children.every((mesh) => !mesh.visible && mesh.castShadow));
@@ -146,15 +181,31 @@ test("the stacks load after the opening, land on a cut and stand in the coast's 
   r.owner.dispose();
   assert.equal(r.parent.children.length, 0);
   assert.deepEqual(r.landed, ["land", "leave"]);
-  assert.equal(r.freed.length, 7, "both meshes, their four maps and the shore are freed");
+  assert.equal(r.freed.length, 11, "both meshes, their eight maps and the shore are freed");
 });
 
-test("a load that fails is tried once more, then the page's stacks stand for good", async () => {
+test("on a coast shot a cut or a jump of the eye lets the stacks land", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const move of [{ cut: true }, { eye: [40, 0, 0] }]) {
+    const r = rig();
+    r.owner.setActive(true);
+    r.mood.value = 1;
+    r.owner.take({ eye: [0, 0, 0] });
+    await reveal(t, r);
+    assert.equal(r.owner.take({ eye: [0, 0, 0] }), false);
+    assert.equal(r.owner.take({ eye: [0, 0, 0], ...move }), true);
+    r.owner.dispose();
+  }
+});
+
+test("a load that fails is tried once more, then the page's stacks stand for good", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const r = rig({ load: () => Promise.reject(new Error("offline")) });
   r.owner.setActive(true);
   r.mood.value = 1;
+  await reveal(t, r);
   for (let i = 0; i < 5; i++) {
-    r.owner.take({ revealed: true, cut: true });
+    r.owner.take({ cut: true });
     await settle();
   }
   assert.equal(r.calls(), 2);
@@ -162,19 +213,19 @@ test("a load that fails is tried once more, then the page's stacks stand for goo
   assert.equal(r.stand.visible, true);
 });
 
-test("a load that ends after its owner is gone frees what it brought", async () => {
+test("a load that ends after its owner is gone frees what it brought", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let finish;
   const r = rig({ load: () => new Promise((resolve) => (finish = resolve)) }),
     map = () => new Texture(),
     freed = [],
     rock = {
-      stones: [{ geometry: new BufferGeometry(), coast: map(), day: map() }],
+      stones: [{ geometry: new BufferGeometry(), maps: { coast: map(), day: map() } }],
       shore: map(),
     };
   rock.shore.addEventListener("dispose", () => freed.push("shore"));
   r.owner.setActive(true);
-  r.owner.take({ revealed: true });
-  await settle();
+  await reveal(t, r);
   r.owner.dispose();
   finish(rock);
   await settle();
@@ -191,6 +242,8 @@ test("without the switch the sea's shader names nothing of the film's", () => {
     const film = createSea({ lib, clock: dripClock({ value: 0 }) });
     assert.match(film.material.fragmentShader, /texture2D\(filmShore,/);
     assert.equal(film.material.uniforms.filmShore, FILM_SHORE.uniforms.filmShore);
+    // The sea and the stone change from the low sun to the bay's at one height.
+    assert.deepEqual(FILM_SHORE.low, FILM_ROCK.low);
     film.dispose();
   } finally {
     delete globalThis.location;

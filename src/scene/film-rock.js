@@ -5,6 +5,7 @@ import {
   LinearMipmapLinearFilter,
   Mesh,
   NoColorSpace,
+  RedFormat,
   ShaderMaterial,
   Texture,
 } from "three";
@@ -12,7 +13,9 @@ import {
 // The film's five sea stacks (?film=rock): two meshes cut from our own sculpt, and the
 // light that leaves the full sculpt for the lens, path-traced and laid on them, once
 // for the low sun of The broken coast and once for the higher sun of the bay's shots.
-// The maps hold light, not colour: nothing in the page lights this stone again.
+// Nothing in the page lights this stone again. Each light is two pictures: how much of
+// it there is, at full size, and its hue at half: a crest one pixel wide in the sun keeps
+// its true colour against the shade beside it, and the card holds half as much.
 const NAMES = ["rock-hero", "rock-side"],
   LIGHTS = ["coast", "day"],
   urls =
@@ -21,7 +24,15 @@ const NAMES = ["rock-hero", "rock-side"],
       : new Proxy({}, { get: (_, file) => `/images/film/${String(file)}` });
 export const FILM_ROCK = Object.freeze({
   timeoutMs: 30000,
-  maxBytes: Object.freeze({ mesh: 560 * 1024, light: 1700 * 1024, shore: 48 * 1024 }),
+  maxBytes: Object.freeze({
+    mesh: 560 * 1024,
+    light: 1900 * 1024,
+    hue: 260 * 1024,
+    shore: 160 * 1024,
+  }),
+  // How long after the reveal the first request leaves, and how often it is looked for.
+  settleMs: 1500,
+  watchMs: 500,
   // A stored value s is light knee*s*s/(1-s*s): fine steps in the shade, room for the sun.
   knee: 0.15,
   // The target was graded at this contrast, the shot at the other; the stone alone makes
@@ -41,11 +52,6 @@ export const FILM_ROCK = Object.freeze({
   // The maps are read a little sharper than their footprint on the face, and a little
   // softer where it turns edge-on, so the sunlit crests never sparkle.
   sharpen: Object.freeze([0.4, -0.5]),
-  // The bay's higher sun: its shade warmed and lifted to the pale stone of the coast's.
-  dayTint: Object.freeze([1.58, 1.43, 1.06]),
-  // Its sunlit faces: gain, and from what light up they are eased by what power, which
-  // keeps the stone's relief in the sun at the page's exposure there.
-  daySun: Object.freeze([1.45, 0.34, -0.42]),
 });
 
 // The mesh file (docs/ASSETS.md): a 40-byte header ("CRK1", points, faces, unpacked
@@ -138,21 +144,9 @@ const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(+va
 // pars: the page's text guard, mist, noise, coast, swell and spray GLSL (ocean.js lends
 // them, so this chunk restates none); weather: the bay shots' mist at a point.
 export function filmRockFragment({ pars, weather }) {
-  const {
-    knee,
-    contrast,
-    exposure,
-    low,
-    air,
-    airColour,
-    airSun,
-    airFoot,
-    sharpen,
-    dayTint,
-    daySun,
-  } = FILM_ROCK;
+  const { knee, contrast, exposure, low, air, airColour, airSun, airFoot, sharpen } = FILM_ROCK;
   return `#define SEA_PI 3.1415927
-uniform sampler2D filmCoast, filmDay;
+uniform sampler2D filmCoast, filmCoastHue, filmDay, filmDayHue;
 uniform float seaTime;
 uniform vec4 uMist, babelFlash;
 uniform mat4 projectionMatrix;
@@ -165,14 +159,15 @@ void main(){
 float day=smoothstep(${glsl(low[0])},${glsl(low[1])},seaKey.y),b=slateBehindText();
 vec3 v=vW-cameraPosition;float l=length(v);v/=l;
 float edge=1.-abs(dot(normalize(vN),v)),bias=mix(${glsl(sharpen[1])},${glsl(sharpen[0])},smoothstep(.62,.95,edge));
-vec3 s=day>.5?texture2D(filmDay,vRockUv,bias).rgb:texture2D(filmCoast,vRockUv,bias).rgb;
-s*=s;vec3 c=${glsl(knee)}*s/max(1.-s,.02);
+float s=day>.5?texture2D(filmDay,vRockUv,bias).r:texture2D(filmCoast,vRockUv,bias).r;
+vec3 hue=day>.5?texture2D(filmDayHue,vRockUv).rgb:texture2D(filmCoastHue,vRockUv).rgb;
+s*=s;hue*=hue;vec3 c=${glsl(knee)}*s/max(1.-s,.02)*hue/max(dot(hue,vec3(.2126,.7152,.0722)),.02);
 // The swell wets the foot as it rises and drains back between crests: the baked foot is
 // the tide's own damp, this the water's last reach.
-float hs=vW.y-vSeaY;
+float hs=vW.y-vSeaY,wash=0.;
 if(hs<4.){vec2 sg=seaSurge(vW.xz);float run=.55+1.5*max(sg.x,0.)*smoothstep(0.,.5,sg.y)*exp(-max(sg.y-.6,0.)/2.6);
 float line=run+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);
-c*=1.-.34*(1.-smoothstep(line-.12,line+.16,hs));}
+c*=1.-.34*(1.-smoothstep(line-.12,line+.16,hs));wash=seaWash(sg,0.);}
 c*=1.+babelFlash.x*(1.-b)*2.5;
 if(day<.5){
 // The target's grade, then its air: both from the light the picture was made in.
@@ -182,10 +177,12 @@ float tau=l*${glsl(air[0])}+${glsl(air[1] * air[2])}*l*(exp(-y1/${glsl(air[2])})
 tau*=1.-${glsl(airFoot[0])}*exp(-y1*y1/${glsl(airFoot[1] ** 2)});
 c=mix(c,${vec(airColour)}+${vec(airSun)}*pow(max(dot(v,seaKey),0.),40.),1.-exp(-tau));
 }else{
-float lit=dot(c,vec3(.2126,.7152,.0722));
-c=c*mix(${vec(dayTint)},vec3(${glsl(daySun[0])}),smoothstep(.35,.9,lit))*pow(max(lit/${glsl(daySun[1])},1.),${glsl(daySun[2])})+${vec([0.012, 0.0095, 0.0085])};
 ${weather}
 }
+// Where the water stands against it now, the stone goes under its film: the same dark lap and
+// the same torn foam as the sea draws there (filmLap()), so no edge shows between the two.
+hs-=filmHeave(vW.xz);
+if(hs<1.2)c=filmLap(c,vW.xz,-1.5*max(hs,0.),l*.7*length(fwidth(v)),wash,b);
 gl_FragColor=vec4(c,LAYER);
 }`;
 }
@@ -197,8 +194,9 @@ async function bytes(url, { signal, maxBytes, fetcher = globalThis.fetch }) {
   if (buffer.byteLength > maxBytes) throw new Error("Film rock too large");
   return buffer;
 }
-export function filmTexture(image, { mipmaps = true, anisotropy = 8 } = {}) {
+export function filmTexture(image, { mipmaps = true, anisotropy = 8, grey = false } = {}) {
   const map = new Texture(image);
+  if (grey) map.format = RedFormat;
   map.colorSpace = NoColorSpace;
   map.minFilter = mipmaps ? LinearMipmapLinearFilter : LinearFilter;
   map.magFilter = LinearFilter;
@@ -208,6 +206,13 @@ export function filmTexture(image, { mipmaps = true, anisotropy = 8 } = {}) {
   map.needsUpdate = true;
   return map;
 }
+// One light's two pictures, for the shader's own names.
+const lightMaps = (maps) => ({
+  filmCoast: maps.coast,
+  filmCoastHue: maps.coastHue,
+  filmDay: maps.day,
+  filmDayHue: maps.dayHue,
+});
 // Everything the stacks need, or nothing: a part that fails fails the whole load.
 // loadImage: the coast's bounded picture loader (coast-detail.js), lent by the owner: a
 // lazy chunk that imported it would split it from the terrain's.
@@ -223,11 +228,16 @@ export async function loadFilmRock({ tier = "high", signal, fetcher, loadImage }
       ...NAMES.map(async (name) => {
         const [geometry, ...lights] = await Promise.all([
           bytes(urls[`${name}.bin`], { ...options, maxBytes: maxBytes.mesh }).then(unpackFilmRock),
-          ...LIGHTS.map((light) => picture(`${name}-${light}${end}.webp`, maxBytes.light)),
+          ...LIGHTS.flatMap((light) => [
+            picture(`${name}-${light}${end}.webp`, maxBytes.light),
+            picture(`${name}-${light}-hue${end}.webp`, maxBytes.hue),
+          ]),
         ]);
-        const maps = lights.map((image) => filmTexture(image));
-        made.push(geometry, ...maps);
-        return { geometry, coast: maps[0], day: maps[1] };
+        const [coast, coastHue, day, dayHue] = lights.map((image, i) =>
+          filmTexture(image, i % 2 ? { anisotropy: 2 } : { grey: true }),
+        );
+        made.push(geometry, coast, coastHue, day, dayHue);
+        return { geometry, maps: { coast, coastHue, day, dayHue } };
       }),
       picture("rock-shore.webp", maxBytes.shore).then((image) => {
         const map = filmTexture(image, { mipmaps: false });
@@ -246,10 +256,12 @@ export async function loadFilmRock({ tier = "high", signal, fetcher, loadImage }
   }
 }
 
-// The stacks' owner. It loads at low priority once the opening is revealed, sends its
-// maps to the card one a frame, and stands from the next unseen tour cut on, in the
-// coast's own shots alone: its light belongs to their suns. The page's stacks stand
-// everywhere else, before it is here, and for good if it fails.
+// The stacks' owner. It loads at low priority soon after the opening is revealed (it looks for
+// that itself: the shore may not be drawn for another twenty seconds), sends its maps to the
+// card one a frame, and takes its place while no coast shot is on screen or on a cut, never in
+// a view that shows the stacks. It stands in the coast's own shots alone: its light belongs to
+// their suns. The page's stacks stand everywhere else, before it is here, and for good if it
+// fails.
 export function createFilmRock({
   tier = "high",
   uniforms,
@@ -265,9 +277,12 @@ export function createFilmRock({
   loadImage,
   load = loadFilmRock,
   frame = globalThis.requestAnimationFrame,
+  isRevealed = () => false,
 } = {}) {
   let active = false,
+    withdrawn = false,
     revealed = false,
+    watching = 0,
     disposed = false,
     landed = false,
     tries = 0,
@@ -286,10 +301,15 @@ export function createFilmRock({
     get: () => kept && !shown(),
     set() {},
   });
-  function stoneMesh({ geometry, coast, day }, k) {
+  function stoneMesh({ geometry, maps }, k) {
     const material = new ShaderMaterial({
       name: "FilmRock",
-      uniforms: { ...uniforms, filmCoast: { value: coast }, filmDay: { value: day } },
+      uniforms: {
+        ...uniforms,
+        ...Object.fromEntries(
+          Object.entries(lightMaps(maps)).map(([name, value]) => [name, { value }]),
+        ),
+      },
       vertexShader: `varying vec3 vW, vN;
 varying vec2 vRockUv;
 varying vec4 vSlateClip;
@@ -316,7 +336,7 @@ vSlateClip=gl_Position;
     return mesh;
   }
   function start() {
-    if (disposed || !active || !revealed || pending || owned || tries >= 2) return;
+    if (disposed || withdrawn || !revealed || pending || owned || tries >= 2) return;
     tries++;
     status = "loading";
     const abort = new AbortController(),
@@ -324,7 +344,7 @@ vSlateClip=gl_Position;
       current = (pending = { abort });
     load({ tier, signal: abort.signal, loadImage })
       .then(async (rock) => {
-        for (const map of [...rock.stones.flatMap(({ coast, day }) => [coast, day]), rock.shore]) {
+        for (const map of [...rock.stones.flatMap(({ maps }) => Object.values(maps)), rock.shore]) {
           if (pending !== current || disposed) return release(rock);
           rendering?.renderer?.initTexture?.(map);
           if (frame) await new Promise((next) => frame(next));
@@ -341,26 +361,45 @@ vSlateClip=gl_Position;
         if (pending === current) pending = null;
       });
   }
+  // Until the page is revealed nothing is asked for; then the opening's own work settles first.
+  const watch = () => {
+    watching = 0;
+    if (disposed || revealed) return;
+    const open = isRevealed();
+    watching = setTimeout(
+      () => {
+        if (!open) return watch();
+        watching = 0;
+        revealed = true;
+        start();
+      },
+      open ? FILM_ROCK.settleMs : FILM_ROCK.watchMs,
+    );
+    watching.unref?.();
+  };
+  watch();
   return {
     get status() {
       return status;
     },
     meshes,
     setActive(next) {
+      withdrawn = active && !next;
       active = Boolean(next);
-      if (active || !pending) return;
+      if (active) return start();
+      if (!withdrawn || !pending) return;
       pending.abort.abort();
       pending = null;
       tries--;
       status = "waiting";
     },
-    take({ revealed: open = false, running = true, cut = false, eye = null } = {}) {
-      if (open) revealed = true;
+    take({ cut = false, eye = null } = {}) {
       start();
       // The Next button is no cut of the tour's, but its eye jumps.
       const jumped = Boolean(eye && last && Math.hypot(...eye.map((v, k) => v - last[k])) > 3);
       last = eye;
-      if (landed || disposed || !active || !owned || (running && !cut && !jumped)) return false;
+      const unseen = !(mood.value > 0.5) || cut || jumped;
+      if (landed || disposed || !active || !owned || !unseen) return false;
       owned.stones.forEach((stone, k) => meshes.push(stoneMesh(stone, k)));
       parent.add(...meshes);
       landed = true;
@@ -371,6 +410,7 @@ vSlateClip=gl_Position;
     },
     dispose() {
       disposed = true;
+      clearTimeout(watching);
       pending?.abort.abort();
       pending = null;
       for (const mesh of meshes.splice(0)) {
@@ -385,9 +425,9 @@ vSlateClip=gl_Position;
   };
 }
 function release({ stones, shore }) {
-  for (const { geometry, coast, day } of stones) {
+  for (const { geometry, maps } of stones) {
     geometry.dispose();
-    for (const map of [coast, day]) {
+    for (const map of Object.values(maps)) {
       map.dispose();
       map.image?.close?.();
     }

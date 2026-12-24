@@ -82,25 +82,35 @@ The 512px lossy albedo tile is sRGB and is normalized in the shader by its measu
 
 `images/film/`, own artwork behind `?film=rock` ([film-rock.js](../src/scene/film-rock.js)); without the switch nothing here is requested. The five stacks are cut from one sculpt of several million triangles. `hero` is the pair in the middle of The broken coast and the block at its foot, `side` the other three.
 
-| File                        |     Bytes | Size             | Tier     |
-| --------------------------- | --------: | ---------------- | -------- |
-| `rock-hero.bin`             |   501,960 | 57,588 triangles | both     |
-| `rock-side.bin`             |   352,711 | 41,000 triangles | both     |
-| `rock-hero-coast.webp`      | 1,072,980 | 2048             | high     |
-| `rock-hero-coast-1024.webp` |   326,362 | 1024             | balanced |
-| `rock-hero-day.webp`        | 1,017,592 | 2048             | high     |
-| `rock-hero-day-1024.webp`   |   312,320 | 1024             | balanced |
-| `rock-side-coast.webp`      | 1,073,626 | 2048             | high     |
-| `rock-side-coast-1024.webp` |   324,236 | 1024             | balanced |
-| `rock-side-day.webp`        |   997,704 | 2048             | high     |
-| `rock-side-day-1024.webp`   |   305,204 | 1024             | balanced |
-| `rock-shore.webp`           |     8,918 | 512×384          | both     |
+| File                            |   Bytes | Size             | Tier     |
+| ------------------------------- | ------: | ---------------- | -------- |
+| `rock-hero.bin`                 | 501,419 | 57,487 triangles | both     |
+| `rock-side.bin`                 | 382,761 | 44,993 triangles | both     |
+| `rock-hero-coast.webp`          | 947,964 | 2048, grey       | high     |
+| `rock-hero-coast-hue.webp`      | 123,712 | 1024             | high     |
+| `rock-hero-coast-1024.webp`     | 288,050 | 1024, grey       | balanced |
+| `rock-hero-coast-hue-1024.webp` |  39,132 | 512              | balanced |
+| `rock-hero-day.webp`            | 908,156 | 2048, grey       | high     |
+| `rock-hero-day-hue.webp`        |  66,538 | 1024             | high     |
+| `rock-hero-day-1024.webp`       | 262,484 | 1024, grey       | balanced |
+| `rock-hero-day-hue-1024.webp`   |  20,718 | 512              | balanced |
+| `rock-side-coast.webp`          | 910,440 | 2048, grey       | high     |
+| `rock-side-coast-hue.webp`      | 119,468 | 1024             | high     |
+| `rock-side-coast-1024.webp`     | 269,306 | 1024, grey       | balanced |
+| `rock-side-coast-hue-1024.webp` |  39,170 | 512              | balanced |
+| `rock-side-day.webp`            | 831,166 | 2048, grey       | high     |
+| `rock-side-day-hue.webp`        |  69,900 | 1024             | high     |
+| `rock-side-day-1024.webp`       | 244,416 | 1024, grey       | balanced |
+| `rock-side-day-hue-1024.webp`   |  21,898 | 512              | balanced |
+| `rock-shore.webp`               |  55,356 | 1024×768         | both     |
 
-Together 5,025,491 bytes on high and 2,131,711 on balanced, fetched after the reveal.
+Together 4,916,880 bytes on high and 2,124,710 on balanced, fetched after the reveal.
 
 A `.bin` holds one mesh: a 40-byte header (`CRK1`, points, faces, unpacked bytes, the box's two corners as floats), then one raw deflate stream of byte planes: triangle indices counted back from the highest used so far, then x, y, z, u and v as 16-bit differences.
 
-A light map stores the light leaving the full sculpt toward the lens, path-traced in Blender, not a surface colour: the page lights this stone with nothing else. A channel's value s is linear light 0.15·s²/(1−s²) (`FILM_ROCK.knee`). `coast` is The broken coast's sun and `day` the 14° sun of The falls and Over the fault. A change to either shot's sun or camera, or to the sculpt, needs a new bake. `rock-shore.webp` is the distance from the stone at sea level, for the foam and the dark water at the stacks' feet.
+A light map stores the light leaving the full sculpt toward the lens, path-traced in Blender, not a surface colour: the page lights this stone with nothing else. It is two pictures. The grey one holds how much light: a stored value s is linear light 0.15·s²/(1−s²) (`FILM_ROCK.knee`), kept on the card as one channel. The `-hue` one, half its size, holds the square root of the light's colour over its strongest channel; the shader takes only its proportions. Apart they keep a crest one pixel wide in the sun its true colour, where one lossy colour picture halved the colour's detail and drew false red and green rims. `coast` is The broken coast's sun and `day` the 14° sun of The falls and Over the fault, there the bake of the sky alone and the bake of the sun alone, each with its own gain, added. A change to either shot's sun or camera, or to the sculpt, needs a new bake.
+
+`rock-shore.webp` is the distance from the stone's waterline with the sea half a foot under its mean (red), at it (green) and half a foot over (blue), for the foam and the dark water where the two meet (`FILM_SHORE`, `filmLapGlsl()` in [ocean.js](../src/scene/ocean.js)). It is lossless.
 
 ## The sky's plates
 
