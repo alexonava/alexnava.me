@@ -10,6 +10,12 @@
     "stoneText": 1,
     "poolAbout": 1
   },
+  "look": {
+    "tone": [1.3, 1.7, 0.3],
+    "ambient": 0.38,
+    "hemisphere": 0.55,
+    "limit": [0.7, 0.82]
+  },
   "lens": {
     "blur": 8,
     "near": 0.35

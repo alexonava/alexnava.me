@@ -614,7 +614,7 @@ test("the ground, the water and the mist take the flash off the text", () => {
   assert.ok(!ground.includes("babelFillAim"), "the slate's fill keeps its fixed direction");
   assert.ok(
     ground.includes(
-      "Object.assign(shader.uniforms, uniforms, FLASH_GROUND, FLASH_UNIFORMS, SHOT_KEY, SLATE_LOOP);",
+      "Object.assign(shader.uniforms, uniforms, FLASH_GROUND, FLASH_UNIFORMS, SHOT_KEY, SLATE_LOOP, SLATE_LIMIT);",
     ),
   );
   assert.ok(ground.includes("if (babelFlashLight.w > 0.0)"));

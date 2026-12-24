@@ -7,7 +7,7 @@ import { BackSide, HalfFloatType, PlaneGeometry, ShaderMaterial, Texture, Vector
 import { createEstateSkyMaterial } from "../src/scene/estate-sky.js";
 import { createNightEnvironment, NIGHT_SKY } from "../src/scene/night-environment.js";
 import { createSceneRendering } from "../src/scene/rendering.js";
-import { FILM_UNTONE_GLSL } from "../src/scene/film-light.js";
+import { FILM_TONE_UNIFORM, FILM_UNTONE_SHOT_GLSL } from "../src/scene/film-light.js";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
 
 const skyMaterial = () =>
@@ -371,7 +371,8 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
   // The additions sit after the film sky, before the shell's opacity, which they divide out.
   const fragment = material.fragmentShader;
   assert.ok(fragment.includes("uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n"));
-  assert.ok(fragment.includes(`${FILM_UNTONE_GLSL}\nvoid main()`));
+  assert.ok(fragment.includes(`${FILM_UNTONE_SHOT_GLSL}\nvoid main()`));
+  assert.equal(material.uniforms.uTone, FILM_TONE_UNIFORM, "at the shot's own tone");
   assert.ok(fragment.indexOf("float envKey=") < fragment.indexOf("gl_FragColor=uFilm>.5?"));
   assert.ok(fragment.indexOf("col=col*(1.-cp.a)+cp.rgb*") < fragment.indexOf("float envKey="));
   assert.match(fragment, /\/0\.52;/);
@@ -379,11 +380,11 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
   assert.ok(fragment.includes("if(uHorizonFill>0.)col+="));
   assert.ok(!sky.fragmentShader.includes("uHorizonFill"));
   // Last, the sky as shown goes back through the tone curve to the scene light
-  // that shows as it (film-light.js filmUntone()): the lit layers' materials take
+  // that shows as it (film-light.js filmUntoneShot()): the lit layers' materials take
   // it in scene light, so a mirror in it shows the sky as the frame does.
   assert.match(
     fragment,
-    /col=filmUntone\(col\*0\.52\)\/0\.52;\s*\}\s*if\(uHorizonFill>0\.\)col\+=[^;]+;\s*gl_FragColor=uFilm>\.5\?/,
+    /col=filmUntoneShot\(col\*0\.52\)\/0\.52;\s*\}\s*if\(uHorizonFill>0\.\)col\+=[^;]+;\s*gl_FragColor=uFilm>\.5\?/,
   );
   const key = material.uniforms.envKeyDirection.value;
   assert.ok(key.distanceTo(new Vector3(32, 17.8, 14).normalize()) < 1e-9);

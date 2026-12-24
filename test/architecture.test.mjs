@@ -18,7 +18,6 @@ import {
   materialFor,
   applyFilmGrade,
   BARK_EDGE,
-  BARK_EDGE_KNEE,
   BARK_EDGE_ROUGHNESS,
   BARK_TEXT_GLINT,
   BARK_TEXT_LIGHTS,
@@ -26,6 +25,7 @@ import {
   ROCK_TEXT_LIGHTS,
   LANTERN_REACH,
   TREE_BREEZE,
+  TREE_GROOVE,
   TREE_SWAY,
   advanceTreeBreeze,
   setTreeBreezeTier,
@@ -45,6 +45,8 @@ import {
 import { createPropScale } from "../src/scene/prop-scale.js";
 import {
   FILM_LIGHT,
+  HIGHLIGHT_UNIFORM,
+  SHOT_KEY,
   GLINT,
   GLINT_MOOD,
   LANTERN_MOOD,
@@ -197,9 +199,9 @@ function materialShader(material) {
   const shader = {
     uniforms: {},
     vertexShader:
-      "#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <worldpos_vertex>",
+      "#include <common>\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <project_vertex>\n#include <worldpos_vertex>\n#include <shadowmap_vertex>",
     fragmentShader:
-      "#include <common>\n#include <roughnessmap_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_physical_fragment>\n#include <lights_fragment_end>",
+      "#include <common>\n#include <roughnessmap_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_physical_fragment>\n#include <lights_fragment_end>\n#include <opaque_fragment>",
   };
   material.onBeforeCompile(shader);
   return shader;
@@ -506,21 +508,34 @@ test("the bare tree takes no procedural film extras and the rocks darken above t
   const [r, g, b] = ROOT_MOSS.tone;
   assert.ok(g > r && g > b && (g - Math.min(r, b)) / g < 0.5, "a dull grey-green");
   // Its edges against the light: a turning normal widens the highlight, never past
-  // fully rough, and the direct highlight alone rolls off, toward the wood's warmth.
+  // fully rough. Then the shot's one highlight limit (film-light.js HIGHLIGHT) takes the wood's
+  // whole light, never its glow, and no limiter of the bark's own stands under it.
   const bark = treeShader.fragmentShader,
     normals = bark.indexOf("#include <normal_fragment_maps>");
   assert.ok(normals > 0 && bark.indexOf(BARK_EDGE_ROUGHNESS) > normals);
   assert.ok(
     bark.indexOf(BARK_EDGE_ROUGHNESS) < bark.indexOf("#include <lights_physical_fragment>"),
   );
-  assert.ok(bark.indexOf(BARK_EDGE_KNEE) > bark.indexOf("#include <lights_fragment_end>"));
-  assert.match(
-    bark,
-    /reflectedLight\.directDiffuse \/= 1.0 \+ babelFilm \* max\(woodPeak - 0.24, 0.0\)/,
-  );
+  const limit =
+    "outgoingLight = filmLimit(outgoingLight-totalEmissiveRadiance, babelLimit.x)+totalEmissiveRadiance;";
+  assert.equal(bark.split(limit).length, 2);
+  assert.ok(bark.indexOf(limit) > bark.indexOf("#include <lights_fragment_end>"));
+  assert.equal(treeShader.uniforms.babelLimit, HIGHLIGHT_UNIFORM);
+  assert.doesNotMatch(bark, /woodPeak|reflectedLight\.direct(Diffuse|Specular) \/=/);
   assert.match(BARK_EDGE_ROUGHNESS, /min\(roughnessFactor,1\.\)/);
-  assert.doesNotMatch(BARK_EDGE_KNEE, /Diffuse|indirect|geometryViewDir/);
-  assert.ok(BARK_EDGE.warm[0] === 1 && BARK_EDGE.warm[1] > BARK_EDGE.warm[2]);
+  assert.deepEqual(Object.keys(BARK_EDGE), ["turn"]);
+  // The groove low on the trunk is looked up a little nearer the shot's own sun.
+  assert.equal(treeShader.uniforms.babelKeyDir, SHOT_KEY.babelKeyDir);
+  const lookup = treeShader.vertexShader.indexOf("vDirectionalShadowCoord[0] += ");
+  assert.ok(lookup > treeShader.vertexShader.indexOf("#include <shadowmap_vertex>"));
+  assert.ok(
+    treeShader.vertexShader.indexOf("objectNormal = normalize(mix(objectNormal, ") >
+      treeShader.vertexShader.indexOf("#include <beginnormal_vertex>"),
+  );
+  assert.ok(
+    TREE_GROOVE.ease < 1 && TREE_GROOVE.lift < 1 && TREE_GROOVE.reach[1] <= 2,
+    "one small place on the trunk",
+  );
   tree.dispose();
   source.resources.forEach((resource) => resource.dispose());
   const stone = sourceAsset(false),

@@ -61,15 +61,14 @@ const TONE_COLOUR = `mix(${FILM_TONE.shade.saturation.toFixed(4)},${FILM_TONE.sa
 const toneVec = (v) => `vec3(${v.map((c) => c.toFixed(4)).join(",")})`;
 export const FILM_TONE_GLSL = `uniform vec4 uTone;
 vec3 filmTone(vec3 x){x=max(x*uTone.x*${toneVec(FILM_TONE.balance)},0.);float l=max(dot(x,vec3(.2126,.7152,.0722)),1e-6),t=pow(l,uTone.y);x=mix(vec3(l),x,${TONE_COLOUR});t/=t+uTone.z;vec3 h=x*(t/l),q=pow(x,vec3(uTone.y));q/=q+uTone.z;return sRGBTransferOETF(vec4(mix(h,q,smoothstep(.6,1.,max(h.r,max(h.g,h.b)))),1.)).rgb;}`;
-// Its inverse, channel by channel, for colours given as shown that light the lit
-// layers (the night sky as their environment, night-environment.js): the scene
-// light the curve shows as them.
+// Its inverse, channel by channel, at the film's own tone.
 export const FILM_UNTONE_GLSL = `vec3 filmUntone(vec3 d){vec3 y=min(mix(pow((max(d,0.)+.055)/1.055,vec3(2.4)),d/12.92,step(d,vec3(.04045))),.995),x=pow(${FILM_TONE.mid.toFixed(4)}*y/(1.-y),vec3(${(1 / FILM_TONE.contrast).toFixed(4)}));float l=dot(x,vec3(.2126,.7152,.0722));return max(mix(vec3(l),x,1./${TONE_COLOUR}),0.)/${toneVec(FILM_TONE.balance)}/${filmExposure().toFixed(4)};}`;
 // The inverse for the shot on screen, for the live film's materials (haze, far water) that
 // must meet the sky as shown: it reads the grade's own uniform (bind uTone to
 // FILM_TONE_UNIFORM), so a shot's exposure and contrast never part them. It undoes the
 // curve on the luminance, exact for a colour no brighter than the curve's own roll toward
-// white (0.8 shown). The environment's capture is shared by every shot: filmUntone() above.
+// white (0.8 shown). The sky's capture as the environment (night-environment.js) reads it
+// too, and is drawn again on a cut that changes the tone.
 export const FILM_UNTONE_SHOT_GLSL = `uniform vec4 uTone;
 vec3 filmUntoneShot(vec3 d){vec3 y=mix(pow((max(d,0.)+.055)/1.055,vec3(2.4)),d/12.92,step(d,vec3(.04045)));float t=clamp(dot(y,vec3(.2126,.7152,.0722)),1e-6,.995),l=pow(uTone.z*t/(1.-t),1./uTone.y);return max(mix(vec3(l),y*(l/t),1./${TONE_COLOUR}),0.)/${toneVec(FILM_TONE.balance)}/uTone.x;}`;
 // The same in script: the scene light a tone [exposure, contrast, mid] shows as `shown`.
@@ -126,10 +125,28 @@ export function shotLook(shot) {
 // land and water fade to. Set with the shot's tone, on the cut.
 export const HORIZON_SHARE = 0.86;
 export const HORIZON_AIR_UNIFORM = { value: new Vector3() };
-// Sets the grading pass's uTone for a look (null: the film's own curve), and the air with it.
+// The one highlight limit for the shot on screen: lit bark, iron, rock, soil and water roll
+// off below the scene light its tone shows as `shown` (x), white water and the sun's path on the
+// sea as `white` (y). The three channels scale together, by their luminance, from `from` of the
+// limit up, so sunlit sand, wood and stone keep their gold, and nothing but white water, the sun, the
+// sky and the flame goes past it. A shot's own look may set both lower (`limit`). No material
+// stacks a limit of its own under it; only the text's knees do.
+export const HIGHLIGHT = Object.freeze({ shown: 0.84, white: 0.94, from: 0.55 });
+export const HIGHLIGHT_UNIFORM = { value: new Vector2(1, 1) };
+export const HIGHLIGHT_GLSL = `uniform vec2 babelLimit;
+vec3 filmLimit(vec3 c,float top){float p=dot(c,vec3(.2126,.7152,.0722)),a=${HIGHLIGHT.from.toFixed(2)}*top;return p>a?c*((a+(top-a)*(1.-exp((a-p)/(top-a))))/p):c;}`;
+// The limits a tone [exposure, contrast, mid] sets, as scene light: [lit surfaces, white water].
+export const highlightLimits = (tone, limit) =>
+  (limit ?? [HIGHLIGHT.shown, HIGHLIGHT.white]).map((shown) => {
+    const [r, g, b] = filmUntoneShot([shown, shown, shown], tone);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  });
+// Sets the grading pass's uTone for a look (null: the film's own curve), and the air and the
+// highlight limit with it. Returns whether the tone changed (the environment is drawn at it).
 export function applyShotTone(look) {
   const tone = look?.tone,
-    value = FILM_TONE_UNIFORM.value;
+    value = FILM_TONE_UNIFORM.value,
+    before = value.toArray().join();
   if (tone) value.set(FILM_TONE_BASE[0] * tone[0], tone[1], tone[2], value.w);
   else value.set(...FILM_TONE_BASE, value.w);
   HORIZON_AIR_UNIFORM.value.set(
@@ -138,6 +155,8 @@ export function applyShotTone(look) {
       value.toArray(),
     ),
   );
+  HIGHLIGHT_UNIFORM.value.set(...highlightLimits(value.toArray(), look?.limit));
+  return value.toArray().join() !== before;
 }
 applyShotTone(null);
 
@@ -218,8 +237,9 @@ const flashTerm = (sky) => `if (babelFlashLight.w > 0.0) {
   vec3 babelFL = (viewMatrix*vec4(babelFlashKey, 0.0)).xyz, babelFU = (viewMatrix*vec4(0.0, 1.0, 0.0, 0.0)).xyz;
   reflectedLight.directDiffuse += babelFK*(babelFlashLight.rgb*saturate(dot(normal, babelFL))+(babelFlashSky.rgb*(.5+.5*dot(normal, babelFU))+babelFlashSky.w)*(${sky}))*material.diffuseColor;
 }`;
-// A lit film material (standard, Lambert) takes the flash: the shared uniforms,
-// the text test and the term after its lights, composed with its own
+// A lit film material (standard, Lambert) takes the flash, and the shot's highlight limit
+// (HIGHLIGHT) last of its lights: the shared uniforms, the text test and the term after its
+// lights, composed with its own
 // onBeforeCompile and cache key. `sky` is a GLSL expression for its share of
 // the sky's and the flat light.
 export function flashHook(material, { sky = "1.0" } = {}) {
@@ -229,12 +249,19 @@ export function flashHook(material, { sky = "1.0" } = {}) {
     key = material.customProgramCacheKey;
   material.onBeforeCompile = function (shader, renderer) {
     before?.call(this, shader, renderer);
-    Object.assign(shader.uniforms, FLASH_UNIFORMS);
+    Object.assign(shader.uniforms, FLASH_UNIFORMS, { babelLimit: HIGHLIGHT_UNIFORM });
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         `#include <common>
+${HIGHLIGHT_GLSL}
 ${FLASH_PARS}`,
+      )
+      // The shot's highlight limit, on all but the material's own glow.
+      .replace(
+        "#include <opaque_fragment>",
+        `outgoingLight = filmLimit(outgoingLight-totalEmissiveRadiance, babelLimit.x)+totalEmissiveRadiance;
+#include <opaque_fragment>`,
       )
       .replace(
         "#include <aomap_fragment>",

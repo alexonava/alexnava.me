@@ -2429,7 +2429,7 @@ vec4 slateRpP = vec4(0.0);
 if (slateRpWt > 0.0) {
   slateRpP = slateRpRapids(slateRpU.y, slateRpA, slateRpR, slateFlow, slateRpFP)*step(slateRiverQ.y-(${glsl(RAPIDS_AT.s)}), ${glsl(RAPIDS.reach + 8)});
   slateRapid = slateRpP.z*slatePuddle*(1.0-${glsl(RAPIDS.text)}*slateBehindText());
-  if (slateCoastStudy > .5) diffuseColor.rgb = mix(diffuseColor.rgb, ${glslVec(...RAPIDS_BODY)}, slateRpWt*slatePuddle);
+  if (slateCoastStudy > .5) diffuseColor.rgb = mix(diffuseColor.rgb, ${glslVec(...RAPIDS_BODY)}, slateRpWt*slatePuddle*(1.0-.7*slateShallow));
 }
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${glsl(RAPIDS.albedo)}), slateRapid);
 slateFoam = max(slateFoam, slateRapid);
@@ -2500,7 +2500,8 @@ if(vSlateRiverSurface.x>.5){slateShoal=1.-smoothstep(${STREAMS.confluence.map(gl
     [
       "fragmentShader",
       "|float slateAo =",
-      `slatePuddle = slateBody;
+      `float slateShallow=0.;
+slatePuddle = slateBody;
 slateLanternPuddle = slateBodyL;
 diffuseColor.rgb *= 1.0-${glsl(M.marginAlbedo)}*slateMargin;
 if(vSlateRiverSurface.x>.5){
@@ -2513,8 +2514,9 @@ float riverCrest=smoothstep(.56,.79,riverCurrent)*smoothstep(.3,.7,slateNoise(ri
 float riverBank=smoothstep(.7,1.,slateRiverR)*smoothstep(.36,.74,riverCurrent)*.24;
 // In the coast's shots the wet edge wanders and its foam is thin and torn, never a run of pale patches.
 if(slateCoastStudy>.5)riverBank=smoothstep(.8,1.05,slateRiverR+.3*(riverCurrent-.5))*smoothstep(.45,.8,slateNoise(riverUV*vec2(3.1,9.)+11.))*.1;
-diffuseColor.rgb=mix(vec3(.031,.034,.023),diffuseColor.rgb*.32,riverClear)*(1.+.48*(riverCurrent-.5));
-diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.23,.23),max(riverBank,riverCrest*.2));
+slateShallow=riverClear.g;
+diffuseColor.rgb=mix(${glslVec(...RAPIDS_BODY)},diffuseColor.rgb*.45,riverClear)*(1.+.48*(riverCurrent-.5));
+diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.23,.215,.19),max(riverBank,riverCrest*.2));
 roughnessFactor=.13+.045*riverCurrent;
 diffuseColor.rgb=mix(diffuseColor.rgb,slateStreamC,slateCapStream);roughnessFactor=mix(roughnessFactor,slateStreamRF,slateCapStream);
 }
@@ -3633,7 +3635,7 @@ function fallenLeaf(at, length, width, cup, curl, rise, rgb, triangle) {
 // The fine litter (LITTER.fine), appended through `triangle(a, b, c, rgb)`:
 // leaves, clods and grit interleaved, so a draw range cut thins all three.
 // A loose grain's burial is independent of the placement random stream.
-// Keep 40â€“85% of its original height exposed, with the lower ring in soil.
+// Keep 40–85% of its original height exposed, with the lower ring in soil.
 export function loosePebbleBurial(x, z, kind = 0) {
   let hash =
     Math.imul(Math.floor(x * 4096), 374761393) ^

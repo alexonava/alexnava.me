@@ -1,5 +1,12 @@
 import { DEPTH_LAYER } from "./depth-layers.js";
-import { FLASH_GROUND, FLASH_UNIFORMS, HORIZON_AIR_UNIFORM, SHOT_KEY } from "./film-light.js";
+import {
+  FLASH_GROUND,
+  FLASH_UNIFORMS,
+  HIGHLIGHT_GLSL,
+  HIGHLIGHT_UNIFORM,
+  HORIZON_AIR_UNIFORM,
+  SHOT_KEY,
+} from "./film-light.js";
 import { HORIZON_AIR, RANGE_MIST, TERRAIN_HORIZON } from "./hill-silhouette.js";
 import { ESTATE, estateLantern, estatePoint } from "./estate-layout.js";
 import { MIST_PARS, MIST_UNIFORMS, mistOn } from "./drifting-mist.js";
@@ -52,7 +59,6 @@ export const SLATE_WET = Object.freeze({
   roughnessWeight: 0.9,
   darken: 0.04,
   specular: 1.6, // direct specular clamp relaxed by up to 1 + 1.6 (the cap)
-  glint: 1.2, // the scene light over which the sun's glint on wet ground rolls off
   indirect: Object.freeze([0.18, 0.6]), // the soil's own sky reflection kept: dry, wet
   // Up close damp soil reads matte (the owner's note of 2026-10-04: "too
   // glossy"): fully within near[0] of the lens and gone by near[1], the soil
@@ -109,10 +115,8 @@ export const SLATE_TILING = Object.freeze({
 // never by screen derivatives, which step in two-pixel blocks along the lit
 // crests. Both are full within near[0] of the lens and gone by near[1], and
 // the relief fades where a texel (one of `texels` across the tile) shrinks
-// below `footprint` pixels and under water. Near the lens (near[0] to near[1])
-// the soil's brightest channel eases past `ceiling` with the colour scaled whole
-// (the shown frame's highlight shoulder would otherwise clip the lantern-lit
-// crests channel by channel into flat, chalky grey patches).
+// below `footprint` pixels and under water. The shot's one highlight limit
+// (film-light.js HIGHLIGHT) keeps the lantern-lit crests' colour whole.
 export const SLATE_CLOSE = Object.freeze({
   tile: 6.6,
   second: Object.freeze({
@@ -145,7 +149,6 @@ export const SLATE_CLOSE = Object.freeze({
     round: 12,
     steep: 0.35,
   }),
-  ceiling: 0.8,
 });
 
 // The far plain's own structure (the owner's pick of 2026-10-09, "detailed"):
@@ -948,6 +951,7 @@ export const SLATE_LOOK = Object.freeze({
     reach: Object.freeze([55, 190]),
     cells: Object.freeze([23, 7.1]),
     wisp: Object.freeze([0.75, 0.45]),
+    air: Object.freeze([70, 180, 0.72]),
   }),
   gloss: Object.freeze({
     far: Object.freeze([400, 1100]),
@@ -969,8 +973,7 @@ export const SLATE_LOOK = Object.freeze({
   // sky such ground mirrors, film and pools, stays under the sky it stands for (`sky`): it rolls off
   // toward that share of the horizon's light and is no redder than that share of its colour, so a
   // grazing mirror never outshines the sky, nor turns coral in the print's own roll toward white.
-  // The sun's glint rolls off over `glint` (SLATE_WET.glint elsewhere), on the light as it falls
-  // before the shadow (`slateSeen`), so a shadow's soft edge stays soft in it.
+  // Still water takes no highlight of the sun's besides: the sky it mirrors holds the sun's glow.
   soft: Object.freeze({
     patch: Object.freeze([0.32, 0.7]),
     shore: Object.freeze([-0.25, 0.3]),
@@ -978,7 +981,6 @@ export const SLATE_LOOK = Object.freeze({
     darken: 0.24,
     footprint: 1.75,
     sky: Object.freeze([0.85, 0.85]),
-    glint: 0.22,
   }),
 });
 function slateLookFor(contacts, look, azimuth = 0, at = null) {
@@ -1201,6 +1203,8 @@ const STREAM_LEVEL = `mix(-slateStreamBed(slateStreamR,slateStreamQ.w,clamp(2.*s
 // half-widths, its segments and boxes in constant arrays walked by loops, so a
 // long course compiles about as fast as a short one.
 const RIVER_GROUP = 8;
+// The shot's one highlight limit (film-light.js HIGHLIGHT), the lit materials' own uniform.
+const SLATE_LIMIT = { babelLimit: HIGHLIGHT_UNIFORM };
 // The ground's math-only loops (the river's runs, the crumbs' and the laces' cells) run to
 // slateLoop, a uniform that is always 1: Windows' shader compiler (FXC, under ANGLE) then keeps
 // each as a loop rather than unrolling every inlined copy. The same iterations and the same
@@ -1355,11 +1359,12 @@ const SHADOW_SOFT = SLATE_WATER.shadow;
 const SHADOW_WATER = SHADOW_SOFT.texels
   ? `if(slateShadowWater>0.){vec3 c=coord.xyz/coord.w;c.z+=bias;if(c.z<=1.){float b=0.;for(int i=0;i<${SHADOW_SOFT.taps};i++){float t=float(i)+.5;b+=texture2DCompare(map,clamp(c.xy+vec2(cos(t*2.39996),sin(t*2.39996))*sqrt(t/${glslNumber(SHADOW_SOFT.taps)})*${glslNumber(SHADOW_SOFT.texels)}/size,0.,1.),c.z);}s=mix(s,(s+b)/${glslNumber(SHADOW_SOFT.taps + 1)},slateShadowWater);}}`
   : "";
-// The lite ground (SLATE_LITE: phones and laptops) reads the key's shadow in one tap rather
-// than three's 3x3 soft footprint (16 taps), its edges crisper (at a phone's resolution, much as
-// before), and keeps no softer edge on the moving water.
+// The lite ground (SLATE_LITE: phones and laptops) reads the key's shadow in five taps, and at
+// an edge, where they disagree, in all nine of a box two texels wide that slides between them,
+// so no edge steps like a saw; three's 3x3 soft footprint takes 16 everywhere. It keeps no
+// softer edge on the moving water.
 const LITE_SHADOW =
-  "vec3 c=coord.xyz/coord.w;c.z+=bias;float s=c.x<0.||c.x>1.||c.y<0.||c.y>1.||c.z>1.?1.:texture2DCompare(map,c.xy,c.z);";
+  "vec3 c=coord.xyz/coord.w;c.z+=bias;float s=1.;if(c.x>0.&&c.x<1.&&c.y>0.&&c.y<1.&&c.z<=1.){vec2 d=1./size,t=c.xy*size,f=fract(t),e=1.-f,b=(floor(t)+.5)*d;vec4 k=vec4(texture2DCompare(map,b+vec2(-1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(-1.,1.)*d,c.z),texture2DCompare(map,b+vec2(1.,1.)*d,c.z));float m=texture2DCompare(map,b,c.z),a=dot(k,vec4(1.))+m;s=a*.2;if(a>.5&&a<4.5)s=.25*(dot(k,vec4(e.x*e.y,f.x*e.y,e.x*f.y,f.x*f.y))+m+e.y*texture2DCompare(map,b+vec2(0.,-1.)*d,c.z)+f.y*texture2DCompare(map,b+vec2(0.,1.)*d,c.z)+e.x*texture2DCompare(map,b+vec2(-1.,0.)*d,c.z)+f.x*texture2DCompare(map,b+vec2(1.,0.)*d,c.z));}";
 const LOOK_SHADOW = `#include <shadowmap_pars_fragment>
 float slateShadowWater = 0.0, slateShadowRock = 0.0, slateSeen = 1.0;
 #ifdef USE_SHADOWMAP
@@ -1385,7 +1390,7 @@ const LOOK_AFTER = `
       }
       if (slateMist.w > 0.) {
         float slateMN = slateNoise(vMudWorld.xz/${glslNumber(LOOK.mist.cells[0])})*.65+slateNoise(vMudWorld.xz/${glslNumber(LOOK.mist.cells[1])}+3.7)*.35;
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, slateMist.rgb, clamp(smoothstep(${LOOK.mist.reach.map(glslNumber)}, length(vViewPosition))*mix(${glslNumber(LOOK.mist.wisp[0])}+${glslNumber(LOOK.mist.wisp[1])}*slateMN, 1., ${PLAIN_EDGE}), 0., 1.)*slateMist.w);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(slateMist.rgb, slateAir*${glslNumber(LOOK.mist.air[2])}, smoothstep(${glslNumber(LOOK.mist.air[0])}, ${glslNumber(LOOK.mist.air[1])}, length(vViewPosition))), clamp(smoothstep(${LOOK.mist.reach.map(glslNumber)}, length(vViewPosition))*mix(${glslNumber(LOOK.mist.wisp[0])}+${glslNumber(LOOK.mist.wisp[1])}*slateMN, 1., ${PLAIN_EDGE}), 0., 1.)*slateMist.w);
       }`;
 const WATER = SLATE_WATER,
   LIGHT = SLATE_LIGHT;
@@ -1419,6 +1424,8 @@ void slatePointInfo(const in PointLight light, const in vec3 position, out Incid
 #define getPointLightInfo slatePointInfo
 #endif
 vec3 slateWaterN = vec3(0.0, 0.0, 1.0), slateLampSpec = vec3(0.0), slateMoonSpec = vec3(0.0);
+// The luminance of the flame's own highlight, for the highlight limit.
+float slateLampGlint = 0.0;
 float slateWetFilm = 0.0, slateSkyVis = 1.0, slateWaterVeil = 0.0;
 vec3 slateWaterTilt = vec3(0.0);
 vec3 slateWaterBark = vec3(0.0);
@@ -1544,7 +1551,15 @@ export function configureGroundShading(
   material.onBeforeCompile = (shader) => {
     if (!useWet) return;
     shader.uniforms.slateAir = HORIZON_AIR_UNIFORM;
-    Object.assign(shader.uniforms, uniforms, FLASH_GROUND, FLASH_UNIFORMS, SHOT_KEY, SLATE_LOOP);
+    Object.assign(
+      shader.uniforms,
+      uniforms,
+      FLASH_GROUND,
+      FLASH_UNIFORMS,
+      SHOT_KEY,
+      SLATE_LOOP,
+      SLATE_LIMIT,
+    );
     // The drifting mist (drifting-mist.js), last, over the slate's own air and look.
     if (mistOn) Object.assign(shader.uniforms, MIST_UNIFORMS);
     // The dune field varies over 100+ world units; the film terrain's 3-unit
@@ -1561,6 +1576,7 @@ export function configureGroundShading(
     // Hoskins' sine-free hash, so every GPU draws the same value noise.
     shader.fragmentShader =
       "varying vec3 vMudWorld;\n" +
+      `${HIGHLIGHT_GLSL}\n` +
       wetVarying +
       (useWet
         ? `uniform vec4 slateContacts[${SLATE_CONTACTS}];
@@ -1717,9 +1733,9 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
         useWet
           ? `
       reflectedLight.directSpecular *= mix(1.0, ${glslNumber(SLATE_WET.close.specular)}, slateMatte)*(1.0 + ${glslNumber(SLATE_WET.specular)}*slateWet)*(1.0 + ${glslNumber(SLATE_PUDDLES.specular)}*slatePuddle - ${glslNumber(SLATE_PUDDLES.specular - SLATE_PUDDLES.lantern.specular)}*slateLanternPuddle);
-      reflectedLight.directSpecular /= 1.0 + 2.5*dot(reflectedLight.directSpecular,vec3(.2126,.7152,.0722))*slateLanternPuddle;
-      // The sun's glint on wet ground rolls off, so a pool is never brighter than the sun itself. The lamp's stays: its light is the redder (as slateGate tells them apart).
-      reflectedLight.directSpecular /= 1.0 + dot(reflectedLight.directSpecular,vec3(.2126,.7152,.0722))*slateWet*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4))/(${softly(SLATE_WET.glint, LOOK.soft.glint)}*mix(1.0, max(slateSeen, 1e-3), slateSoft));
+      // Still water mirrors the sky, the sun's glow in it: it takes no highlight of the sun's besides, nor does the soft shots' wet soil. The lamp's stays: its light is the redder (as slateGate tells them apart).
+      reflectedLight.directSpecular *= 1.0 - max(slatePuddle, slateSoft*smoothstep(0.0, .35, slateWet))*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4));
+      slateLampGlint = 1.0-smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4));
       float slateBehind = slateBehindText(), slateShow = 1.0-${glslNumber(WATER.text[0])}*slateBehind;
       // A lightning flash's light (film-light.js FLASH_UNIFORMS) at the slate's
       // shares of the fill and the flat light, none of it behind the text.
@@ -1728,6 +1744,7 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
       reflectedLight.indirectSpecular *= mix(1.0, ${glslNumber(+(SLATE_WET.indirect[1] / SLATE_WET.indirect[0]).toFixed(4))}, slateWet*slateShow)*mix(1.0, ${glslNumber(SLATE_WET.close.sky)}, slateMatte);${WATER_AFTER_LIGHTS}
       reflectedLight.indirectSpecular = slateSkyCalm(reflectedLight.indirectSpecular);
       reflectedLight.directSpecular = slateTextKnee(reflectedLight.directSpecular, slateBehind);
+      slateLampGlint *= dot(reflectedLight.directSpecular, ${LUMA});
       reflectedLight.indirectSpecular = slateTextKnee(reflectedLight.indirectSpecular, slateBehind);
       `
           : ""
@@ -1742,9 +1759,8 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
         .replace(
           "#include <fog_fragment>",
           `
-      // Near the lens the soil's brightest channel eases past SLATE_CLOSE.ceiling, the colour scaled whole, so a lit crest keeps
-      // its warmth rather than clipping channel by channel into a chalky grey.
-      { float slateCM = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), slateCE = max(slateCM-${glslNumber(CLOSE.ceiling)}, 0.); gl_FragColor.rgb *= mix(1., (slateCM-slateCE+slateCE/(1.+slateCE/${glslNumber(CLOSE.ceiling)}))/max(slateCM, 1e-5), 1.-smoothstep(${CLOSE.near.map(glslNumber)}, length(vViewPosition))); }
+      // The shot's one highlight limit (film-light.js HIGHLIGHT): the colour scales whole, so a lit crest keeps its warmth. The flame's own image in the water, a light's, stays hotter.
+      gl_FragColor.rgb = filmLimit(gl_FragColor.rgb, mix(babelLimit.x, 1.4*babelLimit.y, clamp(${useWet ? "slateLampGlint" : "0."}/max(dot(gl_FragColor.rgb, ${LUMA}), 1e-4), 0., 1.)));
       #ifdef USE_FOG
       float earthHorizon = max(${PLAIN_EDGE},
         smoothstep(230.0, 330.0, vFogDepth));

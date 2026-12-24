@@ -202,11 +202,11 @@ test("each foreground step bounds seeded and triangle work while preserving both
       }
     }
     assert.ok(checked > 10000, "the test exercises every emitted face and grass wind envelope");
-    // Captured from the selected 3683f19 buffers before adding finer yields.
+    // Captured with 20 pebbles in a tile (FOREGROUND.counts); a finer yield never moves a byte.
     // Each tier includes every attribute byte and its complete drawn index range.
     const baseline = {
-      high: "acc475849f559231c4fc484afc425757850ced5efeae45fe85f179757f6b36d6",
-      balanced: "8e238e5c5a858090ed176ae940823fbbdbd136046623adf7cbb8daab1af0e9ec",
+      high: "7215fc371bfc41f63dd93defa724acb719f658999f0d483a7f5ad34590ae739d",
+      balanced: "21b8711a5dc8a2da3a19da30aa3d08db8e6ce823bc4ffe9b4f79b73b73547d35",
     };
     for (const tier of ["high", "balanced"]) {
       const hash = createHash("sha256");

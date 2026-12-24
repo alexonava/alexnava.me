@@ -12,7 +12,7 @@ import {
   Vector3,
   WebGLRenderTarget,
 } from "three";
-import { FILM_UNTONE_GLSL } from "./film-light.js";
+import { FILM_TONE_UNIFORM, FILM_UNTONE_SHOT_GLSL } from "./film-light.js";
 import { HORIZON_FILL } from "./clouds.js";
 
 // The film's night sky as an environment map: the sky shell's own film sky and
@@ -62,7 +62,7 @@ float envAz=atan(direction.z,direction.x);
 float envCrest=${glsl(ranges.crest[0])}+${glsl(ranges.crest[1])}*(noise(vec2(envAz*5.0,1.7))*.62+noise(vec2(envAz*17.0,4.3))*.38-.5);
 col=mix(col,${vec3(ranges.tone)}/${glsl(shell)},1.0-smoothstep(envCrest-.006,envCrest+.006,direction.y));
 col=mix(col,${vec3(ground)}/${glsl(shell)},smoothstep(-.004,-.06,direction.y));
-col=filmUntone(col*${glsl(shell)})/${glsl(shell)};
+col=filmUntoneShot(col*${glsl(shell)})/${glsl(shell)};
 }
 `;
 };
@@ -203,7 +203,7 @@ export function createNightEnvironment(
     }
     material.fragmentShader = fragment.replace(
       "void main()",
-      `uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n${NOISE_GLSL}\n${FILM_UNTONE_GLSL}\nvoid main()`,
+      `uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n${NOISE_GLSL}\n${FILM_UNTONE_SHOT_GLSL}\nvoid main()`,
     );
     // The cube's faces have no name or intro behind them: the clouds' text guard
     // reads an empty box, not the live one the clone shares. The capture keeps the
@@ -213,6 +213,8 @@ export function createNightEnvironment(
     Object.assign(material.uniforms, {
       envKeyDirection: { value: key },
       slateText: { value: { x: 2, y: 2, z: -1, w: -1 } },
+      // The shot's own tone: what the sky lends is the light that tone shows as the sky.
+      uTone: FILM_TONE_UNIFORM,
     });
     for (const name of SHARED_SKY) material.uniforms[name] = sky.uniforms[name];
     material.uniforms.uFilm.value = 1;
@@ -385,8 +387,8 @@ export function createNightEnvironment(
     setKeyDirection(direction) {
       key.set(direction.x, direction.y, direction.z).normalize();
     },
-    // Draws the sky again where a change cannot show (a tour cut): the plate or the
-    // key turned. Returns the new texture, or null while none is captured yet.
+    // Draws the sky again where a change cannot show (a tour cut): the plate, the
+    // key or the tone changed. Returns the new texture, or null while none is captured yet.
     refresh() {
       if (!target || !sky || status === "failed") return null;
       return attempt();
