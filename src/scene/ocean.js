@@ -209,7 +209,7 @@ export const SEA = Object.freeze({
   turbidReach: Object.freeze([2, 16]),
   shaded: 0.4,
   // How far out from a stack's waterline its foot stays in its own shadow: whole, then none.
-  foot: Object.freeze([1.2, 2.4]),
+  foot: Object.freeze([0.6, 1.5]),
   sky: 2,
   f0: 0.02,
   knee: 0.5,
@@ -615,7 +615,7 @@ float sf=0.,foamed=0.;
 ${stacksSurfGlsl()}
 // Where a stack meets the water its shadow map leaves a lit gap, the width of the map's own bias:
 // on the side away from the sun the foot keeps the shadow it stands in.
-if(se<${glsl(sea.foot[1])}){float foot=(1.-smoothstep(${glsl(sea.foot[0])},${glsl(sea.foot[1])},se))*smoothstep(0.,.35,-dot(normalize(sq+1e-4),normalize(seaKey.xz)));c-=glit*foot;seaSun*=1.-foot;}
+if(se<${glsl(sea.foot[1])}){float foot=(1.-smoothstep(${glsl(sea.foot[0])},${glsl(sea.foot[1])},se))*smoothstep(.45,.85,-dot(normalize(sq+1e-4),normalize(seaKey.xz)));c-=glit*foot;seaSun*=1.-foot;}
 if(z<${glsl(surf.reach)}||sf>0.||(seaFalls.w>0.&&length(P.xz-seaFalls.xy)<.95*seaFalls.z)){
 // The swell at the rock, z inland across the fault (the swell meets it nearly head on, so its
 // mean heading serves in the bays too): the last crest to strike there, and what it left.
