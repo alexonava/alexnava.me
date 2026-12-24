@@ -23,6 +23,7 @@ import {
 } from "./cinematic.js";
 import {
   COAST_MOOD,
+  BARK_MOOD,
   GLINT_MOOD,
   GRASS_MOOD,
   GROWTH_SHOT,
@@ -1529,6 +1530,7 @@ const GROUND_WAIT_S = 6;
             treeArchitecture?.refreshLantern?.();
           }
           COAST_MOOD.value = filmActive ? mood.coastStudy : 0;
+          BARK_MOOD.value = mood.bark;
           GLINT_MOOD.value = filmActive ? mood.glintText : 0;
           GRASS_MOOD.value = filmActive ? mood.grassInside : 0;
           STONE_MOOD.value = filmActive ? mood.stoneText : 0;

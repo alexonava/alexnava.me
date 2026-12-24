@@ -1478,6 +1478,7 @@ test("a shot's light mood merges over the neutral default and never shares it", 
     key: 1,
     fill: 1,
     lantern: 1,
+    bark: 1,
     grassInside: 0,
     glintText: 0,
     stoneText: 0,
@@ -1491,6 +1492,7 @@ test("a shot's light mood merges over the neutral default and never shares it", 
     key: 1,
     fill: 0.8,
     lantern: 1.3,
+    bark: 1,
     grassInside: 0,
     glintText: 0,
     stoneText: 0,
@@ -1527,6 +1529,13 @@ test("a shot's light mood merges over the neutral default and never shares it", 
     ["Lantern study", "Close-up", "Root and lantern"],
   );
   for (const shot of glint) assert.equal(shotLight(shot).glintText, 1);
+  // Only Portrait holds the key back from the bark: its wide plain takes the strongest one.
+  assert.deepEqual(
+    [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree]
+      .filter((shot) => shotLight(shot).bark !== 1)
+      .map((shot) => shot.name),
+    ["Portrait"],
+  );
   // Only Lantern study keeps its lantern's pool off Contact (its push-in on a
   // portrait monitor), and wholly.
   const pool = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree]
@@ -1560,7 +1569,7 @@ test("each frame applies the shot's light, lens, bars and grain, holding the gra
   // The mood follows the shot on screen in film only.
   assert.ok(
     index.includes(
-      "const mood = shotLight(filmActive && cinematicApplied ? cinematic.shot : null); rendering.setShotLight?.(mood, look); rendering.setShotFill?.(filmActive && cinematicApplied ? (cinematic.shot?.fill ?? null) : null); if (applyShotTone(look)) { if (canvasShown) rendering.refreshEnvironment(); else environmentDirty = true; } if (LANTERN_MOOD.value !== mood.lantern) { LANTERN_MOOD.value = mood.lantern; treeArchitecture?.refreshLantern?.(); } COAST_MOOD.value = filmActive ? mood.coastStudy : 0; GLINT_MOOD.value = filmActive ? mood.glintText : 0; GRASS_MOOD.value = filmActive ? mood.grassInside : 0;",
+      "const mood = shotLight(filmActive && cinematicApplied ? cinematic.shot : null); rendering.setShotLight?.(mood, look); rendering.setShotFill?.(filmActive && cinematicApplied ? (cinematic.shot?.fill ?? null) : null); if (applyShotTone(look)) { if (canvasShown) rendering.refreshEnvironment(); else environmentDirty = true; } if (LANTERN_MOOD.value !== mood.lantern) { LANTERN_MOOD.value = mood.lantern; treeArchitecture?.refreshLantern?.(); } COAST_MOOD.value = filmActive ? mood.coastStudy : 0; BARK_MOOD.value = mood.bark; GLINT_MOOD.value = filmActive ? mood.glintText : 0; GRASS_MOOD.value = filmActive ? mood.grassInside : 0;",
     ),
   );
   // The ground's pool knee about Contact follows it too, off out of film.

@@ -47,6 +47,7 @@ import {
   FILM_LIGHT,
   HIGHLIGHT_UNIFORM,
   GLINT,
+  BARK_MOOD,
   GLINT_MOOD,
   LANTERN_MOOD,
   STONE_MOOD,
@@ -569,7 +570,7 @@ test("the bark reads its packed normal, its sky and its flame from the maps it a
     after = (a, b) =>
       assert.ok(glsl.indexOf(a) >= 0 && glsl.indexOf(a) < glsl.indexOf(b), `${a} before ${b}`);
   // Red and blue of the roughness map; no occlusion map, so no new texture read.
-  after("babelSky = texelRoughness.r;", "directLight.color *= saturate(");
+  after("babelSky = texelRoughness.r;", "directLight.color *= babelBark*saturate(");
   after("babelLamp = texelRoughness.b;", "(pointLight.decay == 2.0 ? babelLamp : 1.0)");
   assert.equal(material.aoMap, null);
   assert.doesNotMatch(
@@ -583,7 +584,10 @@ test("the bark reads its packed normal, its sky and its flame from the maps it a
   );
   assert.equal(LANTERN_REACH.decay, 2);
   // The key: pits first, then its soft end, both before the shadow is asked for.
-  after("directLight.color *= saturate(1.0+0.500*", "getShadow( directionalShadowMap[ i ]");
+  after(
+    "directLight.color *= babelBark*saturate(1.0+0.500*",
+    "getShadow( directionalShadowMap[ i ]",
+  );
   // The role's shares first, then the wood's own shade on the sky and its mirror.
   after("radiance *= babelEnvironment.z;", "iblIrradiance *= babelSky;");
   after("iblIrradiance *= babelSky;", "#include <lights_fragment_end>");
@@ -785,6 +789,8 @@ test("behind the name and intro the bark's glints pass the same knee, by the sho
   material.onBeforeCompile(shader);
   // The shot's share, a shared uniform: a cut recompiles nothing, and it is
   // off until a shot asks.
+  assert.equal(shader.uniforms.babelBark, BARK_MOOD);
+  assert.equal(BARK_MOOD.value, 1);
   assert.equal(shader.uniforms.babelGlint, GLINT_MOOD);
   assert.equal(GLINT_MOOD.value, 0);
   // After all the lights, so the moon's and the lantern's highlights are both

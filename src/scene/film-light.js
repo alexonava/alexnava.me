@@ -82,7 +82,8 @@ export function filmUntoneShot(shown, [exposure, contrast, mid]) {
   return y.map((v, i) => Math.max(0, l + ((v * l) / t - l) / kept) / balance[i] / exposure);
 }
 
-// A shot's `light` mood multiplies the film balance (key, fill) and the lantern.
+// A shot's `light` mood multiplies the film balance (key, fill) and the lantern; `bark` is the
+// share of the key the tree takes, so a shot that lights a wide plain leaves the wood its grain.
 // Its guards set the share of the
 // grass's colour read inside its blades (grassInside), the share of the bark's
 // glints kept off the name and intro (glintText), the share of the stones'
@@ -94,6 +95,7 @@ export const SHOT_LIGHT_DEFAULT = Object.freeze({
   key: 1,
   fill: 1,
   lantern: 1,
+  bark: 1,
   grassInside: 0,
   glintText: 0,
   stoneText: 0,
@@ -283,6 +285,7 @@ ${FLASH_PARS}`,
 // `reach` of the screen's smaller side. Off (0) unless a shot asks for it.
 export const GLINT = Object.freeze({ reach: 0.2 });
 export const GLINT_MOOD = { value: 0 };
+export const BARK_MOOD = { value: 1 };
 
 // The stones' lamplight behind the name and intro under a shot's `stoneText`
 // (architecture.js ROCK_TEXT_LIGHTS): the point lights' direct light on the

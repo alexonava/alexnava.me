@@ -26,6 +26,7 @@ import { SLATE_TEXT_GUARD } from "./mud-ground.js";
 import { mistHook } from "./drifting-mist.js";
 import {
   GLINT,
+  BARK_MOOD,
   GLINT_MOOD,
   LANTERN_MOOD,
   STONE_MOOD,
@@ -116,7 +117,7 @@ directLight.color *= ${LAMP_SEEN("pointLight")};`,
   ),
   "getDirectionalLightInfo( directionalLight, directLight );",
   `getDirectionalLightInfo( directionalLight, directLight );
-directLight.color *= saturate(1.0+${f2(BARK_LIGHT.pit)}*(abs(dot(geometryNormal, directLight.direction))+2.0*babelSky*babelSky-2.0))
+directLight.color *= babelBark*saturate(1.0+${f2(BARK_LIGHT.pit)}*(abs(dot(geometryNormal, directLight.direction))+2.0*babelSky*babelSky-2.0))
   *smoothstep(-.02, ${f2(BARK_LIGHT.turn)}, dot(normalize(vNormal)*faceDirection, directLight.direction));`,
 );
 // The wood's own shade on the sky's light and its mirror, after the role's shares.
@@ -440,12 +441,13 @@ export function materialFor(asset, anisotropy, role, textGuard = null) {
     };
     material.userData.babelGrade = { role, uniforms };
     material.customProgramCacheKey = () =>
-      `babel-estate-material-v17-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
+      `babel-estate-material-v18-${role}-${roughnessFloor}-${roughnessCeiling}-${directRoughness}${guarded || stoneGuarded ? "-text" : ""}`;
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
       if (role === "tree") {
         Object.assign(shader.uniforms, {
           babelBreeze: TREE_BREEZE,
+          babelBark: BARK_MOOD,
         });
         shadeInside(shader);
       }
@@ -466,7 +468,7 @@ export function materialFor(asset, anisotropy, role, textGuard = null) {
           "#include <common>",
           `#include <common>
           uniform float babelHighlights;
-          uniform float babelFilm;
+          uniform float babelFilm;${role === "tree" ? "\nuniform float babelBark;" : ""}
           uniform vec3 babelEnvironment;
           varying vec3 babelLocal;`,
         )

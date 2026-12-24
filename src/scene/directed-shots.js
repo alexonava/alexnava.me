@@ -144,7 +144,7 @@ export const DIRECTED_SHOTS = {
       // One night (2026-10-12): the lantern a little stronger at the trunk's
       // foot, leading into Lantern study.
       // Lit as the owner's Artistic set (2026-10-27, v3), toward Graphics.
-      light: { key: 2.6, fill: 0.3, lantern: 1.2 },
+      light: { key: 2.6, fill: 0.3, lantern: 1.2, bark: 0.3 },
       look: { tone: [1.6, 1.85, 0.3], ambient: 0.32, hemisphere: 0.5 },
       move: { truck: [-0.07, 0.07], crane: [0, 0.13], dolly: [1.05, 0.92], ease: 0.6 },
       // Low (0.12), so the plain ahead is foreshortened under the ranges, and
