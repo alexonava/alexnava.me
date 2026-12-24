@@ -26,7 +26,7 @@ const drift = (b, age, push = 1) => [
   table(FORM.brink, b) + table(FORM.speed, b) * push * age,
 ];
 export const flight = (b, age, push = 1) =>
-  toWorld(...drift(b, age, push), FORM.top - 0.5 * FORM.g * age * age);
+  toWorld(...drift(b, age, push), FORM.top - FORM.sag * age - 0.5 * FORM.g * age * age);
 // How much water passes there, 0 to 1: how much spray and foam belong to a stream.
 export const discharge = (b) =>
   b > FORM.wet[0] && b < FORM.wet[1]
@@ -36,13 +36,13 @@ export const discharge = (b) =>
 export const FALLS_FILM = Object.freeze({
   // Its layers, back to front: share of the launch speed, when their water left (s), cover, light.
   layers: Object.freeze([
-    Object.freeze([0.84, 2.31, 0.85, 0.5]),
+    Object.freeze([0.84, 2.31, 0.66, 0.4]),
     Object.freeze([1, 0, 1, 1]),
-    Object.freeze([1.07, 3.77, 0.4, 1.12]),
+    Object.freeze([1.07, 3.77, 0.32, 1.12]),
   ]),
   grid: Object.freeze([56, 40]),
   // What stands on the pool where it lands: packets of thrown water, and mist.
-  cards: Object.freeze([18, 9]),
+  cards: Object.freeze([26, 10]),
   lip: Object.freeze([48, 14]),
 });
 
@@ -124,9 +124,10 @@ export function wideLip({ body, across }, { lip, riverAt }, rise = 0, shape = FA
           : [0, 1, 2].map((n) => mix(start[n], brink[n], n === 1 ? a * a : a)),
         off = [p[0] - lip[0], p[2] - lip[1]];
       position.push(...p);
+      // Its streams swing round toward the slanted lip: each keeps the place across the river it came from.
       aRiver.push(
         end.s + off[0] * end.dx + off[1] * end.dz,
-        (off[1] * end.dx - off[0] * end.dz) * side,
+        ((start[2] - lip[1]) * end.dx - (start[0] - lip[0]) * end.dz) * side,
         end.w * 1.25,
         0,
       );
@@ -169,7 +170,9 @@ vec2 flowCell(float c,vec2 p,vec2 dx,vec2 dy){p.x=clamp(p.x,${glsl(0.5 / FORM.ce
 float flowStep(float age){float s=0.;for(int i=0;i<${cells - 1};i++)s+=clamp((age-FLOW_AGE[i])/(FLOW_AGE[i+1]-FLOW_AGE[i]),0.,1.);return s;}
 vec2 flowWater(float b,float age,float left){
 vec2 p=vec2((b-(${glsl(FORM.lo)}))/${glsl(span)},left/${glsl(FORM.loop)}),dx=dFdx(p),dy=dFdy(p);float s=flowStep(age),c=min(floor(s),${glsl(cells - 2)}),k=s-c;
-vec2 m=mix(flowCell(c,p,dx,dy),flowCell(c+1.,p,dx,dy),k);m.y=m.y*m.y*1.6;return m;}`;
+vec2 m=mix(flowCell(c,p,dx,dy),flowCell(c+1.,p,dx,dy),k);m.y=m.y*m.y*1.6;return m;}`,
+  // Where the sheet turns its edge to the eye only its densest clumps stay, torn by a noise that falls with it.
+  RIM = `float flowRim(vec3 N,vec3 E,float white,float b,float left){float n=seaNoise(vec2(b*.8,left*13.))*.6+seaNoise(vec2(b*2.3+9.,left*34.))*.4-.5;return smoothstep(.02,.42,abs(dot(N,E))+(white-.75)*.34+n*.30*smoothstep(.75,.25,abs(dot(N,E))));}`;
 
 export const wideFallVertex = ({ level }) => `uniform float seaTime;uniform sampler2D wFalls;
 attribute vec4 aCourse;attribute float aLight;varying vec3 vSeaW,vN;varying vec4 vSlateClip,vF;varying float vSeaY,vLight;
@@ -183,15 +186,18 @@ gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;}`;
 export const wideFallFragment = ({ pars }) => `${pars}
 varying vec3 vN;varying vec4 vF;varying float vLight;
 ${READ}
+${RIM}
 void main(){
 float age=vF.y,left=seaTime-age-vF.z,b=slateBehindText();vec2 m=flowWater(vF.x,age,left);
 // The same water read finer: loose drops and torn edges where the picture runs out of detail.
 vec2 d=flowWater(${glsl((FORM.lo + FORM.hi) / 2)}+(abs(fract((vF.x+3.1)*.21)*2.-1.)-.5)*3.6,.46,left*2.63+1.7);
-float rim=m.x*(1.-m.x)*4.;m.x=clamp(m.x+(d.x-.45)*.55*rim*smoothstep(.12,.35,age),0.,1.);m.y*=1.+(d.y-.7)*.30;
-float white=max(m.x-.07,0.)/.93*vF.w,light=m.y*vLight;
+float rim=m.x*(1.-m.x)*4.;m.x=clamp(m.x+(d.x-.45)*.40*rim*smoothstep(.12,.35,age),0.,1.);m.y*=1.+(d.y-.7)*.22;
+// The layers behind and before begin where the water has torn; the lip belongs to one skin.
+m.x*=mix(smoothstep(.13,.32,age),1.,step(.99,vF.w));
+float white=max(m.x-.07,0.)/.93*vF.w*smoothstep(.02,.20,age),light=m.y*vLight;
 float wide=smoothstep(${glsl(FORM.wet[0])},${glsl(FORM.wet[0] + 1.6)},vF.x)*(1.-smoothstep(${glsl(FORM.wet[1] - 0.9)},${glsl(FORM.wet[1])},vF.x));
 float glass=wide*smoothstep(-.01,.035,age)*(1.-smoothstep(.10,.36,age))*step(.99,vF.w);
-vec3 E=normalize(cameraPosition-vSeaW),N=normalize(vN);if(dot(N,E)<0.)N=-N;
+vec3 E=normalize(cameraPosition-vSeaW),N=normalize(vN);if(dot(N,E)<0.)N=-N;white*=flowRim(N,E,white,vF.x,left);
 float A=max(white,glass*.85);A*=smoothstep(vSeaY-.05,vSeaY+.7,vSeaW.y);if(A<.004)discard;
 seaSun=seaShadow(vSeaW,N);float on=seaSun;vec3 sun=seaKeyColor*on*.80/SEA_PI;
 seaSun=0.;vec3 sky=.80*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));seaSun=on;
@@ -200,8 +206,8 @@ float l=pow(light,1.7),h=.75/pow(1.5625-1.25*dot(-seaKey,E),1.5);
 sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722))),.3);
 vec3 c=sun*l*(.58+.22*h*(1.-.5*white))+sky*(.3+.7*l)*.85;
 // The clear skin at the lip: dark water with the sky and the low sun on it.
-vec3 R=reflect(-E,normalize(N+vec3((m.x-.5)*.25,0.,(d.x-.5)*.25)));R.y=max(R.y,.2);float F=.02+.5*pow(1.-max(dot(N,E),0.),5.);
-vec3 clear=vec3(.050,.046,.036)*seaLight(vec3(0.,1.,0.),0.)*1.5+seaEnv(normalize(R),.25)*F+sun*.10*h;
+vec3 R=reflect(-E,normalize(N+vec3((m.x-.5)*.6,0.,(d.x-.5)*.6)));R.y=max(R.y,.35);float F=.02+.5*pow(1.-max(dot(N,E),0.),5.);
+vec3 clear=vec3(.036,.035,.032)*seaLight(vec3(0.,1.,0.),0.)*1.3+seaEnv(normalize(R),.25)*F*mix(vec3(1.),vec3(.40,.39,.48),coastStudy)+sun*.05*min(h,2.);
 c=mix(clear,c,clamp(white/max(A,.01),0.,1.));
 float cY=dot(c,vec3(.2126,.7152,.0722));c*=2.2*(1.-exp(-cY/2.2))/max(cY,1e-4);
 gl_FragColor=vec4(c,A*(1.-.9*b));}`;
@@ -225,7 +231,7 @@ export function footGeometry(ground, shape = FALLS_FILM) {
         FORM.wet[1] - 0.3,
         (k + 0.5 + (random() - 0.5) * 0.7) / (mist ? mists : splashes),
       ),
-      much = Math.max(Math.sqrt(discharge(b)), 0.28),
+      much = Math.max(discharge(b) ** 0.3, 0.62),
       [x, , z] = flight(b, FORM.fall),
       out = mist ? 0.7 + random() * 1.4 : (random() - 0.35) * 0.9,
       px = x + FORM.along[0] * out,
@@ -257,14 +263,14 @@ gl_Position=projectionMatrix*viewMatrix*q;vSlateClip=gl_Position;}`;
 export const footFragment = ({ pars }) => `${pars}
 uniform sampler2D wSplash;varying vec3 vAt;varying vec4 vCard;
 void main(){
-vec3 v=vAt;vec2 q=vec2(v.x*.5*(vCard.w<0.?-1.:1.)+.5,1.-v.y),dx=dFdx(q)*vec2(.125,.25),dy=dFdy(q)*vec2(.125,.25),m=vec2(0.);
+vec3 v=vAt;vec2 q=vec2(v.x*.5*(vCard.w<0.?-1.:1.)+.5,1.-v.y),dx=dFdx(q)*vec2(.125,.25)*2.4,dy=dFdy(q)*vec2(.125,.25)*2.4,m=vec2(0.);
 bool mist=abs(vCard.w)<.5;
 if(mist){float r=length(vec2(v.x,(v.y-.42)*1.75)),t=seaTime,z=vCard.z;
 float n=.5*seaNoise(v.xy*vec2(1.5,2.)+z*31.+vec2(0.,-t*.25))+.3*seaNoise(v.xy*vec2(3.6,4.4)+z*57.+vec2(t*.2,-t*.5))+.2*seaNoise(v.xy*vec2(8.,9.)+z*11.-vec2(0.,t*.8));
 m=vec2(smoothstep(1.,.15,r)*smoothstep(.28,.85,n)*sin(3.14159*v.z)*.62,.80);
 }else{float k=min(v.z*vCard.y*24.,31.999),j=floor(k),e=k-j;q=clamp(q,.01,.99);
 for(int i=0;i<2;i++){float c=min(j+float(i),31.);m+=textureGrad(wSplash,(vec2(mod(c,8.),floor(c/8.))+q)/vec2(8.,4.),dx,dy).rg*(i==0?1.-e:e);}
-m.x*=step(v.z*vCard.y,31./24.)*smoothstep(0.,.12,v.y-.07*seaNoise(vec2(v.x*4.,vCard.z*37.)));m.y=m.y*m.y*1.6;}
+m.x*=step(v.z*vCard.y,31./24.)*smoothstep(0.,.12,v.y-.07*seaNoise(vec2(v.x*4.,vCard.z*37.)));m.y=min(m.y*m.y*1.6,.72);}
 float A=m.x*smoothstep(-.15,.5,vSeaW.y-vSeaY),b=slateBehindText();if(A<.004)discard;
 vec3 E=normalize(cameraPosition-vSeaW);seaSun=seaShadow(vSeaW,vec3(0.,1.,0.));float on=seaSun,l=pow(m.y,1.7);
 seaSun=0.;vec3 sky=.8*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722))),.3);seaSun=on;
@@ -276,14 +282,17 @@ gl_FragColor=vec4(c,min(A,1.)*(1.-.9*b));}`;
 // tilt the surface, and the way they do (the churn runs out that way).
 const LAND = Array.from({ length: 9 }, (_, i) => {
   const b = mix(FORM.wet[0] + 0.1, FORM.wet[1] - 0.1, i / 8);
-  return [...drift(b, FORM.fall), Math.max(discharge(b) ** 0.5, 0.2)];
+  return [...drift(b, FORM.fall), Math.max(discharge(b) ** 0.35, 0.7)];
 });
 export const landingGlsl = `const vec3 LAND[9]=vec3[](${LAND.map(vec).join(",")});
-vec4 flowLanding(vec2 xz,float t){vec2 d=xz-${vec(FORM.lip)},A=${vec(FORM.across)},S=${vec(FORM.along)},p=vec2(dot(d,A),dot(d,S)),g=vec2(0.);float r=99.,q=0.;
-if(dot(p-vec2(0.,5.),p-vec2(0.,5.))>196.)return vec4(0.);
-for(int i=0;i<8;i++){vec2 e=LAND[i+1].xy-LAND[i].xy,o=p-LAND[i].xy;float k=clamp(dot(o,e)/dot(e,e),0.,1.),l=length(o-e*k);if(l<r){r=l;g=(o-e*k)/max(l,.05);q=mix(LAND[i].z,LAND[i+1].z,k);}}
-float seaward=smoothstep(-.6,.8,g.y),white=q*(.62*exp(-r*.42)*seaward+.35*smoothstep(4.6,.6,r));white=max(white,(.55+.45*q)*exp(-r*r*.55));
-float rings=(sin(r*4.6-t*7.5)*.6+sin(r*7.7-t*9.6+p.x)*.4)*exp(-r*.38)*smoothstep(.5,1.6,r)*q;return vec4(clamp(white,0.,1.),rings*.16,g.x*A+g.y*S);}`;
+vec4 flowLanding(vec2 xz,float t){vec2 d=xz-${vec(FORM.lip)},A=${vec(FORM.across)},S=${vec(FORM.along)},p=vec2(dot(d,A),dot(d,S)),g=vec2(0.);float r=99.,q=0.,sum=0.;
+if(dot(p-vec2(0.,5.),p-vec2(0.,5.))>225.)return vec4(0.);
+for(int i=0;i<8;i++){vec2 e=LAND[i+1].xy-LAND[i].xy,o=p-LAND[i].xy;float k=clamp(dot(o,e)/dot(e,e),0.,1.),l=length(o-e*k);r=min(r,l);float c=1./(l*l*l+.03);sum+=c;g+=c*(o-e*k)/max(l,.5);q+=c*mix(LAND[i].z,LAND[i+1].z,k);}g/=sum*max(length(g/sum),.35);q/=sum;
+// Under the water's end it is solid froth; from there the churn runs out over some eight feet and thins to lace.
+float seaward=smoothstep(-.9,.5,g.y),white=q*(.66*exp(-r*.34)*mix(.55,1.,seaward));white=max(white,.93*exp(-r*r*.42));
+// Rings: two trains that run out at 3 to 5 ft/s, broken along their length; foam gathers on their crests.
+float a=atan(g.x,g.y)*3.,w=r+.22*sin(a+t*.9)+.13*sin(a*2.7-t*1.3),near=smoothstep(.9,2.2,r)*exp(-r*.20)*q,s1=sin(w*3.6-t*7.),s2=sin(w*6.1-t*10.+a),rings=(s1*.62+s2*.38)*near;
+white+=.24*near*smoothstep(.25,.95,s1*.7+s2*.3)*(.6+.4*sin(a*1.9+w));return vec4(clamp(white,0.,1.)*smoothstep(.05,.20,white),rings*.30,g.x*A+g.y*S);}`;
 
 // The stone the falls keep wet: darker, with a dull shine. Laid over the cliff's own points.
 export const wetStoneVertex = ({

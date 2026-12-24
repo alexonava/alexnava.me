@@ -131,14 +131,14 @@ export const BREAK = Object.freeze({
   bay: 1.05,
 });
 // Where and when the bay's waves strike stone in its loop (read from the run itself): the
-// second, place (s, n), how high the water is thrown, and which of the three filmed bursts
-// (2: the tall column at the great stack, lit from behind, with its own light held in it).
+// second, place (s, n), how high the water is thrown, and which of the filmed bursts
+// (2: both at once, the great stack's own, lit from behind).
 // Each comes back at its own height, and now and then not at all, so no two sets repeat.
 export const BURSTS = Object.freeze(
   [
-    [1.95, -39.4, 161.2, 6, 2],
-    [8.0, -39.2, 161.2, 11, 2],
-    [14.0, -39.4, 161.2, 9.4, 2],
+    [1.95, -40.9, 161.2, 7, 2],
+    [8.0, -40.4, 161.2, 11, 2],
+    [14.0, -40.8, 161.2, 9.4, 2],
     [2.4, -26.5, 159.5, 6, 0],
     [8.4, -56.5, 151.5, 5, 1],
     [13.6, -64.5, 154, 6, 0],
@@ -155,7 +155,7 @@ export const BURSTS = Object.freeze(
     [15.15, -100.5, 134.5, 7, 1],
     [11.4, -99.5, 177.5, 6, 0],
     [10.15, -8.5, 134.5, 5, 1],
-    [19.2, -39.4, 161.2, 4.6, 2],
+    [19.2, -40.9, 161.2, 5, 2],
   ].map(Object.freeze),
 );
 // The filmed bursts: cells across and down, moments each, seconds between, and the feet a cell spans.
@@ -179,7 +179,6 @@ export const FILM_WATER = Object.freeze({
     "along",
     "floor",
     "burst",
-    "column",
     "foam",
     "plain",
     "beach-sand",
@@ -198,15 +197,15 @@ export const FILM_WATER = Object.freeze({
   // Pictures of two grey planes, one above the other: each becomes one map the card can shrink.
   pairs: Object.freeze(["beach-grain", "beach-grit", "falls", "splash"]),
   // What a foot of this water takes; what its depth gives back; its bed; its lit crests.
-  absorb: Object.freeze([0.08, 0.062, 0.096]),
+  absorb: Object.freeze([0.1, 0.084, 0.088]),
   bed: Object.freeze([0.03, 0.036, 0.032]),
   deep: Object.freeze([0.016, 0.031, 0.034]),
-  glow: Object.freeze([0.78, 0.66, 0.3]),
+  glow: Object.freeze([0.62, 0.6, 0.42]),
   sky: 1.05,
   // How far up the coast's water looks for its sky: past the low band the haze burns orange.
   lift: 0.12,
   // How much of that sky it keeps, near and far (the owner's coast: a dark violet sea).
-  dusk: Object.freeze([Object.freeze([0.24, 0.235, 0.34]), Object.freeze([0.34, 0.335, 0.47])]),
+  dusk: Object.freeze([Object.freeze([0.22, 0.22, 0.36]), Object.freeze([0.31, 0.31, 0.5])]),
 });
 
 // The wind's waves for a patch: whole waves across its width, so it tiles; slopes as a calm
@@ -526,7 +525,7 @@ vec3 thick=exp(-${vec(absorb)}*depth*2.4)*in_,body=mix(${vec(deep)},floor_,thick
 // Sun through a rearing crest: the thinner the lip, the brighter and greener.
 float rear=max(vBig.w,0.)+max(eta-.9,0.)*.22,through=pow(clamp(dot(normalize(V.xz),normalize(seaKey.xz)),0.,1.),3.);
 float face=smoothstep(-.02,.3,dot(gw*.7+g*.6,normalize(V.xz)));
-vec3 shine=seaKeyColor*(.35+.65*sunOn)*through*${vec(glow)}*.15*min(rear,1.8)*(.05+.95*face)*smoothstep(.3,1.9,eta);
+vec3 shine=seaKeyColor*(.35+.65*sunOn)*through*${vec(glow)}*.09*min(rear,1.8)*(.05+.95*face)*smoothstep(.3,1.9,eta);
 body+=shine;
 vec3 c=body*(1.-F)+refl+glit;
 // White water: what rolls down a breaking front, the trail it leaves, what the bay still
@@ -565,7 +564,7 @@ vec3 Nf=normalize(vec3(-gw.x-sa.x*ka-fg.x,1.,-gw.y-sa.y*ka-fg.y));
 float keep=seaSun;seaSun=0.;vec3 skyOn=seaLight(normalize(Nf+vec3(0.,1.,0.)),babelFlash.x*(1.-b));seaSun=keep;
 float hollow=mix(.66,1.,smoothstep(.12,.72,f.w));
 vec3 white=frothLight(Nf,seaKey,seaKeyColor*seaSun/SEA_PI*mix(.7,1.,hollow),skyOn*hollow*1.3);
-foamed=clamp(f.x,0.,1.)*(1.-.55*b);
+foamed=clamp(f.x,0.,1.)*(1.-.7*b);
 // Under and about it the water is pale with drowned bubbles.
 c=mix(c,down*vec3(.045,.062,.058)+refl*.8+glit*.5,clamp(k*k*.8,0.,.5)*(1.-foamed)*(1.-own));
 c=mix(c,white,foamed);
@@ -616,19 +615,22 @@ gl_Position=age<${glsl(BURST.step * (BURST.moments - 1))}&&size>0.?projectionMat
 vSlateClip=gl_Position;
 }`;
 export const burstFragment = ({ pars }) => `${pars}
-uniform sampler2D wBurst,wColumn;varying vec3 vCard;varying float vFoot;
-vec3 column(float f){vec2 cell=vec2(mod(f,8.),floor(f/8.));return texture2D(wColumn,(cell+clamp(vCard.xy,.004,.996))/vec2(8.,3.)).rgb;}
-float moment(float f){vec2 cell=vec2(mod(f,${glsl(BURST.columns)}),floor(f/${glsl(BURST.columns)}));return texture2D(wBurst,(cell+clamp(vCard.xy,.004,.996))/${vec([BURST.columns, BURST.rows])}).r;}
+uniform sampler2D wBurst;varying vec3 vCard;varying float vFoot;
+float moment(float f,vec2 at){vec2 cell=vec2(mod(f,${glsl(BURST.columns)}),floor(f/${glsl(BURST.columns)}));return texture2D(wBurst,(cell+clamp(at,.004,.996))/${vec([BURST.columns, BURST.rows])}).r;}
 void main(){
 float i=floor(vCard.z),f=vCard.z-i,own=step(${glsl(2 * BURST.moments)},vCard.z);
-vec3 k=own>.5?mix(column(i-${glsl(2 * BURST.moments)}),column(min(i-${glsl(2 * BURST.moments - 1)},23.)),f):vec3(mix(moment(i),moment(i+1.),f),1.,1.);float A=k.x;
+float A,tone=1.;vec2 at=vCard.xy;
+if(own<.5)A=mix(moment(i,at),moment(i+1.,at),f);
+else{i-=${glsl(2 * BURST.moments)};vec2 to=vec2(1.12-at.x,at.y*.88+.11);float a=mix(moment(i,at),moment(i+1.,at),f),o=mix(moment(i+${glsl(BURST.moments)},to),moment(i+${glsl(BURST.moments + 1)},to),f);A=1.-pow((1.-a)*(1.-o),1.9);
+// Its foot is torn, not a line: it stands in the wave that threw it.
+A*=smoothstep(.04,.30,1.-at.y+.24*(seaNoise(vec2(at.x*9.,vCard.z*.6))-.5));tone=mix(.62,1.12,clamp(a-o*.6+.35,0.,1.));}
 if(A<.004)discard;
 float b=slateBehindText(),thick=-log(1.-min(A,.985)),inside=(1.-exp(-thick))/max(thick,1e-3);
 vec3 E=normalize(cameraPosition-vSeaW);seaSun=seaShadow(vSeaW,vec3(0.,1.,0.));
 // Drops pass the sun on, forward most of all: thin edges burn, the thick heart takes the sky's light.
-vec3 sun=seaKeyColor*seaSun*(seaHG(dot(-seaKey,E),.72)*.34+.04)*mix(mix(.12,1.,inside),.1+1.5*k.y,own);
-float sY=dot(sun,vec3(.2126,.7152,.0722));sun*=1.15*(1.-exp(-sY/1.15))/max(sY,1e-4);
-vec3 c=.42*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))*mix(.55,1.,k.z)+sun;A*=smoothstep(-.5,1.5,vSeaW.y-vSeaY-vFoot+1.4*(seaNoise(vSeaW.xz*1.7+vCard.z*.05)-.5));
+vec3 sun=seaKeyColor*seaSun*(seaHG(dot(-seaKey,E),.72)*.34+.04)*mix(mix(.12,1.,inside),mix(.6,1.9,inside),own);
+sun*=tone;float sY=dot(sun,vec3(.2126,.7152,.0722)),top=mix(1.15,1.02,own);sun*=top*(1.-exp(-sY/top))/max(sY,1e-4);
+vec3 c=.42*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))+sun;A*=smoothstep(-.5,1.5,vSeaW.y-vSeaY-vFoot+1.4*(seaNoise(vSeaW.xz*1.7+vCard.z*.05)-.5));
 gl_FragColor=vec4(c,min(A*1.05,1.)*(1.-.9*b));
 }`;
 
@@ -649,7 +651,6 @@ function plane(image, { repeat = false, colour = false, mips = false } = {}) {
 }
 const LOOK = {
   foam: { repeat: true },
-  column: { colour: true },
   "beach-sand": { colour: true, mips: true },
   "beach-ground": { mips: true },
   "beach-lay": { mips: true },
@@ -1112,7 +1113,7 @@ export function createFilmWater({
     veil(
       "FilmBursts",
       burstGeometry(),
-      { wBurst: { value: maps.burst }, wColumn: { value: maps.column ?? null } },
+      { wBurst: { value: maps.burst } },
       burstVertex(lent),
       burstFragment(lent),
       0.7,

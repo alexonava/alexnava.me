@@ -221,9 +221,9 @@ vec3 N=normalize(abs(D)*n-sign(D)*(dFdx(relief)*U+dFdy(relief)*W));
 seaSun=seaShadow(P,n);
 vec3 c=albedo*seaLight(N,babelFlash.x*(1.-b));
 // The film on it lies smooth, on the sand's own slope: sky and the low sun shine along it.
-float ne=max(dot(n,E),.03),F=.02+.98*pow(1.-ne,5.);vec3 R=reflect(V,normalize(mix(n,N,.12)));R.y=abs(R.y)+.02;
+float ne=max(dot(n,E),.03),F=.02+.98*pow(1.-ne,5.);vec3 R=reflect(V,normalize(mix(n,N,.30)));R.y=abs(R.y)+.02;
 vec3 shine=seaEnv(normalize(R),.05+.25*(1.-film))*F*(1.+babelFlash.y*(1.-b));
-vec3 glit=seaGGX(normalize(mix(N,n,film)),E,mix(rough*rough,.035,film),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=1.4*(1.-exp(-gY/1.4))/max(gY,1e-5);
+vec3 glit=seaGGX(normalize(mix(N,n,film)),E,mix(rough*rough,.035,film),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=.9*(1.-exp(-gY/.9))/max(gY,1e-5);
 glit*=mix(.35*wet,1.,film);c=c*(1.-F*film)+shine*film+glit;
 // The froth a sheet leaves behind it as it slides back.
 float foamed=0.,left=.58*now.y*(1.-smoothstep(-.01,.03,now.x))*smoothstep(-.42,-.06,now.x);left*=smoothstep(.10,.26,left);left=max(left,land.x*.9);
