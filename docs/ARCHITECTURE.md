@@ -180,6 +180,7 @@ Build, development and authoring helpers in `tools/`. None is published.
 | `shader-compact.mjs`          | Compacts the scene's GLSL template literals before esbuild                                                                                             |
 | `bake-root-shade.mjs`         | Bakes the tree's root tables (`ROOT_RESTS`, `ROOT_SHADE`, `ROOT_COVER`) for terrain-build.js                                                           |
 | `bake-lantern-outline.mjs`    | Bakes the supplied lantern's stored outline (`OPENING_LANTERN`) for opening-lantern.js                                                                 |
+| `freeze-light.mjs`            | Writes each shot's sun, tone and air as the frozen table the baked maps are made under (`test/support/frozen-light.json`)                              |
 | `strip-mountain-normals.mjs`  | Removes the six mountain models' unread `NORMAL` attribute, leaving every other byte's value in place                                                  |
 | `repair-landmark-geometry.py` | Local NumPy authoring: reproduces the SHA-pinned tree models' bounded fork repair and seated twigs, retaining topology, UVs, maps and contact geometry |
 | `bake-soil-roughness.py`      | Local authoring: SHA-checks 16-bit Dirt roughness, normalizes and filters to one 512px linear data tile                                                |
