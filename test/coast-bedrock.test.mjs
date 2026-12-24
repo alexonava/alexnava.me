@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MeshStandardMaterial, ShaderLib } from "three";
-import { coastDistance, COAST, SHORE } from "../src/scene/ocean.js";
+import { COAST_GOLD, coastDistance, COAST, SHORE } from "../src/scene/ocean.js";
 import { configureGroundShading } from "../src/scene/mud-ground.js";
 import {
   COAST_BEDROCK,
@@ -143,6 +143,17 @@ test("beside the cliff's shelf the bedrock is whole at the shelf's tone for ever
   assert.match(
     shader.fragmentShader,
     /#ifdef SLATE_MUD_FLAT[^#]*slateClearRest = mix\(slateClearRest, 1\., SLATE_ROCK_LIT\);\s*#endif/,
+  );
+  assert.match(
+    shader.fragmentShader,
+    /slateClearHue = mix\(slateClearHue, vec3\(1\.\), SLATE_ROCK_LIT\);/,
+  );
+  // Under the falls' and the fault's low sun it takes the shelf's own gold, so no seam shows.
+  assert.match(
+    shader.fragmentShader,
+    new RegExp(
+      `mix\\(vec3\\(1\\.\\),vec3\\(${COAST_GOLD.map((v) => v.toFixed(2)).join("0*,")}0*\\),slateBedrock`,
+    ),
   );
   material.dispose();
 });

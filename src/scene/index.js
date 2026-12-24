@@ -464,6 +464,7 @@ const GROUND_WAIT_S = 6;
       // (cloud-plate.js); the mist's lights follow, and the mirrors' environment is drawn again
       // with all of it. null restores the moon and the star's own place (world.js SUN_POSITION).
       // The watch has a plate too, lit by the star where it stands, and the others share one.
+      // The shot's tone is set with it: the environment is drawn at that tone, once a cut.
       const shotPlate = (sun) =>
         sun?.plate ?? (cinematic.shot?.name === "The watch" ? "watch" : "moon");
       const plateEye = new Vector3();
@@ -474,8 +475,9 @@ const GROUND_WAIT_S = 6;
         sunAt = new Vector3();
       let starShot = null,
         environmentDirty = false;
-      function commitShotSky(sun, bar) {
-        let changed = rendering.setShotSun(sun);
+      function commitShotSky(sun, bar, look) {
+        const toned = applyShotTone(look);
+        let changed = rendering.setShotSun(sun) || toned;
         if (sun?.at) {
           const { at, reach } = shotStar(sun, bar);
           camera.updateMatrixWorld();
@@ -1493,10 +1495,11 @@ const GROUND_WAIT_S = 6;
         }
         // The shot on screen's own sun (directed-shots.js `sun`), or the moon: changed only
         // here, where it cannot show (hidden preparation and cuts), by commitShotSky().
-        const shotSun = cinematicApplied ? (cinematic.shot?.sun ?? null) : null;
-        if (!canvasShown) commitShotSky(shotSun, letterboxShare(width, height));
+        const shotSun = cinematicApplied ? (cinematic.shot?.sun ?? null) : null,
+          look = shotLook(filmActive && cinematicApplied ? cinematic.shot : null);
+        if (!canvasShown) commitShotSky(shotSun, letterboxShare(width, height), look);
         if (cinematicApplied && cinematic.shot !== shownShot) {
-          commitShotSky(shotSun, letterboxShare(width, height));
+          commitShotSky(shotSun, letterboxShare(width, height), look);
           // Every shot but The watch shows the ground: its grass is whole by now, since the
           // film's ground lands on it, unless this cut stopped waiting for that ground
           // (GROUND_WAIT_S) or a script stepped here.
@@ -1511,13 +1514,16 @@ const GROUND_WAIT_S = 6;
         }
         // The shot's light mood.
         {
-          const mood = shotLight(filmActive && cinematicApplied ? cinematic.shot : null),
-            look = shotLook(filmActive && cinematicApplied ? cinematic.shot : null);
+          const mood = shotLight(filmActive && cinematicApplied ? cinematic.shot : null);
           rendering.setShotLight?.(mood, look);
           rendering.setShotFill?.(
             filmActive && cinematicApplied ? (cinematic.shot?.fill ?? null) : null,
           );
-          applyShotTone(look);
+          // Off a cut (the walk, the film turned off) the tone may change here instead.
+          if (applyShotTone(look)) {
+            if (canvasShown) rendering.refreshEnvironment();
+            else environmentDirty = true;
+          }
           if (LANTERN_MOOD.value !== mood.lantern) {
             LANTERN_MOOD.value = mood.lantern;
             treeArchitecture?.refreshLantern?.();

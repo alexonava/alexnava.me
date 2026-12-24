@@ -17,7 +17,7 @@ import {
 export const FOREGROUND = Object.freeze({
   tile: 8,
   seed: 90731,
-  counts: Object.freeze({ grit: 320, pebble: 60, clod: 30, leaf: 20, tuft: 12 }),
+  counts: Object.freeze({ grit: 320, pebble: 20, clod: 30, leaf: 20, tuft: 12 }),
   balanced: 0.4,
   batches: Object.freeze({ high: 12, balanced: 6 }),
   triangles: Object.freeze({ high: 160000, balanced: 64000 }),

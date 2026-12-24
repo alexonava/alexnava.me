@@ -563,15 +563,16 @@ test("the river's water lies only below its shore, as the terrain carves it, and
     SLATE_CLOSE.featureTexels >= 4,
     "filter the relief's resolved grains rather than individual source texels",
   );
-  // Near the lens the soil's brightest channel eases past SLATE_CLOSE.ceiling with the
-  // colour scaled whole, so a lantern-lit crest keeps its warmth instead of clipping
-  // channel by channel into a chalky grey patch.
-  assert.ok(SLATE_CLOSE.ceiling > 0.5 && SLATE_CLOSE.ceiling <= 1);
-  assert.ok(
-    soil.fragment.includes(
-      `slateCE = max(slateCM-${SLATE_CLOSE.ceiling}, 0.); gl_FragColor.rgb *= mix(1., (slateCM-slateCE+slateCE/(1.+slateCE/${SLATE_CLOSE.ceiling}))/max(slateCM, 1e-5), 1.-smoothstep(${SLATE_CLOSE.near.map((v) => v.toFixed(1)).join(",")}, length(vViewPosition)));`,
-    ),
+  // The shot's one highlight limit takes the ground with the colour scaled whole, so a
+  // lantern-lit crest keeps its warmth instead of clipping channel by channel into a chalky
+  // grey patch; the flame's own image in the water, a light's, stays white-hot.
+  assert.equal(
+    soil.fragment.split(
+      "gl_FragColor.rgb = filmLimit(gl_FragColor.rgb, mix(babelLimit.x, 1.4*babelLimit.y, ",
+    ).length,
+    2,
   );
+  assert.ok(!("ceiling" in SLATE_CLOSE), "no limiter of its own under it");
   assert.ok(
     soil.fragment.includes(
       `slateCDH -= slateKG/(1.+length(slateKG)*${SLATE_CLOSE.relief / SLATE_CLOSE.crumb.steep});`,
@@ -692,14 +693,12 @@ test("each ground shading has its own program cache key; the slate's shading nee
     /roughnessFactor = mix\(roughnessFactor, max\(roughnessFactor, 0\.8\), slateMatte\);/,
   );
   assert.match(fragment, /\*\(1\.0-0\.7\*slateMatte\);/);
-  assert.match(
-    fragment,
-    /reflectedLight\.directSpecular \/= 1\.0 \+ 2\.5\*dot\(reflectedLight\.directSpecular,vec3\(\.2126,\.7152,\.0722\)\)\*slateLanternPuddle;/,
-  );
-  // The sun's glint on wet ground rolls off below the sun; the redder lamp's keeps its light.
+  // Still water mirrors the sky and takes no highlight of the sun's besides; the redder
+  // lamp's keeps its light.
+  assert.doesNotMatch(fragment, /reflectedLight\.directSpecular \/=/);
   assert.ok(
     fragment.includes(
-      `*slateWet*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4))/(mix(${SLATE_WET.glint},${SLATE_LOOK.soft.glint},slateSoft)*mix(1.0, max(slateSeen, 1e-3), slateSoft));`,
+      "reflectedLight.directSpecular *= 1.0 - max(slatePuddle, slateSoft*smoothstep(0.0, .35, slateWet))*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4));",
     ),
   );
   // The zone's explicit support (the river and the stream, whose glint between
@@ -1604,7 +1603,7 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   assert.ok(fragment.includes("slateDamp=slateSoft*smoothstep(-0.6,0.0,level);"));
   // Such a shore is never thinner than `footprint` pixels either way, and what the ground mirrors
   // there stays under the horizon's light and colour, film and pools alike; elsewhere untouched.
-  const { footprint, shore, sky, glint, darken } = SLATE_LOOK.soft;
+  const { footprint, shore, sky, darken } = SLATE_LOOK.soft;
   assert.ok(
     fragment.includes(
       `level/=max(1.,slateSoft*${+((2 * footprint) / (shore[1] - shore[0])).toFixed(3)}*fwidth(level));`,
@@ -1618,7 +1617,7 @@ test("the look's shading changes nothing until a shot asks for it", () => {
     ),
   );
   assert.ok(sky.every((share) => share > 0.6 && share < 1));
-  assert.ok(glint > 0 && glint < 1 && darken < 0.3);
+  assert.ok(darken < 0.3);
   assert.deepEqual(
     Object.values(DIRECTED_SHOTS)
       .flat()
@@ -1642,10 +1641,11 @@ test("the look's shading changes nothing until a shot asks for it", () => {
       "#else float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){float s=getShadow(map,size,bias,radius,coord);if(slateShadowWater>0.){vec3 c=coord.xyz/coord.w;c.z+=bias;if(c.z<=1.){",
     ),
   );
-  // The lite ground (phones and laptops) reads the key's shadow in one tap.
+  // The lite ground (phones and laptops) reads the key's shadow in five taps, and in nine
+  // at an edge alone, under three's own sixteen; none where the shot keeps no shadow.
   assert.ok(
     fragment.includes(
-      "float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){vec3 c=coord.xyz/coord.w;c.z+=bias;float s=c.x<0.||c.x>1.||c.y<0.||c.y>1.||c.z>1.?1.:texture2DCompare(map,c.xy,c.z);s=mix(s,1.,slateShadowRock);return",
+      "float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){float held=1.-slateShadowRock;if(slateShadowFade.y>0.)held*=1.-smoothstep(slateShadowFade.x,slateShadowFade.y,length(vMudWorld.xz-slateCalmAt.xy));if(held<=0.)return slateSeen=1.;vec3 c=coord.xyz/coord.w;c.z+=bias;float s=1.;if(c.x>0.&&c.x<1.&&c.y>0.&&c.y<1.&&c.z<=1.){vec2 d=1./size,t=c.xy*size,f=fract(t),e=1.-f,b=(floor(t)+.5)*d;vec4 k=vec4(texture2DCompare(map,b+vec2(-1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(-1.,1.)*d,c.z),texture2DCompare(map,b+vec2(1.,1.)*d,c.z));float m=texture2DCompare(map,b,c.z),a=dot(k,vec4(1.))+m;s=a*.2;if(a>.5&&a<4.5)s=.25*(dot(k,vec4(e.x*e.y,f.x*e.y,e.x*f.y,f.x*f.y))+m+e.y*texture2DCompare(map,b+vec2(0.,-1.)*d,c.z)+f.y*texture2DCompare(map,b+vec2(0.,1.)*d,c.z)+e.x*texture2DCompare(map,b+vec2(-1.,0.)*d,c.z)+f.x*texture2DCompare(map,b+vec2(1.,0.)*d,c.z));}return slateSeen=mix(1.,s,held);}",
     ),
   );
   assert.ok(fragment.includes(`for(int i=0;i<${taps};i++){`));
@@ -1689,11 +1689,13 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   const edge = "smoothstep(155.0, 190.0, max(abs(vMudWorld.x),abs(vMudWorld.z)))";
   assert.ok(fragment.includes(`float earthHorizon = max(${edge},`));
   assert.match(fragment, /if \(slateClearShade\.w > 0\.\) \{/);
-  assert.ok(fragment.includes(`mix(vec3(mix(slateClearRest, 1., ${edge})), slateClearLight.rgb,`));
+  assert.ok(
+    fragment.includes(`*slateClearHue*mix(mix(slateClearRest, 1., ${edge}), 1., 1.-smoothstep(`),
+  );
   // ...the look's own rest, but beside the coast's shelf (terrain-build.js SLATE_ROCK_LIT).
   assert.match(
     fragment,
-    /float slateClearRest = slateClearLight\.w; #ifdef SLATE_MUD_FLAT [^#]*#endif gl_FragColor/,
+    /float slateClearRest = slateClearLight\.w; vec3 slateClearHue = slateClearLight\.rgb; #ifdef SLATE_MUD_FLAT [^#]*#endif gl_FragColor/,
   );
   assert.match(fragment, /if \(slateMist\.w > 0\.\) \{/);
   assert.ok(fragment.includes(`*slateMN, 1., ${edge}), 0., 1.)*slateMist.w);`));

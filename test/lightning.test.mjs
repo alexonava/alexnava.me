@@ -567,7 +567,7 @@ test("every lit film material takes the flash, and none of the scene's lights mo
   const architecture = flat(source("src/scene/architecture.js"));
   assert.ok(
     architecture.includes(
-      'flashHook(material, { sky: "babelEnvironment.x" }); return mistHook(material);',
+      'flashHook(material, { sky: "babelEnvironment.x", ...(role === "tree" && { limit: BARK_LIMIT_GLSL }) }); return mistHook(material);',
     ),
     "the tree and the rocks",
   );
@@ -618,7 +618,7 @@ test("the ground, the water and the mist take the flash off the text", () => {
   assert.ok(!ground.includes("babelFillAim"), "the slate's fill keeps its fixed direction");
   assert.ok(
     ground.includes(
-      "Object.assign(shader.uniforms, uniforms, FLASH_GROUND, FLASH_UNIFORMS, SHOT_KEY, SLATE_LOOP);",
+      "Object.assign(shader.uniforms, uniforms, FLASH_GROUND, FLASH_UNIFORMS, SHOT_KEY, SLATE_LOOP, SLATE_LIMIT);",
     ),
   );
   assert.ok(ground.includes("if (babelFlashLight.w > 0.0)"));

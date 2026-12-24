@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
 
 // Lantern study's light, lens, ground and growth are a fixed benchmark the owner locked
-// (the Artistic set's light and the wetter ground) while the other shots' looks change.
+// (the Artistic set's light and the wetter ground; its look is its sister shot's, Root and
+// lantern, since the one evening light of 2026-12-23) while the other shots' looks change.
 // Its camera and viewport variants are locked with the other seven in
 // preferred-framing.test.mjs.
 const approved = JSON.parse(

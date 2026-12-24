@@ -18,6 +18,7 @@ import {
 import {
   CLIFF,
   CLIFF_STONE,
+  COAST_GOLD,
   COAST,
   COAST_SHADOW,
   COAST_SHOTS,
@@ -185,13 +186,12 @@ test("the sea is one program: the film's environment its only texture, the groun
   assert.equal(material.uniforms.seaTime, clock.uniform, "on the sea's own clock");
   // Shared, not copied: the lightning, the shot's mist, and the text boxes.
   assert.equal(material.uniforms.babelFlash, FLASH_GROUND.babelFlash);
-  assert.equal(material.uniforms.uMist, RANGE_MIST);
   assert.equal(material.uniforms.slateText, MIST_UNIFORMS.mistText);
   assert.equal(material.uniforms.slateAbout, MIST_UNIFORMS.mistAbout);
   assert.ok(fragment.includes(SLATE_TEXT_GUARD));
   assert.ok(fragment.includes("slateBehindText()") && fragment.includes("slateTextKnee("));
-  assert.equal(fragment.includes("mistOver("), mistOn);
-  if (mistOn) assert.ok(fragment.includes(MIST_PARS));
+  // The drifting mist lies on the land; the sea stands in the coast's own air (SEA.air).
+  assert.ok(!fragment.includes("mistOver(") && fragment.includes("c=coastAir("));
   // The ground's depth layer, as the entry's (depth-layers.js).
   assert.equal(SEA_SHARED.layer, DEPTH_LAYER.ground);
   assert.ok(fragment.includes(`gl_FragColor=vec4(c,${DEPTH_LAYER.ground});`));
@@ -374,6 +374,15 @@ test("the cliffs cover the terrain's drop with their shelf, fall below the sea, 
   // (a quarter) included.
   const [cliffSky, stackSky] = CLIFF_STONE.sky;
   assert.ok(STACKS.wet * 1.25 * (1 + stackSky) < 1 + cliffSky);
+  // Both follow the shot's exposure alike, so a dark shot's shaded rock still shows as stone; the
+  // haze that softens the stacks from inland never lies on them in the coast's own shots.
+  const [whole, follow] = CLIFF_STONE.shown,
+    rock = cliff.material.fragmentShader;
+  assert.ok(rock.includes(`*mix(1.,babelLimit.x/${whole},${follow})*(light-`));
+  assert.ok(rock.includes(`,${SEA.air.rock}*stack*(1.-coastStudy));`));
+  // Rock under the falls' and the fault's low sun is gold and no brighter.
+  const [r, g, b] = COAST_GOLD;
+  assert.ok(r > g && g > b && 0.2126 * r + 0.7152 * g + 0.0722 * b < 1);
   assert.ok(
     cliff.material.fragmentShader.includes(
       `alb*=mix(1.,${STACKS.wet},stack)*mix(vec3(1.),mix(vec3(`,

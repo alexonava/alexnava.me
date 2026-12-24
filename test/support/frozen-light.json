@@ -1,0 +1,424 @@
+{
+  "units": "Linear scene light, y up; azimuth is atan2(z, x) in degrees. The lights are three r160's legacy ones: on the tree, the rocks and the ground a Lambert face square to the sun gives albedo x color x strength; the coast's own shaders (ocean.js) divide that by pi.",
+  "shown": {
+    "HIGHLIGHT": {
+      "shown": 0.84,
+      "white": 0.94,
+      "from": 0.55
+    },
+    "balance": [0.96, 0.99, 1.04],
+    "saturation": 0.85,
+    "shade": {
+      "saturation": 0.6,
+      "from": 0.02,
+      "to": 0.12
+    }
+  },
+  "fog": {
+    "color": [0.4, 0.34, 0.36],
+    "tier": {
+      "high": [66, 154],
+      "balanced": [64, 150]
+    },
+    "stretch": [1.8, 2]
+  },
+  "coastAir": {
+    "amount": 0.9,
+    "distance": 4600,
+    "low": [0.016, 3.2],
+    "rock": 0.0012,
+    "warmth": 0.5,
+    "shadedSea": 0.4
+  },
+  "shots": {
+    "The watch": {
+      "sun": {
+        "direction": [0.81627, 0.45405, 0.35712],
+        "azimuth": 23.62938,
+        "height": 27.00396,
+        "color": [1, 0.76, 0.48],
+        "strength": {
+          "high": 29.315,
+          "balanced": 26.609
+        },
+        "shared": true,
+        "plate": "moon"
+      },
+      "fill": {
+        "direction": [-0.64431, 0.47249, -0.60135],
+        "color": [0.42, 0.48, 0.72],
+        "strength": 0.06762
+      },
+      "hemisphere": {
+        "sky": [0.42, 0.48, 0.72],
+        "ground": [0.42, 0.3, 0.2],
+        "strength": 0.2232
+      },
+      "ambientStrength": 0.0168,
+      "lantern": 1,
+      "tone": {
+        "exposure": 0.39632,
+        "contrast": 1.85,
+        "mid": 0.3,
+        "share": 1.3
+      },
+      "highlightLimit": {
+        "lit": 1.9743,
+        "whiteWater": 3.7071
+      },
+      "phoneTone": null,
+      "horizonAir": [1.48018, 0.48916, 0.12674],
+      "environment": {
+        "skyHorizon": [1.8969, 0.61828, 0.15471],
+        "skyMid": [0.23341, 0.27392, 0.70147],
+        "skyZenith": [0.01577, 0.07799, 0.54887],
+        "ranges": [0.43114, 0.18959, 0.15895],
+        "ground": [0.3983, 0.1838, 0.07678]
+      },
+      "mist": {
+        "color": [0.27, 0.26, 0.29],
+        "amount": 0.75
+      }
+    },
+    "Portrait": {
+      "sun": {
+        "direction": [0.81627, 0.45405, 0.35712],
+        "azimuth": 23.62938,
+        "height": 27.00396,
+        "color": [1, 0.76, 0.48],
+        "strength": {
+          "high": 34.645,
+          "balanced": 31.447
+        },
+        "shared": true,
+        "plate": "moon"
+      },
+      "fill": {
+        "direction": [-0.64431, 0.47249, -0.60135],
+        "color": [0.42, 0.48, 0.72],
+        "strength": 0.05796
+      },
+      "hemisphere": {
+        "sky": [0.42, 0.48, 0.72],
+        "ground": [0.42, 0.3, 0.2],
+        "strength": 0.248
+      },
+      "ambientStrength": 0.01536,
+      "lantern": 1.2,
+      "tone": {
+        "exposure": 0.48778,
+        "contrast": 1.85,
+        "mid": 0.3,
+        "share": 1.6
+      },
+      "highlightLimit": {
+        "lit": 1.60412,
+        "whiteWater": 3.01202
+      },
+      "phoneTone": null,
+      "horizonAir": [1.20264, 0.39744, 0.10298],
+      "environment": {
+        "skyHorizon": [1.54123, 0.50235, 0.1257],
+        "skyMid": [0.18964, 0.22256, 0.56995],
+        "skyZenith": [0.01281, 0.06337, 0.44596],
+        "ranges": [0.3503, 0.15404, 0.12915],
+        "ground": [0.32362, 0.14933, 0.06239]
+      },
+      "mist": {
+        "color": [0.23, 0.26, 0.335],
+        "amount": 0.8
+      }
+    },
+    "Lantern study": {
+      "sun": {
+        "direction": [0.81627, 0.45405, 0.35712],
+        "azimuth": 23.62938,
+        "height": 27.00396,
+        "color": [1, 0.76, 0.48],
+        "strength": {
+          "high": 29.315,
+          "balanced": 26.609
+        },
+        "shared": true,
+        "plate": "moon"
+      },
+      "fill": {
+        "direction": [-0.64431, 0.47249, -0.60135],
+        "color": [0.42, 0.48, 0.72],
+        "strength": 0.06762
+      },
+      "hemisphere": {
+        "sky": [0.42, 0.48, 0.72],
+        "ground": [0.42, 0.3, 0.2],
+        "strength": 0.2728
+      },
+      "ambientStrength": 0.01824,
+      "lantern": 1.4,
+      "tone": {
+        "exposure": 0.39632,
+        "contrast": 1.7,
+        "mid": 0.3,
+        "share": 1.3
+      },
+      "highlightLimit": {
+        "lit": 1.11371,
+        "whiteWater": 1.75873
+      },
+      "phoneTone": null,
+      "horizonAir": [1.31464, 0.43446, 0.11257],
+      "environment": {
+        "skyHorizon": [1.72084, 0.56089, 0.14035],
+        "skyMid": [0.19056, 0.22581, 0.59483],
+        "skyZenith": [0.00987, 0.05813, 0.42292],
+        "ranges": [0.36179, 0.15065, 0.12455],
+        "ground": [0.33244, 0.14562, 0.0529]
+      },
+      "mist": {
+        "color": [0.27, 0.26, 0.29],
+        "amount": 0.45
+      }
+    },
+    "Close-up": {
+      "sun": {
+        "direction": [0.91947, 0.35757, 0.16346],
+        "azimuth": 10.0806,
+        "height": 20.95111,
+        "color": [1, 0.76, 0.48],
+        "strength": {
+          "high": 37.31,
+          "balanced": 33.866
+        },
+        "shared": false,
+        "plate": "close-up"
+      },
+      "fill": {
+        "direction": [-0.41043, 0.27028, -0.87091],
+        "color": [1, 0.72, 0.44],
+        "strength": 2.52126
+      },
+      "hemisphere": {
+        "sky": [0.42, 0.48, 0.72],
+        "ground": [0.42, 0.3, 0.2],
+        "strength": 0.4464
+      },
+      "ambientStrength": 0.0336,
+      "lantern": 1,
+      "tone": {
+        "exposure": 0.57924,
+        "contrast": 1.95,
+        "mid": 0.3,
+        "share": 1.9
+      },
+      "highlightLimit": {
+        "lit": 1.36886,
+        "whiteWater": 2.48857
+      },
+      "phoneTone": null,
+      "horizonAir": [1.08502, 0.35857, 0.09291],
+      "environment": {
+        "skyHorizon": [1.37348, 0.44767, 0.11202],
+        "skyMid": [0.17836, 0.20927, 0.53555],
+        "skyZenith": [0.01482, 0.06352, 0.43249],
+        "ranges": [0.32805, 0.14784, 0.12469],
+        "ground": [0.30336, 0.14378, 0.06394]
+      },
+      "mist": null
+    },
+    "Root and lantern": {
+      "sun": {
+        "direction": [0.69903, 0.085, 0.71003],
+        "azimuth": 45.4473,
+        "height": 4.87621,
+        "color": [1, 0.76, 0.48],
+        "strength": {
+          "high": 29.315,
+          "balanced": 26.609
+        },
+        "shared": false,
+        "plate": "root-and-lantern"
+      },
+      "fill": {
+        "direction": [-0.64431, 0.47249, -0.60135],
+        "color": [0.42, 0.48, 0.72],
+        "strength": 0.06762
+      },
+      "hemisphere": {
+        "sky": [0.42, 0.48, 0.72],
+        "ground": [0.42, 0.3, 0.2],
+        "strength": 0.2728
+      },
+      "ambientStrength": 0.01824,
+      "lantern": 1.4,
+      "tone": {
+        "exposure": 0.39632,
+        "contrast": 1.7,
+        "mid": 0.3,
+        "share": 1.3
+      },
+      "highlightLimit": {
+        "lit": 1.28041,
+        "whiteWater": 3.83063
+      },
+      "phoneTone": null,
+      "horizonAir": [1.31464, 0.43446, 0.11257],
+      "environment": {
+        "skyHorizon": [1.72084, 0.56089, 0.14035],
+        "skyMid": [0.19056, 0.22581, 0.59483],
+        "skyZenith": [0.00987, 0.05813, 0.42292],
+        "ranges": [0.36179, 0.15065, 0.12455],
+        "ground": [0.33244, 0.14562, 0.0529]
+      },
+      "mist": {
+        "color": [0.27, 0.26, 0.29],
+        "amount": 0.45
+      }
+    },
+    "The broken coast": {
+      "sun": {
+        "direction": [0.52091, 0.06011, 0.85149],
+        "azimuth": 58.54318,
+        "height": 3.44586,
+        "color": [1, 0.76, 0.48],
+        "strength": {
+          "high": 26.65,
+          "balanced": 24.19
+        },
+        "shared": false,
+        "plate": "broken-coast"
+      },
+      "fill": {
+        "direction": [-0.64431, 0.47249, -0.60135],
+        "color": [0.42, 0.48, 0.72],
+        "strength": 0.05796
+      },
+      "hemisphere": {
+        "sky": [0.42, 0.48, 0.72],
+        "ground": [0.42, 0.3, 0.2],
+        "strength": 0.2976
+      },
+      "ambientStrength": 0.0168,
+      "lantern": 1.2,
+      "tone": {
+        "exposure": 0.54876,
+        "contrast": 1.75,
+        "mid": 0.3,
+        "share": 1.8
+      },
+      "highlightLimit": {
+        "lit": 1.40497,
+        "whiteWater": 2.73479
+      },
+      "phoneTone": [1.15, 1.75, 0.3],
+      "horizonAir": [0.98998, 0.32716, 0.08477],
+      "environment": {
+        "skyHorizon": [1.28623, 0.41923, 0.1049],
+        "skyMid": [0.14808, 0.17465, 0.45389],
+        "skyZenith": [0.0083, 0.04653, 0.33557],
+        "ranges": [0.27783, 0.11803, 0.09809],
+        "ground": [0.25588, 0.11417, 0.04372]
+      },
+      "mist": {
+        "color": [0.27, 0.26, 0.29],
+        "amount": 0.25
+      }
+    },
+    "The falls": {
+      "sun": {
+        "direction": [0.88618, 0.24205, 0.39508],
+        "azimuth": 24.02846,
+        "height": 14.00758,
+        "color": [1, 0.76, 0.48],
+        "strength": {
+          "high": 31.98,
+          "balanced": 29.028
+        },
+        "shared": false,
+        "plate": "moon"
+      },
+      "fill": {
+        "direction": [-0.64431, 0.47249, -0.60135],
+        "color": [0.42, 0.48, 0.72],
+        "strength": 0.05796
+      },
+      "hemisphere": {
+        "sky": [0.42, 0.48, 0.72],
+        "ground": [0.42, 0.3, 0.2],
+        "strength": 0.2232
+      },
+      "ambientStrength": 0.01248,
+      "lantern": 1.2,
+      "tone": {
+        "exposure": 0.39632,
+        "contrast": 1.75,
+        "mid": 0.3,
+        "share": 1.3
+      },
+      "highlightLimit": {
+        "lit": 1.94534,
+        "whiteWater": 3.78664
+      },
+      "phoneTone": null,
+      "horizonAir": [1.37074, 0.453, 0.11737],
+      "environment": {
+        "skyHorizon": [1.78093, 0.58048, 0.14525],
+        "skyMid": [0.20503, 0.24182, 0.62847],
+        "skyZenith": [0.01149, 0.06443, 0.46464],
+        "ranges": [0.38469, 0.16343, 0.13582],
+        "ground": [0.3543, 0.15809, 0.06053]
+      },
+      "mist": {
+        "color": [0.27, 0.26, 0.29],
+        "amount": 0.25
+      }
+    },
+    "Over the fault": {
+      "sun": {
+        "direction": [0.88618, 0.24205, 0.39508],
+        "azimuth": 24.02846,
+        "height": 14.00758,
+        "color": [1, 0.76, 0.48],
+        "strength": {
+          "high": 31.98,
+          "balanced": 29.028
+        },
+        "shared": false,
+        "plate": "moon"
+      },
+      "fill": {
+        "direction": [-0.64431, 0.47249, -0.60135],
+        "color": [0.42, 0.48, 0.72],
+        "strength": 0.06762
+      },
+      "hemisphere": {
+        "sky": [0.42, 0.48, 0.72],
+        "ground": [0.42, 0.3, 0.2],
+        "strength": 0.20832
+      },
+      "ambientStrength": 0.01152,
+      "lantern": 1.2,
+      "tone": {
+        "exposure": 0.16463,
+        "contrast": 1.65,
+        "mid": 0.3,
+        "share": 0.54
+      },
+      "highlightLimit": {
+        "lit": 4.6063,
+        "whiteWater": 9.33556
+      },
+      "phoneTone": null,
+      "horizonAir": [3.02765, 1.00056, 0.25924],
+      "environment": {
+        "skyHorizon": [3.99464, 1.30202, 0.32579],
+        "skyMid": [0.42393, 0.50532, 1.35375],
+        "skyZenith": [0.02053, 0.12559, 0.91949],
+        "ranges": [0.81601, 0.33265, 0.27344],
+        "ground": [0.74769, 0.32136, 0.11014]
+      },
+      "mist": {
+        "color": [0.27, 0.26, 0.29],
+        "amount": 0.25
+      }
+    }
+  }
+}

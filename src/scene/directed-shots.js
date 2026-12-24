@@ -221,6 +221,8 @@ export const DIRECTED_SHOTS = {
         stoneText: 1,
         poolAbout: 1,
       },
+      // The look of its sister shot, Root and lantern: the same lantern in the same evening.
+      look: { tone: [1.3, 1.7, 0.3], ambient: 0.38, hemisphere: 0.55, limit: [0.7, 0.82] },
       // The water nearer the lens than the lantern softens only a quarter as much, so the
       // river's ripples, the stream's froth and the lantern's glints read moving at the start
       // of the push-in (the owner's pick of 2026-10-23: "in the third shot it isnt flowing").
@@ -323,8 +325,8 @@ export const DIRECTED_SHOTS = {
       light: { key: 2.2, fill: 0.35, lantern: 1.4, grassInside: 1, glintText: 1 },
       // Its own sun (2026-10-27): setting over the river behind the trunk.
       sun: { at: [0.699, 0.085, 0.71], plate: "root-and-lantern" },
-      look: { tone: [1.3, 1.7, 0.3], ambient: 0.38, hemisphere: 0.55 },
-      lens: { blur: 3, near: 0.35 },
+      look: { tone: [1.3, 1.7, 0.3], ambient: 0.38, hemisphere: 0.55, limit: [0.74, 0.94] },
+      lens: { blur: 6, near: 0.35 },
       // Round from the -115° axis, so the trunk stands right of centre and
       // the lantern on the right third, the plain behind the name; the aim
       // sits low, which keeps the ranges under the top edge's open band.
