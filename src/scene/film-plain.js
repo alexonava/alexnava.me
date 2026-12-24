@@ -134,63 +134,6 @@ export function* plainSteps(land, shape = FILM_PLAIN) {
   return out;
 }
 
-// The river's last feet lie on the falls' own sheet (its rows over the lip): the same water on
-// its points, so nothing changes where one meets the other.
-export function lipGeometry({ body, across, ring, run }, { heading, lip, riverAt, rows }) {
-  const count = (rows + 1) * across,
-    position = new Float32Array(count * 3),
-    normal = new Float32Array(count * 3),
-    aRiver = new Float32Array(count * 4),
-    aFlow = new Float32Array(count * 4),
-    index = new Uint16Array(rows * (across - 1) * 6),
-    // The river's own frame at the lip: how far along it a point lies, and how far across.
-    end = riverAt(...lip),
-    probe = riverAt(lip[0] - end.dz * 0.5, lip[1] + end.dx * 0.5),
-    at = (r, c) => {
-      const from = (r * ring + c) * 3;
-      return [body[from], body[from + 1], body[from + 2]];
-    };
-  let k = 0;
-  for (let r = 0; r <= rows; r++)
-    for (let c = 0; c < across; c++) {
-      const i = r * across + c,
-        p = at(r, c),
-        a = at(Math.max(r - 1, 0), c),
-        b = at(Math.min(r + 1, rows), c),
-        d = b.map((v, n) => v - a[n]),
-        l = Math.hypot(...d) || 1,
-        // Its slope along the flow turns the water's face outward as it leaves the brink.
-        n = [(-heading[0] * d[1]) / l, Math.hypot(d[0], d[2]) / l, (-heading[1] * d[1]) / l],
-        off = [p[0] - lip[0], p[2] - lip[1]];
-      position.set(p, i * 3);
-      normal.set(n, i * 3);
-      aRiver.set(
-        [
-          end.s + off[0] * end.dx + off[1] * end.dz,
-          (off[1] * end.dx - off[0] * end.dz) * probe.side,
-          end.w,
-          0,
-        ],
-        i * 4,
-      );
-      aFlow.set([end.dx, end.dz, 1.45 - 1.05 * Math.min(r / run, 1), 1], i * 4);
-      if (r === rows || c === across - 1) continue;
-      index.set([i, i + 1, i + across, i + 1, i + across + 1, i + across], k);
-      k += 6;
-    }
-  const geometry = new BufferGeometry();
-  for (const [name, data, size] of [
-    ["position", position, 3],
-    ["normal", normal, 3],
-    ["aRiver", aRiver, 4],
-    ["aFlow", aFlow, 4],
-    ["aShade", new Float32Array(count * 3), 3],
-  ])
-    geometry.setAttribute(name, new BufferAttribute(data, size));
-  geometry.setIndex(new BufferAttribute(index, 1));
-  return geometry;
-}
-
 // The four grey tiles of the picture become two maps the card can filter: the sand (its slope,
 // its height, where water lies first) and the stones (their slope, height, which stone).
 const TILE = (first, size, relief, steep) => `precision highp float;precision highp sampler2D;
@@ -409,21 +352,23 @@ if(vFlow.w>.5){
 vec2 dn=-normalize(vFlow.xy+1e-6),ac=vec2(-dn.y,dn.x);float D=max(vFlow.z,.02),along=-vRiver.x,over_=vRiver.y;
 float pace=${glsl(shape.pace[0])},beat=1.4,ph=seaTime/beat,p0=fract(ph),p1=fract(ph+.5),w0=abs(1.-2.*p0),go=mix(1.,${glsl(shape.pace[1] / shape.pace[0])},rapid);
 vec2 a0=vec2(along-pace*go*beat*(p0-.5)+floor(ph)*3.7,over_),a1=vec2(along-pace*go*beat*(p1-.5)+floor(ph+.5)*3.7+1.9,over_);
-// The current's own ripples, drawn out along it, over the breeze's.
-vec2 stretch=mix(vec2(.8,1.5),vec2(.34,1.7),rapid);
-vec4 s0=texture2D(wSlopeC,a0*stretch/5.9),s1=texture2D(wSlopeC,a1*stretch/5.9),t0=texture2D(wSlopeB,a0*stretch/14.),t1=texture2D(wSlopeB,a1*stretch/14.);
-vec4 sf=mix(s0,s1,w0),sg=mix(t0,t1,w0);
+// Its surface: broad heaves, the current's own ripples and a fine shiver, none of one size, each
+// lying its own way; riffles stand where the bed lifts them, and between them it runs glassy.
+float riffle=smoothstep(.34,.78,seaNoise(vec2(along*.13+2.,over_*.42))*.65+seaNoise(vec2(along*.37,over_*.9+5.))*.35);
+mat2 m1=mat2(.92,.39,-.39,.92),m2=mat2(.85,-.53,.53,.85);vec2 st=mix(vec2(.8,1.15),vec2(.45,1.3),rapid);
+vec4 s0=texture2D(wSlopeC,m1*(a0*st)/5.9),s1=texture2D(wSlopeC,m1*(a1*st)/5.9),t0=texture2D(wSlopeB,m2*(a0*st)/21.),t1=texture2D(wSlopeB,m2*(a1*st)/21.),u0=texture2D(wSlopeB,m1*(a0*st)/8.3+.3),u1=texture2D(wSlopeB,m1*(a1*st)/8.3+.3);
+vec4 sf=mix(s0,s1,w0),sg=mix(t0,t1,w0),sh=mix(u0,u1,w0);
 float shallow=1.-smoothstep(.15,.9,D),boil=.5+.5*seaFlowD(vec2(along*.16-seaTime*.12,over_*.4),seaTime*.15).x;
-float amp=.80*mix(.35,1.,boil)*mix(1.,1.4,shallow)*mix(1.,1.35,rapid)*mix(1.,.45,smoothstep(.7,1.,r));
-vec2 g=(sf.xy*stretch*1.1+sg.xy*stretch*.7)*amp;
-float v=max(sf.z-dot(sf.xy,sf.xy),0.)*amp*amp*1.2+max(sg.z-dot(sg.xy,sg.xy),0.)*amp*amp*1.6+.0004;
+float amp=mix(.30,1.,riffle)*mix(.7,1.15,boil)*mix(1.,1.25,shallow)*mix(1.,1.3,rapid)*mix(1.,.35,smoothstep(.7,1.,r)),kf=.34*amp,kg=.62*amp,kh=.40*amp*mix(.4,1.,riffle);
+vec2 g=(sf.xy*m1*kf+sg.xy*m2*kg+sh.xy*m1*kh)*st;
+float v=max(sf.z-dot(sf.xy,sf.xy),0.)*kf*kf+max(sg.z-dot(sg.xy,sg.xy),0.)*kg*kg+max(sh.z-dot(sh.xy,sh.xy),0.)*kh*kh+.0004;
 g=dn*g.x+ac*g.y;
 // Facets that lean away are hidden behind the ones before them when the eye is low.
 vec3 N=normalize(n+vec3(-g.x,0.,-g.y)+vec3(E.x,0.,E.z)*.7*sqrt(v)*(1.-smoothstep(.1,.6,E.y)));
 float ne=dot(N,E);if(ne<.03){N=normalize(N+E*(.03-ne));ne=.03;}
 vec3 R=reflect(V,N);R.y=abs(R.y)+.01;float s=sqrt(v),F=.02+.98*pow(1.-ne,5.*exp(-2.69*s))/(1.+22.7*v*s);
 // The bed, bent through the surface: stones of three sizes in sand, lit through the water.
-vec3 B=refract(V,N,.75);float run=min(length(B.xz)/max(-B.y,.2),2.2);vec2 q=p+normalize(B.xz+1e-6)*run*D;
+vec3 B=refract(V,N,.75);float run=min(length(B.xz)/max(-B.y,.2),1.3);vec2 q=p+normalize(B.xz+1e-6)*run*D;
 vec4 k0=stoneAt(q,${turned(0.4)},${glsl(shape.stone[0] * 3.1)}),k1=stoneAt(q,${turned(1.7)},${glsl(shape.stone[0])}),z0=sandAt(q,${turned(0.9)},${glsl(shape.sand[0] * 0.5)});
 float big=smoothstep(.36,.44,k0.z),mid=smoothstep(.10,.2,k1.z);
 float tone=mix(.5,k1.w,mid);tone=mix(tone,k0.w,big);
@@ -434,14 +379,14 @@ bed=mix(bed,vec3(.070,.072,.038),.5*big*smoothstep(.45,.7,seaNoise(q*.55+3.)));
 vec2 bs=mix(mix(z0.xy*.6,k1.xy*.5,mid),k0.xy*.62,big);vec3 Nb=normalize(vec3(-bs.x,1.,-bs.y));
 float hollow=mix(.45,1.,smoothstep(.0,.35,max(k0.z,k1.z*.8)));
 vec4 cz=texture2D(wSlopeC,(q+seaKey.xz*D*.6)/4.1+vec2(seaTime*.011,0.));float net=mix(1.,.75+.45*pow(clamp(1.75-cz.w,0.,1.6),3.),smoothstep(.1,.5,D)*near);
-vec3 absorb=exp(-(D+.12)*(1.+run*run*.9)*vec3(.34,.36,.56));
+vec3 absorb=exp(-(D+.12)*(1.+run*run*.7)*vec3(.80,.74,1.05));
 float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,P,sky,lampOn);down=k*net;}
-vec3 body=bed*hollow*down*absorb*.86+vec3(.017,.019,.014)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
+vec3 body=bed*hollow*down*absorb*.86+vec3(.026,.030,.022)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
 vec3 refl=mirrored(P,normalize(R),.04+1.1*s);
 vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.2*(1.-exp(-gY/2.2))/max(gY,1e-5);
 // The flame on the ripples.
 {vec3 l=pLamp.xyz-P;float d=length(l);l/=max(d,.01);float nh=max(dot(N,normalize(l+E)),0.),a2=v*2.+.0016;glit+=pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*exp(-(1.-nh)*2./a2)*(.05+F)*.5*lampOn;}
-c=body*(1.-F)+(refl*F*mix(1.,.38,coastStudy)+glit)*(1.-.35*b);
+c=body*(1.-F)+(refl*F*mix(1.,.8,coastStudy)+glit)*(1.-.35*b);
 // Foam: threads the current draws out, gathered in its slack lines, by the stones and in the rapid.
 float line=seaFlowD(vec2(along*.05-seaTime*.03,over_*.75),seaTime*.05).x,lane=1.-smoothstep(.0,.20,abs(line));
 float cover=max(.30*lane*smoothstep(.45,.75,boil),.14*smoothstep(.72,.97,r)*(1.-smoothstep(.97,1.08,r)));
@@ -452,7 +397,7 @@ white=mix(white,cover*.55,smoothstep(.05,.3,fp));
 vec3 Nf=normalize(n+vec3(-(f2.y-.5),0.,-(f2.z-.5))*.8);
 c=mix(c,mix(landLight(Nf,P,sky,lampOn),vec3(dot(landLight(Nf,P,sky,lampOn),vec3(.2126,.7152,.0722)))*vec3(1.04,1.,.95),.6)*.2*(.55+.6*f2.w)*(1.-.5*b),white*.82);
 // It thins to nothing on its banks.
-T=1.-smoothstep(.02,.17,D+.05*(z0.z-.5));c*=1.-T;
+T=1.-smoothstep(.0,.44,D+.20*(z0.z-.5)+.12*(seaNoise(p*1.7)-.5));c*=1.-T;
 }else{
 vec4 s1=sandAt(p,${turned(0.35)},${glsl(shape.sand[0])}),s2=sandAt(p,${turned(1.9)},${glsl(shape.sand[0] * 0.29)}),w1=sandAt(p,${turned(0.2)},61.),w2=sandAt(p,${turned(2.5)},19.);
 float mask=seaNoise(p/7.3+4.)*.62+seaNoise(p/2.1)*.38,M=smoothstep(.50,.66,mask);
@@ -465,7 +410,7 @@ float e=P.y-pLevel.x,riverSide=1.-smoothstep(1.,1.75,r),rise=mix(9.,vRiver.w,ste
 // (Hollows under the roots and beside the river fill whatever the map says.)
 float H=clamp(e,-.10,.45)*${glsl(fall)}+(w1.w*.68+w2.w*.32-${glsl(share)})*${glsl(rank)};
 H=min(H,min(rise,1.)*.9);H=min(H,(e+.16)*1.1);
-float d=-(H+relief*.75+up),pool=smoothstep(.0,.010+fp*.12,d),film=smoothstep(-.050,.0,-(H+relief*.5+up*.4));
+float d=-(H+relief*.5+up),pool=smoothstep(.0,.030+fp*.2,d),film=smoothstep(-.050,.0,-(H+relief*.5+up*.4));
 float damp=1.-smoothstep(.03,.16,H+relief);
 // Sand: pale and dull where it has drained, dark and shining where water still fills it.
 vec2 grit=(s2.xy*.55+s1.xy)*mix(.35,1.,near);float tone=.5+.5*seaFlowD(p/9.,1.).x;
@@ -484,9 +429,9 @@ vec3 l=pLamp.xyz-P;float dl=length(l);l/=max(dl,.01);float a2=mix(.09,.02,film),
 vec3 shore=lit*(1.-Fs)+gloss;
 if(pool>0.){
 // A pool: still, level, a breath of wind on it; the sand and stones show through where one looks down.
-vec4 sf=texture2D(wSlopeC,p/7.+seaTime*.004);float calm=smoothstep(.0,.07,d);
-vec2 g=sf.xy*.20*calm+s1.xy*.03;vec3 N=normalize(mix(n,vec3(0.,1.,0.),.55+.45*calm)+vec3(-g.x,0.,-g.y));
-float ne=max(dot(N,E),.02),F=landSmith(ne),v=max(sf.z-dot(sf.xy,sf.xy),0.)*.04+.00012;
+vec4 sf=texture2D(wSlopeC,p/6.1+seaTime*.004),sg=texture2D(wSlopeB,p/37.+seaTime*.0012);float calm=smoothstep(.0,.07,d);
+vec2 g=(sf.xy*.035+sg.xy*.055)*calm;vec3 N=normalize(mix(n,vec3(0.,1.,0.),.55+.45*calm)+vec3(-g.x,0.,-g.y));
+float ne=max(dot(N,E),.02),F=landSmith(ne),v=max(sf.z-dot(sf.xy,sf.xy),0.)*.002+.00016;
 vec3 R=reflect(V,N);R.y=abs(R.y)+.004;
 vec3 under=lit*exp(-d*vec3(2.2,1.7,1.9))*.86,refl=mirrored(P,normalize(R),.6*sqrt(v))*F*mix(1.,sky,.85);
 vec3 glit=seaGGX(N,E,sqrt(v+.0010),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.4*(1.-exp(-gY/2.4))/max(gY,1e-5);
@@ -496,8 +441,8 @@ shore=mix(shore,under*(1.-F)+refl+glit,pool);
 shore*=1.-.30*b;
 float zone=(1.-smoothstep(${glsl(shape.reach[0])},${glsl(shape.reach[1])},toTree+9.*(w1.w-.5)))*smoothstep(${glsl(shape.shore[0])},${glsl(shape.shore[1])},seaCoast(p)+7.*(w1.w-.5))*(1.-coastStudy);
 // Off the wet shore only the river's banks are wet: they darken and shine.
-float bank=riverSide*(1.-smoothstep(.10,.75,vRiver.w+relief+.5*(w2.w-.5)));
-T=(1.-zone)*(1.-.62*bank);c=shore*zone+gloss*bank*(1.-zone)*.16;
+float bank=riverSide*(1.-smoothstep(.10,1.05,vRiver.w+relief+.5*(w2.w-.5)));
+T=(1.-zone)*(1.-.66*bank);c=shore*zone+gloss*bank*(1.-zone)*.16;
 if(T>.996)discard;
 }
 float keep=1.-T;

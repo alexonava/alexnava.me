@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,9 +19,6 @@ import {
   BURSTS,
   burstGeometry,
   createFilmWater,
-  FALL,
-  fallBacking,
-  fallSheets,
   FILM_WATER,
   filmSeaFragment,
   seaGrid,
@@ -30,7 +27,16 @@ import {
   WIND,
   windWaves,
 } from "../src/scene/film-water.js";
-import { createMirror, FILM_PLAIN, lipGeometry, plainSteps } from "../src/scene/film-plain.js";
+import { BEACH, beachFloor, beachGeometry, fromBeach, readBeach } from "../src/scene/film-beach.js";
+import {
+  discharge,
+  fallsGeometryFilm,
+  flight,
+  footGeometry,
+  wideLip,
+} from "../src/scene/film-falls.js";
+import { FORM } from "../src/scene/film-falls-form.js";
+import { createMirror, FILM_PLAIN, plainSteps } from "../src/scene/film-plain.js";
 import { filmPart } from "../src/scene/film-switch.js";
 import { createFalls, createSea, FALLS, filmSeaParts, SEA } from "../src/scene/ocean.js";
 import { RIVER_LINE, riverAt } from "../src/scene/terrain-build.js";
@@ -57,7 +63,13 @@ test("the water's switch is off unless the address names it", () => {
 
 test("the water's maps are the ones its loader asks for, inside its limits", async () => {
   const names = (await readdir(folder)).filter((name) => name.startsWith("water-"));
-  assert.deepEqual(names.sort(), FILM_WATER.files.map((name) => `water-${name}.webp`).sort());
+  assert.deepEqual(
+    names.sort(),
+    [
+      ...FILM_WATER.files.map((name) => `water-${name}.webp`),
+      `water-${FILM_WATER.mesh}.bin`,
+    ].sort(),
+  );
   let total = 0;
   for (const name of names) {
     const { size } = await stat(path.join(folder, name));
@@ -121,44 +133,67 @@ test("the grid and the bursts are whole, and each burst strikes inside the bay's
   assert.ok(grid.index.array.every((i) => i < grid.attributes.position.count));
   const [s0, n0, along, out] = BAY.box;
   for (const [time, s, n, height, kind] of BURSTS) {
-    assert.ok(time >= 0 && time < BAY.loop && height > 0 && height <= 10);
+    assert.ok(time >= 0 && time < BAY.loop && height > 0 && height <= 12);
     assert.ok(s > s0 && s < s0 + along && n > n0 && n < n0 + out);
-    assert.ok(kind === 0 || kind === 1);
+    assert.ok([0, 1, 2].includes(kind));
   }
   assert.equal(BURST.columns * BURST.rows, 2 * BURST.moments);
   assert.equal(burstGeometry().index.count, BURSTS.length * 6);
-  assert.ok(burstGeometry(BURSTS, [70, 90, -0.8, 0.6, 3]).index.count > BURSTS.length * 6);
 });
 
-test("the falls' sheets start at the brink and reach the sea", () => {
-  const falls = createFalls({ lib, clock: { uniform: { value: 0 } }, drop, height: () => 0 }),
-    geometry = falls.mesh.geometry,
-    sheets = fallSheets({
-      ...geometry.userData.falls,
-      body: geometry.attributes.position.array,
-      level: SEA.level,
-      heading: falls.sheet.slice(2),
-    }),
-    { position, aFall } = sheets.attributes;
-  assert.equal(falls.half, drop.lip[2]);
-  assert.equal(sheets.index.count, FALL.sheets * FALL.grid[0] * FALL.grid[1] * 6);
-  assert.ok(sheets.index.array.every((i) => i < position.count));
+const beach = async () => {
+  const bytes = await readFile(path.join(folder, `water-${FILM_WATER.mesh}.bin`));
+  return readBeach(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+};
+test("the beach lies in the bay's head, faces up and runs on under the sea", async () => {
+  const shape = await beach(),
+    geometry = beachGeometry(shape, SEA.level),
+    { position, normal } = geometry.attributes,
+    known = [...shape.heights].filter(Number.isFinite);
+  assert.ok(known.length > 1000 && known.length < 65536);
+  assert.ok(Math.min(...known) < -1 && Math.max(...known) > 1, "from under the water to dry sand");
+  assert.ok(geometry.index.array.every((i) => i < position.count));
+  for (let i = 0; i < position.count; i++) assert.ok(normal.getY(i) > 0);
+  // Its square is the one the run-up is drawn on.
+  const [s, n, width] = BEACH.box;
+  assert.ok(shape.s >= s - 1 && shape.s + shape.span <= s + width + 1);
+  assert.ok(shape.n >= n - 1 && shape.n + shape.span <= n + width + 1);
+  const floor = beachFloor(shape);
+  assert.equal(floor.image.width, shape.size);
+  assert.ok(floor.image.data.every(Number.isFinite), "no hole reaches the card");
+  await assert.rejects(readBeach(new ArrayBuffer(64)), /height file/);
+});
+
+test("the falls leave the whole slanted lip and land in the pool the sand holds", async () => {
+  const geometry = fallsGeometryFilm(7.5),
+    { position, normal, aCourse } = geometry.attributes,
+    wide = FORM.wet[1] - FORM.wet[0];
+  assert.ok(wide > 8, `${wide} feet of falling water`);
+  assert.ok(geometry.index.array.every((i) => i < position.count));
+  for (const name of Object.keys(geometry.attributes))
+    assert.ok(geometry.attributes[name].array.every(Number.isFinite), name);
   for (let i = 0; i < position.count; i++) {
-    if (aFall.getY(i) === 0) assert.ok(position.getY(i) > -1.5);
-    if (aFall.getW(i) > 0.999) assert.ok(position.getY(i) < SEA.level);
+    const age = aCourse.getY(i);
+    if (age === 0) assert.ok(Math.abs(position.getY(i) - (FORM.top + 7.5)) < 1e-5, "at the lip");
+    if (age > FORM.fall + 0.03) assert.ok(position.getY(i) < FORM.sea + 7.5, "under the pool");
+    assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-4);
   }
-  const backing = fallBacking({
-      ...geometry.userData.falls,
-      body: geometry.attributes.position.array,
-    }),
-    { array } = backing.attributes.position;
-  assert.ok(backing.index.array.every((i) => i < backing.attributes.position.count));
-  assert.ok(array.every(Number.isFinite));
-  assert.ok(
-    array.every((v, i) => i % 3 !== 1 || (v > -5 && v < 0.2)),
-    "just under the lip",
-  );
-  falls.dispose();
+  assert.ok(discharge(0) > 0.9 && discharge(FORM.lo) === 0 && discharge(FORM.hi) === 0);
+  // The sand under its heart is the saucer the falls keep dug, under the pool it holds.
+  const shape = await beach(),
+    step = shape.span / (shape.size - 1),
+    [x, , z] = flight(0, FORM.fall);
+  let near = [Infinity, 0];
+  for (let i = 0; i < shape.size; i++)
+    for (let j = 0; j < shape.size; j++) {
+      const [bx, bz] = fromBeach(shape.s + i * step, shape.n + j * step),
+        far = Math.hypot(bx - x, bz - z),
+        h = shape.heights[i * shape.size + j];
+      if (Number.isFinite(h) && far < near[0]) near = [far, h];
+    }
+  assert.ok(near[0] < 1 && near[1] < BEACH.pool, `the bed at the landing lies at ${near[1]}`);
+  const foot = footGeometry(SEA.level);
+  assert.ok(foot.index.array.every((i) => i < foot.attributes.position.count));
 });
 
 test("the shore's skin keeps the ground's own points and knows the river on each", () => {
@@ -199,7 +234,7 @@ test("the shore's skin keeps the ground's own points and knows the river on each
   assert.ok(Math.abs(Math.abs(attributes.aRiver.getY(0)) - at.d) < 1e-3);
 });
 
-test("the river runs whole over the lip in the river's own frame", () => {
+test("the river runs whole over the slanted lip in the river's own frame", () => {
   const end = RIVER_LINE[0],
     { dx, dz, w } = riverAt(end[0], end[1]),
     falls = createFalls({
@@ -209,20 +244,22 @@ test("the river runs whole over the lip in the river's own frame", () => {
       height: () => 0,
     }),
     { geometry } = falls.mesh,
-    { run } = geometry.userData.falls,
-    lip = lipGeometry(
+    lip = wideLip(
       { ...geometry.userData.falls, body: geometry.attributes.position.array },
-      { heading: [-dx, -dz], lip: [end[0], end[1]], riverAt, rows: run },
+      { lip: [end[0], end[1]], riverAt },
+      7.5,
     ),
-    { position, aRiver, normal } = lip.attributes;
-  assert.equal(position.count, (run + 1) * 15);
+    { position, aRiver, aFlow, normal } = lip.attributes;
   assert.ok(lip.index.array.every((i) => i < position.count));
   for (const name of Object.keys(lip.attributes))
     assert.ok(lip.attributes[name].array.every(Number.isFinite), name);
-  for (let i = 0; i < position.count; i++) assert.ok(normal.getY(i) > 0.5, "it faces up");
-  // Along the river's own way from the point before it, toward the brink.
-  for (let r = 1; r <= run; r++)
-    assert.ok(aRiver.getX(r * 15 + 7) < aRiver.getX((r - 1) * 15 + 7), "s falls to the brink");
+  const across = [];
+  for (let i = 0; i < position.count; i++) {
+    assert.ok(normal.getY(i) >= 0, "it faces up");
+    assert.ok(aFlow.getZ(i) >= 0);
+    across.push(aRiver.getY(i));
+  }
+  assert.ok(Math.max(...across) - Math.min(...across) > 7, "the whole width of the river");
   falls.dispose();
 });
 
@@ -321,7 +358,8 @@ function rig({ load, tier = "high" } = {}) {
     },
     passes: () => ({
       textures: {},
-      bakeFoam() {},
+      pairs: {},
+      bake() {},
       update: () => false,
       dispose: () => freed.push("passes"),
     }),
@@ -345,7 +383,7 @@ test("the water loads after the opening, lands on a cut, and gives way on lighte
   const [sea] = r.parent.children;
   assert.deepEqual([sea.visible, r.stand.visible], [true, false]);
   r.curtain.mesh.onBeforeRender();
-  assert.equal(r.curtain.mesh.geometry.drawRange.count, (FALLS.run + FALL.keep) * 34 * 6);
+  assert.equal(r.curtain.mesh.geometry.drawRange.count, (FALLS.run + 4) * 34 * 6);
   r.rendering.tier = "balanced";
   assert.deepEqual([sea.visible, r.stand.visible], [false, true]);
   r.curtain.mesh.onBeforeRender();
@@ -389,4 +427,23 @@ test("leaving while it loads drops what arrives late", async () => {
   await settle();
   assert.deepEqual([freed, r.owner.status], [["late"], "waiting"]);
   r.owner.dispose();
+});
+
+test("the page asks for the water's module only once the opening is over", async () => {
+  const before = globalThis.location;
+  globalThis.location = { search: "?film=water" };
+  try {
+    const sea = createSea({ lib, clock: { uniform: { value: 0 }, tick() {} } });
+    sea.setActive?.(true);
+    sea.take({ cut: true, running: true });
+    await settle();
+    assert.equal(sea.film, null, "nothing while the opening plays");
+    sea.take({ revealed: true });
+    for (let i = 0; i < 50 && !sea.film; i++) await settle();
+    assert.notEqual(sea.film, null, "then it is fetched");
+    sea.dispose();
+  } finally {
+    if (before === undefined) delete globalThis.location;
+    else globalThis.location = before;
+  }
 });

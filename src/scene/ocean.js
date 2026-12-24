@@ -835,10 +835,13 @@ export function createSea({
   };
   // The film's sea, behind the page's switch: its module and maps are fetched only with it
   // on, and it stands in this one's place, in this one's light and air (film-water.js).
+  // Nothing of it is asked for before the opening is over.
   let water = null,
     waterActive = false,
+    wanted = filmPart("water"),
     disposed = false;
-  if (filmPart("water"))
+  const fetchWater = () => {
+    wanted = false;
     void import("./film-water.js")
       .then(({ createFilmWater }) => {
         if (disposed) return;
@@ -859,6 +862,7 @@ export function createSea({
       .catch((error) => {
         globalThis.BabelSite?.sceneDebug && console.warn("film water", error);
       });
+  };
   return {
     mesh,
     material,
@@ -870,6 +874,7 @@ export function createSea({
       return water?.status ?? null;
     },
     take(state) {
+      if (wanted && state?.revealed && !disposed) fetchWater();
       water?.take(state);
     },
     dispose() {
