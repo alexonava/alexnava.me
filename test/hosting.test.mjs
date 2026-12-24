@@ -410,7 +410,7 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
     assert.equal(cacheControl(hashed), hashedByBuild ? immutable : revalidated, hashed);
     assert.equal(headersFor(hashed).get("x-content-type-options"), "nosniff", hashed);
   }
-  // The film level's tree adds two or three pictures for each shot it has (film-tree.test.mjs).
+  // The film level's tree adds four or six pictures for each shot it has (film-tree.test.mjs).
   const film = (await readdir(path.join(images, "film"))).length;
   assert.equal(
     fingerprintable - film,

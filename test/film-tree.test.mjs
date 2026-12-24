@@ -21,10 +21,40 @@ const file = async (name) => {
 
 test("the film tree's file decodes to one whole tree at the page's height", async () => {
   const geometry = await decodeFilmTree(await file("tree.bin"), 22),
-    { position, uv } = geometry.attributes;
+    { position, uv, share } = geometry.attributes;
   assert.ok(geometry.index.count / 3 <= 140000, `${geometry.index.count / 3} triangles`);
   assert.ok(geometry.index.count / 3 > 100000);
   assert.equal(uv.count, position.count);
+  // Every shot shows its still on much of the wood, and the baked light on some of it.
+  assert.equal(share.count, position.count);
+  assert.equal(share.itemSize, FILM_TREE.shots.length);
+  FILM_TREE.shots.forEach((shot, k) => {
+    const { lens } = FILM_TREE_PICTURES[shot],
+      row = (i, r) =>
+        (lens[r] * position.getX(i) +
+          lens[r + 1] * position.getY(i) +
+          lens[r + 2] * position.getZ(i)) /
+          22 +
+        lens[r + 3];
+    let still = 0,
+      baked = 0,
+      outside = 0;
+    for (let i = 0; i < share.count; i++) {
+      const shown = share.array[i * share.itemSize + k];
+      if (shown === 255) still++;
+      if (shown === 0) {
+        baked++;
+        continue;
+      }
+      // Wood that shows the still stands before its lens and inside its picture.
+      const w = row(i, 8),
+        u = row(i, 0) / w,
+        v = row(i, 4) / w;
+      if (!(w > 0 && u > 0 && u < 1 && v > 0 && v < 1)) outside++;
+    }
+    assert.equal(outside, 0, shot);
+    assert.ok(still > share.count * 0.1 && baked > share.count * 0.02, `${shot} ${still} ${baked}`);
+  });
   geometry.computeBoundingBox();
   const { min, max } = geometry.boundingBox;
   assert.ok(Math.abs(max.y - min.y - 22) < 0.2, `${max.y - min.y} high`);
@@ -47,10 +77,12 @@ test("each picture names a real shot, ships all its files and stays in the film 
   const names = SHOTS.map((shot) => shot.name),
     shipped = await readdir(folder),
     wanted = ["tree.bin"];
-  for (const [shot, { file: name, top, red, blue, flame }] of Object.entries(FILM_TREE_PICTURES)) {
+  assert.deepEqual(Object.keys(FILM_TREE_PICTURES).sort(), [...FILM_TREE.shots].sort());
+  for (const [shot, picture] of Object.entries(FILM_TREE_PICTURES)) {
+    const { file: name, top, red, blue, flame } = picture;
     assert.ok(names.includes(shot), shot);
-    assert.ok(top > 0 && red[0] < red[1] && blue[0] < blue[1], shot);
-    wanted.push(`${name}-y.webp`, `${name}-c.webp`, ...(flame ? [`${name}-f.webp`] : []));
+    for (const kind of ["s", "d", "y", "c", ...(flame ? ["g", "f"] : [])])
+      wanted.push(`${name}-${kind}.webp`);
   }
   assert.deepEqual(shipped.sort(), wanted.sort());
   let total = 0;

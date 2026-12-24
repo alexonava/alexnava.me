@@ -14,9 +14,15 @@ import {
 } from "three";
 
 // The film level's tree: the full-detail trunk, roots and limbs under light that was
-// path-traced on the 12-million-point master, one picture for each shot. The page asks for it
+// path-traced on the 12-million-point master for each shot by itself. The page asks for it
 // only when the address does (?film=tree), after the scene has opened, and shows it from the
 // next cut.
+//
+// Two pictures make each shot. `still` is the shot itself, path-traced through its own lens at
+// the middle of its move and laid back onto the wood through that lens (`lens`), so the page
+// shows the still's own cracks at the still's own sharpness. `light` is the same light baked
+// onto the mesh: it takes over where that lens could not see the wood (behind a limb, round an
+// edge). Each point carries its share of the still for every shot, so one passes into the other.
 //
 // The wood takes no live light. Each shot's picture already holds the sun with its shadows,
 // the sky, the sand's bounce and the wood's own colour, so the picture is drawn as it is.
@@ -34,37 +40,51 @@ export const FILM_TREE = Object.freeze({
   height: 27.709,
   timeoutMs: 60000,
   // The whole piece, the mesh and every picture (test/film-tree.test.mjs).
-  budget: 10e6,
+  budget: 9e6,
+  // The order of the mesh file's shares, one a shot.
+  shots: Object.freeze(["Portrait", "Lantern study", "Close-up", "Root and lantern"]),
 });
 
 // Each picture's numbers, as tools print them (see docs/ASSETS.md, "Film tree"): `top`, the
-// light a full texel stands for; `red` and `blue`, the shares its colour runs between; `gain`,
+// light a full texel stands for; `red` and `blue`, the shares its colour runs between; `lens`, the
+// way from a place on the wood (in tree heights) to the still, three rows of four; `gain`,
 // the still's own exposure, trimmed
 // until the wood's tones in the page read as the still's; `flame`, the flame picture's top and colour.
 export const FILM_TREE_PICTURES = Object.freeze({
-  Portrait: { file: "portrait", top: 2.0291, red: [0.1691, 0.6983], blue: [0.0446, 0.6085] },
+  Portrait: {
+    file: "portrait",
+    top: 2.182,
+    red: [0.1815, 0.6972],
+    blue: [0.0504, 0.5946],
+    // prettier-ignore
+    lens: [-0.8670634, 0.01778272, -0.122352, 0.4531511, -0.07345392, -0.9298276, 0.2258096, 0.9799775, -0.09055357, 0.03427826, 0.2783768, 1.0],
+  },
   "Lantern study": {
     file: "study",
-    top: 1.1149,
-    red: [0.2101, 0.7288],
-    blue: [0.0551, 0.5316],
-    gain: 0.9,
-    flame: [0.4036, 0.1598, 0.034],
+    top: 0.6196,
+    red: [0.2329, 0.68],
+    blue: [0.0611, 0.5049],
+    flame: [0.5257, 0.2071, 0.043],
+    // prettier-ignore
+    lens: [-0.434533, -0.06493603, 2.242159, 0.6496697, 0.7468268, -4.590177, 1.066579, 0.8958858, 1.19875, -0.08549254, 1.711993, 1.0],
   },
   "Close-up": {
     file: "close",
-    top: 2.2892,
-    red: [0.169, 0.6232],
-    blue: [0.1276, 0.6099],
-    gain: 0.93,
+    top: 1.4277,
+    red: [0.1798, 0.6206],
+    blue: [0.1292, 0.5967],
+    // prettier-ignore
+    lens: [0.009189946, 0.1303365, 1.070097, 0.555629, 0.6458555, -1.148199, 0.3014533, 1.291191, 0.6975996, 0.2176919, 0.3256049, 1.0],
   },
   "Root and lantern": {
     file: "root",
-    top: 1.0988,
-    red: [0.2045, 0.6845],
-    blue: [0.0602, 0.5681],
-    gain: 0.85,
-    flame: [0.375, 0.1491, 0.0318],
+    top: 0.4093,
+    red: [0.206, 0.6847],
+    blue: [0.0596, 0.5624],
+    gain: 0.93,
+    flame: [0.4151, 0.1611, 0.0338],
+    // prettier-ignore
+    lens: [-0.9258465, -0.06537831, 1.264114, 0.6019084, 0.2680081, -2.12438, 0.4642036, 0.8852966, 0.5244664, -0.1085375, 0.9084025, 1.0],
   },
 });
 
@@ -73,22 +93,23 @@ const URLS =
     ? JSON.parse(__BABEL_FILM_TREE_URLS__)
     : new Proxy({}, { get: (_, name) => `/images/film/${String(name)}` });
 
-// The page file (tools: pack_film.py): 'FT01', the counts, then one deflated run of byte planes,
+// The page file (tools: pack2.py): 'FT02', the counts, then one deflated run of byte planes,
 // every value the zigzagged difference from the one before it.
 export async function decodeFilmTree(buffer, treeHeight = 22) {
   const head = new DataView(buffer);
-  if (buffer.byteLength < 16 || head.getUint32(0, true) !== 0x31305446)
+  if (buffer.byteLength < 16 || head.getUint32(0, true) !== 0x32305446)
     throw new Error("Not a film tree file");
   const points = head.getUint32(4, true),
     triangles = head.getUint32(8, true),
-    layouts = head.getUint32(12, true);
-  if (!points || !triangles || layouts !== 1 || points > 4e5 || triangles > 4e5)
+    shots = head.getUint32(12, true);
+  if (!points || !triangles || shots !== FILM_TREE.shots.length || points > 4e5 || triangles > 4e5)
     throw new Error("Film tree counts out of range");
   const stream = new Blob([new Uint8Array(buffer, 16)])
       .stream()
       .pipeThrough(new DecompressionStream("deflate-raw")),
     raw = new Uint8Array(await new Response(stream).arrayBuffer());
-  if (raw.length !== points * 10 + triangles * 9) throw new Error("Film tree file is cut short");
+  if (raw.length !== points * (10 + shots) + triangles * 9)
+    throw new Error("Film tree file is cut short");
   let at = 0;
   const plane = (out, stride, offset, signed) => {
     const high = at + points;
@@ -106,6 +127,16 @@ export async function decodeFilmTree(buffer, treeHeight = 22) {
   for (let k = 0; k < 3; k++) plane(place, 3, k, true);
   for (let k = 0; k < 2; k++) plane(uv, 2, k, false);
   for (let i = 0; i < place.length; i++) place[i] *= unit;
+  const share = new Uint8Array(points * shots);
+  for (let k = 0; k < shots; k++) {
+    let value = 0;
+    for (let i = 0; i < points; i++) {
+      const z = raw[at + i];
+      value = (value + ((z >>> 1) ^ -(z & 1))) & 0xff;
+      share[i * shots + k] = value;
+    }
+    at += points;
+  }
   const corners = triangles * 3,
     index = new Uint32Array(corners);
   let next = 0;
@@ -119,6 +150,7 @@ export async function decodeFilmTree(buffer, treeHeight = 22) {
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(place, 3));
   geometry.setAttribute("uv", new BufferAttribute(uv, 2, true));
+  geometry.setAttribute("share", new BufferAttribute(share, shots, true));
   geometry.setIndex(new BufferAttribute(index, 1));
   geometry.computeBoundingSphere();
   return geometry;
@@ -139,29 +171,41 @@ float m=pow(uTone.z*t/max(1.-t,1e-4),1./uTone.y);
 return max(vec3(m)*(1.+(x/l-1.)*${kept("l")}/${kept("m")}),0.)/B/uTone.x;}`;
 }
 
+// The still is laid on by where the wood stands at rest, before the breeze moves it.
 const vertex = (sway) => `varying vec2 vUv;
+varying vec3 vStill;
+varying float vShare;
+attribute vec4 share;
+uniform vec4 uShot;
+uniform vec4 uLens[3];
 uniform vec4 babelBreeze;
 #include <common>
 void main(){
 vUv=uv;
+vec4 rest=vec4(position,1.);
+vStill=vec3(dot(uLens[0],rest),dot(uLens[1],rest),dot(uLens[2],rest));
+vShare=dot(share,uShot);
 vec3 transformed=position;
 ${sway}
 gl_Position=projectionMatrix*modelViewMatrix*vec4(transformed,1.);
 }`;
 
 const fragment = (tone) => `varying vec2 vUv;
-uniform sampler2D tLight,tHue,tFlame;
+varying vec3 vStill;
+varying float vShare;
+uniform sampler2D tLight,tHue,tFlame,tStill,tStillHue,tStillFlame;
 uniform vec4 uHue;
 uniform float uTop;
 uniform vec3 uFlame;
 #include <common>
 ${filmRetoneGLSL(tone)}
 void main(){
-float y=texture2D(tLight,vUv).r;
-vec2 h=uHue.xz+uHue.yw*texture2D(tHue,vUv).rg;
+vec2 at=vStill.xy/vStill.z;
+float s=smoothstep(0.,1.,vShare),y=mix(texture2D(tLight,vUv).r,texture2D(tStill,at).r,s);
+vec2 h=uHue.xz+uHue.yw*mix(texture2D(tHue,vUv).rg,texture2D(tStillHue,at).rg,s);
 vec3 hue=vec3(h.x,1.-h.x-h.y,h.y),light=hue*(uTop*y*y/dot(hue,vec3(.2126,.7152,.0722)));
 #ifdef FLAME
-float f=texture2D(tFlame,vUv).r;
+float f=mix(texture2D(tFlame,vUv).r,texture2D(tStillFlame,at).r,s);
 light+=uFlame*(f*f);
 #endif
 gl_FragColor=vec4(filmRetone(light),1.);
@@ -175,6 +219,11 @@ function material(flame, lib) {
       tLight: { value: null },
       tHue: { value: null },
       tFlame: { value: null },
+      tStill: { value: null },
+      tStillHue: { value: null },
+      tStillFlame: { value: null },
+      uShot: { value: new Vector4() },
+      uLens: { value: [new Vector4(), new Vector4(), new Vector4()] },
       uHue: { value: new Vector4() },
       uTop: { value: 1 },
       uFlame: { value: new Vector3() },
@@ -243,18 +292,23 @@ export function createFilmTree({ renderer, lib, anisotropy = 8, warm, onError })
     // The cameras fit the page's own tree (directed-shots.js measureShotSteps()).
     mesh.userData.excludeFromShot = true;
     for (const [shot, { file, flame }] of Object.entries(FILM_TREE_PICTURES)) {
-      const [light, hue, glow] = await Promise.all([
-        picture(`${file}-y.webp`, RedFormat, anisotropy, abort.signal),
-        picture(`${file}-c.webp`, RGFormat, anisotropy, abort.signal),
-        flame ? picture(`${file}-f.webp`, RedFormat, anisotropy, abort.signal) : null,
+      const take = (kind, format) =>
+        picture(`${file}-${kind}.webp`, format, anisotropy, abort.signal);
+      const [still, stillHue, light, hue, stillGlow, glow] = await Promise.all([
+        take("s", RedFormat),
+        take("d", RGFormat),
+        take("y", RedFormat),
+        take("c", RGFormat),
+        flame ? take("g", RedFormat) : null,
+        flame ? take("f", RedFormat) : null,
       ]);
-      const set = [light, hue, glow].filter(Boolean);
+      const set = [still, stillHue, light, hue, stillGlow, glow].filter(Boolean);
       if (disposed) {
         set.forEach((texture) => texture.dispose());
         return false;
       }
       waiting.push(...set);
-      textures[shot] = { light, hue, glow };
+      textures[shot] = { still, stillHue, stillGlow, light, hue, glow };
     }
     for (const entry of materials) {
       mesh.material = entry;
@@ -273,7 +327,7 @@ export function createFilmTree({ renderer, lib, anisotropy = 8, warm, onError })
     if (mesh) mesh.visible = false;
     current = null;
   }
-  // The decoded pictures are let go once the card has them (some 250 MB), so a lost context
+  // The decoded pictures are let go once the card has them (some 360 MB), so a lost context
   // cannot be filled again: the page's tree, which three.js restores, takes over for good.
   const canvas = renderer.domElement,
     lost = () => {
@@ -305,11 +359,20 @@ export function createFilmTree({ renderer, lib, anisotropy = 8, warm, onError })
       const numbers = FILM_TREE_PICTURES[shot],
         chosen = materials[set.glow ? 1 : 0],
         u = chosen.uniforms,
-        { red, blue, top, gain = 1, flame } = numbers,
+        { red, blue, top, lens, gain = 1, flame } = numbers,
         [exposure, contrast, mid] = FILM_TREE.tone;
       u.tLight.value = set.light;
       u.tHue.value = set.hue;
       u.tFlame.value = set.glow;
+      u.tStill.value = set.still;
+      u.tStillHue.value = set.stillHue;
+      u.tStillFlame.value = set.stillGlow;
+      u.uShot.value.fromArray(FILM_TREE.shots.map((name) => Number(name === shot)));
+      // The lens reads places in tree heights, the mesh stands in the page's units.
+      u.uLens.value.forEach((row, i) => {
+        row.fromArray(lens, i * 4);
+        row.set(row.x / lib.treeHeight, row.y / lib.treeHeight, row.z / lib.treeHeight, row.w);
+      });
       u.uHue.value.set(red[0], red[1] - red[0], blue[0], blue[1] - blue[0]);
       u.uTop.value = top;
       u.uBaked.value.set(lib.exposure * exposure * gain, contrast, mid);
