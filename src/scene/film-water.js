@@ -93,15 +93,15 @@ export const WIND = Object.freeze({
 });
 // Spilling crests out at sea: how wide a run of crest is, how far it travels while it breaks,
 // the share of them that do, how high it rears and how far it leans.
-export const BREAK = Object.freeze({ wide: 84, run: 118, share: 0.34, rear: 1.7, lean: 2.6 });
+export const BREAK = Object.freeze({ wide: 84, run: 118, share: 0.5, rear: 1.8, lean: 2.6 });
 // Where and when the bay's waves strike stone in its loop (read from the run itself): the
 // second, place (s, n), how high the water is thrown, and which of the two filmed bursts.
 // Each comes back at its own height, and now and then not at all, so no two sets repeat.
 export const BURSTS = Object.freeze(
   [
-    [1.95, -41.6, 161.5, 5, 1],
-    [8.0, -41.4, 161.5, 9, 0],
-    [14.0, -41.8, 161.5, 7.6, 1],
+    [1.95, -39.4, 161.2, 5, 1],
+    [8.0, -39.2, 161.2, 10, 0],
+    [14.0, -39.4, 161.2, 8.8, 1],
     [2.4, -26.5, 159.5, 6, 0],
     [8.4, -56.5, 151.5, 5, 1],
     [13.6, -64.5, 154, 6, 0],
@@ -157,7 +157,7 @@ export const FILM_WATER = Object.freeze({
   absorb: Object.freeze([0.08, 0.062, 0.096]),
   bed: Object.freeze([0.03, 0.036, 0.032]),
   deep: Object.freeze([0.016, 0.031, 0.034]),
-  glow: Object.freeze([0.5, 0.56, 0.26]),
+  glow: Object.freeze([0.78, 0.66, 0.3]),
   sky: 1.05,
   lace: 14,
 });
@@ -426,7 +426,7 @@ vec3 refl=sky*F;
 // The sun's road: what each facet throws, the finest ones by their spread.
 float ag=sqrt(v*mix(1.,.5,smoothstep(120.,900.,L))+turn+.0009);
 // (Its own facets, untilted: a sun low before the eye lights the slopes that lean away.)
-vec3 Ns=normalize(vec3(-g.x,1.,-g.y));Ns=normalize(Ns+E*max(.004-dot(Ns,E),0.));vec3 glit=seaGGX(Ns,E,ag,${glsl(f0)});float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=1.+1.6*smoothstep(150.,1200.,L);float gk=mix(.8,3.2,1.-smoothstep(.1,.24,seaKey.y));glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);
+vec3 Ns=normalize(vec3(-g.x,1.,-g.y));Ns=normalize(Ns+E*max(.004-dot(Ns,E),0.));vec3 glit=seaGGX(Ns,E,ag,${glsl(f0)});float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=1.+3.4*smoothstep(150.,1200.,L);float gk=mix(.8,3.2,1.-smoothstep(.1,.24,seaKey.y));glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);
 glit*=1.-rockHides;
 refl*=1.-${glsl(shade)}*b;glit*=1.-${glsl(shade)}*b;
 // The water's own body: light gone down, scattered back up and dyed by its depth; the bed
@@ -436,7 +436,7 @@ vec3 thick=exp(-${vec(absorb)}*depth*2.4)*in_,body=mix(${vec(deep)},${vec(bed)},
 // Sun through a rearing crest: the thinner the lip, the brighter and greener.
 float rear=max(vBig.w,0.)+max(eta-.9,0.)*.22,through=pow(clamp(dot(normalize(V.xz),normalize(seaKey.xz)),0.,1.),3.);
 float face=smoothstep(-.02,.3,dot(gw*.7+g*.6,normalize(V.xz)));
-vec3 shine=seaKeyColor*(.35+.65*sunOn)*through*${vec(glow)}*.1*min(rear,1.6)*(.05+.95*face)*smoothstep(.3,1.9,eta);
+vec3 shine=seaKeyColor*(.35+.65*sunOn)*through*${vec(glow)}*.13*min(rear,1.6)*(.05+.95*face)*smoothstep(.3,1.9,eta);
 body+=shine;
 vec3 c=body*(1.-F)+refl+glit;
 // White water. What lies old on the bay, rolls down a front, trails a spilt crest, or
@@ -444,10 +444,10 @@ vec3 c=body*(1.-F)+refl+glit;
 float sf=0.;
 ${shore}
 vec3 q=in_<1.?seaBreak(vP):vec3(0.);float out_=1.-in_;
-float roll=A.z*in_,old=A.y*in_*.9;
-float away=1.-smoothstep(240.,700.,L),spill=q.y*out_*away;
+float roll=min(A.z*1.5,1.)*in_,old=pow(clamp(A.y,0.,1.),.68)*in_*.94;
+float away=1.-smoothstep(420.,1050.,L),spill=q.y*out_*away;
 roll=max(roll,spill*smoothstep(-4.,-.5,q.x)*(1.-smoothstep(1.5,6.,q.x)));
-old=max(old,spill*step(q.x,0.)*exp(-q.z/2.6)*.85);
+old=max(old,spill*step(q.x,0.)*exp(-q.z/3.8)*.9);
 // A few small caps where the chop gathers most.
 float cap=(1.-smoothstep(.30,.52,sa.w*mix(1.,sb.w,.8)))*smoothstep(.62,.8,slick)*out_*away;old=max(old,cap*.5);
 float wetEdge=.8+1.7*smoothstep(-.8,1.6,eta),rim=min(z,se);
@@ -543,6 +543,41 @@ export function fallSheets({ body, across, ring, run, level, heading, shape = FA
   geometry.setIndex(new BufferAttribute(index, 1));
   return geometry;
 }
+// Behind the sheets the closed curtain hid where the cliff opens under the lip: wet rock in
+// its own shade closes it, on the curtain's inner face, gone again a few feet below the brink.
+export function fallBacking({ body, across, ring, run }) {
+  const rows = 11,
+    position = new Float32Array(rows * across * 3),
+    fall = new Float32Array(rows * across * 4),
+    index = new Uint16Array((rows - 1) * (across - 1) * 6);
+  let k = 0;
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < across; c++) {
+      const i = r * across + c,
+        from = ((run + r) * ring + 2 * across + 1 - c) * 3;
+      position.set(body.subarray(from, from + 3), i * 3);
+      fall.set([(c / (across - 1)) * 2 - 1, r / (rows - 1), 0, 0], i * 4);
+      if (r === rows - 1 || c === across - 1) continue;
+      index.set([i, i + 1, i + across, i + 1, i + across + 1, i + across], k);
+      k += 6;
+    }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(position, 3));
+  geometry.setAttribute("aFall", new BufferAttribute(fall, 4));
+  geometry.setIndex(new BufferAttribute(index, 1));
+  return geometry;
+}
+const backingVertex = ({ level }) => `attribute vec4 aFall;
+varying vec3 vSeaW;varying vec4 vSlateClip,vF;varying float vSeaY;
+void main(){vec4 w=modelMatrix*vec4(position,1.);vSeaW=w.xyz;vF=aFall;vSeaY=modelMatrix[3].y+${glsl(level)};
+gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;}`;
+const backingFragment = ({ pars }) => `${pars}
+varying vec4 vF;
+void main(){
+float n=seaNoise(vec2(vF.x*5.,vSeaW.y*2.3))*.6+seaNoise(vec2(vF.x*17.,vSeaW.y*8.))*.4;seaSun=0.;
+vec3 c=vec3(.34,.27,.2)*(.45+n)*dot(seaLight(vec3(0.,1.,0.),0.),vec3(.2126,.7152,.0722));
+gl_FragColor=vec4(c,1.-smoothstep(.62,1.,vF.y+.3*(n-.5)));
+}`;
 export const fallVertex = ({ level }, { heading: [hx, hz], half }) => `uniform float seaTime;
 attribute vec4 aFall;varying vec3 vSeaW,vN;varying vec4 vSlateClip,vF;varying float vSeaY;
 float wave(float a,float b){return sin(a*2.1+b*1.7)+.6*sin(a*4.7-b*3.1+1.3);}
@@ -575,7 +610,7 @@ ${FALL.torn
   .join("\n")}
 D/=max(sqrt(W),.12)*1.5;
 // Whole at the brink, the water parts into clumps, ropes and shreds as it falls; its sides first.
-float a=abs(vF.x)/${glsl(half)},gone=mix(-1.1,.06,smoothstep(.0,.62,t))+.9*smoothstep(.55,1.02,a+.12*bend.x)*mix(.7,1.4,go);
+float a=abs(vF.x)/${glsl(half)},gone=mix(-1.1,.06,smoothstep(.0,.62,t))+.9*smoothstep(.55,1.02,a+.12*bend.x)*mix(.7,1.4,go)+1.5*smoothstep(.74,1.,a+.16*D);
 float body=(D-gone)*mix(2.4,3.4,go)*(1.-smoothstep(.93,1.04,a+.05*D));
 // Shreds let fall drops of their own about them.
 vec2 cell=vec2(q*15.,L*66.),ci=floor(cell),cf=fract(cell)-.5;float pick=seaHash(ci+floor(id));
@@ -591,7 +626,7 @@ seaSun=seaShadow(vSeaW,normalize(vN));
 float white=smoothstep(.16,.46,t+.16*D),inside=(1.-exp(-thick*1.4))/max(thick*1.4,1e-3);
 // Lit through as well as on: thin edges glow toward the sun, thick clumps take shade in their folds.
 vec3 lit=mix(seaLight(N,babelFlash.x*(1.-b)),seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b)),.35)*.5*mix(1.,.5,smoothstep(.2,1.5,thick)*(.6+.4*clamp(-D,0.,1.)))*(.8+.4*vF.z);
-lit=mix(lit,vec3(dot(lit,vec3(.2126,.7152,.0722))),.35);
+lit=mix(lit,vec3(dot(lit,vec3(.2126,.7152,.0722))),.6);
 vec3 thru=seaKeyColor*seaSun*(seaHG(dot(-seaKey,E),.6)*.42+.035)*inside;
 vec3 c=lit+thru;
 // Near the brink it is still clear water: dark, with the sky on it.
@@ -633,7 +668,7 @@ varying vec3 vSeaW;varying vec4 vSlateClip;varying float vSeaY,vFoot;varying vec
 ${bigGlsl()}
 void main(){
 float y0=modelMatrix[3].y+${glsl(level)},age=mod(seaTime-aStrike.x,aKind.z),turn=floor((seaTime-aStrike.x)/aKind.z);
-float luck=wHash(vec3(aKind.y*1.7,mod(turn,977.),4.2)),size=aStrike.w/${glsl(BURST.height)}*mix(.55,1.18,luck)*step(.12,luck);
+float luck=wHash(vec3(aKind.y*1.7,mod(turn,977.),4.2)),size=aStrike.w/${glsl(BURST.height)}*(aKind.y<2.5?mix(.8,1.12,luck):mix(.55,1.18,luck)*step(.12,luck));
 vec2 at=aStrike.yz,toward=normalize(at-cameraPosition.xz);
 float still=textureLod(wBayA,bayAt(at),1.).x;
 vFoot=still*.6;float flip=wHash(vec3(turn,aKind.y,9.1))>.5&&aKind.y>2.5?-1.:1.;
@@ -651,8 +686,8 @@ if(A<.004)discard;
 float b=slateBehindText(),thick=-log(1.-min(A,.985)),inside=(1.-exp(-thick))/max(thick,1e-3);
 vec3 E=normalize(cameraPosition-vSeaW);seaSun=seaShadow(vSeaW,vec3(0.,1.,0.));
 // Drops pass the sun on, forward most of all: thin edges burn, the thick heart takes the sky's light.
-vec3 sun=seaKeyColor*seaSun*(seaHG(dot(-seaKey,E),.72)*.3+.05)*mix(.22,1.,inside);
-float sY=dot(sun,vec3(.2126,.7152,.0722));sun*=1.35*(1.-exp(-sY/1.35))/max(sY,1e-4);
+vec3 sun=seaKeyColor*seaSun*(seaHG(dot(-seaKey,E),.72)*.34+.04)*mix(.12,1.,inside);
+float sY=dot(sun,vec3(.2126,.7152,.0722));sun*=1.15*(1.-exp(-sY/1.15))/max(sY,1e-4);
 vec3 c=.42*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))+sun;A*=smoothstep(-.5,1.5,vSeaW.y-vSeaY-vFoot+1.4*(seaNoise(vSeaW.xz*1.7+vCard.z*.05)-.5));
 gl_FragColor=vec4(c,min(A*1.05,1.)*(1.-.9*b));
 }`;
@@ -976,11 +1011,19 @@ export function createFilmWater({
         heading = sheet.slice(2),
         frame = { heading, half };
       foot = [plunge[0], plunge[1], ...heading, half];
+      const page = { ...lip, body: curtain.mesh.geometry.attributes.position.array };
+      veil(
+        "FilmFallsRock",
+        fallBacking(page),
+        {},
+        backingVertex(lent),
+        backingFragment(lent),
+        0.64,
+      );
       veil(
         "FilmFalls",
         fallSheets({
-          ...lip,
-          body: curtain.mesh.geometry.attributes.position.array,
+          ...page,
           level: lent.level,
           heading,
         }),

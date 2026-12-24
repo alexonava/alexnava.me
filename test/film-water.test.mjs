@@ -11,6 +11,7 @@ import {
   burstGeometry,
   createFilmWater,
   FALL,
+  fallBacking,
   fallSheets,
   FILM_WATER,
   filmSeaFragment,
@@ -135,6 +136,17 @@ test("the falls' sheets start at the brink and reach the sea", () => {
     if (aFall.getY(i) === 0) assert.ok(position.getY(i) > -1.5);
     if (aFall.getW(i) > 0.999) assert.ok(position.getY(i) < SEA.level);
   }
+  const backing = fallBacking({
+      ...geometry.userData.falls,
+      body: geometry.attributes.position.array,
+    }),
+    { array } = backing.attributes.position;
+  assert.ok(backing.index.array.every((i) => i < backing.attributes.position.count));
+  assert.ok(array.every(Number.isFinite));
+  assert.ok(
+    array.every((v, i) => i % 3 !== 1 || (v > -5 && v < 0.2)),
+    "just under the lip",
+  );
   falls.dispose();
 });
 

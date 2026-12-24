@@ -91,9 +91,9 @@ The 512px lossy albedo tile is sRGB and is normalized in the shader by its measu
 | `water-white.webp`   | 112,960 | 1872×1536 | high | Its white water: below half what is left of old foam, above it the rolling fronts |
 | `water-lace.webp`    |  81,624 | 1024×1024 | high | How long foam lasts at each place: its holes and borders, tiling                  |
 | `water-froth.webp`   | 177,386 | 1024×1024 | high | The foam's height, tiling                                                         |
-| `water-burst.webp`   |  57,598 | 2048×1536 | high | Two waves bursting on stone, 24 moments each                                      |
+| `water-burst.webp`   |  73,378 | 2048×1536 | high | Two waves bursting on stone, 24 moments each                                      |
 
-Together 773,626 bytes, fetched on the high tier alone after the reveal. The first five come from one run of a shallow-water solver over the page's own bay and stacks (`BAY`: 192 by 156 units, a 24-second loop fed by `SWELL`): a change to the cliffs, the stacks or the swell needs a new run. The wind's waves are not files: the card sums them each frame (`WIND`)
+Together 789,406 bytes, fetched on the high tier alone after the reveal. The first five come from one run of a shallow-water solver over the page's own bay and stacks (`BAY`: 192 by 156 units, a 24-second loop fed by `SWELL`): a change to the cliffs, the stacks or the swell needs a new run. The wind's waves are not files: the card sums them each frame (`WIND`)
 
 ## The sky's plates
 
