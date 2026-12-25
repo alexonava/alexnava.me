@@ -2869,13 +2869,20 @@ export const LINK_WAIT_MS = 12000;
 // A driver that has not met the program goes on compiling its own code in the background once
 // the link reports ready, and a first draw inside that time waits it out: 0.5 to 0.65 s after a
 // link of 5 s, on both NVIDIA's and AMD's drivers, on the cut to the first ground shot. So the
-// ground takes a slow link's program this share of the link's time later, within the
-// link's own wait. A program the driver keeps from an earlier visit links in a fraction of a
-// second and waits for nothing.
+// ground takes a slow link's program this share of the link's time later, but never past
+// `left`, the ms the tour's first cut still waits: a cut that is held for a moment beats one
+// over the placeholder ground. A program the browser keeps from an earlier visit links in a
+// fraction of a second and waits for nothing.
 const DRIVER_SHARE = 0.25;
-export function driverWait(linkMs) {
+export function driverWait(linkMs, left = LINK_WAIT_MS - linkMs) {
   if (!(linkMs > 800)) return 0;
-  return Math.max(0, Math.min(linkMs * DRIVER_SHARE, 2500, LINK_WAIT_MS - linkMs));
+  return Math.max(0, Math.min(linkMs * DRIVER_SHARE, 2500, left));
+}
+// When the tour's first cut stops waiting for a ground whose link `began`: LINK_WAIT_MS from
+// the reveal, less the frames a landing takes. A link begun later than that has its own wait.
+function cutDeadline(began) {
+  const shown = performance.getEntriesByName?.("babel:reveal", "mark").at(-1)?.startTime;
+  return (began - shown < LINK_WAIT_MS ? shown : began) + LINK_WAIT_MS - 500;
 }
 
 // The estate tufts (estate-ground-detail.js) on the film terrain: a blade
@@ -4939,7 +4946,8 @@ export function settleRoots(
       linked = state;
     };
     stand.userData.settled.then(() => {
-      const wait = driverWait(performance.now() - began);
+      const now = performance.now(),
+        wait = driverWait(now - began, cutDeadline(began) - now);
       if (wait) setTimeout(land, wait);
       else land();
     });
