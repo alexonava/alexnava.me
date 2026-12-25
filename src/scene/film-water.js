@@ -305,29 +305,31 @@ const TRAIL = 14;
 // The bay at this instant, from the two pictures about it: each moved along with its waves
 // to the instant between, so a breaking front slides on and never fades across. Its three pictures:
 // a, the level, the fronts' trace and the bed; b, the flow; c, the slope and how high it stood.
+// The level and the trace cost the most and two of the three hold them: "trace" works them out once.
 const bayFragment = (picture) => {
   const { box, columns, rows, level, speed, floor, rate } = BAY,
     [, , along, out] = box,
-    drawn = "vec3 drawn=bed<2.2?traced(p,wFrame):vec3(0.);",
-    level0 = "float e=at(p,go,f,i);",
+    known = "vec4 known=texelFetch(wTrace,ivec2(gl_FragCoord.xy),0);",
     // How steeply the water climbs.
     climb = `float e1=at(p+vec2(1.,0.),go,f,i),e2=at(p-vec2(1.,0.),go,f,i),e3=at(p+vec2(0.,1.),go,f,i),e4=at(p-vec2(0.,1.),go,f,i);
 vec2 grad=vec2(e1-e2,e3-e4)*.5;`,
     own = {
-      a: `${level0}${drawn}
-o=vec4(e,drawn.z,drawn.x,bed);`,
+      trace: `vec3 drawn=bed<2.2?traced(p,wFrame):vec3(0.);
+o=vec4(at(p,go,f,i),drawn.zxy);`,
+      a: `${known}
+o=vec4(known.xyz,bed);`,
       // (Toward where it runs: a front.)
       b: `${climb}
 vec2 u=mix(flow(p,i),flow(p,i+1.),f),way=vec2(-u.y,u.x);float pace=length(way);
 float front=max(-dot(grad,way/max(pace,.05)),0.)*smoothstep(.6,2.2,pace);
 o=vec4(${glsl(TX)}*u.x-${glsl(NX)}*u.y,${glsl(TZ)}*u.x-${glsl(NZ)}*u.y,front,pace);`,
       // How high the water has stood here of late, falling as it drains.
-      c: `${level0}${climb}${drawn}
-float high=e;for(int k=0;k<${TRAIL};k++){float j=floor(wFrame-.5-float(k));high=max(high,plain(wLevel,p,j)*${glsl(level[1])}-${glsl(level[0] * level[1])}-(float(k)+.5)*${glsl(0.42 / rate)});}
-o=vec4(${vec([NX, NZ])}*grad.x+${vec([TX, TZ])}*grad.y,high,drawn.y);`,
+      c: `${known}${climb}
+float high=known.x;for(int k=0;k<${TRAIL};k++){float j=floor(wFrame-.5-float(k));high=max(high,plain(wLevel,p,j)*${glsl(level[1])}-${glsl(level[0] * level[1])}-(float(k)+.5)*${glsl(0.42 / rate)});}
+o=vec4(${vec([NX, NZ])}*grad.x+${vec([TX, TZ])}*grad.y,high,known.w);`,
     }[picture];
   return `${HEAD}
-out vec4 o;uniform sampler2D wLevel,wInshore,wAlong,wFloor;uniform float wFrame;
+out vec4 o;uniform sampler2D wLevel,wInshore,wAlong,wFloor,wTrace;uniform float wFrame;
 // A smooth cubic read of a picture's cell: 8-bit steps never show in a mirror.
 vec4 cell(vec2 p,float f){p=clamp(p,vec2(1.5),vec2(${glsl(out - 1.5)},${glsl(along - 1.5)}));f=mod(f,${glsl(columns * rows)});
 return vec4(p+vec2(mod(f,${glsl(columns)}),floor(f/${glsl(columns)}))*vec2(${glsl(out)},${glsl(along)}),0.,0.);}
@@ -797,8 +799,11 @@ export function createWaterPasses(renderer, maps) {
       wFloor: { value: maps.floor },
       wFrame: { value: 0 },
     },
-    bay = (picture) => ({
-      target: target(BAY.box[3] * 2, BAY.box[2] * 2, { repeat: false, anisotropy: 4 }),
+    bayMap = () => target(BAY.box[3] * 2, BAY.box[2] * 2, { repeat: false, anisotropy: 4 }),
+    // (Read by the next two alone, a texel at a time.)
+    trace = bayMap(),
+    bay = (picture, target = bayMap()) => ({
+      target,
       material: sheet.material(bayFragment(picture), seen),
     }),
     // The beach's run-up at this instant; with no beach (a test's own maps) there is none.
@@ -836,8 +841,11 @@ export function createWaterPasses(renderer, maps) {
     anisotropy: 8,
     colorSpace: NoColorSpace,
   });
-  fronts.texture.generateMipmaps = false;
-  fronts.texture.minFilter = LinearFilter;
+  for (const { texture } of [fronts, trace]) {
+    texture.generateMipmaps = false;
+    texture.minFilter = LinearFilter;
+  }
+  seen.wTrace = { value: trace.texture };
   // The maps made once: the foam's, and those that come as grey planes.
   const draws = [
     { into: foam, fragment: FOAM, uniforms: { wTile: { value: maps.foam } } },
@@ -892,7 +900,7 @@ export function createWaterPasses(renderer, maps) {
       uniforms: { wTile: { value: maps.river } },
     });
   }
-  const passes = Object.values(live);
+  const passes = [bay("trace", trace), ...Object.values(live)];
   let last = null;
   return {
     textures: {
