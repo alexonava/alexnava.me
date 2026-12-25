@@ -1144,7 +1144,7 @@ export function createFilmWater({
             .replace("filmTide=filmTideAt(vW.xz);", "filmTide=vec2(poolAt(vW.xz),.35);")
             .replace(
               "float hs=vW.y-vSeaY;",
-              `c*=vec3(${BLOCKS.dim.join()});c+=vec3(.075,.052,.036)*exp(-dot(c,vec3(.2126,.7152,.0722))/.05);$&`,
+              `c*=vec3(${BLOCKS.dim.join()});c+=vec3(.115,.078,.052)*exp(-dot(c,vec3(.2126,.7152,.0722))/.05);$&`,
             ),
           extensions: { derivatives: true },
         }),

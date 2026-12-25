@@ -73,17 +73,21 @@ vec3 R=reflect(V,N);R.y=abs(R.y)+.01;float s=sqrt(v),F=.02+.98*pow(1.-ne,5.*exp(
 vec3 B=refract(V,N,.75);float run=min(length(B.xz)/max(-B.y,.2),1.4);vec2 way=normalize(B.xz+1e-6)*run;way=vec2(dot(way,up),dot(way,ac));
 float D1=max(-riverHeight(texture2D(rForm,riverUv(at+way*D0*.8))),0.),D=mix(D0,D1,.6*smoothstep(0.,.12,D0));
 vec4 bed=texture2D(rBed,riverUv(at+way*D));vec3 stone=bed.rgb*bed.rgb;
+// (Moving water blurs what lies under it and dyes it brown: the deeper, the less one stone stands out from the next.)
+{vec3 broad=textureLod(rBed,riverUv(at+way*D),4.2).rgb;float deep=smoothstep(.03,.34,D0);stone=mix(stone,broad*broad,.8*deep);stone=mix(stone,vec3(dot(stone,vec3(.2126,.7152,.0722)))*vec3(1.30,.97,.70),.8*deep);}
 // (Its sun was laid for a sun fourteen degrees up; a lower one gives it less.)
 float share=bed.a*.8*min(seaKey.y/.242,1.4),keepSun=seaSun;vec3 key=seaKeyColor*.36*seaSun;seaSun=0.;vec3 sky3=landLight(vec3(0.,1.,0.),P,sky,lampOn);seaSun=keepSun;
 // The evening's gold, not the clouds' violet: as film-plain.js lights its ground.
 sky3=mix(sky3,vec3(dot(sky3,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75);
 vec4 cz=texture2D(wSlopeC,vec2(w.x,w.y*.6)/3.7+vec2(t*.013,0.));float net=mix(1.,.45+.95*pow(clamp(1.8-cz.w,0.,1.7),3.),smoothstep(.08,.4,D)*near);
 float path=D*sqrt(1.+run*run);vec3 gone=exp(-path*vec3(.70,.62,.88));
-vec3 body=stone*mix(.55,1.5,smoothstep(0.,.24,D0))*mix(1.,.74,smoothstep(0.,.1,D))*(sky3+key*share*net)*gone+vec3(.030,.040,.036)*(sky3+key*.2)*(1.-gone);
+vec3 body=stone*mix(.55,1.5,smoothstep(0.,.24,D0))*mix(1.,.74,smoothstep(0.,.1,D))*(sky3+key*share*net)*gone+vec3(.036,.034,.030)*(sky3+key*.2)*(1.-gone);
 body*=mix(1.,mix(.45,.74,smoothstep(.2,.6,E.y)),coastStudy);
 vec3 refl=mirrored(P,normalize(R),.08+1.0*s);F=min(F*(1.+1.5*down*smoothstep(.02,.30,dot(g,E.xz))),1.);
-vec3 glit=seaGGX(N,E,sqrt(v+mix(.0010,.0050,down)),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));{float gk=mix(2.6,.85,down);glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);}glit*=mix(.35,1.,still)*mix(.12,1.,whole);
-vec3 water=body*(1.-F)+(refl*F*(1.-smoothstep(.1,.7,gY))*mix(.35,1.,smoothstep(.02,.22,D0))*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(11.5,9.4,6.0),down),coastStudy)+glit)*(1.-.35*b);
+vec3 glit=seaGGX(N,E,sqrt(v+mix(.0010,.0050,down)),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));{float gk=mix(1.1,.42,down);glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);glit=mix(glit,vec3(dot(glit,vec3(.2126,.7152,.0722))),.35);}
+// Over the lip every stream bends at its own place, so the light there is torn into threads, never one bar.
+float thread=mix(1.,.10+1.25*smoothstep(.40,.72,seaNoise(vec2(at.y*3.1+.5*seaNoise(vec2(at.x*2.,t*.8)),t*.7))*.5+seaNoise(vec2(at.y*8.7,at.x*.9-t*1.6))*.5),down);glit*=thread;glit*=mix(.35,1.,still)*mix(.12,1.,whole);
+vec3 water=body*(1.-F)+(refl*F*(1.-smoothstep(.1,.7,gY))*mix(.35,1.,smoothstep(.02,.22,D0))*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(6.2,5.4,4.0)*thread,down),coastStudy)+glit)*(1.-.35*b);
 // The banks: the same picture dry, dark and shining where the water keeps it wet.
 vec4 dry=texture2D(rBed,uv);float damp=exp(-max(z0,0.)/.09)*.6+.4*exp(-max(riverHeight(wide),0.)/.20);
 vec3 sand=dry.rgb*dry.rgb*mix(vec3(1.),vec3(.60,.585,.58),damp)*(sky3+key*dry.a*.8*min(seaKey.y/.242,1.4))*.74;
