@@ -70,6 +70,8 @@ export const riverMain = `{
 vec2 at=riverPlace(),up=normalize(vFlow.xy+1e-6),ac=vec2(-up.y,up.x),uv=riverUv(at);
 vec4 form=texture2D(rForm,uv),wide=texture2D(rForm,uv,3.);vec2 ck=texture2D(rClock,uv).rg;
 float day=smoothstep(.10,.22,seaKey.y),z0=riverHeight(form),near_=at.x-${f(RIVER.lip)},t=seaTime,D0=max(-z0,0.),still=smoothstep(0.,.30,D0),lip_=smoothstep(-1.2,2.8,near_);
+// (Its picture's banks run too straight: gravel spits stand out from them into the shallows.)
+{float spit=.52*seaNoise(p*.62+21.)+.31*seaNoise(p*1.7+4.)+.17*seaNoise(p*5.3);z0+=1.5*smoothstep(.40,.66,spit)*smoothstep(1.9,4.,abs(at.y)+.9*(spit-.5))*(1.-smoothstep(-.02,.15,z0))*smoothstep(1.,4.,near_);D0=max(-z0,0.);still=smoothstep(0.,.30,D0);}
 // Seconds this place's water still has to the lip. (Of the solved current's own lead and lag it keeps a part:
 // all of it would draw whatever lies on the water out into long smears beside the slack banks.)
 float tau=riverClock(max(near_,-3.))+(ck.x*4.-1.)*${f(RIVER_RIPPLES.drift)},name=at.y+(ck.y*2.-1.)*${f(RIVER_RIPPLES.drift)},slow=mix(.5,1.,clamp(near_,0.,14.)/14.);
@@ -115,7 +117,9 @@ vec3 c2=mix(sand,water,wetIn);
 float A=form.a*form.a;A*=mix(.55,1.35,(boil-.45)/.9);
 // (And where it bends over the lip the streams tear into white, the falls' own beginning.)
 A=max(A,(1.-smoothstep(-1.4,2.2,near_))*(.12+.66*smoothstep(.38,.70,seaNoise(vec2(at.y*2.3+3.,(tau+t)*1.7))*.6+seaNoise(vec2(at.y*6.1,(tau+t)*2.9))*.4)));
-vec2 torn=vec2(seaNoise(w*vec2(2.1,1.3)),seaNoise(w.yx*vec2(1.7,2.4)+5.))-.5,fu=vec2((name+torn.x*.22)/${f(RIVER.foam[0])},(tau+t+torn.y*.16)/${f(RIVER.foam[1])}),fm=texture2D(rFoam,fu,.4).rg;float rank=.5+.5*fm.r+.16*(seaNoise(w*vec2(5.3,3.1))-.5);
+vec2 torn=vec2(seaNoise(w*vec2(2.1,1.3)),seaNoise(w.yx*vec2(1.7,2.4)+5.))-.5,fu=vec2((name+torn.x*.22)/${f(RIVER.foam[0])},(tau+t+torn.y*.16)/${f(RIVER.foam[1])}),fm=texture2D(rFoam,fu*2.3+.37,-.5).rg;
+// (Broad streams only say where it gathers; what is seen of them is thin threads and torn bubbles.)
+float rank=.5+.17*texture2D(rFoam,fu,1.).r+.38*fm.r+.36*(texture2D(rFoam,fu*vec2(5.1,3.3)+.61,-.5).r-.1)+.16*(seaNoise(w*vec2(5.3,3.1))-.5);
 float white=smoothstep(1.-A-.30,1.-A+.36,rank)*smoothstep(.006,.08,A)*wetIn;
 white=mix(white,A*.8*wetIn,smoothstep(.06,.4,fp));
 vec3 froth=(sky3*.62+key*min(seaKey.y/.242,1.)*.242*2.2*fm.g*fm.g*2.*.75)*vec3(1.,.985,.97)*(.55+.45*smoothstep(.55,1.,rank))*(1.-.5*b);
@@ -123,7 +127,7 @@ c2=mix(c2,froth*1.2,white*.85);
 float keep_=1.-smoothstep(.10,.42,riverHeight(wide)+.62*(seaNoise(p*.8+9.)-.42)+.30*(seaNoise(p*2.9)-.5)+.16*(seaNoise(p*9.)-.5));
 // (Its surface ends at a cut edge on the cliff's side, where no skin lies: there it runs out in wet earth.)
 vec3 earth=vec3(.098,.072,.053)*clamp(dot(dry.rgb*dry.rgb,vec3(3.1)),.3,1.9)*(.8+.4*seaNoise(p*3.))*(sky3+key*dry.a*.5);
-if(vFlow.w>.5&&vFlow.w<1.5&&at.y>0.){float rim_=smoothstep(.05,.75,vRiver.w+.5*(seaNoise(p*2.3)-.5)+.25*(seaNoise(p*7.)-.5));c2=mix(earth*mix(.6,1.,rim_),c2,rim_);}
+if(vFlow.w>.5&&vFlow.w<1.5&&at.y>0.){float rim_=smoothstep(.05,.75,vRiver.w-.35+1.7*(seaNoise(p*.62+4.)-.5)+.9*(seaNoise(p*1.7+8.)-.5)+.35*(seaNoise(p*6.)-.5));c2=mix(earth*mix(.6,1.,rim_),c2,rim_);}
 if(vFlow.w<.5&&at.y>0.)c2=mix(c2,earth*.72,1.-wetIn);
 keep_=max(keep_,wetIn);
 // (Over the lip the sheet thins out where the plain river's does.)
