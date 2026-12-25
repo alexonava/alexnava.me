@@ -206,7 +206,9 @@ ${weather}
 // Between the wind's own crests the film's water bares stone under that level: wet, never a bar of foam.
 hs-=filmHeave(vW.xz);
 float fp=l*length(fwidth(v))/max(-v.y,.01);
-if(hs<.4){seaSun=seaShadow(vec3(vW.x-1.2*v.x,vSeaY,vW.z-1.2*v.z),vec3(0.,1.,0.));c=filmLap(c,vW.xz,-4.*max(hs,0.)+3.5*tidal*max(-hs,0.),normalize(v.xz+1e-6)*fp,fp*max(-v.y,.01),b);}
+if(hs<.4){vec3 bare=c;seaSun=seaShadow(vec3(vW.x-1.2*v.x,vSeaY,vW.z-1.2*v.z),vec3(0.,1.,0.));c=filmLap(c,vW.xz,-4.*max(hs,0.)+3.5*tidal*max(-hs,0.),normalize(v.xz+1e-6)*fp,fp*max(-v.y,.01),b);
+// (From above, over the fault, a trough of that water leaves the foot in the open: its foam went with it.)
+c=mix(c,min(c,bare),tidal*day);}
 ${limit}
 gl_FragColor=vec4(c,LAYER);
 }`;
