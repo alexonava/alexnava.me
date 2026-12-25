@@ -131,6 +131,9 @@ export const HORIZON_AIR_UNIFORM = { value: new Vector3() };
 // stacks a limit of its own under it; only the text's knees do.
 export const HIGHLIGHT = Object.freeze({ shown: 0.84, white: 0.94, from: 0.55 });
 export const HIGHLIGHT_UNIFORM = { value: new Vector2(1, 1) };
+// How far the breaks of the evening's cloud part the coast's land into gold and shade in the shot
+// on screen (coast-river.js LAND_EVENING; a look's `clouds`, 0 to 1), set with its tone.
+export const CLOUD_BREAK_UNIFORM = { value: 0 };
 export const HIGHLIGHT_GLSL = `uniform vec2 babelLimit;
 vec3 filmLimit(vec3 c,float top){float p=dot(c,vec3(.2126,.7152,.0722)),a=${HIGHLIGHT.from.toFixed(2)}*top;return p>a?c*((a+(top-a)*(1.-exp((a-p)/(top-a))))/p):c;}`;
 // The limits a tone [exposure, contrast, mid] sets, as scene light: [lit surfaces, white water].
@@ -154,6 +157,7 @@ export function applyShotTone(look) {
     ),
   );
   HIGHLIGHT_UNIFORM.value.set(...highlightLimits(value.toArray(), look?.limit));
+  CLOUD_BREAK_UNIFORM.value = look?.clouds ?? 0;
   return value.toArray().join() !== before;
 }
 applyShotTone(null);

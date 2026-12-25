@@ -36,6 +36,19 @@ export const COAST_RIVER = Object.freeze({
   body: Object.freeze([0.034, 0.03, 0.025]),
   // The stone: the picture's grey (its square, over 1.9) in the shelf's own colour.
   stone: Object.freeze([0.43, 0.322, 0.238]),
+  // Over the fault looks down on the lip: there blocks of the ledge stand in it and part the water, which dips
+  // between them. Each block: feet up the course and across it, its half sizes, its height over the water, its turn.
+  blocks: Object.freeze([
+    Object.freeze([4.15, -1.9, 0.5, 0.72, 0.42, 0.5]),
+    Object.freeze([5.95, 0.2, 0.62, 0.85, 0.5, -0.5]),
+    Object.freeze([6.45, 1.35, 0.36, 0.45, 0.26, 0.9]),
+    Object.freeze([7.7, 2.85, 0.75, 0.7, 0.55, 0.3]),
+  ]),
+  // The lip runs slantwise: feet up the course in its middle, and how that grows across it.
+  slant: Object.freeze([5.05, 0.7]),
+  // How far the water dips between them, feet, and over how much of the course: no more than the falls' run has, for the
+  // ground's own water beside it lies still and would stand through the skin.
+  spill: Object.freeze([0.55, 0.9]),
   // How dark the river turns behind the text.
   text: 0.9,
 });
@@ -50,7 +63,7 @@ export const COAST_RIVER = Object.freeze({
 export const COAST_SHELF = Object.freeze({
   side: 28,
   along: Object.freeze([0.8601, -0.5101]),
-  full: 1.3,
+  full: 1.6,
   tone: Object.freeze([1.72, 1.02, 0.72]),
   open: Object.freeze([0.2, 1.4, 0.35, 0.24]),
   low: Object.freeze([1.26, 0.8, 0.59, 1.1]),
@@ -62,6 +75,31 @@ export const COAST_SHELF = Object.freeze({
     high: Object.freeze([0.13, 0.32, 0.18]),
     balanced: Object.freeze([0.26, 0.6, 0.34]),
   }),
+});
+
+// The evening's light on that stone. sky, sun: the colour of what the open sky gives it and of what the low
+// sun adds, which is what the stone holds over `open`: so shade is violet and light is gold; `plain`: the shade's
+// colour where no cloud stands (The falls), and the share of violet it still takes. shade: the
+// share of the sun's part a cloud leaves; more: what a break in it adds, as the eye that is used to the shade sees it. pools: where the sun comes through over the fault, feet along it and out
+// (ocean.js coastDistance()'s own axes) and half their size; all else lies under the cloud, the land behind
+// the name with it. torn: how far, over how many feet, their edges wander.
+export const LAND_EVENING = Object.freeze({
+  open: 0.2,
+  sky: Object.freeze([1.27, 1.1, 1.3]),
+  sun: Object.freeze([2.12, 1.15, 0.5]),
+  plain: 0.15,
+  shade: 0.17,
+  more: 0.95,
+  pools: Object.freeze([
+    Object.freeze([-92, 121, 34, 12]),
+    Object.freeze([-43, 98, 14, 10]),
+    Object.freeze([-28, 107, 9, 5]),
+    // An upright phone's foreground.
+    Object.freeze([-33, 95, 5.5, 4.5]),
+    Object.freeze([-7, 118, 17, 13]),
+    Object.freeze([-17, 99, 8, 6]),
+  ]),
+  torn: Object.freeze([0.85, 13, 4.1]),
 });
 
 const f = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(+v.toFixed(6))),
@@ -262,7 +300,21 @@ export function coastRiverBox(riverPoint, from, shape = COAST_RIVER) {
   return box;
 }
 
-export const coastRiverVertex = (level) => `uniform float coastStudy,waterOn;
+// How far the water dips at a place of the world (x, z) as it leaves the ledge between the lip's blocks, feet, in the
+// shot that looks down on it: the same for all that is drawn there, the run, this skin and the falling sheet.
+export function lipDipGlsl(riverPoint, shape = COAST_RIVER) {
+  const [middle, across] = shape.slant,
+    at = shape.start + middle,
+    [x, z] = riverPoint(at),
+    [ax, az] = riverPoint(at - 2),
+    [bx, bz] = riverPoint(at + 2),
+    l = Math.hypot(bx - ax, bz - az),
+    [dx, dz] = [(bx - ax) / l, (bz - az) / l];
+  return `uniform float coastClouds;
+float lipDip(vec2 p){if(coastClouds<=0.)return 0.;p-=${vec([x, z])};float a=dot(p,${vec([-dz, dx])});return coastClouds*${f(shape.spill[0])}*(1.-smoothstep(0.,${f(shape.spill[1])},dot(p,${vec([dx, dz])})-${f(across)}*a))*(.5+.3*sin(a*1.9+.6)+.2*sin(a*4.3+2.));}`;
+}
+export const coastRiverVertex = (level, dip) => `uniform float coastStudy,waterOn;
+${dip}
 attribute vec4 aRiver;
 attribute vec2 aWay;
 varying vec3 vW,vN;
@@ -271,21 +323,41 @@ varying vec2 vWay;
 varying float vSeaY;
 void main(){
 vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=mat3(modelMatrix)*normal;vRiver=aRiver;vWay=aWay;vSeaY=modelMatrix[3].y+${f(level)};
+w.y-=lipDip(w.xz);
 gl_Position=projectionMatrix*viewMatrix*w*step(.5,coastStudy*waterOn);vSlateClip=gl_Position;
 }`;
 
 const riverPlace = (shape = COAST_RIVER) => {
   const edge = f(shape.size[1] / 2 - 0.15);
   return `vec2 riverUv(vec2 at){at.x=${f(shape.turn)}-abs(at.x-${f(shape.turn)});at.y=(${edge}-abs(${edge}-abs(at.y)))*sign(at.y);return at/${vec(shape.size)}+vec2(0.,.5);}
-float riverHeight(float v){return v*${f(shape.height[0])}+(${f(shape.height[1])});}`;
+float riverHeight(float v){return v*${f(shape.height[0])}+(${f(shape.height[1])});}
+// The lip's own blocks at a place: their height over the water, and how far off the nearest stands, in its sizes.
+vec2 lipBlocks(vec2 at){vec2 o=vec2(-1.,9.);if(at.x>9.5)return o;at+=.13*vec2(sin(at.y*5.1+1.),sin(at.x*6.3+2.))+.05*sin(at.yx*13.);
+${shape.blocks
+  .map(
+    ([u, a, ru, ra, h, turn]) =>
+      `{vec2 q=at-${vec([u, a])};q=abs(vec2(q.x*${f(Math.cos(turn))}+q.y*${f(Math.sin(turn))},q.y*${f(Math.cos(turn))}-q.x*${f(Math.sin(turn))})/${vec([ru, ra])});float r=pow(q.x*q.x*q.x+q.y*q.y*q.y,.3333);o=vec2(max(o.x,${f(h)}*min(2.6*(1.-r),1.-.25*q.x-.2*q.y)),min(o.y,r));}`,
+  )
+  .join("\n")}
+return o;}`;
 };
+
+// The plateau's stone at a place, by its light on the level (its hue the slab's own); how much of the sun comes
+// through the cloud there; and a stone's light in the evening's two colours. Needs seaNoise().
+export const landGlsl = (shelf = COAST_SHELF, evening = LAND_EVENING) => `uniform float coastClouds;
+vec3 slabLight(vec2 xz,float bias){const vec2 D=${vec(shelf.along)};xz/=${f(shelf.side)};vec3 s=texture2D(waterSlabs,vec2(dot(xz,D),dot(xz,vec2(-D.y,D.x))),bias).rgb;return s*s*${f(shelf.full)};}
+float cloudBreak(vec2 xz){if(coastClouds<=0.)return 1.;vec2 p=vec2(dot(xz,vec2(-.8660254,.5)),dot(xz,vec2(.5,.8660254)));
+float v=0.;${evening.pools.map(([s, n, a, b]) => `{vec2 q=(p-vec2(${f(s)},${f(n)}))/vec2(${f(a)},${f(b)});v=max(v,1.6-.6*dot(q,q)-.4*length(q));}`).join("")}
+v+=${f(evening.torn[0])}*(.68*seaNoise(p/${f(evening.torn[1])}+3.7)+.32*seaNoise(p/${f(evening.torn[2])}+8.3)-.5)*1.6;return mix(1.,smoothstep(.15,1.05,v),coastClouds);}
+vec3 eveningOn(vec3 light,float sun){float y=dot(light,vec3(.2126,.7152,.0722)),over=max(y-${f(evening.open)},0.);
+return light/max(y,1e-3)*(mix(${vec(shelf.tone)},${vec(evening.sky)},max(coastClouds,${f(evening.plain)}))*(min(y,${f(evening.open)})+${f(evening.shade)}*(1.-sun)*over)+${vec(evening.sun)}*(1.+${f(evening.more)}*coastClouds)*over*sun);}`;
 
 // The plateau's slabs and the river's banks: one stone, one light. aRiver as their geometries leave it.
 export const coastShelfVertex = (
   level,
   tier = "high",
 ) => `#define waterCell ${tier === "high" ? "2.6" : "2.8"}
-uniform float coastStudy,waterOn;
+uniform float coastStudy,waterOn,coastClouds;
 uniform sampler2D waterRiver;
 attribute vec4 aRiver;
 attribute vec2 aWay;
@@ -293,7 +365,7 @@ varying vec3 vW,vN;
 varying vec4 vSlateClip,vRiver;
 varying float vSeaY,vLift;
 ${riverPlace()}
-float bankAt(vec2 at){return max(riverHeight(textureLod(waterRiver,riverUv(at),waterCell).b),-.3);}
+float bankAt(vec2 at){float h=max(riverHeight(textureLod(waterRiver,riverUv(at),waterCell).b),-.3);return coastClouds>.5?max(h,lipBlocks(at).x):h;}
 void main(){
 vN=vec3(0.,1.,0.);vLift=1.;vec4 w=modelMatrix*vec4(position,1.);
 // Under the water nothing of it is drawn: there the sheet stays near its edge.
@@ -312,37 +384,39 @@ varying float vLift;
 varying vec3 vW,vN;
 varying vec4 vRiver;
 ${riverPlace(shape)}
+${landGlsl(shelf)}
 void main(){
 float b=slateBehindText(),l=length(vW-cameraPosition),day=smoothstep(.14,.18,seaKey.y);vec3 V=(vW-cameraPosition)/l;
-const vec2 D=${vec(shelf.along)};
-vec2 p=vW.xz/${f(shelf.side)};p=vec2(dot(p,D),dot(p,vec2(-D.y,D.x)));
-float slab=texture2D(waterSlabs,p,-.4).r;slab*=slab*${f(shelf.full)};
-float light=slab,bedSun=1.,shown=1.,damp=0.,rag=.5*seaNoise(vW.xz/7.+2.)+.3*seaNoise(vW.xz/2.3+5.)+.2*seaNoise(vW.xz/.7+9.)-.5;
+vec3 own=slabLight(vW.xz,-.4);float slab=dot(own,vec3(.2126,.7152,.0722));own/=max(slab,1e-3);
+float cloud=cloudBreak(vW.xz),light=slab,bedSun=1.,shown=1.,damp=0.,rag=.5*seaNoise(vW.xz/7.+2.)+.3*seaNoise(vW.xz/2.3+5.)+.2*seaNoise(vW.xz/.7+9.)-.5;
 shown-=smoothstep(${f(shelf.soil[0])},${f(shelf.soil[1])},vRiver.w+rag*${f(shelf.soil[2])});shown=smoothstep(.25,.75,shown+(seaNoise(vW.xz/.13)-.5)*.5*(1.-smoothstep(25.,70.,l)));
 if(vRiver.z>.5){vec2 at=vRiver.xy,uv=riverUv(at);vec4 bed=texture2D(waterRiver,uv,-.4);float z0=riverHeight(bed.b),side=abs(at.y);
-if(vLift<-.03||vRiver.w<.8+.6*rag)discard;z0=max(z0,vLift);
+float block=coastClouds>.5?smoothstep(-.02,.05,lipBlocks(at).x):0.;if(vLift<-.03||(vRiver.w<.8+.6*rag&&block<.5))discard;z0=max(z0,vLift);
 // The picture's stone and sun, as the square's light was made of them.
 float sun=.9*bed.g*bed.g;bedSun=textureLod(waterRiver,uv,3.).g;bedSun*=bedSun;light=mix(bed.r*bed.r/${f(1.9 * 0.32)}*(${f(shelf.open[0])}+${f(shelf.open[1])}*min(sun,${f(shelf.open[3])})+${f(shelf.open[2])}*max(sun-${f(shelf.open[3])},0.)),slab,smoothstep(${f(shelf.bank[0] - 2 * shelf.bank[1])},${f(shelf.bank[0] - shelf.bank[1])},side));
+light=mix(light,.62*(.7+.6*seaNoise(vW.xz*2.7)),block);bedSun=mix(bedSun,1.,block);
 shown*=(1.-smoothstep(${f(shelf.bank[0] - shelf.bank[1] * 0.6)},${f(shelf.bank[0] - shelf.bank[1] * 0.25)},side+rag*.7))*(1.-smoothstep(${f(shelf.bank[2] - 3)},${f(shelf.bank[2] - 0.5)},at.x+rag*3.));
 // The river keeps its edge wet: dark, with the sky in it, up to where it laps and splashes.
 float lap=.10+.12*seaNoise(vec2(at.x*1.1,at.y*.4+3.));damp=1.-smoothstep(lap*.5,lap*2.2,z0+.05*(seaNoise(vW.xz*4.3)-.5));}
 
 if(shown<.004)discard;
 // A broken face has the beds' own lines and the sun by its lean; the picture, seen from above, would run down it.
-vec3 F=normalize(vN);float wall=vRiver.z*(1.-smoothstep(.72,.93,F.y));
+vec3 F=normalize(vN);float wall=vRiver.z*(1.-smoothstep(.78,.96,F.y));
 if(wall>0.){float beds=.6*seaNoise(vec2(dot(vW.xz,vec2(.8,.6))*.7,vW.y*9.))+.4*seaNoise(vec2(dot(vW.xz,vec2(.6,-.8))*3.1,vW.y*21.));
 light=mix(light,(${f(shelf.open[0])}+.62*max(dot(F,normalize(seaKey.xyz)),0.)*smoothstep(.02,.1,bedSun))*(.55+.75*beds),wall);}
 // The pale stone about it lights a bank's shade; what is seen of the ground between its pieces is wet and dark.
 if(vRiver.z>.5)light+=.09*exp(-light/.1);else damp=(1.-smoothstep(4.,5.2,abs(vRiver.y)))*(1.-smoothstep(${f(shelf.bank[2] - 3)},${f(shelf.bank[2])},vRiver.x));
 // Under the low sun it has the shade's light, and the evening's.
-vec3 c=mix(${vec(shelf.low.slice(0, 3))}*pow(light,${f(shelf.low[3])}),${vec(shelf.tone)}*light,day);
+vec3 c=mix(${vec(shelf.low.slice(0, 3))}*mix(vec3(1.),own,.5)*pow(light,${f(shelf.low[3])}),eveningOn(own*light,cloud),day);
 c*=mix(vec3(1.),${gold},day*smoothstep(.12,.6,dot(c,vec3(.2126,.7152,.0722))));
-c*=mix(1.,${breaks},day*(1.-b));
+c*=mix(1.,${breaks},day*(1.-b)*(1.-coastClouds));
 float close=1.-smoothstep(${f(near[0])},${f(near[1])},l);
 if(close>0.){vec2 q=vW.zx/${f(tile)};
-if(coastAlbedoOn>.5){vec3 a=texture2D(coastAlbedo,q).rgb/${mean};a=mix(vec3(dot(a,vec3(.2126,.7152,.0722))),a,.3);c*=mix(vec3(1.),clamp(a,vec3(.5),vec3(1.8)),${f(grain)}*close*(1.-.6*b));}
-if(coastDetailOn>.5){vec2 g=texture2D(coastDetail,q).rg*2.-1.;c*=clamp(1.+.5*close*(1.-.6*b)*dot(vec3(g.y,0.,g.x),normalize(seaKey.xyz)),.55,1.6);}}
+if(coastAlbedoOn>.5){vec3 a=texture2D(coastAlbedo,q).rgb;if(wall>0.)a=mix(a,texture2D(coastAlbedo,vec2(vW.y,dot(vW.xz,vec2(.8,.6)))/${f(tile)}).rgb,wall);a/=${mean};a=mix(vec3(dot(a,vec3(.2126,.7152,.0722))),a,.3);c*=mix(vec3(1.),clamp(a,vec3(.5),vec3(1.8)),${f(grain)}*close*(1.-.6*b));}
+if(coastDetailOn>.5){vec2 g=texture2D(coastDetail,q).rg*2.-1.;c*=clamp(1.+.5*close*(1.-wall)*(1.-.6*b)*dot(vec3(g.y,0.,g.x),normalize(seaKey.xyz)),.55,1.6);}}
 c*=mix(vec3(1.),vec3(.5,.49,.5),damp);
+// Where it goes under, the water keeps it black: no sunlit thread along the waterline.
+if(vRiver.z>.5)c*=mix(.28,1.,smoothstep(-.03,.07,vLift));
 if(damp>0.){vec3 R=reflect(V,vec3(0.,1.,0.));R.y=abs(R.y)+.02;c+=seaEnv(normalize(R),.35)*${dusk}*(.02+.5*pow(1.-max(-V.y,0.),5.))*damp*smoothstep(.1,.5,light)*(1.-.7*b);}
 c*=1.+babelFlash.x*(1.-b)*2.5;
 c=filmLimit(c,babelLimit.x);
@@ -362,13 +436,15 @@ export const coastRiverFragment = (
   { pars, dusk, air },
   shape = COAST_RIVER,
   shelf = COAST_SHELF,
+  evening = LAND_EVENING,
 ) => `${pars}
 uniform float riverFlow;
-uniform sampler2D waterWaves,waterFoam,waterRiver,waterRiverRun;
+uniform sampler2D waterSlabs,waterWaves,waterFoam,waterRiver,waterRiverRun;
 varying vec3 vW,vN;
 varying vec4 vRiver;
 varying vec2 vWay;
 ${riverPlace(shape)}
+${landGlsl(shelf, evening)}
 // Seconds a place's water still has to the lip on the plain channel; of the picture's own shift it
 // keeps a part: the current's eddies undo the rest, or its slack edges would draw all it carries into hair.
 float riverClock(float x){return x<14.?3.156*(exp(x/20.2)-1.):3.156+(x-14.)*.3125;}
@@ -376,7 +452,7 @@ void main(){
 float b=slateBehindText();vec3 V=normalize(vW-cameraPosition),E=-V,n=normalize(vN);float fp=max(length(fwidth(vW.xz)),1e-4),t=riverFlow;
 seaSun=seaShadow(vW,vec3(0.,1.,0.));float on=seaSun;seaSun=0.;vec3 sky=riverLight(babelFlash.x*(1.-b));seaSun=on;
 // The low sun's warmth comes back from the rock about it, as on the shelf beside it.
-sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*vec3(1.2,1.,.78),mix(.35,.8,smoothstep(.1,.2,seaKey.y)));vec3 key=seaKeyColor*on*max(seaKey.y,0.)*1.35;
+float open=cloudBreak(vW.xz);sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*mix(vec3(1.2,1.,.78),vec3(1.1,1.,.96),coastClouds),mix(.35,.8,smoothstep(.1,.2,seaKey.y)));vec3 key=seaKeyColor*on*max(seaKey.y,0.)*1.35*mix(${f(evening.shade)},1.,open);
 vec2 at=vRiver.xy,up=normalize(vWay+1e-6),ac=vec2(-up.y,up.x),uv=riverUv(at);
 vec4 bed=texture2D(waterRiver,uv),run=texture2D(waterRiverRun,uv);
 float surface=step(.5,vRiver.z),z0=riverHeight(bed.b),near=at.x-${f(shape.lip)},tau=riverClock(max(near,-3.))+(run.b*4.-1.)*${f(shape.drift)},name=at.y+run.a*2.-1.;
@@ -415,6 +491,8 @@ vec3 Rb=reflect(V,normalize(n+vec3(0.,1.,0.)));Rb.y=abs(Rb.y)+.02;shore+=seaEnv(
 vec3 c=mix(shore,water,wet);
 // White water: born where the waves tumble and stones part them, carried on and torn; at the lip each stream tears by itself.
 float A=bed.a*bed.a*mix(.65,1.5,(boil-.45)/.9);A=max(A,(1.-smoothstep(-1.6,2.4,near))*(.12+.72*smoothstep(.38,.68,seaNoise(vec2(at.y*2.3+3.,(tau+t)*1.7))*.6+seaNoise(vec2(at.y*6.1,(tau+t)*2.9))*.4)));
+// It heaps against the lip's blocks and trails from their sides over the edge.
+if(coastClouds>.5){float off=lipBlocks(at).y,past=lipBlocks(at+vec2(.55,0.)).y,stir=seaNoise(vec2(at.y*3.1,(tau+t)*2.3));A=max(A,(1.-smoothstep(1.,1.5+.5*stir,min(off,past+.12)))*(.55+.7*stir));A=max(A,(1.-smoothstep(-.2,1.7,at.x-${f(shape.slant[0])}-${f(shape.slant[1])}*at.y+.8*(stir-.5)))*(.3+.65*stir));}
 vec2 torn=vec2(seaNoise(w*vec2(2.1,1.3)),seaNoise(w.yx*vec2(1.7,2.4)+5.))-.5;name+=torn.x*.22;w.y+=torn.y*.5;
 vec4 lace=texture2D(waterFoam,vec2(w.y*.55,name)/3.2),fine2=texture2D(waterFoam,vec2(w.y*.5+1.1,name*1.1+.6)/1.7);float rank=lace.r*.62+fine2.r*.38;
 float white=mix(smoothstep(1.-A-.30,1.-A+.34,mix(.5,rank,1.5)),A*.6,smoothstep(.05,.3,fp))*smoothstep(.01,.12,A)*wet;
@@ -424,7 +502,7 @@ c=filmLimit(c,mix(babelLimit.x,babelLimit.y,white));
 ${air}
 // Between its banks (coastShelfFragment()) it is water alone; over the lip it ends in the falls' own sheet.
 float rim=broad+.5*(seaNoise(vW.xz*.8+9.)-.45)+.34*(seaNoise(vW.xz*2.9)-.5)+.2*(seaNoise(vW.xz*9.)-.5),side=1.-smoothstep(4.6,6.4,abs(at.y)+1.6*(seaNoise(vW.xz*.7)-.5));
-float shown=max(side*(1.-smoothstep(.42,.72,rim))*smoothstep(${f(shelf.bank[2] - 3)},${f(shelf.bank[2])},at.x),surface*(1.-smoothstep(.05,.14,z0)))*(1.-smoothstep(${f(shape.reach - 14)},${f(shape.reach - 4)},at.x))*(1.-smoothstep(.55,1.,vRiver.w));
+float shown=max(side*(1.-smoothstep(.42,.72,rim))*smoothstep(${f(shelf.bank[2] - 3)},${f(shelf.bank[2])},at.x),surface*(1.-smoothstep(.05,.14,z0)))*(1.-smoothstep(${f(shape.reach - 14)},${f(shape.reach - 4)},at.x))*(1.-smoothstep(mix(.55,.97,coastClouds),1.,vRiver.w));
 if(shown<.004)discard;
 gl_FragColor=vec4(c,shown);
 }`;

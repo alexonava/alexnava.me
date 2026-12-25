@@ -36,6 +36,7 @@ import {
   landFactor,
   riverFalls,
   slateShoreEdits,
+  STACK_FEET,
   stackOutline,
   stackOutlineGlsl,
   stacksMirrorGlsl,
@@ -73,8 +74,8 @@ import {
 import { compilePrograms } from "../src/scene/shader-programs.js";
 import { createRockScatter, ROCK_LIB } from "../src/scene/rock-scatter.js";
 import { createRocks, createRockLayout } from "../src/scene/rock-build.js";
-import { flat, source } from "./support/code.mjs";
 import { coastStone } from "./support/coast-stone.mjs";
+import { flat, source } from "./support/code.mjs";
 
 // What film-scene.js lends the sea (terrain-build.js settleRoots()'s `lib`).
 const lib = {
@@ -304,13 +305,23 @@ test("the delivered coast covers the terrain's drop, goes on under the sea, and 
   }
 });
 
-test("the stacks' contact wash and mirror read one periodic profile, in JavaScript and GLSL", () => {
-  const body = stackOutlineGlsl()
-    .replace("float stackOutline(float k,float angle,float v)", "function outline(k,angle,v)")
-    .replace(/\b(sin|cos)\(/g, "Math.$1(");
-  const shader = new Function(`${body};return outline;`)();
+test("the stacks' white water lies against one outline, in JavaScript and GLSL, and it closes", () => {
+  const vec =
+      (length) =>
+      (...v) => ({ ...Object.fromEntries([..."xyzw"].map((c, i) => [c, v[i]])), length }),
+    dot = (a, b) => [..."xyzw"].slice(0, a.length).reduce((sum, c) => sum + a[c] * b[c], 0),
+    // vec4(two vec2) is the only constructor in it that takes vectors.
+    vec4 = (a, b) => vec(4)(a.x, a.y, b.x, b.y),
+    body = stackOutlineGlsl()
+      .replace(
+        "float stackOutline(vec2 c,float m,vec4 a,vec4 b,vec2 e)",
+        "function outline(c,m,a,b,e)",
+      )
+      .replace(/\bvec2 (?=d=)/, "const "),
+    shader = new Function("vec2", "vec4", "dot", `${body};return outline;`)(vec(2), vec4, dot);
   STACKS.list.forEach((stack, k) => {
-    const profile = stackWaterlineProfile(STACKS, k);
+    const profile = stackWaterlineProfile(STACKS, k),
+      [mean, ...turns] = STACK_FEET[k];
     assert.ok(profile.v > 0 && profile.v < 1 && profile.taper > 0.9);
     assert.ok(profile.center.every(Number.isFinite));
     assert.ok(coastDistance(...profile.center) < -10);
@@ -318,15 +329,78 @@ test("the stacks' contact wash and mirror read one periodic profile, in JavaScri
       high = -Infinity;
     for (let i = 0; i <= 48; i++) {
       const a = (i / 48) * Math.PI * 2,
-        value = stackOutline(k, a, profile.v);
-      assert.ok(Math.abs(shader(k, a, profile.v) - value) < 1e-12);
-      assert.ok(Math.abs(stackOutline(k, a + Math.PI * 2, profile.v) - value) < 1e-12);
+        value = stackOutline(k, a),
+        drawn = shader(
+          vec(2)(Math.cos(a), Math.sin(a)),
+          mean,
+          vec(4)(...turns.slice(0, 4)),
+          vec(4)(...turns.slice(4, 8)),
+          vec(2)(...turns.slice(8)),
+        );
+      assert.ok(Math.abs(drawn - value) < 1e-12);
+      assert.ok(Math.abs(stackOutline(k, a + Math.PI * 2) - value) < 1e-12);
       low = Math.min(low, value);
       high = Math.max(high, value);
     }
     assert.ok(low > 0.6 && high < 1.3 && high - low > 0.15, "coarse rock shape is not an ellipse");
   });
 });
+
+for (const tier of ["high", "balanced"])
+  test(`${tier}: that outline is the delivered stone's own, cut at the still sea`, async () => {
+    const stone = await coastStone(tier),
+      p = stone.attributes.position,
+      ids = stone.index.array,
+      numbers = (list) => list.split(",").map(Number),
+      // Each stack's middle and its two ways, as the sea's shader has them.
+      frames = [
+        ...stacksSurfGlsl().matchAll(
+          /\{vec2 q=P\.xz-vec2\(([^)]*)\),p=vec2\(dot\(q,vec2\(([^)]*)\)\)\/([\d.]+),dot\(q,vec2\(([^)]*)\)\)\/([\d.]+)\);/g,
+        ),
+      ].map(([, o, u, w, h, d]) => [numbers(o), numbers(u), +w, numbers(h), +d]),
+      reach = frames.map(() => new Float64Array(48));
+    assert.equal(frames.length, STACKS.list.length);
+    for (let i = 0; i < ids.length; i += 3) {
+      const cut = [];
+      for (let k = 0; k < 3; k++) {
+        const [a, b] = [ids[i + k], ids[i + ((k + 1) % 3)]],
+          [ya, yb] = [p.getY(a) - SEA.level, p.getY(b) - SEA.level];
+        if (ya < 0 === yb < 0) continue;
+        const t = ya / (ya - yb);
+        cut.push([
+          p.getX(a) + (p.getX(b) - p.getX(a)) * t,
+          p.getZ(a) + (p.getZ(b) - p.getZ(a)) * t,
+        ]);
+      }
+      if (cut.length !== 2) continue;
+      for (let j = 0; j <= 8; j++) {
+        const [x, z] = [0, 1].map((n) => cut[0][n] + ((cut[1][n] - cut[0][n]) * j) / 8),
+          // The stack it belongs to is the one it lies nearest in.
+          [k, a, b] = frames
+            .map(([o, u, w, h, d], n) => [
+              n,
+              ((x - o[0]) * u[0] + (z - o[1]) * u[1]) / w,
+              ((x - o[0]) * h[0] + (z - o[1]) * h[1]) / d,
+            ])
+            .reduce((m, v) => (Math.hypot(v[1], v[2]) < Math.hypot(m[1], m[2]) ? v : m)),
+          r = Math.hypot(a, b),
+          turn = Math.floor(((Math.atan2(b, a) / (2 * Math.PI) + 1) % 1) * 48);
+        if (r < 1.45) reach[k][turn] = Math.max(reach[k][turn], r);
+      }
+    }
+    reach.forEach((far, k) => {
+      const off = [...far]
+        .map((r, i) =>
+          r ? Math.abs(r - stackOutline(k, ((i + 0.5) / 24) * Math.PI)) * STACKS.list[k][3] : null,
+        )
+        .filter((v) => v !== null)
+        .sort((a, b) => a - b);
+      // Where the stone is open under the water no edge is found; most of each foot has one.
+      assert.ok(off.length >= 18, `stack ${k}: ${off.length} of 48 ways meet the stone`);
+      assert.ok(off[off.length >> 1] < 0.6, `stack ${k}: ${off[off.length >> 1]} feet off`);
+    });
+    stone.dispose();
+  });
 
 test("the shelf is the coast's own stone and never owns the ground", () => {
   const ground = new MeshStandardMaterial({ color: 0x5c5048 });

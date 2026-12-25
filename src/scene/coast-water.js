@@ -233,7 +233,7 @@ export async function loadCoastWater(
       sand: picture(images.sand, { colorSpace: SRGBColorSpace }),
       lay: picture(images.lay, { format: RedFormat }),
       burst: picture(images.burst, { format: RedFormat }),
-      slabs: picture(images.slabs, { format: RedFormat, wrap: RepeatWrapping }),
+      slabs: picture(images.slabs, { wrap: RepeatWrapping }),
     };
   for (const [name, target] of Object.entries(targets)) {
     maps[name] = target.texture;

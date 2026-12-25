@@ -107,13 +107,8 @@
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 
-# The film slate's maps are fingerprinted like the models; the build publishes
-# no plain-name copy of a fingerprinted image, model or map.
-/images/materials/slate-:map.:hash.webp
-  ! Cache-Control
-  Cache-Control: public, max-age=31536000, immutable
-
-# The wet plain's form, water and light, hashed the same way.
+# The wet plain's form, water and light are fingerprinted like the models; the build
+# publishes no plain-name copy of a fingerprinted image, model or map.
 /images/materials/plain-:map.:hash.webp
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable

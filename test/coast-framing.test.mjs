@@ -34,7 +34,16 @@ import {
   stackWaterlineProfile,
 } from "../src/scene/ocean.js";
 import { FORM, flight } from "../src/scene/falls-flow.js";
-import { dripClock, filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
+import {
+  dripClock,
+  filmHeight,
+  RAPIDS_AT,
+  riverAt,
+  riverChannel,
+  RIVER_LINE,
+  riverPoint,
+} from "../src/scene/terrain-build.js";
+import { COAST_RIVER } from "../src/scene/coast-river.js";
 import { MIST_UNIFORMS } from "../src/scene/drifting-mist.js";
 import { SOLAR_LOOK, SOLAR_RADIUS } from "../src/scene/solar-body.js";
 import {
@@ -655,10 +664,12 @@ for (const tier of ["high", "balanced"])
         }
       });
 
-// The lead's ruling of 2026-12-24: the water's landing stays in view. The delivered stone's rim stands before it.
+// The lead's ruling of 2026-12-24: the water's landing stays in view. The delivered stone's rim stands before it, and
+// the river's banks, whose picture lifts them on the card: here each point of them stands as high as it could.
 for (const tier of ["high", "balanced"])
-  test(`${tier} The falls shows at least 90 % of the line the water lands on, from 3 s to its end`, async () => {
-    const stone = await coastStone(tier),
+  test(`${tier} The falls shows at least 90 % of the line the water lands on and 85 % of its right half, past stone and banks, from 3 s to its end`, async () => {
+    const channel = riverChannel(filmHeight(() => 0, true)),
+      stone = await coastStone(tier),
       material = new MeshBasicMaterial({ side: 2 }),
       estate = new Group(),
       cliff = new Mesh(stone, material),
@@ -675,8 +686,10 @@ for (const tier of ["high", "balanced"])
         clock: dripClock({ value: 0 }),
         rendering: { homeScene: new Scene(), tier },
         drop: riverFalls(RIVER_LINE),
-        height: riverChannel(filmHeight(() => 0, true)).bed,
+        height: Object.assign((x, z) => channel.bed(x, z), { water: channel.water }),
+        river: { riverAt, riverPoint, from: RAPIDS_AT.s },
       }),
+      banks = new Mesh(falls.banks.geometry.clone(), material),
       shot = coastShot(
         COAST_SHOTS.find(({ name }) => name === "The falls"),
         estate,
@@ -690,7 +703,12 @@ for (const tier of ["high", "balanced"])
       });
     let area;
     const controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area });
-    estate.add(cliff, watch, tree, falls.mesh);
+    const p = banks.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++)
+      p.setY(i, p.getY(i) + COAST_RIVER.height[0] + COAST_RIVER.height[1]);
+    banks.geometry.computeBoundingSphere();
+    assert.ok(p.count > 1000);
+    estate.add(cliff, banks, watch, tree, falls.mesh);
     DIRECTED_SHOTS.tree.push(shot);
     try {
       for (const [kind, root] of [
@@ -712,18 +730,26 @@ for (const tier of ["high", "balanced"])
           controller.apply({ width, height, tourPhase: from + ((1 - from) * i) / 8 });
           camera.updateMatrixWorld();
           estate.updateWorldMatrix(true, true);
-          const seen = line.filter((local) => {
-            const world = local.clone().applyMatrix4(estate.matrixWorld),
-              ndc = world.clone().project(camera),
-              far = world.distanceTo(camera.position);
-            if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > open || Math.abs(ndc.z) > 1) return false;
-            ray.set(camera.position, world.sub(camera.position).normalize());
-            ray.far = far - 0.05;
-            return !ray.intersectObject(cliff, false).length;
-          }).length;
+          const sights = line.map((local) => {
+              const world = local.clone().applyMatrix4(estate.matrixWorld),
+                ndc = world.clone().project(camera),
+                far = world.distanceTo(camera.position);
+              if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > open || Math.abs(ndc.z) > 1)
+                return false;
+              ray.set(camera.position, world.sub(camera.position).normalize());
+              ray.far = far - 0.05;
+              return !ray.intersectObjects([cliff, banks], false).length;
+            }),
+            // Toward the river's right bank: the owner's red lines (lower b).
+            right = sights.slice(0, 31),
+            seen = sights.filter(Boolean).length;
           assert.ok(
             seen / line.length >= 0.9,
             `${width}x${height}: ${seen} of ${line.length} in view at step ${i}`,
+          );
+          assert.ok(
+            right.filter(Boolean).length / right.length >= 0.85,
+            `${width}x${height}: ${right.filter(Boolean).length} of ${right.length} on the right at step ${i}`,
           );
         }
       }
@@ -732,6 +758,7 @@ for (const tier of ["high", "balanced"])
       controller.dispose();
       falls.dispose();
       stone.dispose();
+      banks.geometry.dispose();
       watch.geometry.dispose();
       tree.geometry.dispose();
       material.dispose();

@@ -139,7 +139,7 @@ ${BEACH.pebbles
   )
   .join("\n")}
 g.stone=smoothstep(.0015,.007,st);
-vec3 tone=num>.77?vec3(.50,.45,.37):vec3(.185,.152,.120)+fract(num*7.3)*vec3(.155,.130,.100);g.colour=mix(g.colour,tone,g.stone);
+vec3 tone=num>.77?vec3(.50,.45,.37):vec3(.185,.152,.120)+fract(num*7.3)*vec3(.155,.130,.100);g.colour=mix(g.colour,mix(tone,g.colour*.9,.85*smoothstep(.012,.045,pix)),g.stone);
 // Stones a pixel cannot hold lie flat, so they never sparkle or turn to black specks.
 float up=st>.003&&st*.62>relief*.5?1.-smoothstep(.015,.07,pix):0.;g.relief=relief+up*(st*.62-relief*.5);g.slope=tl+up*(ts*.62-tl*.5);
 g.colour*=(1.-g.wet*${vec(BEACH.soaked.map((v) => 1 - v))})*(1.-${f(BEACH.film)}*g.film*(1.-g.stone));

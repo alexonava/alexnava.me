@@ -10,10 +10,17 @@ import {
   coastRiverBox,
   coastRiverGeometry,
   coastShelfGeometry,
+  LAND_EVENING,
+  lipDipGlsl,
 } from "../src/scene/coast-river.js";
 import { COAST_WATER } from "../src/scene/coast-water.js";
-import { createFalls, riverFalls } from "../src/scene/ocean.js";
-import { filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
+import { COAST_SHOTS, createFalls, riverFalls } from "../src/scene/ocean.js";
+import {
+  filmHeight,
+  riverChannel,
+  RIVER_LINE,
+  riverPoint as course,
+} from "../src/scene/terrain-build.js";
 import { flat } from "./support/code.mjs";
 
 const context = { window: { BabelSite: {} } };
@@ -50,6 +57,53 @@ const height = riverChannel(filmHeight(context.window.BabelSite.scene.groundHeig
     );
     return geometry;
   };
+
+test("the cloud's breaks, the lip's blocks and its dips are Over the fault's alone", () => {
+  assert.deepEqual(
+    COAST_SHOTS.filter(({ look }) => look.clouds).map(({ name }) => name),
+    ["Over the fault"],
+  );
+  const { shade, more, pools } = LAND_EVENING;
+  assert.ok(shade > 0 && shade < 0.5, "shade keeps some of the light, and is shade");
+  assert.ok(more >= 0 && pools.length > 2);
+});
+
+test("the water dips at the lip only, and never rises over the river", () => {
+  const source = lipDipGlsl(course),
+    numbers = (list) => list.split(",").map(Number),
+    [origin, over, along] = [...source.matchAll(/vec2\((-?[\d.]+,-?[\d.]+)\)/g)].map(([, list]) =>
+      numbers(list),
+    ),
+    [deep, far] = COAST_RIVER.spill,
+    dot = (a, b) => a[0] * b[0] + a[1] * b[1],
+    step = (v) => ((v = Math.min(1, Math.max(0, v))), v * v * (3 - 2 * v)),
+    dip = (p) => {
+      const q = [p[0] - origin[0], p[1] - origin[1]],
+        a = dot(q, over);
+      return (
+        deep *
+        (1 - step((dot(q, along) - COAST_RIVER.slant[1] * a) / far)) *
+        (0.5 + 0.3 * Math.sin(a * 1.9 + 0.6) + 0.2 * Math.sin(a * 4.3 + 2))
+      );
+    };
+  assert.match(source, /if\(coastClouds<=0\.\)return 0\.;/, "no other shot moves its water");
+  assert.ok(Math.abs(dot(over, along)) < 1e-4, "its two ways stand square");
+  // The ground's own river water, which does not dip, reaches to 0.93 feet up from the slanted lip.
+  assert.ok(far <= 0.93);
+  for (let across = -4; across <= 4; across += 0.25)
+    for (let up = -1; up <= 12; up += 0.25) {
+      const v = up + COAST_RIVER.slant[1] * across,
+        d = dip([0, 1].map((i) => origin[i] + over[i] * across + along[i] * v));
+      assert.ok(d >= -1e-9 && d <= deep + 1e-9);
+      if (up >= far) assert.ok(d < 1e-6, `${d} at ${up} feet up`);
+    }
+  for (const [up, across, ru, ra, high] of COAST_RIVER.blocks) {
+    assert.ok(high > 0.2 && high < 0.7, "a block parts the water and is no wall");
+    assert.ok(Math.abs(across) + ra < COAST_RIVER.wide / 2 + 0.1);
+    const from = COAST_RIVER.slant[0] + COAST_RIVER.slant[1] * across;
+    assert.ok(Math.abs(up - from) < 1.2 && ru < 1, "each stands on the lip");
+  }
+});
 
 test("the skin lies on the ground's own triangles beside the course, and on nothing farther off", () => {
   const terrain = ground(200, 100),
