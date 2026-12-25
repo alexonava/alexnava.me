@@ -50,6 +50,7 @@ import {
 } from "./film-beach.js";
 import {
   FROTH,
+  FROTH_CREST,
   FROTH_LAYER,
   FRONTS,
   frontsGlsl,
@@ -167,6 +168,7 @@ export const FILM_WATER = Object.freeze({
     "floor",
     "foam",
     "froth",
+    "crest",
     "fronts",
     "plain",
     "beach-sand",
@@ -456,7 +458,7 @@ ${shoalGlsl}
 vec3 farSwell(vec2 p,vec2 dx,vec2 dy){vec3 s=vec3(0.);for(int i=0;i<${SWELL.length + 3};i++){vec2 k=wSwell[i].xy;float a=dot(k,dx),b=dot(k,dy),w=exp(-1.8*(a*a+b*b)),h=wSwell[i].z;s.xy+=k*h*w*cos(dot(k,p)+wSwell[i].w);s.z+=.5*dot(k,k)*h*h*(1.-w*w);}return s;}
 void main(){
 vec3 V=vSeaW-cameraPosition;float L=length(V);V/=max(L,1e-4);float t=L;
-vec3 P=vSeaW,E=-V;vec2 dx=dFdx(vP),dy=dFdy(vP);float fp=max(length(dx),length(dy));
+vec3 P=vSeaW,E=-V;vec2 dx=dFdx(vP),dy=dFdy(vP),dUp=vec2(dFdx(vSeaW.y),dFdy(vSeaW.y));float fp=max(length(dx),length(dy));
 float d=seaCoast(P.xz),z=-d,b=slateBehindText();
 if(z<70.)seaSun=seaShadow(P,vec3(0.,1.,0.));
 vec2 uv=bayAt(vP);float in_=bayShare(uv),own=0.,edgeFar=99.;
@@ -600,13 +602,13 @@ float wound=in_>0.?max(smoothstep(.46,.58,length(g0)),lent):0.;
 if(wound<1.)f=laceAt(sn-carried,ds_,dt_,cover,bumps);
 if(wound>0.){vec4 f2=vec4(0.);vec2 b2=vec2(0.),go_=vec2(dot(B.xy,${vec([TX, TZ])}),dot(B.xy,${vec([NX, NZ])}));go_*=min(1.,4./max(length(go_),.01));for(int i=0;i<2;i++){float x=seaTime/2.4+.5*float(i),j=floor(x),h=x-j,m=1.-abs(2.*h-1.);vec2 g2;f2+=m*laceAt(sn-go_*(h-.5)*1.3+vec2(5.1,8.7)*(j+.5*float(i)),ds_,dt_,cover,g2);b2+=m*g2;}f=mix(f,f2,wound);bumps=mix(bumps,b2,wound);}}
 }
-foamed=f.x;
+foamed=f.x;f.w=1.;float grain=1.;
 // The roller: froth simulated for its first two seconds.
-if(ride>0.){vec4 r=frothTile(sn-come,ds_,dt_,clamp(lifeR*1.05,0.,1.));
+// (It lies along the wave's own skin: laid from above it would be drawn out long down the steep face.)
+if(ride>0.){vec2 down_=rollWay*1.35,fp_=sn-come-down_*eta,fx=ds_-down_*dUp.x,fy=dt_-down_*dUp.y;vec4 r=frothTile(fp_,fx,fy,clamp(lifeR*1.05,0.,1.));r.w=1.;
 // Finer bubbles than the picture holds, near the eye; far off a pixel holds the whole pattern and takes its mean.
-float fine=1.-smoothstep(.03,.12,px);vec2 fp_=sn-come;
-if(fine>0.){vec4 f1=textureGrad(wFroth,vec3(fp_*mat2(.6,.8,-.8,.6)/5.3,3.),ds_/5.3,dt_/5.3),f2=textureGrad(wFroth,vec3(fp_*mat2(-.28,.96,-.96,-.28)/2.1,3.),ds_/2.1,dt_/2.1);
-r.x+=fine*(.46*(f1.x-.52)+.30*(f2.x-.50))*(1.-.30*smoothstep(.5,.95,r.x));r.y*=mix(1.,(.46+1.55*f1.y*f1.y)*(.78+.65*f2.y*f2.y),fine*.8);}
+float fine=1.-smoothstep(.05,.22,px);
+if(fine>0.){vec2 k2=frothCrest(fp_,fx,fy,smoothstep(.35,.65,seaNoise(fp_/2.7)));r.x+=fine*(.42*(k2.y-1.)+.05*(min(k2.x,3.)-1.));r.y*=mix(1.,.42+.72*k2.x,fine);r.w=mix(1.,k2.y*k2.y,fine);grain=mix(1.,min(1.05*pow(k2.x+.02,.55)*k2.y*k2.y*k2.y,1.9),fine*ride);}
 float th=mix(.46,.27,smoothstep(.25,.7,front.y))-.09*smoothstep(.40,.75,lifeR)+.60*(1.-smoothstep(.03,.24,lifeR))+.42*(1.-smoothstep(-.05,1.1,front.x))+(.34*frothLump(fp_/8.7+3.)+.22*frothLump(fp_/3.1+11.))*.4;
 float w=mix(.15,.5,far),op=smoothstep(th-w,th+w,r.x),on=mix(op*mix(.45,1.,smoothstep(th-.05,th+.34,r.x)),1.,.5*op);
 foamed=mix(foamed,on,ride);f=mix(f,r,ride);bumps*=1.-ride;}
@@ -620,14 +622,14 @@ f.y=mix(f.y,1.15,far*ride);
 float keep=seaSun;seaSun=0.;vec3 skyOn=seaLight(normalize(Nm+vec3(0.,1.,0.)),babelFlash.x*(1.-b));seaSun=keep;
 vec3 white=frothLit(f,Nm,seaKey,seaKeyColor*seaSun/SEA_PI,skyOn);
 // Behind the text it stands in shade, not thinner, and keeps its own light and dark.
-white*=mix(1.,.86+.14*foamed,1.-ride);white=frothText(white,frothLit(vec4(0.,.8,.05,0.),Nm,seaKey,seaKeyColor*seaSun/SEA_PI,skyOn));
+white*=mix(1.,.86+.14*foamed,1.-ride);white=frothText(white,frothLit(vec4(0.,.8,.05,1.),vec3(0.,1.,0.),seaKey,seaKeyColor*seaSun/SEA_PI,skyOn),grain);
 // Under and about it the water is pale with drowned bubbles.
 c=mix(c,down*vec3(.075,.092,.092)+refl*.7+glit*.4,clamp(1.1*lifeK*(.4+foamed),0.,.72)*(1.-foamed)*smoothstep(.05,.3,lifeK));
 c=mix(c,white,foamed);
 }
 // The sheet's edge on the sand: a fine thread of bubbles, broken along its length, the sand dark and wet under it.
 if(own>.5){float run=edgeFar+.05*frothLump(sn/.33);c*=1.-.22*exp(-run/.16)*(1.-foamed);
-float t_=(1.-smoothstep(.015,.05+.07*S.y,run))*smoothstep(.02,.34,frothLump(sn/2.3)+.6*frothLump(sn/.42+5.)+.4*S.y);vec3 sk=seaLight(vec3(0.,1.,0.),0.);sk=vec3(dot(sk,vec3(.2126,.7152,.0722)))*vec3(.62,.59,.56);sk=frothText(sk,sk);c=mix(c,sk,t_*.6*(1.-foamed));foamed=max(foamed,t_*.4);}
+float t_=(1.-smoothstep(.015,.05+.07*S.y,run))*smoothstep(.02,.34,frothLump(sn/2.3)+.6*frothLump(sn/.42+5.)+.4*S.y);vec3 sk=seaLight(vec3(0.,1.,0.),0.);sk=vec3(dot(sk,vec3(.2126,.7152,.0722)))*vec3(.62,.59,.56);sk=frothText(sk,sk,1.);c=mix(c,sk,t_*.6*(1.-foamed));foamed=max(foamed,t_*.4);}
 ${
   // The standing mist (mistFragment()) takes the place of most of the page's own spray here.
   finish
@@ -774,7 +776,7 @@ export function createWaterPasses(renderer, maps) {
       }),
     },
     foam = target(512, 512, 1, { type: UnsignedByteType }),
-    froth = new WebGLArrayRenderTarget(FROTH.size, FROTH.size, FROTH.ages),
+    froth = new WebGLArrayRenderTarget(FROTH.size, FROTH.size, FROTH.ages + 1),
     fronts = target(...FROTH.map, 1, { repeat: false, anisotropy: 1 }),
     tick = { value: 0 },
     // The beach's run-up at this instant; with no beach (a test's own maps) there is none.
@@ -858,6 +860,9 @@ export function createWaterPasses(renderer, maps) {
           age.uniforms.wLayer.value = k;
           draw(froth, age, k);
         }
+        const crest = pass(FROTH_CREST, { wTile: { value: maps.crest } });
+        draw(froth, crest, FROTH.ages);
+        crest.dispose();
         draw(fronts, lines);
         age.dispose();
         lines.dispose();
@@ -1264,6 +1269,7 @@ export function createFilmWater({
           "foam",
           "river",
           "froth",
+          "crest",
           "fronts",
           "burst",
           "drain",
@@ -1321,7 +1327,7 @@ export function createFilmWater({
       start();
       // The words' shade draws in and lets out again over a second and a half, never at a cut.
       const now = performance.now(),
-        step = Math.min((now - eased) / 1500, 0.05);
+        step = Math.min((now - eased) / 1500, 0.1);
       eased = now;
       if (landed && near) {
         const want = shown() ? uniforms.coastStudy.value : 0;

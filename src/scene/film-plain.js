@@ -402,18 +402,19 @@ vec2 a0=vec2(along-pace*go*beat*(p0-.5)+floor(ph)*3.7,over_),a1=vec2(along-pace*
 // Its surface: broad heaves, the current's own ripples and a fine shiver, none of one size, each
 // lying its own way; riffles stand where the bed lifts them, and between them it runs glassy.
 float riffle=smoothstep(.34,.78,seaNoise(vec2(along*.13+2.,over_*.42))*.65+seaNoise(vec2(along*.37,over_*.9+5.))*.35);
-mat2 m1=mat2(.92,.39,-.39,.92),m2=mat2(.85,-.53,.53,.85);vec2 st=mix(vec2(.8,1.15),vec2(.45,1.3),rapid);
+mat2 m1=mat2(.92,.39,-.39,.92),m2=mat2(.85,-.53,.53,.85);vec2 st=mix(mix(vec2(.8,1.15),vec2(.45,1.3),rapid),vec2(1.35,2.3),low_);
 vec4 s0=texture2D(wSlopeC,m1*(a0*st)/5.9),s1=texture2D(wSlopeC,m1*(a1*st)/5.9),t0=texture2D(wSlopeB,m2*(a0*st)/31.),t1=texture2D(wSlopeB,m2*(a1*st)/31.),u0=texture2D(wSlopeB,m1*(a0*st)/8.3+.3),u1=texture2D(wSlopeB,m1*(a1*st)/8.3+.3);
 vec4 sf=mix(s0,s1,w0),sg=mix(t0,t1,w0),sh=mix(u0,u1,w0);
 float shallow=1.-smoothstep(.15,.9,D),boil=.5+.5*seaFlowD(vec2(along*.16-seaTime*.12,over_*.4),seaTime*.15).x;
-float amp=mix(.30,1.,riffle)*mix(.7,1.15,boil)*mix(1.,.55,shallow)*mix(1.,1.3,rapid)*mix(1.,.45,smoothstep(.8,1.1,r))*mix(1.,2.5,low_),kf=.40*amp,kg=.42*amp*mix(.5,1.4,seaNoise(vec2(along*.21-seaTime*.2,over_*.6+9.))),kh=.50*amp*mix(.4,1.,riffle);
+float amp=mix(mix(.30,.62,low_),1.,riffle)*mix(.7,1.15,boil)*mix(1.,mix(.55,.95,low_),shallow)*mix(1.,1.3,rapid)*mix(1.,mix(.45,.9,low_),smoothstep(.8,1.1,r))*mix(1.,2.5,low_),kf=.40*amp,kg=.42*amp*mix(.5,1.4,seaNoise(vec2(along*.21-seaTime*.2,over_*.6+9.))),kh=.50*amp*mix(.4,1.,riffle);
 vec2 g=(sf.xy*m1*kf+sg.xy*m2*kg+sh.xy*m1*kh)*st;
 float v=max(sf.z-dot(sf.xy,sf.xy),0.)*kf*kf+max(sg.z-dot(sg.xy,sg.xy),0.)*kg*kg+max(sh.z-dot(sh.xy,sh.xy),0.)*kh*kh+.0004;
 g=dn*g.x+ac*g.y;
 // Facets that lean away are hidden behind the ones before them when the eye is low.
-vec3 N=normalize(n+vec3(-g.x,0.,-g.y)+vec3(E.x,0.,E.z)*.7*sqrt(v)*(1.-smoothstep(.1,.6,E.y)));
+// (And over the lip, where the skin turns from a low eye, its ripples still show their near sides.)
+vec3 N=normalize(normalize(n+E*max(E.y*1.1-dot(n,E),0.)*low_)+vec3(-g.x,0.,-g.y)+vec3(E.x,0.,E.z)*.7*sqrt(v)*(1.-smoothstep(.1,.6,E.y)));
 float ne=dot(N,E);if(ne<.03){N=normalize(N+E*(.03-ne));ne=.03;}
-vec3 R=reflect(V,N);R.y=abs(R.y)+.01;float s=sqrt(v),F=(.02+.98*pow(1.-ne,5.*exp(-2.69*s))/(1.+22.7*v*s))*mix(.25,1.,rim);
+vec3 R=reflect(V,N);R.y=abs(R.y)+.01;float s=sqrt(v),F=(.02+.98*pow(1.-ne,5.*exp(-2.69*s))/(1.+22.7*v*s))*mix(mix(.25,.85,low_),1.,rim);
 // The bed, bent through the surface: stones of three sizes in sand, lit through the water.
 vec3 B=refract(V,N,.75);float run=min(length(B.xz)/max(-B.y,.2),1.3);vec2 q=p+normalize(B.xz+1e-6)*run*D;
 vec4 k0=stoneAt(q,${turned(0.4)},${glsl(shape.stone[0] * 3.1)}),k1=stoneAt(q,${turned(1.7)},${glsl(shape.stone[0])}),z0=sandAt(q,${turned(0.9)},${glsl(shape.sand[0] * 0.5)});
@@ -429,19 +430,22 @@ vec4 cz=texture2D(wSlopeC,(q+seaKey.xz*D*.6)/4.1+vec2(seaTime*.011,0.));float ne
 vec3 absorb=exp(-(D+.05)*(1.+run*run*.6)*vec3(.46,.37,.66));
 float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,P,sky,lampOn);down=mix(k,vec3(dot(k,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75*coastStudy)*net;}
 // (Under a low eye the bed is lost, and the sand at its edge is dark with water.)
-vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,.40,coastStudy*(1.-smoothstep(.2,.6,E.y)))+vec3(.030,.035,.021)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
+vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,.30,coastStudy*(1.-smoothstep(.2,.6,E.y)))+mix(vec3(.030,.035,.021),vec3(.018,.014,.018),low_)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
 vec3 refl=mirrored(P,normalize(R),.10+1.1*s);
-vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.2*(1.-exp(-gY/2.2))/max(gY,1e-5)*mix(1.,1.7,low_);
+vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.2*(1.-exp(-gY/2.2))/max(gY,1e-5)*mix(1.,.10,low_);
 // The flame on the ripples.
 {vec3 l=pLamp.xyz-P;float d=length(l);l/=max(d,.01);float nh=max(dot(N,normalize(l+E)),0.),a2=v*2.+.0016;glit+=pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*exp(-(1.-nh)*2./a2)*(.05+F)*.5*lampOn;}
-c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84)*(1.+.6*low_),vec3(.24,.22,.25),smoothstep(.05+.04*low_,.27+.04*low_,R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy)*mix(1.,1.8,(1.-coastStudy)*smoothstep(40.,70.,toTree))+glit)*(1.-.35*b);
+c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(mix(mix(vec3(1.25,1.02,.84),vec3(.60,.45,.32)*mix(.45,1.35,smoothstep(.25,.75,seaNoise(vec2(along*.5-seaTime*.6,over_*1.3)))),low_),mix(vec3(.24,.22,.25),vec3(.135,.10,.135),low_),smoothstep(mix(.05,-.02,low_),mix(.27,.38,low_),R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy)*mix(1.,1.8,(1.-coastStudy)*smoothstep(40.,70.,toTree))+glit)*(1.-.35*b);
 // Foam: threads the current draws out, gathered in its slack lines, by the stones and in the rapid.
 float line=seaFlowD(vec2(along*.05-seaTime*.03,over_*.75),seaTime*.05).x,lane=1.-smoothstep(.0,.20,abs(line));
 float cover=max(.30*lane*smoothstep(.45,.75,boil),.14*smoothstep(.72,.97,r)*(1.-smoothstep(.97,1.08,r)));
 cover=max(cover,rapid*(.05+.22*smoothstep(.45,.85,boil)+.20*lane))*smoothstep(.1,.8,rim);
 vec2 fs=vec2(1.15,.62);vec2 f=mix(texture2D(rFoam,a0.yx*fs/7.).rg,texture2D(rFoam,a1.yx*fs/7.).rg,w0),f2=mix(texture2D(rFoam,a0*fs.yx/2.6).rg,texture2D(rFoam,a1*fs.yx/2.6).rg,w0);
 float lace=clamp(.5+.75*mix(f.x,f2.x,.5),0.,1.),white=smoothstep(1.-cover-.26,1.-cover+.42,lace)*smoothstep(.01,.1,cover);
-white=mix(white,cover*.55,smoothstep(.05,.3,fp))*mix(1.,.55,low_);
+white=mix(white,cover*.55,smoothstep(.05,.3,fp));
+// From a low eye that lace is finer than a pixel, so the white there is torn flecks and streaks the
+// current carries, broad to fine, thickest where they gather and by the banks.
+if(low_>0.){vec2 wq=vec2(along-seaTime*2.2,over_);wq.y+=.55*(seaNoise(wq*vec2(.33,.5)+4.)-.5)+.22*(seaNoise(wq*vec2(1.1,1.6))-.5);float a_=seaNoise(wq*vec2(.23,1.05)+7.),b_=seaNoise(wq*vec2(.55,2.6)+2.),c_=seaNoise(wq*vec2(1.5,5.6)+5.),d_=seaNoise(wq*vec2(4.7,13.));float e_=.27*a_+.34*b_+.23*c_+.16*d_+.06*smoothstep(1.2,.2,inset);white=mix(white,smoothstep(.63,.71,e_)*smoothstep(.05,.45,rim)*(.45+.95*d_*(.5+c_)),low_);}
 vec3 Nf=n;
 c=mix(c,mix(landLight(Nf,P,sky,lampOn),vec3(dot(landLight(Nf,P,sky,lampOn),vec3(.2126,.7152,.0722)))*vec3(1.14,1.02,.90),.7)*.2*(.50+.75*mix(f.y,f2.y,.5))*(1.-.5*b),white*.82);
 // It thins out over its banks to a bare shine on the damp sand (the page's own river lies under it,

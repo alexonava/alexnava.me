@@ -282,11 +282,15 @@ export const LENS_NEAR = 1.5;
 // tones up to 0.002 dark). Darker frames pass unchanged,
 // and the long reach eases it out as a gradual shade, with no edge to a patch. The star is the
 // whitest thing in the frame: past `near` (the guard's own reach) the shade leaves it alone,
-// coming back from `star` [none, whole] of its radii out.
+// coming back from `star` [none, whole] of its radii out. The film water keeps its own white water in
+// shade behind the words (film-froth.js frothText()), so there the knee ends sooner still (`water`)
+// and leaves the froth's own light and dark some room (`waterCap`).
 export const TEXT_KNEE = Object.freeze({
   knee: 0.12,
   cap: 0.132,
   near: 0.14,
+  water: 0.07,
+  waterCap: 0.24,
   reach: 0.3,
   star: Object.freeze([2, 5]),
 });
@@ -831,9 +835,9 @@ void main() {
         float offPrev = uStarPrev.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((prevUv - uStarPrev.xy) * lensAspect()) / uStarPrev.z) : 1.0;
         off = mix(1.0, off, turnNow) * mix(offPrev, 1.0, turnPrev);
       }
-      behind = max(behind * off * (1.0 - uTextNear), lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.near)}));
+      behind = max(behind * off * (1.0 - uTextNear), lensBehind(slateText, vUv, mix(${lensNumber(TEXT_KNEE.near)}, ${lensNumber(TEXT_KNEE.water)}, uTextNear)));
       float L = dot(pow(max(color, 0.0), vec3(2.2)), vec3(.2126, .7152, .0722));
-      float k = ${lensNumber(TEXT_KNEE.knee)}, span = ${lensNumber(TEXT_KNEE.cap - TEXT_KNEE.knee)};
+      float k = ${lensNumber(TEXT_KNEE.knee)}, span = mix(${lensNumber(TEXT_KNEE.cap - TEXT_KNEE.knee)}, ${lensNumber(TEXT_KNEE.waterCap - TEXT_KNEE.knee)}, uTextNear);
       float T = L < k ? L : k + span * (1.0 - exp(-(L - k) / span));
       color *= mix(1.0, pow(T / max(L, 1e-5), 1.0 / 2.2), behind);
     }
@@ -1007,6 +1011,8 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
   // ShaderPass clones its uniforms: the tone curve's is the shared one.
   gradingPass.uniforms.uTone = FILM_TONE_UNIFORM;
   const vignetteGrainPass = new ShaderPass(VIGNETTE_GRAIN_SHADER);
+  // (A pass copies its shader's uniforms: a shared one has to be handed over.)
+  vignetteGrainPass.uniforms.uTextNear = TEXT_NEAR;
   // WebGL2 has explicit LOD; WebGL1 requests its optional equivalent. Without
   // that extension lensSample keeps the original full-loop sampling path.
   vignetteGrainPass.material.extensions.shaderTextureLOD = true;

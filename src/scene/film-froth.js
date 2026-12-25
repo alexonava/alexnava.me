@@ -11,6 +11,8 @@ export const FROTH = Object.freeze({
   // Four ages of the same froth, for the rollers: .18, .55, 1.05 and 1.75 s, evenly apart in log(1 + age / .6).
   ages: 4,
   age: Object.freeze([0.6, 0.262, 0.3644]),
+  // The same froth from close to (water-crest.webp), the array's last layer: its tile's width, feet.
+  crest: 7,
   // The seconds in which froth keeps 1/e of its life.
   tau: 4.2,
   // How many pictures of the bay's run (4 a second) a parcel of water is followed back.
@@ -44,6 +46,8 @@ export const FROTH_LAYER = `${HEAD}uniform float wLayer;
 float at(vec2 cell,vec2 u,float w,float y){vec2 p=clamp(fract(u)*w,.5,w-.5);return texture(wTile,(cell*w+p+vec2(0.,y))/vec2(2048.,768.)).r;}
 float wrap(vec2 cell,vec2 u,float w,float y){vec2 p=fract(u)*w-.5,i=floor(p),f=p-i;float s=0.;for(int k=0;k<4;k++){ivec2 d=ivec2(k&1,k>>1),q=(ivec2(i)+d+int(w))%int(w);s+=(d.x==0?1.-f.x:f.x)*(d.y==0?1.-f.y:f.y)*texelFetch(wTile,ivec2(cell*w+vec2(q)+vec2(0.,y)),0).r;}return s;}
 void main(){float k=wLayer;o=vec4(at(vec2(k,0.),vUv,512.,0.),wrap(vec2(k,0.),vUv,256.,512.),wrap(vec2(k+4.,0.),vUv,256.,512.),1.);}`;
+// Froth from close to: torn peaks, drops and bubbles, the sun on them (g: as above) and how open each place is to the sky.
+export const FROTH_CREST = `${HEAD}void main(){vec2 p=fract(vUv);o=vec4(.5,texture(wTile,vec2(p.x,p.y*2./3.)).r,texture(wTile,vec2(clamp(p.x,.002,.998)*.5,clamp(p.y,.002,.998)/3.+2./3.)).r,1.);}`;
 // The fronts (seconds off their plane, strength; two layers a texel), smoothed, and how froth moves from age to age.
 export const FRONTS = `${HEAD}
 float px(ivec2 c,ivec2 cell,int y){c=clamp(c,ivec2(0),ivec2(155,191));return texelFetch(wTile,c+cell*ivec2(156,192)+ivec2(0,y),0).r;}
@@ -88,6 +92,9 @@ vec2 frothMove(vec2 u,float k){return textureLod(wFronts,(fract(u)*64.+vec2(1.+6
 vec4 frothTile(vec2 p,vec2 dx,vec2 dy,float life){float a=frothAge(life),i=min(floor(a),${glsl(ages - 2)}),f=a-i;vec2 m=frothMove(p/${glsl(tile)},i+1.);
 vec4 x=textureGrad(wFroth,vec3((p-m*f)/${glsl(tile)},i),dx/${glsl(tile)},dy/${glsl(tile)}),y=textureGrad(wFroth,vec3((p+m*(1.-f))/${glsl(tile)},i+1.),dx/${glsl(tile)},dy/${glsl(tile)});
 vec4 r=mix(x,y,f);return vec4(r.x,r.y*r.y*3.,r.z*.8-.25,a);}
+// The same froth from close to, at two sizes so its tile never shows. Returns (sun on it, how open to the sky), 1 in the mean.
+vec2 frothCrest(vec2 p,vec2 dx,vec2 dy,float mixed){vec2 a=textureGrad(wFroth,vec3(p/${glsl(FROTH.crest)},${glsl(ages)}),dx/${glsl(FROTH.crest)},dy/${glsl(FROTH.crest)}).gb,b=textureGrad(wFroth,vec3(p/${glsl(FROTH.crest * 0.61)}+vec2(.37,.71),${glsl(ages)}),dx/${glsl(FROTH.crest * 0.61)},dy/${glsl(FROTH.crest * 0.61)}).gb;
+a=mix(a,b,mixed);return vec2(a.x*a.x*6.3,a.y*1.47);}
 `;
 // The front that has just broken here. sn: the place (s, n); c: the same in the bay's pictures (n, s). Returns (feet behind
 // the front, how hard it breaks, seconds since, the height it heaps the water to); way: where the roller's froth has come from.
@@ -107,20 +114,20 @@ const vec4 xa=${way(plane(0), 1)},ya=${way(plane(0), 2)},xb=${way(plane(4), 1)},
 float own=mod(wClock-(one?ca[m]:cb[m])+12.,24.)-12.;rollWay=vec2(one?xa[m]:xb[m],one?ya[m]:yb[m]);come=rollWay*(v-${glsl(FROTH.back)})*own;
 return vec4(d,S,p,heapShape(d,S));}
 `;
-// Froth's light. E: the sun's light on level froth; the picture holds how the sun falls among its lumps; Nm: the slope of the
+// Froth's light. f: its thickness, the sun on it, its height, how open it is to the sky. E: the sun's light on level froth; the picture holds how the sun falls among its lumps; Nm: the slope of the
 // water under it, by which the whole patch turns to the sun or away. Many bubbles deep, light keeps little of the sun's colour:
 // warm white in the sun, a cool violet grey out of it.
 export const frothLitGlsl = `
-// Behind the name and intro (easing out well past the frame's own knee, postprocess.js TEXT_KNEE.near, so no edge shows) froth
-// is drawn down as a whole: its broad brightness to what the text allows, while its lumps keep their light and dark, a little firmer.
-// Past that knee it would be one flat tone. broad: the light on level froth here.
-vec3 frothText(vec3 c,vec3 broad){float b=slateBehind(slateText,vSlateClip.xy/vSlateClip.w*.5+.5,.26);if(b<=0.)return c;
-const vec3 W=vec3(.2126,.7152,.0722);float Y=max(dot(c,W),1e-4),M=max(dot(broad,W),1e-4),r=pow(Y/M,2.),T=.62*r/(r+1.2);return c*mix(1.,min(T/Y,1.),b);}
+// Behind the name and intro froth lies as in a rock's shade: cool, its broad brightness (broad: the light on level froth here)
+// drawn well down, its lumps' own light and dark kept (grain: the finest of it, 1 in the mean), and its brightest just under the frame's own knee (postprocess.js
+// TEXT_KNEE), which would leave one flat tone of all that passes it.
+vec3 frothText(vec3 c,vec3 broad,float grain){float b=slateBehind(slateText,vSlateClip.xy/vSlateClip.w*.5+.5,.17);if(b<=0.)return c;
+const vec3 W=vec3(.2126,.7152,.0722);float Y=max(dot(c,W),1e-4),M=max(dot(broad,W),1e-4),T=.40*pow(M,.42)*pow(Y/M,.85)*pow(grain,.5);T/=sqrt(1.+pow(T/1.2,2.));return mix(c/Y,vec3(.945,.985,1.13),.72*b)*Y*pow(min(T/Y,1.),b);}
 vec3 frothLit(vec4 f,vec3 Nm,vec3 sunTo,vec3 sun,vec3 sky){
 float Y=dot(sun,vec3(.2126,.7152,.0722)),low=max(sunTo.y,.14),turn=max(dot(Nm,sunTo)*.82+.045,0.)/low;
 vec3 key=mix(vec3(Y),sun,.55)*low*.60,shade=mix(vec3(dot(sky,vec3(.2126,.7152,.0722))),sky,.13)*vec3(1.,.972,1.012);
 // (Its hollows see less of the sky, and what light goes round among the lumps fills them again a little.)
-return ${vec([0.84, 0.835, 0.82])}*(key*(3.*(1.-exp(-turn*f.y*(.36+.64*min(f.y,1.6))/3.))+.04)+shade*1.75*(.55+.45*smoothstep(-.10,.09,f.z))*(.50+.50*min(f.y,1.6)));}
+return ${vec([0.84, 0.835, 0.82])}*(key*(3.*(1.-exp(-turn*f.y*(.36+.64*min(f.y,1.6))/3.))+.04)+shade*1.75*(.55+.45*smoothstep(-.10,.09,f.z))*(.50+.50*min(f.y,1.6))*f.w);}
 `;
 
 // What a roller leaves behind it, and all white water that is not a roller: torn sheets that thin to lace, on the beach's
