@@ -167,12 +167,12 @@ vec3 hue=vec3(1.,day>.5?texture2D(filmDayHue,vRockUv).rg:texture2D(filmCoastHue,
 s*=s;hue*=hue;vec3 c=${glsl(knee)}*s/max(1.-s,.02)*hue/max(dot(hue,vec3(.2126,.7152,.0722)),.02);
 // The tide's own damp stands dark along the waterline, its upper edge torn by the stone's
 // grain; over it the swell wets the foot as it rises and drains back between crests.
-float hs=vW.y-vSeaY,wash=0.;
+float hs=vW.y-vSeaY;
 if(hs<4.){vec2 sg=seaSurge(vW.xz);float run=.55+1.5*max(sg.x,0.)*smoothstep(0.,.5,sg.y)*exp(-max(sg.y-.6,0.)/2.6);
 float line=run+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);
 c*=1.-.34*(1.-smoothstep(line-.12,line+.16,hs));
 float damp=${glsl(band[0])}+${glsl(band[1])}*(.5*seaNoise(vec2(vW.x*.7-vW.z*.6,vW.y*.4)+3.)+.32*seaNoise(vec2(vW.x*3.7+vW.z*2.9,vW.y*1.7))+.18*seaNoise(vec2(vW.x*15.-vW.z*11.,vW.y*5.))-.5);
-c*=1.-mix(${glsl(band[2])},${glsl(band[3])},day)*(1.-smoothstep(damp-.04,damp+.05,hs))*(1.-.55*max(smoothstep(.35,.9,normalize(vN).y),smoothstep(.25,.9,dot(c,vec3(.2126,.7152,.0722)))));wash=seaWash(sg,0.);}
+c*=1.-mix(${glsl(band[2])},${glsl(band[3])},day)*(1.-smoothstep(damp-.04,damp+.05,hs))*(1.-.55*max(smoothstep(.35,.9,normalize(vN).y),smoothstep(.25,.9,dot(c,vec3(.2126,.7152,.0722)))));}
 c*=1.+babelFlash.x*(1.-b)*2.5;
 if(day<.5){
 // The target's grade, then its air: both from the light the picture was made in.
@@ -189,7 +189,7 @@ ${weather}
 // so no edge shows between the two.
 hs-=filmHeave(vW.xz);
 float fp=l*length(fwidth(v))/max(-v.y,.01);
-if(hs<.4){seaSun=seaShadow(vec3(vW.x-1.2*v.x,vSeaY,vW.z-1.2*v.z),vec3(0.,1.,0.));c=filmLap(c,vW.xz,-4.*max(hs,0.),normalize(v.xz+1e-6)*fp,fp*max(-v.y,.01),wash,b);}
+if(hs<.4){seaSun=seaShadow(vec3(vW.x-1.2*v.x,vSeaY,vW.z-1.2*v.z),vec3(0.,1.,0.));c=filmLap(c,vW.xz,-4.*max(hs,0.),normalize(v.xz+1e-6)*fp,fp*max(-v.y,.01),b);}
 ${limit}
 gl_FragColor=vec4(c,LAYER);
 }`;

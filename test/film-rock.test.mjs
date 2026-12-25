@@ -8,7 +8,7 @@ import { packBlocks, packLight } from "../src/scene/film-pack.js";
 import { createFilmRock, FILM_ROCK, loadFilmRock, unpackFilmRock } from "../src/scene/film-rock.js";
 import { afterOpening, FILM_WAIT, filmPart, openingOver } from "../src/scene/film-switch.js";
 import { dripClock } from "../src/scene/terrain-build.js";
-import { createSea, FILM_SHORE, STACKS } from "../src/scene/ocean.js";
+import { createSea, FILM_SHORE, filmLapGlsl, STACKS } from "../src/scene/ocean.js";
 import { flat } from "./support/code.mjs";
 
 const lib = {
@@ -451,6 +451,12 @@ test("without the switch the sea's shader names nothing of the film's", () => {
       film.material.fragmentShader.split("pocket=max(pocket,").length - 1,
       FILM_SHORE.foam.pockets.length,
     );
+    // It climbs, spreads and is carried by the swell's own phase, never by a surge that starts
+    // again at each crest (a jump all along the waterline at once).
+    const lap = filmLapGlsl();
+    assert.match(lap, /reach=mix\([^\n]*\n?[^;]*wash\)/);
+    assert.match(lap, /q=at-slosh\+/);
+    assert.doesNotMatch(lap, /fract|seaWash|seaSurge/);
     // Each stack's hit yields inside the page's own outline.
     assert.equal(
       film.material.fragmentShader.split("+filmOutside);if(sc>bs)").length - 1,

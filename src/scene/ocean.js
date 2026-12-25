@@ -1018,7 +1018,8 @@ return mix(${glsl(low)},1.,smoothstep(${glsl(sets[0])},${glsl(sets[1])},sg.x))*s
 // dark, glassy water against the stone (its colour, how far out, how much). foam: its cover and
 // warmth; its lace's cells (feet); how far out it lies where it is thin, where it gathers and in
 // `pockets` (x, z, radius), where the swell heaps it up: between the hero and its pillar, and at
-// both shoulders of the near left stack.
+// both shoulders of the near left stack; `lag`, the seconds it takes to climb after a crest, and
+// `slosh`, how far (feet) the swell carries it to and fro.
 export const FILM_SHORE = Object.freeze({
   box: Object.freeze([72, 84, 120, 90]),
   span: Object.freeze([-1.5, 8.5]),
@@ -1045,6 +1046,8 @@ export const FILM_SHORE = Object.freeze({
     tint: Object.freeze([1.04, 0.94, 0.8]),
     cells: Object.freeze([1.5, 0.68, 0.3, 0.13]),
     reach: Object.freeze([0.5, 1.7, 3.4]),
+    lag: 0.45,
+    slosh: 0.8,
     pockets: Object.freeze([
       Object.freeze([99.4, 118.2, 5]),
       Object.freeze([121.4, 100.4, 3.4]),
@@ -1055,14 +1058,16 @@ export const FILM_SHORE = Object.freeze({
 });
 // Where the water meets that stone, drawn by the sea and by the stone's own foot alike, so
 // neither ends at a hard line. filmHeave(p): the swell's height there. filmLap(c, p, d, al,
-// px, wash, b): over the colour c of a point d feet out from the waterline (under 0 up the stone),
+// px, b): over the colour c of a point d feet out from the waterline (under 0 up the stone),
 // the water darkens where it laps, then torn foam: a lace of thin borders round holes, thick
 // against the stone and thinning outward, wide where it gathers and gone in other places,
-// carried out as the last swell drains (wash). al: the pixel's footprint along the water, away
+// The swell works it: soon after a crest strikes, white water climbs and spreads, then drains slowly
+// back and thins (wash), and the lace rides in and out with the waves (slosh); up the stone it changes with the height. al: the pixel's footprint along the water, away
 // from the lens, where it is longest; px: its width across. The lace is averaged over four places
 // along it, so at a low angle it keeps every border the pixel's width can hold and never steps.
 export function filmLapGlsl({ lap, foam, low, high } = FILM_SHORE, sea = SEA) {
-  const heave = waveTerms(sea.swell)
+  const [first, second] = waveTerms(sea.swell),
+    heave = waveTerms(sea.swell)
       .map(
         ({ k, a, d, w }, i) =>
           `${glsl(a)}*sin(dot(${glslVec(...d)},p)*${glsl(k)}-seaTime*${glsl(w)}+${glsl(i * 1.7)})`,
@@ -1077,10 +1082,10 @@ export function filmLapGlsl({ lap, foam, low, high } = FILM_SHORE, sea = SEA) {
       "mat2(.8,.6,-.6,.8)",
     ],
     drifts = [
-      [0.03, -0.02],
-      [-0.05, 0.04],
-      [0.07, 0.05],
-      [-0.09, 0.08],
+      [0.05, -0.03],
+      [-0.08, 0.06],
+      [0.12, 0.09],
+      [-0.17, 0.15],
     ],
     borders = foam.cells
       .map(
@@ -1097,19 +1102,22 @@ export function filmLapGlsl({ lap, foam, low, high } = FILM_SHORE, sea = SEA) {
   return `float filmHides=0.,filmFrom=1e4;vec2 filmWay=vec2(1.,0.);vec3 filmRay=vec3(0.,1.,0.);
 float filmHigh(){return smoothstep(${glsl(low[0])},${glsl(low[1])},seaKey.y);}
 float filmHeave(vec2 p){return ${heave};}
-vec3 filmLap(vec3 c,vec2 p,float d,vec2 al,float px,float wash,float b){
+vec3 filmLap(vec3 c,vec2 p,float d,vec2 al,float px,float b){
 c=mix(c,${glslVec(...lap.colour)},${glsl(lap.most)}*exp(-d*d*${glsl(1 / lap.reach ** 2)}));
 if(d>3.6)return c;
+float a1=dot(${glslVec(...first.d)},p)*${glsl(first.k)}-seaTime*${glsl(first.w)},a2=dot(${glslVec(...second.d)},p)*${glsl(second.k)}-seaTime*${glsl(second.w)}+1.7,since=1.5707963-a1-${glsl(foam.lag * first.w)},
+wash=(.5+.5*cos(since-.6*(1.-cos(since))))*mix(.5,1.,.5+.5*sin(a2));
+vec2 slosh=${glsl(foam.slosh)}*(${glslVec(...first.d)}*cos(a1)+${glsl(second.a / first.a)}*${glslVec(...second.d)}*cos(a2));
 float pocket=0.,fp=length(al),fine=max(px,fp*.25);vec2 pk;
 ${pockets}
 float gather=smoothstep(.3,.75,.6*seaNoise(p/2.3+seaTime*vec2(.012,.008))+.4*seaNoise(p.yx/.9-seaTime*vec2(.02,.014))),
-reach=mix(${glsl(foam.reach[0])}+${glsl(foam.reach[1])}*gather*gather,${glsl(foam.reach[2])},pocket)*(.8+.3*wash);
+reach=mix(${glsl(foam.reach[0])}+${glsl(foam.reach[1])}*gather*gather,${glsl(foam.reach[2])},pocket)*(.5+.8*wash);
 // How thick it lies: 1 against the stone, 0 at its outer edge; a little way up the stone.
-float thick=(1.-smoothstep(0.,1.,max(d,0.)/reach))*smoothstep(-.7,-.05,d),lie=mix(-2.1,-.6,thick)+1.5*(gather-.5)+.5*pocket+.4*exp(-d*d*16.)*min(.25/fp,1.),torn=0.;
-if(thick>0.)for(int i=0;i<4;i++){vec2 at=p+al*(float(i)*.25-.375),q=at+.4*vec2(seaNoise(at*1.9+seaTime*.03),seaNoise(at.yx*1.9-seaTime*.025));
+float thick=(1.-smoothstep(0.,1.,max(d,0.)/reach))*smoothstep(-.35-.9*wash,-.05,d),lie=1.3*(wash-.4)+mix(-2.1,-.6,thick)+1.5*(gather-.5)+.5*pocket+.4*exp(-d*d*16.)*min(.25/fp,1.),torn=0.;
+if(thick>0.)for(int i=0;i<4;i++){vec2 at=p+al*(float(i)*.25-.375),q=at-slosh+min(d,0.)*vec2(.42,.31)+.4*vec2(seaNoise(at*1.9+seaTime*.11),seaNoise(at.yx*1.9-seaTime*.09));
 float lace=0.,lost=0.;
 ${borders}
-float soft=.25+.5*sqrt(lost);torn+=.25*smoothstep(-soft,soft,1.5*lace+lie)*(.55+.45*smoothstep(-.4,1.,lace));}
+float soft=.34+.5*sqrt(lost);torn+=.25*smoothstep(-soft,soft,1.5*lace+lie)*(.55+.45*smoothstep(-.4,1.,lace));}
 torn*=smoothstep(0.,.15+fp,reach-d)*smoothstep(0.,.2,thick)*(.6+.4*thick);
 return mix(c,${glsl(sea.surf.albedo)}*${glslVec(...foam.tint)}*mix(vec3(1.),${glslVec(...high.foam)},filmHigh())*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b)),${glsl(foam.cover)}*torn*(1.-${glsl(sea.text)}*b));}`;
 }
@@ -1132,7 +1140,7 @@ if(cy>${glsl(least)}){c*=mix(1.,(${glsl(most)}-${glsl(most - least)}*exp((${glsl
 const FILM_CONTACT = `
 if(filmShoreOn*coastStudy>.5){sf=0.;float into=dot(normalize(filmRay.xz+1e-5),-normalize(sq+1e-5)),foot=smoothstep(.2,.6,into)*(1.-smoothstep(.8,2.4,se/max(into,.1)))*(1.-filmHides);
 c+=foot*(min(F*${glslVec(...FILM_SHORE.mirror)}*${FILM_MIRROR}-refl,0.)-glit);glit*=1.-foot;
-c=filmLap(c,P.xz,max(se,0.),normalize(V.xz+1e-6)*fp,fp*max(-V.y,.01),seaWash(seaSurge(P.xz),0.),b);}`;
+c=filmLap(c,P.xz,max(se,0.),normalize(V.xz+1e-6)*fp,fp*max(-V.y,.01),b);}`;
 // The nearest stone's distance in `se`, its way out in `sq`; and a ripple whose ray meets stone
 // does not see the low sun behind it either.
 const filmShoreGlsl = ({ box, span, tide, dim, glint, clear } = FILM_SHORE) =>
