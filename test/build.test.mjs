@@ -449,18 +449,6 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
         );
       }
     }
-    for (const map of [
-      "color-1024",
-      "normal-1024",
-      "grit-1024",
-      "relief-1024",
-      "color-512",
-      "normal-512",
-      "detail-512",
-      "soil-roughness-512",
-    ]) {
-      await writeFile(path.join(fixture, "images", "materials", `slate-${map}.webp`), binary);
-    }
     for (const map of ["broad", "near", "tile", "light-broad", "light-near", "mirror"])
       for (const tier of ["", "-balanced"])
         await writeFile(
@@ -491,6 +479,8 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
         "burst-balanced",
         "river",
         "river-balanced",
+        "slabs",
+        "slabs-balanced",
       ].map((part) => `${part}.webp`),
       "beach.bin",
     ])

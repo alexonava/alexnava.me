@@ -45,6 +45,8 @@ export const HILL = Object.freeze({
 //   phone's most) it stands bluer behind the summits.
 // - foot: the degrees below eye level over which the strip gives way to the plain's air.
 // - coast: the degrees from either edge over which the plain below the land gives way to the sea.
+// - spray: the salt haze that lies on the sea at the land's foot: how high it stands (degrees, and how much more
+//   by turns along the shore) and how much of the land it takes, or the two met in one ruled line.
 // - radius: the cylinder's, in units from the lens.
 // - fade: the seconds it takes to come in where it lands mid-shot. timeout: the milliseconds
 //   its request may take.
@@ -59,6 +61,7 @@ export const RANGES = Object.freeze({
   foot: 0.35,
   rim: Object.freeze([1.31, 0.95, 0.82]),
   coast: 3,
+  spray: Object.freeze([0.5, 0.9, 0.72]),
   radius: 230,
   fade: 1.8,
   timeout: 8000,
@@ -317,6 +320,8 @@ land.rgb=mix(dot(land.rgb,vec3(.2126,.7152,.0722))*vec3(${RANGES.rim.map(glslFlo
 land*=uLand*smoothstep(${glslFloat(-RANGES.foot)},0.,el);
 float b=dot(o,d), t=-b+sqrt(max(b*b-dot(o,o)+${glslFloat(skyRadius ** 2)},0.));
 land.rgb*=mix(vec3(1.),filmSky((o.y+d.y*t)/${glslFloat(skyRadius)})/filmSky(max(d.y,0.)),${glslFloat(RANGES.tint)});
+float along=atan(vL.z,vL.x),spray=uSea*${glslFloat(RANGES.spray[2])}*(1.-smoothstep(-.05,${glslFloat(RANGES.spray[0])}+${glslFloat(RANGES.spray[1])}*(.5+.3*sin(along*23.+.7)+.2*sin(along*61.+2.)),el));
+land.rgb=mix(land.rgb,land.a*filmTone(uAir),spray);
 vec4 shown=land;
 if(slope<0.){
 // The far plain's air (HORIZON_AIR), from the horizon's own at eye level to the terrain's edge

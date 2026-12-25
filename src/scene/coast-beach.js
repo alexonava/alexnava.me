@@ -124,7 +124,9 @@ export const beachGroundGlsl = `uniform sampler2D waterSand,waterGround,waterLay
 struct BeachGround{vec3 colour;float relief,wet,film,rough,stone;vec2 slope;};
 BeachGround beachGroundAt(vec2 p,float h,float pool,float struck){
 vec2 q=(p-BEACH_AT)/BEACH_SPAN;BeachGround g;g.colour=texture2D(waterSand,q).rgb/${f(BEACH.gain)};
-vec2 px=fwidth(p);float pix=max(px.x,px.y);vec4 gr=texture2D(waterGround,q);
+vec2 px=fwidth(p);float pix=max(px.x,px.y);
+// (Between the picture's points, or its fine ripples would show them as a weave.)
+const vec2 half_=vec2(.5,-.5)/512.;vec4 gr=(texture2D(waterGround,q+half_.xx)+texture2D(waterGround,q+half_.xy)+texture2D(waterGround,q+half_.yx)+texture2D(waterGround,q+half_.yy))*.25;
 float relief=${f(BEACH.relief[0])}+${f(BEACH.relief[1])}*gr.r,lay=clamp(texture2D(waterLay,q).r,0.,1.)*1.12,st=0.,num=0.;vec2 tl=${f(BEACH.relief[1])}/BEACH_SPAN*beachTilt(gr,${f(TILT.ground)}).yx,ts=vec2(0.);
 // Wet to a ragged edge above the highest water, a film of it lying in shreds just over the sea.
 float e=h+1.6*relief+.20*(seaNoise(p*.7+3.)-.5)+.10*(seaNoise(p*2.3)-.5),k=h-pool+4.*relief;g.wet=max(max(1.-smoothstep(.62,1.35,e),.85*(1.-smoothstep(.02,.40,k))),struck);g.film=max(1.-smoothstep(.08,.62,e),.7*(1.-smoothstep(-.02,.06,k)));

@@ -43,19 +43,6 @@ const scriptsDir = path.join(distDir, "scripts");
 // Every model the live scene loads, and the ground's files each tier requests.
 const ROLES = ["tree", "lantern", "lichen-rock", "weathered-stone"];
 
-// The slate preset's maps: published and named by the entry, though no shot asks for them.
-const slateMaps = (tier) =>
-  tier === "high"
-    ? [
-        "slate-color-1024.webp",
-        "slate-normal-1024.webp",
-        "slate-detail-512.webp",
-        "slate-grit-1024.webp",
-        "slate-relief-1024.webp",
-        "slate-soil-roughness-512.webp",
-      ]
-    : ["slate-color-512.webp", "slate-normal-512.webp", "slate-detail-512.webp"];
-
 // The wet plain's pictures and files each tier requests.
 const plainFiles = (tier) => [
   ...["broad", "near", "tile", "light-broad", "light-near", "mirror"].map(
@@ -369,7 +356,7 @@ test("Three.js does not leak into the UI bundle", async () => {
 const PLAIN_FILE =
   /^plain-(?:(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?\.webp|(?:lift|props(?:-balanced)?)\.bin)$/;
 
-test("the scene requests only the plain's pictures, the slate maps and the optional maps in their lazy owners", async () => {
+test("the scene requests only the plain's pictures and the optional maps in their lazy owners, and no slate map is published", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const scene = await readSceneStatic();
   // The UI requests one map early: the sky plate each tier opens under.
@@ -391,7 +378,7 @@ test("the scene requests only the plain's pictures, the slate maps and the optio
           name,
         ) ||
         /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name) ||
-        /^coast-water-(?:(?:(?:flow|burst|river)(?:-balanced)?|foot|foam|sand|ground|lay|grit)\.webp|beach\.bin)$/.test(
+        /^coast-water-(?:(?:(?:flow|burst|river|slabs)(?:-balanced)?|foot|foam|sand|ground|lay|grit)\.webp|beach\.bin)$/.test(
           name,
         ),
     ),
@@ -400,7 +387,7 @@ test("the scene requests only the plain's pictures, the slate maps and the optio
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:slate-[\w-]+|plain-[\w-]+|coast-detail-256|coast-albedo-512|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
+      /^(?:plain-[\w-]+|coast-detail-256|coast-albedo-512|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
         name,
       ),
     ),
@@ -423,6 +410,8 @@ for (const [file, budget, owner] of [
   ["coast-water-burst-balanced.webp", 32 * 1024, "scene.terrain-build."],
   ["coast-water-river.webp", 78 * 1024, "scene.terrain-build."],
   ["coast-water-river-balanced.webp", 40 * 1024, "scene.terrain-build."],
+  ["coast-water-slabs.webp", 44 * 1024, "scene.terrain-build."],
+  ["coast-water-slabs-balanced.webp", 24 * 1024, "scene.terrain-build."],
   ["coast-water-foot.webp", 36 * 1024, "scene.terrain-build."],
   ["coast-water-foam.webp", 32 * 1024, "scene.terrain-build."],
   ["coast-water-sand.webp", 10 * 1024, "scene.terrain-build."],
@@ -476,7 +465,8 @@ test("dist/images publishes fingerprinted sources only under their hashed names"
     const bytes = await readFile(path.join(projectRoot, "images", source));
     const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
     const hashed = source.replace(/\.(webp|glb|bin)$/, `.${hash}.$1`);
-    assert.ok(published.has(hashed), `${hashed} is published`);
+    // The old slate's maps stay in the project: nothing asks for them.
+    assert.equal(published.has(hashed), !source.startsWith("materials/slate-"), hashed);
   }
   for (const name of published) assert.match(name, /\.[a-f0-9]{8}\.(webp|glb|bin)$/, name);
   // No page or stylesheet names a plain source path.
@@ -733,7 +723,7 @@ test("early tree and lantern model revisions change only their UI manifest entri
   }
 });
 
-test("models and slate maps are deferred: the scene entry names all copies, the UI only early tree and lantern", async () => {
+test("models and the plain's pictures are deferred: the scene entry names all copies, the UI only early tree and lantern", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const scene = await readSceneStatic();
   // The hashed model manifest lives in the entry, so a model revision changes
@@ -771,7 +761,6 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
     }
     // The ranges' strip too: the scene asks for it after the reveal, the UI never.
     for (const file of [
-      ...slateMaps(tier),
       ...plainFiles(tier),
       `ranges${tier === "balanced" ? "-balanced" : ""}.webp`,
     ]) {
@@ -790,12 +779,13 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
       assert.ok(!app.includes(published), published);
     }
   }
-  // No tier draws a 512 close soil, so the entry names none.
-  assert.doesNotMatch(loaded.get(entry), /slate-(grit|relief)-512/);
+  // No shot draws the slate, so no script names a published copy of its maps.
+  for (const [name, text] of loaded)
+    assert.doesNotMatch(text, /slate-[\w-]+\.[a-f0-9]{8}\.webp/, name);
 });
 
 test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
-  // A live scene downloads the tree, lantern, both rocks, the the wet plain's files, both optional coastal maps, the coast's stone and water, the five sky plates and the ranges' strip.
+  // A live scene downloads the tree, lantern, both rocks, the wet plain's files, both optional coastal maps, the coast's stone and water, the five sky plates and the ranges' strip.
   // Photographic materials have an explicit aggregate allowance; deferring
   // their requests never removes them from this full-scene accounting.
   for (const [tier, budget] of [
@@ -825,6 +815,7 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
       `coast-water-flow${tier === "balanced" ? "-balanced" : ""}.webp`,
       `coast-water-burst${tier === "balanced" ? "-balanced" : ""}.webp`,
       `coast-water-river${tier === "balanced" ? "-balanced" : ""}.webp`,
+      `coast-water-slabs${tier === "balanced" ? "-balanced" : ""}.webp`,
       ...["foot", "foam", "sand", "ground", "lay", "grit"].map(
         (part) => `coast-water-${part}.webp`,
       ),

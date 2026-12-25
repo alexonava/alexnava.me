@@ -3,7 +3,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { BufferAttribute, BufferGeometry, PlaneGeometry } from "three";
-import { COAST_RIVER, coastRiverBox, coastRiverGeometry } from "../src/scene/coast-river.js";
+import {
+  COAST_RIVER,
+  COAST_SHELF,
+  coastBankGeometry,
+  coastRiverBox,
+  coastRiverGeometry,
+  coastShelfGeometry,
+} from "../src/scene/coast-river.js";
 import { COAST_WATER } from "../src/scene/coast-water.js";
 import { createFalls, riverFalls } from "../src/scene/ocean.js";
 import { filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
@@ -106,5 +113,94 @@ test("the river is drawn in the fault's own shots alone, leaves the depth layer,
   falls.dispose();
   assert.equal(freed, 3);
   assert.equal(falls.mesh.children.length, 0);
+  terrain.dispose();
+});
+
+test("the banks step over the course from the lip on, bank to bank, and no cell of them folds", () => {
+  for (const cells of Object.values(COAST_SHELF.cells)) {
+    const banks = coastBankGeometry(
+        // A bend no sharper than the river's own.
+        (s) => [
+          40 * Math.sin((s - COAST_RIVER.start) / 40),
+          40 * Math.cos((s - COAST_RIVER.start) / 40),
+        ],
+        () => 0.4,
+        () => 5,
+        cells,
+      ),
+      { position, aRiver, aWay } = banks.attributes,
+      wide = COAST_SHELF.bank[0];
+    assert.ok(banks.index.count / 3 < 24000, `${banks.index.count / 3} triangles`);
+    let turn = 0;
+    for (let i = 0; i < banks.index.count; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => banks.index.array[i + k]),
+        area =
+          (position.getX(b) - position.getX(a)) * (position.getZ(c) - position.getZ(a)) -
+          (position.getZ(b) - position.getZ(a)) * (position.getX(c) - position.getX(a));
+      turn ||= Math.sign(area);
+      assert.ok(area * turn > 0, "a folded cell");
+    }
+    for (let i = 0; i < position.count; i++) {
+      assert.ok(Math.abs(position.getY(i) - 0.4) < 1e-6);
+      assert.ok(Math.abs(aRiver.getY(i)) <= wide + 1e-4);
+      assert.ok(aRiver.getX(i) >= COAST_RIVER.lip - 1e-4, "none of it hangs over the lip");
+      assert.equal(aRiver.getZ(i), 1);
+      assert.ok(Math.abs(Math.hypot(aWay.getX(i), aWay.getY(i)) - 1) < 1e-5);
+    }
+    banks.dispose();
+  }
+});
+
+test("the plateau's slabs lie on the ground's own triangles, and end in the soil", () => {
+  const terrain = ground(400, 100),
+    shelf = coastShelfGeometry(terrain, riverAt, (x) => x, [0, 175, -60, 60]),
+    { position, aRiver } = shelf.attributes,
+    far = COAST_SHELF.soil[1] + COAST_SHELF.soil[2] / 2;
+  assert.ok(shelf.index.count > 0 && shelf.index.count < terrain.index.count / 4);
+  for (let i = 0; i < shelf.index.count; i += 3)
+    assert.ok([0, 1, 2].some((k) => aRiver.getW(shelf.index.array[i + k]) < far));
+  for (let i = 0; i < position.count; i++) {
+    assert.equal(position.getY(i), 0, "on the ground, not over it");
+    assert.equal(aRiver.getZ(i), 0);
+  }
+  shelf.dispose();
+  terrain.dispose();
+});
+
+test("the slabs' square repeats, and both tiers' files are inside their limits", () => {
+  for (const [own, limit] of [
+    ["", 44 * 1024],
+    ["-balanced", 24 * 1024],
+  ]) {
+    const file = readFileSync(
+      new URL(`../images/materials/coast-water-slabs${own}.webp`, import.meta.url),
+    );
+    assert.equal(file.toString("latin1", 12, 16), "VP8 ");
+    assert.equal(file.readUInt16LE(26) & 16383, file.readUInt16LE(28) & 16383);
+    assert.ok(file.length <= limit, `${file.length} bytes`);
+  }
+});
+
+test("the shelf and the banks belong to the fault's own shots, under the water, and are freed with it", () => {
+  const falls = createFalls({ lib, clock, drop, height, river }),
+    { shelf, banks } = falls,
+    terrain = ground(400, 100);
+  assert.ok(shelf.renderOrder < banks.renderOrder && banks.renderOrder < falls.river.renderOrder);
+  let freed = 0;
+  for (const mesh of [shelf, banks]) {
+    assert.equal(mesh.parent, falls.mesh);
+    assert.ok(flat(mesh.material.vertexShader).includes("*step(.5,coastStudy*waterOn)"));
+    // Drawn with the opaque things, before the water; the depth layer in the alpha stays the ground's.
+    assert.equal(mesh.material.transparent, false);
+    assert.deepEqual([mesh.material.blendSrcAlpha, mesh.material.blendDstAlpha], [200, 201]);
+    mesh.material.addEventListener("dispose", () => freed++);
+  }
+  shelf.geometry.addEventListener("dispose", () => freed++);
+  falls.layRiver(terrain);
+  assert.equal(freed, 1, "the ground's shelf takes the empty one's place");
+  shelf.geometry.addEventListener("dispose", () => freed++);
+  banks.geometry.addEventListener("dispose", () => freed++);
+  falls.dispose();
+  assert.equal(freed, 5);
   terrain.dispose();
 });

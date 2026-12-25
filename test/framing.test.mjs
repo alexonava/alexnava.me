@@ -715,6 +715,14 @@ test("the ranges frame every tour shot: land under open sky, or none, and clear 
           }
           if (["Lantern study", "Root and lantern", "The falls", "Over the fault"].includes(name))
             assert.equal(shown.length, 0, label + " shows land");
+          // The name and the intro stand clear of every summit: on desktops, and at the opening on short phones too.
+          // (Close-up looks up through the crown at low, far land behind its text; its own test holds it on portrait monitors.)
+          if ((desktop && name !== "Close-up") || (name === "The watch" && height < 500))
+            for (const p of shown)
+              assert.ok(
+                p.x < hero.left || p.x > hero.right || p.y < hero.top || p.y > hero.bottom,
+                `${label} puts a summit behind the name: ${p.x.toFixed(0)}, ${p.y.toFixed(0)}`,
+              );
           // Under the milky sky: on landscape desktops the giant looks up from the terrace, the
           // horizon below the name. (A portrait monitor sets the name under it.)
           if (desktop && !portrait && GIANTS.includes(name)) {

@@ -98,8 +98,15 @@ mapN.z = sqrt(max(1.0-dot(mapN.xy, mapN.xy), .01));`,
 // How the bark takes the light. A crack turns part of the key away (`pit`: the share its sky
 // visibility decides), the light side ends softly (`turn`, of the smooth normal toward the
 // key), the sky's even light is read with a normal turned `flat` of the way off the zenith,
-// and dry wood mirrors the sky at `mirror`, wet wood in full.
-export const BARK_LIGHT = Object.freeze({ pit: 0.5, turn: 0.25, flat: 0.5, mirror: 0.32 });
+// and dry wood mirrors the sky at `mirror`, wet wood in full. Where the sun stands behind the wood a rim takes
+// `rim` of it, in the evening's own gold: at such a slant all bark is a mirror, and it burned as white threads.
+export const BARK_LIGHT = Object.freeze({
+  pit: 0.5,
+  turn: 0.25,
+  flat: 0.5,
+  mirror: 0.32,
+  rim: 0.3,
+});
 const BARK_SEES = `float babelSky = 1.0, babelLamp = 1.0;
 #ifdef USE_ROUGHNESSMAP
 babelSky = texelRoughness.r;
@@ -118,7 +125,8 @@ directLight.color *= ${LAMP_SEEN("pointLight")};`,
   "getDirectionalLightInfo( directionalLight, directLight );",
   `getDirectionalLightInfo( directionalLight, directLight );
 directLight.color *= babelBark*saturate(1.0+${f2(BARK_LIGHT.pit)}*(abs(dot(geometryNormal, directLight.direction))+2.0*babelSky*babelSky-2.0))
-  *smoothstep(-.02, ${f2(BARK_LIGHT.turn)}, dot(normalize(vNormal)*faceDirection, directLight.direction));`,
+  *smoothstep(-.02, ${f2(BARK_LIGHT.turn)}, dot(normalize(vNormal)*faceDirection, directLight.direction))
+  *mix(vec3(1.0), ${f2(BARK_LIGHT.rim)}*vec3(1.1, .72, .42), smoothstep(.2, .8, -dot(geometryViewDir, directLight.direction)));`,
 );
 // The wood's own shade on the sky's light and its mirror, after the role's shares.
 const BARK_SHADE = `

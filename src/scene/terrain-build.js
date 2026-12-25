@@ -4732,6 +4732,7 @@ export function settleRoots(
           height: coastHeight,
           flow: RIPPLE_TIME,
           river: { riverAt, riverPoint, from: RAPIDS_AT.s },
+          scan: coastRock,
         })
       : null;
   const shore = seaside

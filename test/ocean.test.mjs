@@ -1142,8 +1142,8 @@ test("disposing a film with pending coastal programs settles ready and releases 
     }
     assert.equal(
       resources.size,
-      17,
-      "the sea, the beach, the cliffs, the falls' three parts and the river before them, each with its own material, and the two splashes on one card",
+      21,
+      "the sea, the beach, the cliffs, the falls' three parts, the river before them, its banks and the shelf, each with its own material, and the two splashes on one card",
     );
     const freed = new Map([...resources].map((resource) => [resource, 0]));
     for (const resource of resources)

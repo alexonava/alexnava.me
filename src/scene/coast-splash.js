@@ -119,7 +119,13 @@ const { runs: RUNS, width: WIDE, height: HIGH, tex: TEX, go: GO } = SPLASH_SHEET
 // here threw it: the white water at the rock's foot answers the same crest (surgeGlsl()). Fills now ([x, z, size,
 // lean]), a and b (the pictures' cells), from (their corners on the card), mix ([how far between them, the seconds
 // between them in texels a foot a second, the box's left and top]) and last (its end). False: nothing is in the air.
-export function splashAt(strike, time, [first, second], sets, { now, a, b, from, mix, last }) {
+export function splashAt(
+  strike,
+  time,
+  [first, second],
+  sets,
+  { now, a, b, from, mix, last, late },
+) {
   const [x, z] = strike.at,
     turn =
       (time * first.w + Math.PI / 2 - (first.d[0] * x + first.d[1] * z) * first.k) / (2 * Math.PI),
@@ -150,6 +156,8 @@ export function splashAt(strike, time, [first, second], sets, { now, a, b, from,
   b.set(q[0], q[1], q[2], q[3]);
   from.set(p[4], p[5], q[4], q[5]);
   mix.set(f, span * TEX, box[0], box[3]);
+  // Falling, its drops were drawn as hairs a point wide: they are read broader the later it is, as thin rain.
+  if (late) late.value = smooth(0.45, 0.85, age / times[end]);
   last.value = Math.min(1, (times[end] - age) / SPLASH.gone) * Math.min(1, age / times[0]);
   return true;
 }
@@ -183,6 +191,7 @@ export function createSplashes({
         from: new Vector4(),
         mix: new Vector4(),
         last: { value: 0 },
+        late: { value: 0 },
       },
       material = new ShaderMaterial({
         name: "EstateSplash",
@@ -195,6 +204,7 @@ export function createSplashes({
           pFrom: { value: at.from },
           pMix: { value: at.mix },
           pLast: at.last,
+          pLate: at.late,
         },
         vertexShader: `uniform vec4 pNow,pA,pB,pFrom,pMix;
 uniform float pLast;
@@ -218,7 +228,7 @@ vec4 near=projectionMatrix*viewMatrix*vec4(vW+normalize(cameraPosition-vW)*3.2,1
         fragmentShader: `${pars}
 uniform sampler2D waterBurst;
 uniform vec4 pA,pB,pFrom,pMix;
-uniform float pLast;
+uniform float pLast,pLate;
 varying vec3 vW;
 varying vec2 vCard;
 varying float vSeaY,vAbove;
@@ -229,21 +239,25 @@ float inside(vec2 p,vec4 cell,vec2 from){vec2 q=p-from;return step(2.,min(min(q.
 float small(vec2 p,float i,float soft){return textureLod(waterBurst,(p*.25+vec2(i*${glsl(WIDE / 4)},${glsl(HIGH)}))/SIZE,soft).r;}
 // (The motion is a broad one, and read so: its own coarse texels must never show in what it moves.)
 vec2 pace(vec2 p){vec2 s=vec2(0.);for(int i=0;i<4;i++){vec2 o=vec2(i<2?-5.:5.,(i&1)==0?-5.:5.);s+=vec2(small(p+o,0.,1.6),small(p+o,1.,1.6));}return (s*.5-1.)*vec2(${glsl(GO)},-${glsl(GO)});}
+float tear(vec2 p){p+=11.*vec2(seaNoise(p*.071+3.),seaNoise(p*.063+9.));return .5*seaNoise(mat2(.8,.6,-.6,.8)*p*.052+7.)+.32*seaNoise(mat2(.5,-.87,.87,.5)*p*.13+2.)+.18*seaNoise(mat2(.94,-.34,.34,.94)*p*.31);}
 void main(){
 // Back to where this water was in the picture before, on to where it will be in the next.
 float f=pMix.x;vec2 go=mix(pace(spot(vCard,pA,pFrom.xy)),pace(spot(vCard,pB,pFrom.zw)),f)*pMix.y,p0=vCard-go*f,p1=vCard+go*(1.-f);
 p0=vCard-pace(spot(p0,pA,pFrom.xy))*pMix.y*f;p1=vCard+pace(spot(p1,pB,pFrom.zw))*pMix.y*(1.-f);
-vec2 q0=spot(p0,pA,pFrom.xy),q1=spot(p1,pB,pFrom.zw),dx=dFdx(vCard)/SIZE,dy=dFdy(vCard)/SIZE;
+vec2 q0=spot(p0,pA,pFrom.xy),q1=spot(p1,pB,pFrom.zw),dx=dFdx(vCard)/SIZE*(1.+1.8*pLate),dy=dFdy(vCard)/SIZE*(1.+1.8*pLate);
 float w0=inside(p0,pA,pFrom.xy),w1=inside(p1,pB,pFrom.zw),k=smoothstep(.2,.8,f);
 float raw=mix(textureGrad(waterBurst,q0/SIZE,dx,dy).r*w0,textureGrad(waterBurst,q1/SIZE,dx,dy).r*w1,k),A=1.-pow(1.-raw,1.35),lod=log2(float(textureSize(waterBurst,0).x)/${glsl(WIDE)});
 // What stands out of the water about it is a drop or a torn edge, and catches the sun.
 // It is a throw's first second that glitters; the late veils, and one seen from above with the sun behind the lens's back, do not.
 float glint=mix(1.,.25,max(vAbove,smoothstep(.5,1.,pMix.x+1.-pLast)*step(pLast,.999)))*smoothstep(.02,.26,raw-mix(textureLod(waterBurst,q0/SIZE,1.8+lod).r*w0,textureLod(waterBurst,q1/SIZE,1.8+lod).r*w1,k));
+// A thrown sheet tears as it flies: holes and rags open in it, carried by the water (each picture's rags are its own
+// places, so they pass over to the next without a step), more the higher it is. Whole, its fronts were round puffs.
+float rag=mix(tear(p0),tear(p1),k),torn=mix(1.,.24+.76*smoothstep(.33,.64,rag),smoothstep(-.4,2.2,pMix.w-vCard.y/${glsl(TEX)}));A*=torn;
 // It meets the sea in torn froth, never along a line.
 float low=pMix.w-vCard.y/${glsl(TEX)};float ragged=.55*seaNoise(vCard*vec2(.09,.05)+3.)+.3*seaNoise(p0*vec2(.23,.15))+.15*seaNoise(p0*.6),foot=smoothstep(-.35,.95,low+2.1*(ragged-.5))*smoothstep(-.8,-.2,low)*pLast,b=slateBehindText();
 A=min(A,.97)*foot;
 // Among its drops hangs their own dim mist: the light of the sea behind is lost in it.
-float about=(1.-exp(-5.*mix(textureLod(waterBurst,q0/SIZE,3.2+lod).r*w0,textureLod(waterBurst,q1/SIZE,3.2+lod).r*w1,k)))*foot,cover=max(A,.94*about)*mix(1.,.82,vAbove);A=min(A,cover);
+float about=(1.-exp(-5.*mix(textureLod(waterBurst,q0/SIZE,3.2+lod).r*w0,textureLod(waterBurst,q1/SIZE,3.2+lod).r*w1,k)))*foot,cover=max(A,.94*about*mix(.45,1.,torn))*mix(1.,.82,vAbove);A=min(A,cover);
 if(cover<.004)discard;
 vec2 light=mix(vec2(small(q0,2.,0.),small(q0,3.,0.)),vec2(small(q1,2.,0.),small(q1,3.,0.)),k);
 light.x=pow(light.x*light.x*${glsl(SPLASH_SHEET.sun)},1.6);

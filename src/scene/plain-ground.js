@@ -355,13 +355,18 @@ if(plainW>0.){
     // A face turned from the lens is hidden by the one before it: it mirrors no more than level water, never whole.
     float plF=.02+.98*pow(1.-clamp(max(dot(plW,plV),plV.y)+.5*plLost,0.,1.),5.);
     vec3 plM=plainHeaven(textureCubeUV(envMap,plR,clamp(sqrt(1.4*plLost+.5*plainWet.y),.05,.5)).rgb,plR.y)*envMapIntensity*plainShare.y;
-    if(plainShare.w>0.){ float still=max(plain.water,.4*plain.lies)*(1.-.45*plainRun); vec4 t=plainStand(vMudWorld,plT,plainPlane,plainWindow,plainSheet,2.,3.4*(1.-still)); plM=mix(plM,t.rgb,t.a*mix(.5,1.,still)); }
+    if(plainShare.w>0.){ float still=max(plain.water,.4*plain.lies)*(1.-.45*plainRun);
+      // A breath of wind bends the picture slowly along its height, so a trunk never stands in it as a ruled post.
+      vec3 plB=plT;float plE=length(cameraPosition.xz-vMudWorld.xz);plB.xz+=vec2(plainPlane.w,-plainPlane.z)*(.0065*sin(plE*1.9+slateFlow*.5+1.4*sin(plE*.83))+.0038*sin(plE*5.3-slateFlow*.8+vMudWorld.x*.6));
+      vec4 t=plainStand(vMudWorld,plB,plainPlane,plainWindow,plainSheet,2.,3.4*(1.-still)); plM=mix(plM,t.rgb,t.a*mix(.5,.86,smoothstep(.1,1.,still))); }
     { vec2 to=normalize(cameraPosition.xz-plainFoot.xy); vec4 t=plainStand(vMudWorld,plT,vec4(plainFoot.xy,to),PLAIN_LAMP_WINDOW,PLAIN_LAMP_SHEET,8.*plainShare.z,0.); plM=mix(plM,t.rgb,t.a*max(plainZenith.w,plTall)); }
     // the low sun's and the flame's own light on the water, broken by its ripples: glints, never a sheet
     // The flame's stands in one long path: it is read on half the ripples' slope, over a lobe that is theirs.
     float plAl=clamp(.04+.4*plPx,.04,.34);
     vec3 plG2=plainNormal(1.1*(plWv+mix(PLAIN_FILM_RIPPLE,PLAIN_FILM_SLOPE,plain.lies)*plRip+plGr));
-    plM+=(plSun*plainWet.z*plainGlint(plW,plV,babelKeyDir,plAl)+PLAIN_FLAME*(plainWet.w*(1.+plTall)*smoothstep(.6,2.,length(plLd.xz))/plL2)*plainGlint(plG2,plV,plLd/sqrt(plL2),max(plAl,.13)))*(1.-slateBehind);
+    // The sun's is held under the shot's highlight limit, in its own gold: a pool that faces it would be one white hole.
+    vec3 plSg=plSun*plainWet.z*plainGlint(plW,plV,babelKeyDir,max(plAl,.11));plSg*=vec3(1.,.8,.55)/(1.+dot(plSg,vec3(.2126,.7152,.0722))/(.4*babelLimit.x));
+    plM+=(plSg+PLAIN_FLAME*(plainWet.w*(1.+plTall)*smoothstep(.6,2.,length(plLd.xz))/plL2)*plainGlint(plG2,plV,plLd/sqrt(plL2),max(plAl,.13)))*(1.-slateBehind);
     plC=plC*(1.-plF*plCover)+plM*plF*plCover*plFlash*mix(1.,.6,slateBehind);
   }
   #endif

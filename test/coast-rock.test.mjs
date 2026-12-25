@@ -9,7 +9,7 @@ import {
   createCoastRock,
   unpackCoastRock,
 } from "../src/scene/coast-rock.js";
-import { SEA, STACKS } from "../src/scene/ocean.js";
+import { coastDistance, SEA, STACKS } from "../src/scene/ocean.js";
 
 const asset = (name) => new URL(`../images/materials/coast-rock-${name}`, import.meta.url);
 const arrayBuffer = (bytes) =>
@@ -48,9 +48,20 @@ test("each tier's stone keeps its triangle and byte budget and stands in the sea
       high = Math.max(high, position[i]);
     }
     assert.ok(low < SEA.level - 0.9, "the stone goes on under the water");
+    // Open water parts the standing stacks from the land all along the fault (docs/STYLE.md, "the opening
+    // between the pillar and slab"): over the sea no rock stands in it.
+    for (let i = 0; i < position.length; i += 3) {
+      const out = -coastDistance(position[i], position[i + 2]);
+      if (position[i + 1] > SEA.level + 0.5)
+        assert.ok(
+          out < 10 || out > 16,
+          `${tier}: rock ${out.toFixed(1)} ft out closes the channel`,
+        );
+    }
     assert.ok(high < SEA.level + Math.max(...STACKS.list.map(([, , height]) => height)) + 1);
-    const geometry = coastRockGeometry(rock),
-      normal = geometry.attributes.normal.array;
+    const geometry = coastRockGeometry(rock);
+    assert.equal(geometry.groups.length, 0, "one draw for all the coast's stone");
+    const normal = geometry.attributes.normal.array;
     for (let i = 0; i < normal.length; i += 3)
       assert.ok(Math.abs(Math.hypot(normal[i], normal[i + 1], normal[i + 2]) - 1) < 1e-3);
     geometry.dispose();

@@ -592,6 +592,15 @@ test("the bark reads its packed normal, its sky and its flame from the maps it a
   after("radiance *= babelEnvironment.z;", "iblIrradiance *= babelSky;");
   after("iblIrradiance *= babelSky;", "#include <lights_fragment_end>");
   for (const v of Object.values(BARK_LIGHT)) assert.ok(v > 0 && v < 1);
+  // Against the sun the bark's rim is the evening's gold and a part of its strength, never white threads; with
+  // the sun behind the lens it takes all of it.
+  assert.ok(
+    glsl
+      .replace(/\s+/g, "")
+      .includes(
+        `*mix(vec3(1.0),${BARK_LIGHT.rim.toFixed(3)}*vec3(1.1,.72,.42),smoothstep(.2,.8,-dot(geometryViewDir,directLight.direction)))`,
+      ),
+  );
   tree.dispose();
   source.resources.forEach((resource) => resource.dispose());
 });

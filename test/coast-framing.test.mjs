@@ -654,3 +654,86 @@ for (const tier of ["high", "balanced"])
           material.dispose();
         }
       });
+
+// The lead's ruling of 2026-12-24: the water's landing stays in view. The delivered stone's rim stands before it.
+for (const tier of ["high", "balanced"])
+  test(`${tier} The falls shows at least 90 % of the line the water lands on, from 3 s to its end`, async () => {
+    const stone = await coastStone(tier),
+      material = new MeshBasicMaterial({ side: 2 }),
+      estate = new Group(),
+      cliff = new Mesh(stone, material),
+      watch = new Mesh(new BoxGeometry(10, 30, 10), material),
+      tree = new Mesh(new BoxGeometry(10, 20, 10), material),
+      falls = createFalls({
+        lib: {
+          MIST_UNIFORMS,
+          FLASH_GROUND: { babelFlash: { value: new Color() } },
+          RANGE_MIST: { value: { x: 0, y: 0, z: 0, w: 0 } },
+          SLATE_TEXT_GUARD: "",
+          MIST_PARS: "",
+        },
+        clock: dripClock({ value: 0 }),
+        rendering: { homeScene: new Scene(), tier },
+        drop: riverFalls(RIVER_LINE),
+        height: riverChannel(filmHeight(() => 0, true)).bed,
+      }),
+      shot = coastShot(
+        COAST_SHOTS.find(({ name }) => name === "The falls"),
+        estate,
+        falls,
+      ),
+      camera = new PerspectiveCamera(45, 1, 0.1, 450),
+      ray = new Raycaster(),
+      line = Array.from({ length: 61 }, (_, i) => {
+        const [x, y, z] = flight(FORM.wet[0] + ((FORM.wet[1] - FORM.wet[0]) * i) / 60, FORM.fall);
+        return new Vector3(x, y + SEA.level, z);
+      });
+    let area;
+    const controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area });
+    estate.add(cliff, watch, tree, falls.mesh);
+    DIRECTED_SHOTS.tree.push(shot);
+    try {
+      for (const [kind, root] of [
+        ["watch", watch],
+        ["tree", tree],
+      ]) {
+        controller.setSubject(kind, root);
+        controller.setStatus({ kind, status: "ready" });
+      }
+      for (const [width, height, hero, nav] of [layouts[3], layouts[2], layouts[0]]) {
+        estate.position.y = width < 768 ? -6.8 : -7.5;
+        area = cinematicSafeArea(width, height, hero, nav);
+        assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+        controller.apply({ width, height, tourPhase: 0 });
+        const from = 3 / controller.shot.hold,
+          open = 1 - 2 * letterboxShare(width, height);
+        assert.ok(from > 0 && from < 1);
+        for (let i = 0; i <= 8; i++) {
+          controller.apply({ width, height, tourPhase: from + ((1 - from) * i) / 8 });
+          camera.updateMatrixWorld();
+          estate.updateWorldMatrix(true, true);
+          const seen = line.filter((local) => {
+            const world = local.clone().applyMatrix4(estate.matrixWorld),
+              ndc = world.clone().project(camera),
+              far = world.distanceTo(camera.position);
+            if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > open || Math.abs(ndc.z) > 1) return false;
+            ray.set(camera.position, world.sub(camera.position).normalize());
+            ray.far = far - 0.05;
+            return !ray.intersectObject(cliff, false).length;
+          }).length;
+          assert.ok(
+            seen / line.length >= 0.9,
+            `${width}x${height}: ${seen} of ${line.length} in view at step ${i}`,
+          );
+        }
+      }
+    } finally {
+      DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+      controller.dispose();
+      falls.dispose();
+      stone.dispose();
+      watch.geometry.dispose();
+      tree.geometry.dispose();
+      material.dispose();
+    }
+  });

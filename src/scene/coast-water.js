@@ -37,6 +37,7 @@ const FILES = {
     grit: "coast-water-grit.webp",
     burst: "coast-water-burst.webp",
     river: "coast-water-river.webp",
+    slabs: "coast-water-slabs.webp",
     beach: "coast-water-beach.bin",
   },
   urls =
@@ -52,6 +53,7 @@ const FILES = {
                   flow: "coast-water-flow-balanced.webp",
                   burst: "coast-water-burst-balanced.webp",
                   river: "coast-water-river-balanced.webp",
+                  slabs: "coast-water-slabs-balanced.webp",
                 }),
               }).map(([key, name]) => [key, `/images/materials/${name}`]),
             ),
@@ -69,6 +71,7 @@ export const COAST_WATER = Object.freeze({
     grit: 44 * 1024,
     burst: 64 * 1024,
     river: 78 * 1024,
+    slabs: 44 * 1024,
     beach: 8 * 1024,
   }),
 });
@@ -163,8 +166,12 @@ export function layPlanes(renderer, images) {
   }
   return made;
 }
-function picture(image, { format = RGBAFormat, colorSpace = NoColorSpace, mips = true } = {}) {
+function picture(
+  image,
+  { format = RGBAFormat, colorSpace = NoColorSpace, mips = true, wrap = ClampToEdgeWrapping } = {},
+) {
   const map = new Texture(image);
+  map.wrapS = map.wrapT = wrap;
   map.format = format;
   map.colorSpace = colorSpace;
   map.minFilter = mips ? LinearMipmapLinearFilter : LinearFilter;
@@ -226,6 +233,7 @@ export async function loadCoastWater(
       sand: picture(images.sand, { colorSpace: SRGBColorSpace }),
       lay: picture(images.lay, { format: RedFormat }),
       burst: picture(images.burst, { format: RedFormat }),
+      slabs: picture(images.slabs, { format: RedFormat, wrap: RepeatWrapping }),
     };
   for (const [name, target] of Object.entries(targets)) {
     maps[name] = target.texture;

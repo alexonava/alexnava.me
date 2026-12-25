@@ -62,8 +62,8 @@ const STATIC_FILES = [
 // Watched as a whole. Every file in images/ is fingerprinted, so fonts/ alone
 // publishes a plain copy (its licence).
 const STATIC_DIRS = ["fonts", "images"];
-// Sources the build publishes only as hashed copies (path relative to the
-// project root, any separator).
+// Sources the build publishes only as hashed copies, or not at all (the slate's maps): never under
+// their plain names (path relative to the project root, any separator).
 export function isFingerprintedSource(file) {
   const path = file.split(sep).join("/");
   return (
@@ -165,28 +165,10 @@ async function fontAssetManifest() {
 
 // The sky's plates, by key (src/scene/cloud-plate.js CLOUD_PLATES restates them).
 const CLOUD_PLATE_KEYS = ["watch", "moon", "broken-coast", "close-up", "root-and-lantern"];
-// The film slate's maps (images/materials/slate-*.webp) are hashed too:
-// { source name: hashed URL }, which the scene entry reads (stone-detail.js).
-const SLATE_MAPS = [
-  "color-1024",
-  "normal-1024",
-  "grit-1024",
-  "relief-1024",
-  "color-512",
-  "normal-512",
-  "detail-512",
-  "soil-roughness-512",
-];
+// The old slate's maps (images/materials/slate-*.webp) are not published at all: no page asks
+// for them (isFingerprintedSource() keeps their plain names out as well).
 async function materialAssetManifest() {
-  const urls = {};
   const files = [];
-  for (const map of SLATE_MAPS) {
-    const name = `slate-${map}.webp`;
-    const bytes = await readFile(join(__dirname, "images", "materials", name));
-    const hashedName = name.replace(".webp", `.${sha8(bytes)}.webp`);
-    urls[name] = `/images/materials/${hashedName}`;
-    files.push({ hashedName, bytes });
-  }
   // The wet plain's pictures, its lift, stones and grass (src/scene/plain-ground.js, plain-shape.js).
   const plainUrls = {},
     plainShapeUrls = {},
@@ -257,6 +239,8 @@ async function materialAssetManifest() {
     ["burst", "coast-water-burst-balanced.webp", ["balanced"]],
     ["river", "coast-water-river.webp", ["high"]],
     ["river", "coast-water-river-balanced.webp", ["balanced"]],
+    ["slabs", "coast-water-slabs.webp", ["high"]],
+    ["slabs", "coast-water-slabs-balanced.webp", ["balanced"]],
     ["beach", "coast-water-beach.bin", ["high", "balanced"]],
   ]) {
     const bytes = await readFile(join(__dirname, "images", "materials", name)),
@@ -265,7 +249,6 @@ async function materialAssetManifest() {
     for (const tier of tiers) coastWaterUrls[tier][key] = `/images/materials/${hashedName}`;
   }
   return {
-    urls,
     files,
     plainUrls,
     plainShapeUrls,
@@ -400,7 +383,6 @@ async function buildScriptBundle(
     entry === SCENE_ENTRY
       ? {
           __BABEL_ARCHITECTURE_URLS__: JSON.stringify(JSON.stringify(urls)),
-          __BABEL_MATERIAL_URLS__: JSON.stringify(JSON.stringify(materials.urls)),
           __BABEL_PLAIN_URLS__: JSON.stringify(JSON.stringify(materials.plainUrls)),
           __BABEL_PLAIN_SHAPE_URLS__: JSON.stringify(JSON.stringify(materials.plainShapeUrls)),
           __BABEL_COAST_MATERIAL_URL__: JSON.stringify(materials.coastUrl),
