@@ -102,7 +102,7 @@ test("the stacks' files keep inside their loader's limits and the film's budget"
             : "light";
     if (!name.startsWith("rock-")) continue;
     assert.ok(size <= FILM_ROCK.maxBytes[kind], `${name} is ${size} bytes`);
-    if (!name.endsWith("-1024.webp")) high += size;
+    high += size;
   }
   assert.ok(high <= 6.5 * 1024 * 1024, `the high tier downloads ${high} bytes`);
 });

@@ -1545,7 +1545,6 @@ vSlateClip=gl_Position;
       .then(({ createFilmRock }) => {
         if (disposed) return;
         film = createFilmRock({
-          tier: rendering?.assetTier ?? rendering?.tier ?? "high",
           uniforms,
           glsl: {
             level: SEA.level,
