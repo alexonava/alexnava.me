@@ -395,7 +395,7 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
   }
 
   // The build publishes the architecture models, the film slate's maps, the sky's
-  // plates and the opening's paper only as name.HASH.ext (isFingerprintedSource),
+  // plates, the film's files and the opening's paper only as name.HASH.ext (isFingerprintedSource),
   // which are immutable; any other image would keep a revalidated plain URL.
   let fingerprintable = 0;
   const images = path.join(projectRoot, "images");
@@ -413,10 +413,12 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
     assert.equal(cacheControl(hashed), hashedByBuild ? immutable : revalidated, hashed);
     assert.equal(headersFor(hashed).get("x-content-type-options"), "nosniff", hashed);
   }
+  // The film's own files change with its parts (film-rock and film-tree tests).
+  const film = (await readdir(path.join(images, "film"))).length;
   assert.equal(
-    fingerprintable,
-    80,
-    "14 models, 7 slate maps, optional soil roughness, the plain's 12 pictures and 3 shape files, 2 optional coast maps, 10 files of the coast's stone, 10 sky plates, 2 paper maps and 19 film files",
+    fingerprintable - film,
+    61,
+    "14 models, 7 slate maps, optional soil roughness, the plain's 12 pictures and 3 shape files, 2 optional coast maps, 10 files of the coast's stone, 10 sky plates and 2 paper maps beside the film's files",
   );
 });
 

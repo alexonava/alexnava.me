@@ -189,6 +189,40 @@ environment reflection publish only while hidden or on a tour cut. Disposal rest
 uniforms, aborts owned requests, frees textures and closes bitmaps; late decodes are freed
 without rebinding.
 
+## Film tree
+
+`images/film/`, the film level's tree: requested only with `?film=tree` in the address, after the scene has opened ([film-tree.js](../src/scene/film-tree.js)). Every file is fingerprinted by the build.
+
+| File              |     Bytes | Holds                                                    |
+| ----------------- | --------: | -------------------------------------------------------- |
+| `tree.bin`        |   922,381 | the mesh: 110,264 points, 139,880 triangles              |
+| `close-c.webp`    |   245,710 | Close-up: baked colour, 2048×2048                        |
+| `close-d.webp`    |    61,658 | Close-up: the still, colour, 1560×1160                   |
+| `close-s.webp`    |   593,932 | Close-up: the still, brightness, 3120×2320               |
+| `close-y.webp`    | 1,612,008 | Close-up: baked brightness, 4096×4096                    |
+| `portrait-c.webp` |   188,266 | Portrait: baked colour, 1536×1536                        |
+| `portrait-d.webp` |    27,834 | Portrait: the still, colour, 852×772                     |
+| `portrait-s.webp` |   245,524 | Portrait: the still, brightness, 1704×1545               |
+| `portrait-y.webp` |   907,980 | Portrait: baked brightness, 3072×3072                    |
+| `root-c.webp`     |   121,284 | Root and lantern: baked colour, 1536×1536                |
+| `root-d.webp`     |    48,206 | Root and lantern: the still, colour, 1385×965            |
+| `root-f.webp`     |    53,392 | Root and lantern: baked, the flame's light, 1024×1024    |
+| `root-g.webp`     |    37,002 | Root and lantern: the still, the flame's light, 1385×965 |
+| `root-s.webp`     |   514,648 | Root and lantern: the still, brightness, 2770×1930       |
+| `root-y.webp`     |   814,044 | Root and lantern: baked brightness, 3072×3072            |
+| `study-c.webp`    |   100,108 | Lantern study: baked colour, 1536×1536                   |
+| `study-d.webp`    |    82,562 | Lantern study: the still, colour, 2250×815               |
+| `study-f.webp`    |    38,294 | Lantern study: baked, the flame's light, 1024×1024       |
+| `study-g.webp`    |    66,940 | Lantern study: the still, the flame's light, 2250×815    |
+| `study-s.webp`    |   727,502 | Lantern study: the still, brightness, 4500×1630          |
+| `study-y.webp`    |   501,380 | Lantern study: baked brightness, 3072×3072               |
+
+- **The file.** `FT02`, the point, triangle and shot counts (uint32), then one raw-deflated run of byte planes: x, y, z (int16, 32767 for the master's 27.709 height), u and v (uint16, from the top), each the zigzagged difference from the point before, low bytes then high; one byte a point for each shot of `FILM_TREE.shots`, how far it shows that shot's still; then each corner as the zigzag of (next unseen point − corner) in three planes. `decodeFilmTree()` refuses anything else.
+- **The still.** `NAME-s.webp` is the shot's wood itself, path-traced from the full sculpt (12.6 million points) through the shot's own lens at the middle of its move, two pixels to a 1920-wide screen's one (Portrait three): the square root of its brightness over `top`; `NAME-d.webp`, half the size, holds its red and blue shares between `red` and `blue`. `lens` is the way from a place on the wood, in tree heights, to the picture. What the page's film passes blur is put back into it beforehand, so the page shows the still's own contrast.
+- **The baked light.** `NAME-y.webp` and `NAME-c.webp` hold the same light on the same scale laid on the mesh, only for wood the still's lens could not see; the rest is left plain and costs little. `NAME-g.webp` and `NAME-f.webp`, where a shot has them, are the flame's light alone, in the still and on the mesh, in the colour `flame`. `FILM_TREE_PICTURES` holds the numbers, printed by the script that makes the files.
+- **Cost.** At most 9 MB in all (`FILM_TREE.budget`, held by [film-tree.test.mjs](../test/film-tree.test.mjs)) and about 136 MiB of maps on the graphics card with their smaller copies.
+- **Remaking them.** `film/tree/source/round12` and `round13` (kept with the full mesh outside this repository) hold the steps: `hybrid3.py` (the sculpt: two of them, the approved bark kept only where it is finished, so each crown limb is one wood; `knob.py` then gives the Close-up's upper knob its finished approved bark back), `low.sh` and `atlas.sh` (cut, charts, atlas; `low3.py` moves a finished cut to a corrected sculpt), `weights.py` and `stump.py` (what the still covers), `still.sh` and `bakes2.sh` (the light, in Blender on the processor), then `build2.sh` or, for the two crown shots alone, `chain5.sh` and `pics5.sh` (pictures, this folder and `FILM_TREE_PICTURES`). It needs about three hours and keeps what is done, so it can be stopped and started again.
+
 ## The opening's paper
 
 `images/paper/`, two greyscale lossy WebP tiles of 768×768 that repeat, from the CC0 ambientCG "Paper 006" scan ([Credits](CREDITS.md#the-openings-paper)). The stylesheet's doors lay the detail tile over their paper with an overlay blend; it is not preloaded, so it never delays the UI script on a slow line, and until it lands the paper is its plain colour. Being the largest thing the title card paints, that tile is the page's largest contentful paint, so a heavier tile shows first in CI's Lighthouse LCP. The doors' drawing ([paper-doors.js](../src/doors/paper-doors.js)) reads both on the live path: the height for the sheet's relief and thickness (stored at half its contrast, which the shader restores), the detail for its specks. A missing or failed tile leaves the stylesheet's doors.

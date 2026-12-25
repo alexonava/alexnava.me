@@ -19,8 +19,8 @@ import { packLight, packsBlocks } from "./film-pack.js";
 const NAMES = ["rock-hero", "rock-side"],
   LIGHTS = ["coast", "day"],
   urls =
-    typeof __BABEL_FILM_URLS__ !== "undefined"
-      ? JSON.parse(__BABEL_FILM_URLS__)
+    typeof __BABEL_FILM_ROCK_URLS__ !== "undefined"
+      ? JSON.parse(__BABEL_FILM_ROCK_URLS__)
       : new Proxy({}, { get: (_, file) => `/images/film/${String(file)}` });
 export const FILM_ROCK = Object.freeze({
   timeoutMs: 30000,
