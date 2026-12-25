@@ -365,7 +365,7 @@ import { measureScene, sceneNow } from "./perf-marks.js";
           checkOpening();
         }
         if (status.status === "fallback") ensureProcedural();
-        onDetailStatus({ ...status, material: FILM_GROUND_PRESETS.slate.material });
+        onDetailStatus({ ...status, material: FILM_GROUND_PRESETS.plain.material });
       },
     });
     return {

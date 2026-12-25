@@ -76,9 +76,9 @@ test("rock placement is seeded, clear of the estate and every directed shot, and
   const pebbles = a.filter((rock) => rock.pebble),
     stones = a.filter((rock) => rock.stream);
   assert.equal(a.length - pebbles.length - stones.length, ROCK_CLUSTERS.length);
-  // The stream's stones, as authored, last (they draw nothing, so the rest keep their places).
-  assert.equal(stones.length, ROCK_LIB.STREAM_STONES.list.length);
-  assert.deepEqual(a.slice(-stones.length), stones);
+  // The plain has its own stones (plain-shape.js): none of these at the lantern or in the stream.
+  assert.equal(stones.length, 0);
+  assert.ok(!a.some((rock) => rock.lanternStone));
   assert.ok(pebbles.length >= tall - 1 && pebbles.length <= tall, `${pebbles.length} pebbles`);
   for (const rock of a) {
     // Generated pebbles pass every keep-out; the authored clusters clear the
@@ -1454,7 +1454,7 @@ test("no shot burns or flattens the plain; the subject's place is written in pla
   }
 });
 
-test("Portrait takes the whole look on its plain (a moonlit clearing, low mist, the gloss of rain, a softer crown shadow); the wide shots the rain's mist and gloss", (t) => {
+test("Portrait takes the whole look on its plain (a moonlit clearing, low mist, the gloss of rain); the wide shots the rain's mist and gloss", (t) => {
   const contacts = createSlateContacts(),
     target = { x: 55.1, y: 9, z: 36.1 },
     clear = contacts.slateClear.value,
@@ -1550,7 +1550,9 @@ test("Portrait takes the whole look on its plain (a moonlit clearing, low mist, 
   assert.ok(look.mist.color[2] > look.mist.color[0], "the mist is moonlit, cool");
   // Portrait's gloss mirrors the sky as it is: no gain, no tint.
   assert.deepEqual([gloss.x, gloss.y, gloss.z, gloss.w], [look.gloss.film, 1, 1, 0]);
-  assert.deepEqual([shadow.x, shadow.y], look.shadow);
+  // The plain's sun is baked with the crown's own shadow in it (plain-light), so the look thins none.
+  assert.equal(look.shadow, undefined);
+  assert.deepEqual([shadow.x, shadow.y], [0, 0]);
   // Its rain pools fill the slate's low texels (its level about the detail map's 0.5 mean,
   // never a sheet over all of it), far enough out to reach the plain behind the tree.
   assert.equal(contacts.slatePools.value, look.pools);

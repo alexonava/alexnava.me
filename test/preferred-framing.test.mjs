@@ -15,7 +15,8 @@ function framingOnly(value) {
   return Object.fromEntries(
     Object.entries(value)
       .filter(
-        ([key]) => !["light", "ground", "lens", "look", "sun", "growth", "fill"].includes(key),
+        ([key]) =>
+          !["light", "ground", "lens", "look", "sun", "growth", "fill", "shade"].includes(key),
       )
       .map(([key, item]) => [key, framingOnly(item)]),
   );

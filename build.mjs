@@ -69,9 +69,10 @@ export function isFingerprintedSource(file) {
   return (
     /^fonts\/[^/]+\.woff2$/.test(path) ||
     /^images\/architecture\/[^/]+\.glb$/.test(path) ||
-    /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-rock-[\w-]+)\.(?:webp|bin)$/.test(
+    /^images\/materials\/(?:slate-[^/]+|plain-(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-rock-[\w-]+)\.(?:webp|bin)$/.test(
       path,
     ) ||
+    /^images\/materials\/plain-(?:lift|props(?:-balanced)?)\.bin$/.test(path) ||
     /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path) ||
     /^images\/film\/[^/]+\.(?:bin|webp)$/.test(path)
   );
@@ -208,6 +209,18 @@ async function materialAssetManifest() {
     urls[name] = `/images/materials/${hashedName}`;
     files.push({ hashedName, bytes });
   }
+  // The wet plain's pictures, its lift, stones and grass (src/scene/plain-ground.js, plain-shape.js).
+  const plainUrls = {},
+    plainShapeUrls = {},
+    plainNames = ["plain-lift.bin", "plain-props.bin", "plain-props-balanced.bin"];
+  for (const map of ["broad", "near", "tile", "light-broad", "light-near", "mirror"])
+    for (const tier of ["", "-balanced"]) plainNames.push(`plain-${map}${tier}.webp`);
+  for (const name of plainNames) {
+    const bytes = await readFile(join(__dirname, "images", "materials", name)),
+      hashedName = name.replace(/\.(\w+)$/, `.${sha8(bytes)}.$1`);
+    files.push({ hashedName, bytes });
+    (name.endsWith(".bin") ? plainShapeUrls : plainUrls)[name] = `/images/materials/${hashedName}`;
+  }
   // The coast's optional maps belong only to their lazy owner, not
   // the entry's slate manifest; revising it never grows that manifest.
   const coast = {};
@@ -248,7 +261,7 @@ async function materialAssetManifest() {
       coastRockUrls[tier][key] = `/images/materials/${hashedName}`;
     }
   }
-  return { urls, files, ...coast, cloudPlateUrls, coastRockUrls };
+  return { urls, files, plainUrls, plainShapeUrls, ...coast, cloudPlateUrls, coastRockUrls };
 }
 
 // The opening's paper (images/paper/paper-*.webp, a CC0 scan's detail and height) is
@@ -368,6 +381,8 @@ async function buildScriptBundle(
       ? {
           __BABEL_ARCHITECTURE_URLS__: JSON.stringify(JSON.stringify(urls)),
           __BABEL_MATERIAL_URLS__: JSON.stringify(JSON.stringify(materials.urls)),
+          __BABEL_PLAIN_URLS__: JSON.stringify(JSON.stringify(materials.plainUrls)),
+          __BABEL_PLAIN_SHAPE_URLS__: JSON.stringify(JSON.stringify(materials.plainShapeUrls)),
           __BABEL_COAST_MATERIAL_URL__: JSON.stringify(materials.coastUrl),
           __BABEL_COAST_ROCK_URLS__: JSON.stringify(JSON.stringify(materials.coastRockUrls)),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),

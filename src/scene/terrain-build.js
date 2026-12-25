@@ -1,3 +1,4 @@
+import { loadPlainShape, plainPropMeshes } from "./plain-shape.js";
 import { Box3, BufferAttribute, BufferGeometry, Group, Mesh, Sphere, Vector3 } from "three";
 import { COAST_ALBEDO } from "./coast-detail.js";
 import {
@@ -2723,6 +2724,20 @@ export function shadeCoastFloor(shader) {
   ]);
 }
 
+// How a stand-in of the ground's material compiles: the terrain's shading in its own place, as the
+// material itself takes it (mud-ground.js `slateRoot`), before the wet plain's, which reads its terms.
+// Both share one program key, so whichever links first is drawn: their sources must be the same.
+export const shadedCompile = (material, shade) => (shader, target) => {
+  const { slateRoot } = material.userData;
+  material.userData.slateRoot = shade;
+  try {
+    material.onBeforeCompile(shader, target);
+  } finally {
+    if (slateRoot) material.userData.slateRoot = slateRoot;
+    else delete material.userData.slateRoot;
+  }
+};
+
 export function shadeSlateGround(
   shader,
   coastRock = {
@@ -4462,10 +4477,7 @@ export function prelinkSlateGround(ground, rendering) {
     ground.geometry,
     Object.assign(material.clone(), {
       customProgramCacheKey: () => key,
-      onBeforeCompile(shader, target) {
-        material.onBeforeCompile(shader, target);
-        shade(shader);
-      },
+      onBeforeCompile: shadedCompile(material, shade),
     }),
   );
   let live = true;
@@ -4523,11 +4535,8 @@ export function settleRoots(
     resolveReady,
     openingPreparing = false,
     opening = null,
-    rootDetails = Promise.resolve(true),
-    bankDetails = Promise.resolve(true),
-    resolveForeground;
-  const foregroundReady = new Promise((resolve) => (resolveForeground = resolve)),
-    openingState = { terrain: false, details: false, foreground: false, failed: false };
+    rootDetails = Promise.resolve(true);
+  const openingState = { terrain: false, details: false, foreground: false, failed: false };
   const liftAt = terrainLift(terrain),
     material = ground.material,
     landHeight = filmHeight(groundHeight, true),
@@ -4556,123 +4565,38 @@ export function settleRoots(
     openingState,
   });
   const growth = ground.parent?.getObjectByName("estate-ground-growth");
-  let litter = null,
-    rushes = null,
-    drift = null,
-    tuftsSettled = false,
-    foreground = null,
-    foregroundFrame = null,
-    foregroundTried = false;
+  let tuftsSettled = false;
   const extras = [];
-  // The water's banks, built in idle slices once the shading has switched
-  // (commit()), so they never hold its early switch.
-  let buildRoots = () => {},
-    buildBanks = () => {},
-    seatBanks = () => {};
+  let buildRoots = () => Promise.resolve(true);
   if (growth?.geometry.attributes.position) {
     if (landed) {
       settleTufts(growth, liftAt);
       tuftsSettled = true;
     }
-    const seat = (mesh) => {
-      mesh.receiveShadow = true;
-      mesh.castShadow = false;
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrix();
-      growth.add(mesh);
-    };
-    // The stream's reeds, the water's banks (gravel, leaves and twigs) and its
-    // drifting leaves follow the shading's switch in idle slices, so they never
-    // hold its early switch, and join the scene only where that cannot show
-    // mid-shot (unseen(): in the fade-in, on a cut or while the tour is still).
-    const surface = terrainHeight(terrain),
-      soil = material.color ?? { r: 0.36, g: 0.31, b: 0.28 },
-      unseenNow = unseen(rendering, tour),
+    // They join the scene only where that cannot show mid-shot (unseen(): in the fade-in, on a cut or while the tour is still).
+    const unseenNow = unseen(rendering, tour),
       landable = () => landed && active && (hiddenOpening() || unseenNow());
-    // Optional litter and rushes build detached in idle slices. Tuft seating
-    // and the rocks' analytic height stay immediate; neither the reveal nor
-    // the ground's shading link waits for these meshes.
+    // The stones the water left and the grass at its edges (plain-ground.js, plain-props.bin), under the grass's own
+    // material, in every shot. They replace the litter, the rushes, the reeds, the bank gravel, the drifting leaves,
+    // the growth's own blades and the foreground's scattered field. Without the file the ground stands bare.
     buildRoots = () =>
-      inSlices(
-        (function* () {
-          const built = [];
-          let finished = false;
-          try {
-            const geometry = yield* litterSteps(surface, soil);
-            built.push(
-              Object.assign(new Mesh(geometry, growth.material), { name: "estate-root-litter" }),
-            );
-            yield;
-            const reeds = yield* rushSteps(surface);
-            built.push(
-              Object.assign(new Mesh(reeds, growth.material), { name: "estate-river-rushes" }),
-            );
-            finished = true;
-            return built;
-          } finally {
-            if (!finished) for (const mesh of built) mesh.geometry.dispose();
-          }
-        })(),
-        () => hiddenOpening(),
-        () => !live,
-        () => {
-          if (hiddenOpening()) rendering.openingProgress = (rendering.openingProgress ?? 0) + 1;
-        },
-      )
+      Promise.resolve(terrain.userData.plainShape?.props ?? null)
         .then(
-          (built) =>
+          (props) =>
             new Promise((resolve) => {
-              if (!built) return resolve(false);
+              if (!live) return resolve(false);
+              growth.userData.bare = true;
+              growth.userData.retier?.();
+              if (!props) return resolve(true);
+              const built = plainPropMeshes(props, growth.material);
               (function land() {
                 if (!live) {
                   built.forEach((mesh) => mesh.geometry.dispose());
                   return resolve(false);
                 }
                 if (!landable()) return nextFrame(land);
-                [litter, rushes] = built;
-                built.forEach(seat);
-                growth.userData.retier?.();
-                invalidate();
-                resolve(true);
-              })();
-            }),
-        )
-        .catch(() => false);
-    seatBanks = (built) => {
-      built.forEach(seat);
-      extras.push(...built);
-      drift = built[2];
-      growth.userData.retier?.();
-    };
-    buildBanks = () =>
-      inSlices(
-        (function* () {
-          const reeds = plantReeds(surface);
-          yield;
-          const banks = yield* bankSteps(surface, soil);
-          return [
-            [reeds, "estate-stream-reeds"],
-            [banks, "estate-water-banks"],
-            [driftLeaves(surface(LANTERN_FOOT.x, LANTERN_FOOT.z)), "estate-drift-leaves"],
-          ].map(([geometry, name]) => Object.assign(new Mesh(geometry, growth.material), { name }));
-        })(),
-        () => hiddenOpening(),
-        () => !live,
-        () => {
-          if (hiddenOpening()) rendering.openingProgress = (rendering.openingProgress ?? 0) + 1;
-        },
-      )
-        .then(
-          (built) =>
-            new Promise((resolve) => {
-              if (!built) return resolve(false);
-              (function land() {
-                if (!live) {
-                  built.forEach((mesh) => mesh.geometry.dispose());
-                  return resolve(false);
-                }
-                if (!landable()) return nextFrame(land);
-                seatBanks(built);
+                for (const mesh of built) ground.parent.add(mesh);
+                extras.push(...built);
                 invalidate();
                 resolve(true);
               })();
@@ -4785,7 +4709,6 @@ export function settleRoots(
     });
     DRIP.value[3] = drip ? 1 : 0;
     if (drip) [DRIP.value[0], DRIP.value[1], DRIP.value[2]] = drip;
-    drift?.geometry.userData.update(RIPPLE_TIME.value);
   }
   // Releasing a probe invalidates the old bounded readiness poll. A timeout
   // need not finish the driver's link: retire its owned material only after
@@ -4839,125 +4762,21 @@ export function settleRoots(
         ? COAST_SHOTS.map((shot) => coastShot(shot, ground.parent, falls))
         : [],
     shotList = lib?.DIRECTED_SHOTS?.tree;
-  // Optional camera-near cover borrows the entry's providers. Keeping the
-  // lazy field independent of entry modules avoids a new shared boot chunk.
+  // Each frame's word from the film: once the page shows, nothing more lands under its cover. Nothing is
+  // scattered about the camera: the wet plain is an open, calm floor.
   height.updateForeground = (frame = {}) => {
     if (frame.revealed) openingPreparing = false;
-    foregroundFrame = frame;
-    if (foreground) {
-      foreground.setActive(active && landed);
-      foreground.update(frame);
-      if (openingPreparing) {
-        openingState.foreground = ["ready", "fallback"].includes(foreground.state.openingStatus);
-        openingState.foregroundStatus = foreground.state.openingStatus;
-      }
-      return;
-    }
-    if (
-      foregroundTried ||
-      !live ||
-      !active ||
-      !landed ||
-      (!frame.revealed && !frame.preparing) ||
-      (frame.preparing && !openingState.details) ||
-      !frame.camera ||
-      !ground.parent ||
-      !lib?.createCinematicCamera ||
-      !lib?.cinematicSafeArea ||
-      !lib?.grassMaterial ||
-      !lib?.GROWTH ||
-      !lib?.ESTATE ||
-      !lib?.estatePathDistance ||
-      !lib?.rockKeepouts ||
-      !ground.parent.getObjectByName("supplied-meshy-tree")
-    )
-      return;
-    foregroundTried = true;
-    const root = ground.parent,
-      color = material.color ?? { r: 0.36, g: 0.31, b: 0.28 };
-    void import("./foreground-detail.js")
-      .then(({ prepareForegroundDetail }) =>
-        prepareForegroundDetail({
-          root,
-          terrain,
-          surface: terrainHeight(terrain),
-          soil: [color.r, color.g, color.b].map((v) => v * LITTER.albedo),
-          plunge: falls?.plunge,
-          legacy: () =>
-            [litter, ...extras].filter((mesh) => mesh?.geometry).map((mesh) => mesh.geometry),
-          windTime: growth?.material.userData.grassTime,
-          rendering,
-          openingFrame: frame.preparing ? frame : null,
-          invalidate,
-          cancelled: () => !live,
-          helpers: {
-            ...lib,
-            coastDistance,
-            FALLS,
-            SPRAY_FIT,
-            coastBedrockWeight,
-            loosePebbleBurial,
-            LANTERN_FOOT,
-            ROOT_LATTICE,
-            rootCovered,
-            rootOcclusion,
-            PUDDLE_ZONES,
-            streamRadius,
-            TREE_FOOTING,
-            TRUNK,
-            zoneDistance,
-          },
-        }),
-      )
-      .then((detail) => {
-        if (!detail) return;
-        if (!live) return detail.dispose();
-        foreground = detail;
-        root.add(detail.group);
-        detail.setActive(active && landed);
-        if (foregroundFrame) detail.update(foregroundFrame);
-        resolveForeground(detail);
-        invalidate();
-      })
-      .catch(() => resolveForeground(null));
   };
-  height.prepareOpening = (frame = {}) => {
-    foregroundFrame = { ...frame, preparing: true, revealed: false };
+  height.prepareOpening = () => {
     openingPreparing = true;
-    if (foreground && openingState.details) {
-      const next = foreground.prepareOpening(foregroundFrame);
-      openingState.foreground = ["ready", "fallback"].includes(foreground.state.openingStatus);
-      openingState.foregroundStatus = foreground.state.openingStatus;
-      return next.then((ready) => {
-        openingState.foreground = ready;
-        openingState.foregroundStatus = foreground.state.openingStatus;
-        return ready;
-      });
-    }
     if (opening) return opening;
     opening = (async () => {
       if (!live || (await height.ready) === false) return false;
       openingState.terrain = true;
-      const details = await Promise.all([rootDetails, bankDetails]);
-      if (!live || details.includes(false)) return false;
-      openingState.details = true;
-      height.updateForeground(foregroundFrame);
-      if (!foregroundTried) {
-        openingState.foreground = true;
-        openingState.foregroundStatus = "fallback";
-        return true;
-      }
-      const detail = await foregroundReady;
-      if (!live) return false;
-      if (!detail) {
-        openingState.foreground = true;
-        openingState.foregroundStatus = "fallback";
-        return true;
-      }
-      const ready = await detail.prepareOpening(foregroundFrame);
-      openingState.foreground = ready;
-      openingState.foregroundStatus = detail.state.openingStatus;
-      return ready;
+      const details = await rootDetails;
+      if (!live || !details) return false;
+      openingState.details = openingState.foreground = true;
+      return true;
     })().then(
       (ready) => {
         openingState.failed = !ready;
@@ -4991,7 +4810,6 @@ export function settleRoots(
   };
   height.setActive = (next) => {
     active = Boolean(next);
-    foreground?.setActive(active && landed);
     if (active) {
       if (live && !landed && !checking) check();
       return;
@@ -5020,22 +4838,12 @@ export function settleRoots(
   };
   terrain.addEventListener("dispose", () => {
     live = false;
-    resolveForeground(null);
-    foreground?.dispose();
     height.setActive(false);
     resolveReady(false);
     for (const part of shore.splice(0)) part.dispose();
     if (material.userData.coastRockUniforms === coastRock) {
       if (previousRock) material.userData.coastRockUniforms = previousRock;
       else delete material.userData.coastRockUniforms;
-    }
-    if (litter) {
-      litter.removeFromParent();
-      litter.geometry.dispose();
-    }
-    if (rushes) {
-      rushes.removeFromParent();
-      rushes.geometry.dispose();
     }
     for (const mesh of extras.splice(0)) {
       mesh.removeFromParent();
@@ -5082,10 +4890,7 @@ export function settleRoots(
       terrain,
       Object.assign(material.clone(), {
         customProgramCacheKey: () => key,
-        onBeforeCompile(shader, target) {
-          material.onBeforeCompile(shader, target);
-          shadeGround(shader);
-        },
+        onBeforeCompile: shadedCompile(material, shadeGround),
       }),
     );
     // Against a composer target, whose program keys the scene pass uses
@@ -5142,8 +4947,6 @@ export function settleRoots(
     }
     material.userData.slateRoot = shadeGround;
     material.needsUpdate = true;
-    // Then the water's banks are built, in idle slices.
-    if (!clocked) bankDetails = buildBanks();
     // The water first shows now: its drips start in a calm gap.
     if (!clocked) {
       clocked = true;
@@ -6279,6 +6082,27 @@ export function* seatUnderStone(geometry, { under, back, rim, slope, edge } = ST
 // is gone, so the build stops, or the finished geometry is freed, and it
 // resolves to nothing. prepareOnly leaves publication and shadow invalidation
 // to settleRoots()'s atomic commit, so detached preparation never waits a cut.
+// The plain's new form (plain-ground.js, plain-lift.bin) on the built terrain: only the bed moves, the water's cap
+// keeps its height, and every later reader of the surface (the grass, the rocks, the walk) gets the moved one.
+export function liftPlain(geometry, lift) {
+  if (!lift) return geometry;
+  const { position } = geometry.attributes,
+    p = position.array,
+    index = geometry.index.array,
+    bed = new Uint8Array(position.count),
+    lifts = terrainLift(geometry),
+    surface = terrainHeight(geometry);
+  for (let i = 0; i < (geometry.userData.riverBedIndexCount ?? index.length); i++)
+    bed[index[i]] = 1;
+  for (let v = 0; v < bed.length; v++) if (bed[v]) p[v * 3 + 2] += lift(p[v * 3], -p[v * 3 + 1]);
+  position.needsUpdate = true;
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  LIFTS.set(geometry, (x, z) => lifts(x, z) + lift(x, z));
+  SURFACES.set(geometry, (x, z) => surface(x, z) + lift(x, z));
+  return geometry;
+}
+
 function* preparedEarthSteps(groundHeight, EARTH) {
   let geometry,
     complete = false;
@@ -6311,6 +6135,10 @@ export function createEarthGeometry(
       if (next.done) return next.value;
     }
   }
+  // Fetched beside the build, so it is here when the build ends.
+  const shape = prepareOnly
+    ? loadPlainShape(rendering.assetTier ?? rendering.tier ?? "high")
+    : null;
   const allowed = unseen(rendering, tour);
   const fade = fading(rendering, false),
     opening = () =>
@@ -6324,15 +6152,23 @@ export function createEarthGeometry(
       if (opening()) rendering.openingProgress = (rendering.openingProgress ?? 0) + 1;
     },
     () => (opening() ? 4 : 12),
-  ).then(
-    (geometry) =>
-      new Promise((resolve) => {
-        (function check() {
-          if (!geometry || cancelled()) return resolve(geometry?.dispose());
-          if (!prepareOnly && !allowed()) return nextFrame(check);
-          if (!prepareOnly) rendering.invalidateShadows?.();
-          resolve(geometry);
-        })();
-      }),
-  );
+  )
+    .then(async (geometry) => {
+      if (geometry && shape) {
+        liftPlain(geometry, await shape.lift);
+        geometry.userData.plainShape = shape;
+      }
+      return geometry;
+    })
+    .then(
+      (geometry) =>
+        new Promise((resolve) => {
+          (function check() {
+            if (!geometry || cancelled()) return resolve(geometry?.dispose());
+            if (!prepareOnly && !allowed()) return nextFrame(check);
+            if (!prepareOnly) rendering.invalidateShadows?.();
+            resolve(geometry);
+          })();
+        }),
+    );
 }

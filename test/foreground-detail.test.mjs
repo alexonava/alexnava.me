@@ -924,10 +924,14 @@ test("a narrow visible ground sliver between the nine coverage probes still admi
 });
 
 for (const tier of ["high", "balanced"])
-  test(`${tier} live film owner prepares the complete lantern move and its physical ground while still hidden`, async () => {
-    // Exercise both real ownership boundaries, rather than passing a duplicate
-    // helper fixture straight into prepareForegroundDetail. Missing lexical
-    // imports in settleRoots' async closure must fail this observable result.
+  test(`${tier} live film owner prepares the wet plain, its stones and its grass while still hidden, and scatters nothing about the camera`, async () => {
+    // The real film owner, terrain build and settleRoots(), with the plain's files from the repository.
+    const previousFetch = globalThis.fetch,
+      fetched = [];
+    globalThis.fetch = async (url) => {
+      fetched.push(url);
+      return new Response(readFileSync(new URL(`..${url}`, import.meta.url)));
+    };
     const base = baseGround(),
       root = new Group(),
       original = new PlaneGeometry(2, 2),
@@ -977,10 +981,8 @@ for (const tier of ["high", "balanced"])
     globalThis.requestIdleCallback = (task) => idle.push(task);
     globalThis.requestAnimationFrame = (task) => animation.push(task);
     let invalidations = 0,
-      field,
       openingResult,
-      preparedHeight,
-      disposedGeometry = null;
+      preparedHeight;
     const film = createFilmScene({
       ground,
       groundHeight: base,
@@ -1018,58 +1020,29 @@ for (const tier of ["high", "balanced"])
         for (const task of animation.splice(0)) task(performance.now());
         await new Promise((resolve) => setImmediate(resolve));
         film.update(frame);
-        field = root.getObjectByName("estate-foreground-field");
-        if (
-          prepared &&
-          openingResult &&
-          field?.userData.foreground.preparedChunks > 0 &&
-          field.userData.foreground.visibleBatches > 0
-        )
-          break;
+        if (prepared && openingResult !== undefined) break;
       }
       assert.ok(prepared, "real film terrain and settleRoots completed");
       assert.equal(openingResult, true);
       assert.deepEqual(
         { ...preparedHeight.openingState },
-        {
-          terrain: true,
-          details: true,
-          foreground: true,
-          failed: false,
-          foregroundStatus: "ready",
-        },
+        { terrain: true, details: true, foreground: true, failed: false },
       );
-      assert.ok(field, "settleRoots' real lazy import/provider closure added the field");
-      assert.ok(field.userData.foreground.preparedChunks > 0, "actual terrain generated a chunk");
-      assert.ok(
-        field.userData.foreground.visibleBatches > 0,
-        "the hidden opener published its complete cohort",
+      assert.deepEqual(fetched.toSorted(), [
+        "/images/materials/plain-lift.bin",
+        `/images/materials/plain-props${tier === "balanced" ? "-balanced" : ""}.bin`,
+      ]);
+      const plain = ["estate-plain-stones", "estate-plain-grass"].map((name) =>
+        root.getObjectByName(name),
       );
-      assert.equal(field.userData.foreground.failed, false);
-      assert.equal(field.userData.foreground.openingStatus, "ready");
-      for (const name of [
-        "estate-root-litter",
-        "estate-river-rushes",
-        "estate-stream-reeds",
-        "estate-water-banks",
-      ])
-        assert.ok(root.getObjectByName(name), `${name} settled before reveal`);
-      assert.equal(
-        field.userData.foreground.poses,
-        25,
-        "only the full opening move was fitted before reveal",
-      );
-      const preparedNames = new Set(field.children.map((mesh) => mesh.name));
-      film.update({ ...frame, preparing: false, revealed: true });
-      for (let tick = 0; tick < 1000 && field.userData.foreground.poses === 25; tick++) {
-        for (let n = 0; n < 8 && idle.length; n++)
-          idle.shift()({ didTimeout: true, timeRemaining: () => 0 });
-        await new Promise((resolve) => setImmediate(resolve));
+      let freed = 0;
+      for (const mesh of plain) {
+        assert.ok(mesh, "settled before the reveal");
+        assert.equal(mesh.parent, root, "shown in every shot, not under the growth");
+        mesh.geometry.addEventListener("dispose", () => freed++);
       }
-      assert.ok(
-        field.userData.foreground.poses > 25,
-        "other shot/viewport envelopes completed only after reveal",
-      );
+      // Through the opening move nothing else joins the scene, and the growth's own blades stay undrawn.
+      const names = root.children.map((child) => child.name);
       for (let tick = 0; tick <= 120; tick++) {
         opener.apply({
           width: 1920,
@@ -1078,74 +1051,22 @@ for (const tier of ["high", "balanced"])
           tourPhase: tick / 120,
         });
         film.update({ ...frame, preparing: false, revealed: true, deltaSeconds: 1 / 20 });
-        assert.equal(
-          field.userData.foreground.pendingChunks,
-          0,
-          `no missing opening tile at ${tick / 20}s`,
-        );
-        for (const mesh of field.children)
-          if (mesh.visible) assert.ok(preparedNames.has(mesh.name));
       }
-      // A resize while the host is still hidden needs a new complete cohort,
-      // rather than reusing a fulfilled readiness promise for the old lens.
-      opener.apply({ width: 390, height: 844, elapsedSeconds: 0, tourPhase: 0 });
-      const resized = { ...frame, viewport: { width: 390, height: 844 } },
-        beforeResize = field.userData.foreground.poses;
-      let resizedReady = false;
-      const refreshed = preparedHeight
-        .prepareOpening(resized)
-        .then((ready) => (resizedReady = ready));
-      assert.equal(preparedHeight.openingState.foreground, false);
-      const resizeDeadline = performance.now() + 15000;
-      while (!resizedReady && performance.now() < resizeDeadline) {
-        for (let n = 0; n < 8 && idle.length; n++)
-          idle.shift()({ didTimeout: true, timeRemaining: () => 0 });
-        for (const task of animation.splice(0)) task(performance.now());
-        await new Promise((resolve) => setImmediate(resolve));
-        film.update(resized);
-      }
-      assert.equal(await refreshed, true);
-      assert.equal(field.userData.foreground.poses, beforeResize + 25);
-      assert.equal(preparedHeight.openingState.foreground, true);
-      for (let tick = 0; tick <= 120; tick++) {
-        opener.apply({ width: 390, height: 844, elapsedSeconds: tick / 20, tourPhase: tick / 120 });
-        film.update({ ...resized, preparing: false, revealed: true, deltaSeconds: 1 / 20 });
-        assert.equal(
-          field.userData.foreground.pendingChunks,
-          0,
-          `no missing resized opening tile at ${tick / 20}s`,
-        );
-      }
-      // The fault's shots join once their stone has loaded, here long after the first coverage:
-      // each is measured then, for every layout, and nothing is measured twice.
-      const foreground = field.userData.foreground,
-        views = () => Object.keys(foreground.views).filter((view) => view.endsWith(":The falls")),
-        beforeCoast = foreground.poses;
-      assert.equal(views().length, 0, "no stone, no coast shot");
-      DIRECTED_SHOTS.tree.push(...COAST_SHOTS.map((shot) => coastShot(shot, root)));
-      const coastDeadline = performance.now() + 15000;
-      while (!views().length && performance.now() < coastDeadline) {
-        film.update({ ...resized, preparing: false, revealed: true });
-        for (let n = 0; n < 8 && idle.length; n++)
-          idle.shift()({ didTimeout: true, timeRemaining: () => 0 });
+      for (let n = 0; n < 20; n++) {
+        for (const task of idle.splice(0)) task({ didTimeout: true, timeRemaining: () => 0 });
         await new Promise((resolve) => setImmediate(resolve));
       }
-      assert.equal(views().length, FOREGROUND.layouts.length, "a late coast shot is measured");
-      assert.ok(foreground.shots.includes("The falls"));
-      assert.equal(
-        foreground.poses,
-        beforeCoast + COAST_SHOTS.length * FOREGROUND.layouts.length * 5,
-        "only the shots that joined are measured",
+      assert.deepEqual(
+        root.children.map((child) => child.name).filter((name) => !name.startsWith("estate-sea")),
+        names.filter((name) => !name.startsWith("estate-sea")),
       );
+      assert.equal(root.getObjectByName("estate-foreground-field"), undefined);
+      assert.equal(growth.mesh.geometry.drawRange.count, 0);
       assert.ok(invalidations > 0);
-      disposedGeometry = field.children[0].geometry;
-      let freed = 0;
-      disposedGeometry.addEventListener("dispose", () => freed++);
       film.dispose();
       opener.dispose();
-      assert.equal(root.getObjectByName("estate-foreground-field"), undefined);
       assert.equal(ground.geometry, original, "the borrowed ground is restored");
-      assert.equal(freed, 1, "terrain disposal frees the foreground chunk once");
+      assert.equal(freed, 2, "terrain disposal frees the stones and the grass once");
     } finally {
       DIRECTED_SHOTS.tree.splice(treeShots);
       film.dispose();
@@ -1154,6 +1075,7 @@ for (const tier of ["high", "balanced"])
         animation.splice(0).forEach((task) => task(performance.now()));
         await Promise.resolve();
       }
+      globalThis.fetch = previousFetch;
       if (previousIdle) globalThis.requestIdleCallback = previousIdle;
       else delete globalThis.requestIdleCallback;
       if (previousFrame) globalThis.requestAnimationFrame = previousFrame;
