@@ -467,10 +467,10 @@ float eta=P.y-vSeaY,depth=mix(30.,max(A.x-A.w,0.),in_);
 if(in_>0.&&wBeach.z>0.){vec2 q=shoreUv(vP);if(all(greaterThan(q,vec2(0.)))&&all(lessThan(q,vec2(1.)))){
 S=texture2D(wShore,q);own=shoreOwns(q,S.x);
 if(S.x<-.012&&own>.5)discard;
-vec2 e=vec2(1.5/256.,0.);vec4 n1=texture2D(wShore,q+e.xy),n2=texture2D(wShore,q-e.xy),n3=texture2D(wShore,q+e.yx),n4=texture2D(wShore,q-e.yx);
+if(own>0.){vec2 e=vec2(1.5/256.,0.);vec4 n1=texture2D(wShore,q+e.xy),n2=texture2D(wShore,q-e.xy),n3=texture2D(wShore,q+e.yx),n4=texture2D(wShore,q-e.yx);
 edgeFar=max(S.x,0.)/max(length(vec2(n1.x-n2.x,n3.x-n4.x))*${glsl(256 / 3 / 48)},.012);
 vec2 g=vec2(max(n1.x,-.05)+n1.w-max(n2.x,-.05)-n2.w,max(n3.x,-.05)+n3.w-max(n4.x,-.05)-n4.w)*${glsl(256 / 3 / 48)};
-bs=mix(bs,${vec([TX, TZ])}*g.x+${vec([NX, NZ])}*g.y,own);depth=mix(depth,max(S.x,0.),own);}}
+bs=mix(bs,${vec([TX, TZ])}*g.x+${vec([NX, NZ])}*g.y,own);depth=mix(depth,max(S.x,0.),own);}}}
 // Slicks: the breeze lies on the water in broad, wandering patches.
 float slick=seaNoise(mat2(.8,.6,-.6,.8)*vP/118.+seaTime*vec2(.006,.004))*.6+seaNoise(mat2(.28,-.96,.96,.28)*vP/43.-seaTime*vec2(.009,.003))*.4;
 // (Cat's paws, smaller and quicker, so no two stretches of it are ruffled alike.)
@@ -529,14 +529,15 @@ float rear=max(vBig.w,0.)+max(eta-.9,0.)*.22,through=pow(clamp(dot(normalize(V.x
 float face=smoothstep(-.02,.3,dot(gw*.7+g*.6,normalize(V.xz)));
 // (Its edge against what lies behind it is thin and burns; down the face it thickens, dims and goes
 // violet, drawn into streaks that climb with the water and broken by the ripples on it.)
-vec2 goes=normalize(V.xz+1e-6),along=vec2(-goes.y,goes.x);float lean=dot(normalize(vec3(-gw.x-sa.x*ka,1.,-gw.y-sa.y*ka)),E);
+float lit_=min(rear,1.8)*smoothstep(.35,1.7,eta);
+if(through*lit_>0.){vec2 goes=normalize(V.xz+1e-6),along=vec2(-goes.y,goes.x);float lean=dot(normalize(vec3(-gw.x-sa.x*ka,1.,-gw.y-sa.y*ka)),E);
 float brim=1.-smoothstep(.15,.46,lean),up_=vP.x*goes.x+vP.y*goes.y,side_=dot(vP,along)+.5*seaNoise(vP*.7);
 side_+=.9*seaNoise(vec2(up_*.8,side_*.35+7.));float streak=seaNoise(vec2(side_*1.7,up_*.7-seaTime*.55))*.5+seaNoise(vec2(side_*4.7+3.,up_*1.3-seaTime*.9))*.5,rip=clamp(.5+4.5*dot(sb.xy*kb+sc.xy*kc,goes),0.,1.);
 // (Seen from above, under the higher sun or far out it is only a hint: there it would lie on the sea like a lamp.)
 float crown_=mix(.22,1.,(1.-smoothstep(.1,.24,seaKey.y))*(1.-smoothstep(140.,230.,L)));
-float veil_=smoothstep(.30,.85,streak)*rip*rip*2.,lit_=min(rear,1.8)*smoothstep(.35,1.7,eta);
+float veil_=smoothstep(.30,.85,streak)*rip*rip*2.;
 vec3 shine=seaKeyColor*(.35+.65*sunOn)*through*.09*lit_*(vec3(3.,1.9,1.05)*crown_*brim*smoothstep(.25,.9,rear)*(.35+.65*rip)+vec3(.46,.31,.33)*face*(.08+.92*veil_)*(1.-.7*brim));
-body+=shine;
+body+=shine;}
 refl=mix(refl,vec3(dot(refl,vec3(.2126,.7152,.0722)))*vec3(1.02,1.,.98),.7*in_*smoothstep(.1,.2,seaKey.y));refl*=1.+shoal.w*in_;
 vec3 c=body*(1.-F)+refl+glit;
 // White water: what rolls down a breaking front, the trail it leaves, what the bay still
@@ -556,8 +557,8 @@ float rim=min(z,se),lift=max(C.z-A.x,0.)*in_;
 float lap=(1.-smoothstep(0.,.5+1.5*smoothstep(-.6,1.6,eta)+1.6*smoothstep(.2,1.4,lift),rim))*(.25+.75*smoothstep(.3,.62,seaNoise(vP*.6+seaTime*vec2(.05,.03))));
 old=max(old,lap*.62*(1.-own));
 // And the broken water that heaves about its foot, fed by every wave that has just struck it.
-float heave=seaNoise(vP/6.1+seaTime*vec2(.03,-.05))*.6+seaNoise(vP/2.3-seaTime*vec2(.08,.05))*.4;
-old=max(old,(1.-smoothstep(1.,11.,rim+7.*(heave-.5)))*smoothstep(.36,.62,heave)*(.42+.4*smoothstep(.3,1.6,lift))*step(L,420.)*(1.-own));
+if(rim<14.6){float heave=seaNoise(vP/6.1+seaTime*vec2(.03,-.05))*.6+seaNoise(vP/2.3-seaTime*vec2(.08,.05))*.4;
+old=max(old,(1.-smoothstep(1.,11.,rim+7.*(heave-.5)))*smoothstep(.36,.62,heave)*(.42+.4*smoothstep(.3,1.6,lift))*step(L,420.)*(1.-own));}
 // White water. In the bay every bit of it was made by a front and rides on the water since: its life and how far it has come
 // (A.y; A.z, C.w) come from the bay's pass, and the newest front, its roller and its lip are drawn here, to the pixel.
 old=max(old,land.x*.95);
@@ -591,7 +592,7 @@ else{
 // Where the current has wound the water up or drawn it out, the froth's own frame would comb the lace into hairs: there it
 // is carried only a little way at a time, in two copies that take turns.
 vec2 e=vec2(3.,0.),q=vec2(1.)/vec2(textureSize(wBayA,0));vec4 g0=vec4(textureLod(wBayA,uv+e.xy*q,1.5).z-textureLod(wBayA,uv-e.xy*q,1.5).z,textureLod(wBayC,uv+e.xy*q,1.5).w-textureLod(wBayC,uv-e.xy*q,1.5).w,textureLod(wBayA,uv+e.yx*q,1.5).z-textureLod(wBayA,uv-e.yx*q,1.5).z,textureLod(wBayC,uv+e.yx*q,1.5).w-textureLod(wBayC,uv-e.yx*q,1.5).w)/3.;
-float wound=in_>0.?smoothstep(.30,.75,length(g0)):0.;
+float wound=in_>0.?smoothstep(.42,.62,length(g0)):0.;
 if(wound<1.)f=laceAt(sn-carried,ds_,dt_,cover,bumps);
 if(wound>0.){vec4 f2=vec4(0.);vec2 b2=vec2(0.),go_=vec2(dot(B.xy,${vec([TX, TZ])}),dot(B.xy,${vec([NX, NZ])}));go_*=min(1.,4./max(length(go_),.01));for(int i=0;i<2;i++){float x=seaTime/2.4+.5*float(i),j=floor(x),h=x-j,m=1.-abs(2.*h-1.);vec2 g2;f2+=m*laceAt(sn-go_*(h-.5)*1.3+vec2(5.1,8.7)*(j+.5*float(i)),ds_,dt_,cover,g2);b2+=m*g2;}f=mix(f,f2,wound);bumps=mix(bumps,b2,wound);}}
 }

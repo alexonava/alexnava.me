@@ -96,6 +96,7 @@ float frothLump(vec2 p){vec2 i=floor(p),f=p-i;f*=f*(3.-2.*f);vec4 h=fract(sin(ve
 vec2 rollWay=vec2(0.);
 float heapShape(float d,float S){return ${glsl(FROTH.heap)}*smoothstep(-.10,1.25,d)*(.34+.66*exp(-max(d-1.4,0.)/3.2))*(1.-smoothstep(9.,22.,d))*smoothstep(.02,.55,S);}
 vec4 rollerAt(vec2 sn,vec2 c,out vec2 come){come=vec2(0.);vec4 pa,pb,sa,sb;frontsAt(c,wClock,pa,pb,sa,sb);
+vec4 any=max(sa,sb);if(max(max(any.x,any.y),max(any.z,any.w))<.004)return vec4(-1.,0.,9.,0.);
 const vec4 va=${speed(plane(0))},vb=${speed(plane(4))};
 // Its toe runs in lobes and fingers that travel with it, never as a drawn line.
 float bent=1.9*frothLump(vec2(sn.x/4.3,wClock*.45+sn.y/9.))+1.1*frothLump(vec2(sn.x/1.7+7.,wClock*.9+sn.y/4.))+.55*frothLump(sn/.62+vec2(3.,wClock*1.3));
@@ -131,8 +132,8 @@ float px=max(length(dx),length(dy)),A=clamp(k+1.7*(laceTile(p,dx,dy,.9,17.3).x-.
 // Under a third of cover the lace keeps its threads and fades whole: thinner threads would snap into flecks.
 A=max(A,.33*smoothstep(0.,.03,A));
 vec2 q=p+.72*(vec2(laceTile(p,dx,dy,.2,10.4).w,laceTile(p,dx,dy,1.7,8.1).w)-.5);const vec2 L=vec2(1.,.72);
-vec4 r=laceTile(q*L,dx*L,dy*L,.35,3.2),f=laceTile(q,dx,dy,1.45,.83),b=laceTile(q,dx,dy,2.65,.27);
-float near=1.-smoothstep(.006,.03,px),fine=f.x-.5,bead=(b.x-.5)*near,w=mix(.15+.08*A,.5,smoothstep(.02,.25,px));
+vec4 r=laceTile(q*L,dx*L,dy*L,.35,3.2),f=laceTile(q,dx,dy,1.45,.83);
+float near=1.-smoothstep(.006,.03,px);vec4 b=near>0.?laceTile(q,dx,dy,2.65,.27):vec4(.5,0.,0.,.5);float fine=f.x-.5,bead=(b.x-.5)*near,w=mix(.15+.08*A,.5,smoothstep(.02,.25,px));
 r.x=clamp(r.x+(.32*fine+.20*bead)*(.35+.65*A),0.,1.);
 float op=smoothstep(1.-A-w,1.-A+w*1.15,r.x)*mix(.30+.45*A,1.,smoothstep(0.,.28+.35*A,r.x-1.+A+w)),milk=clamp(.75+1.1*fine+.45*bead,0.,1.2)*.62*smoothstep(.22,.95,A),top=.6*r.w+.4*f.w;
 slope=(r.yz*1.5+f.yz*1.3+b.yz*near*.9)*(1.-smoothstep(.03,.25,px));
