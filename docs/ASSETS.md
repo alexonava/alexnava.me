@@ -122,7 +122,7 @@ They are made in the private archive, `Assets/Film standard 20261222/rock/coast/
 | `rock-side-day-hue-1024.webp`   |  21,844 | 512              | balanced |
 | `rock-shore.webp`               |  55,868 | 1024×768         | both     |
 
-Together 4,920,717 bytes on high and 2,130,333 on balanced, fetched once the opening is over (`afterOpening()`, [film-switch.js](../src/scene/film-switch.js)).
+Together 4,920,717 bytes on high, fetched once the opening is over (`afterOpening()`, [film-switch.js](../src/scene/film-switch.js)). The balanced files, 2,130,333 bytes, are made but not fetched: the film is for the high tier alone (`filmFits()`).
 
 A `.bin` holds one mesh: a 40-byte header (`CRK1`, points, faces, unpacked bytes, the box's two corners as floats), then one raw deflate stream of byte planes: triangle indices counted back from the highest used so far, then x, y, z, u and v as 16-bit differences.
 

@@ -6,6 +6,17 @@ export function filmPart(name, search = globalThis.location?.search ?? "") {
   return parts.includes(name) || parts.includes("all");
 }
 
+// The film is for strong computers alone: the high tier the page started on, a mouse or a trackpad
+// first, and never with data saver on (shared/quality-tier.js, which lets a built-in card through
+// to balanced before it looks at data saver). Anything else keeps the page's own.
+export function filmFits(rendering, scene = globalThis.BabelSite?.scene) {
+  return (
+    (rendering?.assetTier ?? rendering?.tier ?? "high") === "high" &&
+    !scene?.detectSaveData?.() &&
+    !scene?.detectTouchPrimary?.()
+  );
+}
+
 // How long after the opening the film's first request leaves, and how often its end is looked for.
 export const FILM_WAIT = Object.freeze({ settleMs: 1500, watchMs: 500 });
 

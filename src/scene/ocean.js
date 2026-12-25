@@ -23,7 +23,7 @@ import {
   loadCoastImage,
 } from "./coast-detail.js";
 import { coastRockStub, createCoastRock } from "./coast-rock.js";
-import { afterOpening, filmPart, openingOver } from "./film-switch.js";
+import { afterOpening, filmFits, filmPart, openingOver } from "./film-switch.js";
 
 // The sea beyond the fault. Only terrain-build.js imports this module, so it
 // ships in the terrain's lazy chunk and lands with the film terrain
@@ -791,7 +791,7 @@ function sharedUniforms(lib, clock, plunge = null, falls = FALLS) {
 // (terrain-build.js dripClock()) on the sea's own time.
 export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, sheet = null } = {}) {
   const uniforms = sharedUniforms(lib, clock, plunge),
-    film = filmPart("rock");
+    film = filmPart("rock") && filmFits(rendering);
   if (film) Object.assign(uniforms, FILM_SHORE.uniforms);
   // Where the falls land (x, z, radius), if they do.
   uniforms.seaFalls = {
@@ -1386,7 +1386,7 @@ export function createCliff({
     tier = rendering?.assetTier ?? rendering?.tier ?? "high";
   for (const name of ["rockCoast", "rockCoastHue", "rockDay", "rockDayHue"])
     uniforms[name] = { value: null };
-  const filmed = filmPart("rock");
+  const filmed = filmPart("rock") && filmFits(rendering);
   if (filmed) uniforms.rockPack = { value: 0 };
   uniforms.coastAlbedo = { value: null };
   uniforms.coastAlbedoOn = { value: 0 };
@@ -1507,7 +1507,9 @@ vSlateClip=gl_Position;
   let film = null,
     filmActive = false,
     disposed = false;
-  const fetchFilm = () =>
+  const fetchFilm = () => {
+    // Data saver may have come on while the opening ran.
+    if (!filmFits(rendering)) return;
     void import("./film-rock.js")
       .then(({ createFilmRock }) => {
         if (disposed) return;
@@ -1555,6 +1557,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
         film.setActive(filmActive);
       })
       .catch(() => {});
+  };
   const callOff = filmed
     ? afterOpening(
         fetchFilm,

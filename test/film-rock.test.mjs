@@ -6,7 +6,13 @@ import { fileURLToPath } from "node:url";
 import { BufferAttribute, BufferGeometry, Object3D, Texture } from "three";
 import { packBlocks, packLight } from "../src/scene/film-pack.js";
 import { createFilmRock, FILM_ROCK, loadFilmRock, unpackFilmRock } from "../src/scene/film-rock.js";
-import { afterOpening, FILM_WAIT, filmPart, openingOver } from "../src/scene/film-switch.js";
+import {
+  afterOpening,
+  FILM_WAIT,
+  filmFits,
+  filmPart,
+  openingOver,
+} from "../src/scene/film-switch.js";
 import { dripClock } from "../src/scene/terrain-build.js";
 import { createSea, FILM_SHORE, filmLapGlsl, STACKS } from "../src/scene/ocean.js";
 import { flat } from "./support/code.mjs";
@@ -30,6 +36,54 @@ test("the film's switch is off unless the address names the part", () => {
     assert.equal(filmPart("rock", search), false, search);
   for (const search of ["?film=rock", "?film=tree,rock", "?tour=0&film=all"])
     assert.equal(filmPart("rock", search), true, search);
+});
+
+const lens = ({ saveData = false, touch = false } = {}) => ({
+    detectSaveData: () => saveData,
+    detectTouchPrimary: () => touch,
+  }),
+  // The film's shaders are written only where it may load.
+  shaded = (rendering, scene) => {
+    const before = globalThis.BabelSite;
+    globalThis.location = { search: "?film=rock" };
+    globalThis.BabelSite = { scene };
+    try {
+      const sea = createSea({ lib, clock: dripClock({ value: 0 }), rendering }),
+        { fragmentShader } = sea.material;
+      sea.dispose();
+      return fragmentShader;
+    } finally {
+      delete globalThis.location;
+      globalThis.BabelSite = before;
+    }
+  };
+
+test("the film is for the tier the page started on at high, and no lower", () => {
+  for (const [rendering, fits] of [
+    [{ assetTier: "high" }, true],
+    // The governor's later step leaves the loaded tier as it is.
+    [{ assetTier: "high", tier: "balanced" }, true],
+    [{ assetTier: "balanced" }, false],
+    [{ assetTier: "balanced", tier: "high" }, false],
+    [{ tier: "balanced" }, false],
+    [{ assetTier: "low" }, false],
+  ]) {
+    assert.equal(filmFits(rendering, lens()), fits, JSON.stringify(rendering));
+    assert.equal(/filmShore/.test(shaded(rendering, lens())), fits, JSON.stringify(rendering));
+  }
+  assert.equal(filmFits({ assetTier: "high" }, lens({ touch: true })), false);
+});
+
+test("the film never comes with data saver on, whatever the tier", () => {
+  for (const assetTier of ["high", "balanced", "low"])
+    assert.equal(filmFits({ assetTier }, lens({ saveData: true })), false, assetTier);
+  const plain = createSea({ lib, clock: dripClock({ value: 0 }) });
+  assert.equal(
+    shaded({ assetTier: "high" }, lens({ saveData: true })),
+    plain.material.fragmentShader,
+    "the sea is the page's own",
+  );
+  plain.dispose();
 });
 
 test("the stacks' files keep inside their loader's limits and the film's budget", async () => {
@@ -171,8 +225,12 @@ test("the stacks' script and files both wait for the opening's end", async () =>
     await readFile(path.join(folder, "..", "..", "src", "scene", "ocean.js"), "utf8"),
   );
   assert.equal(source.split('import("./film-rock.js")').length, 2);
-  assert.match(source, /const fetchFilm = \(\) => void import\("\.\/film-rock\.js"\)/);
-  assert.match(source, /const filmed = filmPart\("rock"\);/);
+  assert.match(source, /const filmed = filmPart\("rock"\) && filmFits\(rendering\);/);
+  // Data saver may come on while the opening runs, so the fetch asks again.
+  assert.match(
+    source,
+    /const fetchFilm = \(\) => \{ ?if \(!filmFits\(rendering\)\) return; void import\("\.\/film-rock\.js"\)/,
+  );
   assert.match(source, /filmed \? afterOpening\( ?fetchFilm, \(\) => rock\.ready && openingOver\(/);
   assert.equal(source.split("fetchFilm").length, 3, "nothing else fetches them");
 });
