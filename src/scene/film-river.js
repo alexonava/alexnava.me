@@ -42,73 +42,84 @@ float riverHeight(vec4 m){return m.r*2.2-1.45;}
 float riverClock(float x){return x<14.?3.156*(exp(x/20.2)-1.):3.156+(x-14.)*.3125;}
 `;
 
+// The current's ripples: three of the wind's own patches (film-water.js WIND) laid on the moving
+// water, each its own way and at its own pace. [patch, feet a tile, turn, strength, its own drift
+// (across, along) in feet a second]. turned: how each patch's slopes lie to its picture.
+export const RIVER_RIPPLES = Object.freeze({
+  turned: Object.freeze({ B: -1.8504, C: -2.95 }),
+  // The share of the solved current's own lead and lag that what it carries shows.
+  drift: 0.22,
+  layers: Object.freeze([
+    Object.freeze(["B", 15, 0.3, 0.75, [0.1, 0.35]]),
+    Object.freeze(["C", 5.1, 1.1, 1.5, [-0.16, 0.3]]),
+    Object.freeze(["C", 2.3, -0.7, 1.35, [0.22, -0.25]]),
+  ]),
+});
+const rippled = ([patch, tile, turn, strength, [side, on]], i) => {
+  const mat = (a) => {
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      return `mat2(${[c, s, -s, c].map(f).join(",")})`;
+    },
+    k = ["mix(.7,1.2,gust)", "boil", "boil"][i];
+  return `{vec4 x=texture2D(wSlope${patch},${mat(turn)}*(w+vec2(${f(side)},${f(on)})*t)/${f(tile)}+${f(0.37 * i)});float k=${f(strength)}*${k};v+=max(x.z-dot(x.xy,x.xy),0.)*k*k;gm+=x.xy*${mat(turn + RIVER_RIPPLES.turned[patch])}*k;}`;
+};
+
 // c: the light that leaves this place, T: the share of what lies under the skin that stays.
 // Uses film-plain.js's own landLight(), mirrored() and the page's sea functions.
 export const riverMain = `{
 vec2 at=riverPlace(),up=normalize(vFlow.xy+1e-6),ac=vec2(-up.y,up.x),uv=riverUv(at);
 vec4 form=texture2D(rForm,uv),wide=texture2D(rForm,uv,3.);vec2 ck=texture2D(rClock,uv).rg;
-float z0=riverHeight(form),near_=at.x-${f(RIVER.lip)},tau=riverClock(near_)+ck.x*4.-1.,name=at.y+ck.y*2.-1.;
-float slow=mix(1.,.5,1.-clamp(near_,0.,14.)/14.),smooth_=1.-smoothstep(1.,10.,near_),t=seaTime;
-float down=smoothstep(.25,.60,-V.y);
-// (Seen from above in the coast's shots its depth is taken broadly, or every stone would be ringed by its own shallows.)
-float D0=mix(max(-z0,0.),max(-riverHeight(wide),0.),.70*down*coastStudy);
-// (Along the banks the streams crowd together: there what they carry is laid out by the bank's own feet, or it would comb into threads.)
-float crowd=1.+(texture2D(rClock,uv+vec2(0.,.012)).g-texture2D(rClock,uv-vec2(0.,.012)).g)*2./.304;name=mix(name,at.y,smoothstep(1.35,2.4,abs(crowd)));
-// The surface: the waves that stand over the stones, and what the current carries through them,
-// laid out by stream and by time to the lip, so it slides on, quickens and draws out smooth.
+float day=smoothstep(.10,.22,seaKey.y),z0=riverHeight(form),near_=at.x-${f(RIVER.lip)},t=seaTime,D0=max(-z0,0.),still=smoothstep(0.,.30,D0),lip_=smoothstep(-1.2,2.8,near_);
+// Seconds this place's water still has to the lip. (Of the solved current's own lead and lag it keeps a part:
+// all of it would draw whatever lies on the water out into long smears beside the slack banks.)
+float tau=riverClock(max(near_,-3.))+(ck.x*4.-1.)*${f(RIVER_RIPPLES.drift)},name=at.y+(ck.y*2.-1.)*${f(RIVER_RIPPLES.drift)},slow=mix(.5,1.,clamp(near_,0.,14.)/14.);
 vec2 w=vec2(name,(tau+t)*3.2);
-float gust=seaNoise(vec2(w.x*.55+3.,w.y*.16)),boil=smoothstep(.25,.75,gust*.6+seaNoise(vec2(w.x*1.5,w.y*.45+7.))*.4);
-vec4 s0=texture2D(wSlopeC,vec2(w.x,w.y*.45)/5.3),s1=texture2D(wSlopeB,vec2(w.x,w.y*.38)/13.7+vec2(.3,0.)),s2=texture2D(wSlopeC,vec2(w.x*.92+w.y*.22,w.y*.62-w.x*.2)/2.7+.4);
-float still=smoothstep(.0,.35,D0),k0=mix(.45,1.35,boil)*mix(.35,1.,still),k1=mix(.7,1.2,gust)*still;
-vec2 gm=(s0.xy*vec2(1.,.45*slow)*k0*1.7+s1.xy*vec2(1.,.38*slow)*k1*.8+(s2.xy*vec2(.92,.62*slow))*k0*1.2)*mix(1.,.72,smooth_)*mix(.42,1.7,down);
-vec2 gs=(mix(form.gb,wide.gb,.45*down*coastStudy)*2.-1.)*vec2(at.x>${f(RIVER.turn)}?-1.1:1.1,1.1)*mix(.30,.95,boil)*mix(.42,1.15,down);
-// (Where a stream is drawn out across the river, or pressed thin, its ripples would go to hairs with it.)
-// (Read broadly: the clock's fine steps would leave single dark pixels in a glint.)
-vec2 ckw=texture2D(rClock,uv,2.5).rg;float nameW=at.y+ckw.y*2.-1.,tauW=riverClock(near_)+ckw.x*4.-1.;
-float ratio=length(fwidth(nameW))/max(length(fwidth(at)),1e-6),whole=smoothstep(.25,.8,ratio)*(1.-smoothstep(1.3,2.2,ratio)),shear=length(fwidth(tauW))*3.2/(slow*max(length(fwidth(at)),1e-6));whole*=smoothstep(.2,.6,shear)*(1.-smoothstep(1.5,3.,shear));gm*=mix(.3,1.,whole);
-vec2 g2=vec2(gs.x+gm.y,gs.y+gm.x);
-float v=(max(s0.z-dot(s0.xy,s0.xy),0.)*k0*k0+max(s1.z-dot(s1.xy,s1.xy),0.)*k1*k1+max(s2.z-dot(s2.xy,s2.xy),0.)*k1*k1)*.6+.0005;
-float wetIn=smoothstep(-.006,.05,-z0);
-vec2 g=(up*g2.x+ac*g2.y)*mix(.25,1.,still);
+float gust=seaNoise(vec2(w.x*.55+3.,w.y*.16)),boil=mix(.45,1.35,smoothstep(.25,.75,gust*.6+seaNoise(vec2(w.x*1.5,w.y*.45+7.))*.4));
+vec2 gm=vec2(0.);float v=.0004;
+${RIVER_RIPPLES.layers.map(rippled).join("\n")}
+gm*=mix(.35,1.,still)*mix(1.,.8,day);gm.y*=slow;
+// The waves that stand over the stones.
+vec2 gs=(mix(form.gb,wide.gb,.4)*2.-1.)*vec2(at.x>${f(RIVER.turn)}?-1.1:1.1,1.1)*mix(.12,.30,boil);
+vec2 g2=vec2(gs.x+gm.y,gs.y+gm.x),g=(up*g2.x+ac*g2.y)*mix(.3,1.,still);
 vec3 N=normalize(n+vec3(-g.x,0.,-g.y)+vec3(E.x,0.,E.z)*.7*sqrt(v)*(1.-smoothstep(.1,.6,E.y)));
 float ne=dot(N,E);if(ne<.03){N=normalize(N+E*(.03-ne));ne=.03;}
 vec3 R=reflect(V,N);R.y=abs(R.y)+.01;float s=sqrt(v),F=.02+.98*pow(max(1.-ne,1e-4),5.*exp(-2.69*s))/(1.+22.7*v*s);
 // The bed, bent through the surface.
 vec3 B=refract(V,N,.75);float run=min(length(B.xz)/max(-B.y,.2),1.4);vec2 way=normalize(B.xz+1e-6)*run;way=vec2(dot(way,up),dot(way,ac));
-float D1=max(-riverHeight(texture2D(rForm,riverUv(at+way*D0*.8))),0.),D=mix(D0,D1,.6*smoothstep(0.,.12,D0)*(1.-.70*down*coastStudy));
-vec4 bed=texture2D(rBed,riverUv(at+way*D));vec3 stone=bed.rgb*bed.rgb;
-// (Moving water blurs what lies under it and dyes it brown: the deeper, the less one stone stands out from the next.)
-{vec4 broad=textureLod(rBed,riverUv(at+way*D),4.6);float deep=smoothstep(.0,.26,D0);stone=mix(stone,broad.rgb*broad.rgb,.35+.55*deep);bed.a=mix(bed.a,broad.a,.75*deep*down*coastStudy);stone=mix(stone,vec3(dot(stone,vec3(.2126,.7152,.0722)))*vec3(1.16,.97,.84),.8);}
+float D1=max(-riverHeight(texture2D(rForm,riverUv(at+way*D0*.8))),0.),D=mix(D0,D1,.6*smoothstep(0.,.12,D0));
+// (Moving water softens what lies under it, the more the deeper it lies, and wets every stone to one brown family.)
+vec2 bedAt=riverUv(at+way*D);float deep=smoothstep(.05,.75,D0);vec4 bed=texture2D(rBed,bedAt,1.1*deep-.3),broad=textureLod(rBed,bedAt,4.6);
+vec3 stone=mix(bed.rgb*bed.rgb,broad.rgb*broad.rgb,.05+.36*deep);bed.a=mix(bed.a,broad.a,.35+.35*deep);stone=mix(stone,vec3(dot(stone,vec3(.2126,.7152,.0722)))*vec3(1.16,.98,.80),.55);
 // (Its sun was laid for a sun fourteen degrees up; a lower one gives it less.)
 float share=bed.a*.8*min(seaKey.y/.242,1.4),keepSun=seaSun;vec3 key=seaKeyColor*.36*seaSun;seaSun=0.;vec3 sky3=landLight(vec3(0.,1.,0.),P,sky,lampOn);seaSun=keepSun;
 // The evening's gold, not the clouds' violet: as film-plain.js lights its ground.
 sky3=mix(sky3,vec3(dot(sky3,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75);
-vec4 cz=texture2D(wSlopeC,vec2(w.x,w.y*.6)/3.7+vec2(t*.013,0.));float net=mix(1.,.45+.95*pow(clamp(1.8-cz.w,0.,1.7),3.),smoothstep(.08,.4,D)*near);
-float path=D*sqrt(1.+run*run);vec3 gone=exp(-path*vec3(.70,.62,.88));
-vec3 body=stone*mix(.55,1.5,smoothstep(0.,.24,D0))*mix(1.,.74,smoothstep(0.,.1,D))*(sky3+key*share*net)*gone+vec3(.036,.034,.030)*(sky3+key*.2)*(1.-gone);
-body*=mix(1.,mix(.40,.50,smoothstep(.2,.6,E.y)),coastStudy);
-// (From above the current shows in it too: darker and paler threads, drawn out the way it runs.)
-body*=mix(1.,.62+.42*seaNoise(vec2(w.x*2.6+5.,w.y*.33))+.40*seaNoise(vec2(w.x*7.,w.y*.8)),down*coastStudy);
-vec3 refl=mirrored(normalize(R),.08+1.0*s+.06*down*coastStudy);F=min(F*(1.+1.5*down*smoothstep(.02,.30,dot(g,E.xz))),1.);
-vec3 glit=seaGGX(N,E,sqrt(v+mix(.0010,.0050,down)),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));{float gk=mix(1.1,.34,down);glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5)*mix(vec3(1.),vec3(1.12,.94,.70),down);}
-// Over the lip every stream bends at its own place, so the light there is torn into threads, never one bar.
-float thread=mix(1.,.10+1.25*smoothstep(.40,.72,seaNoise(vec2(at.y*3.1+.5*seaNoise(vec2(at.x*2.,t*.8)),t*.7))*.5+seaNoise(vec2(at.y*8.7,at.x*.9-t*1.6))*.5),down);glit*=thread;glit*=mix(.35,1.,still)*mix(.12,1.,whole)*mix(.25,1.,smoothstep(-1.2,2.6,near_));
-vec3 water=body*(1.-F)+(refl*F*(1.-smoothstep(.1,.7,gY)*(1.-coastStudy))*mix(.35,1.,smoothstep(.02,.22,D0))*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(5.6,4.3,3.5)*(.45+.55*thread)*mix(.12,1.,smoothstep(-1.2,2.6,near_)),down),coastStudy)+glit)*(1.-.35*b);
+// The ripples gather what light comes down into moving threads on the bed.
+vec4 cz=texture2D(wSlopeC,(w+vec2(.2,.3)*t)/3.4+.2),cy=texture2D(wSlopeC,mat2(.6,.8,-.8,.6)*(w-vec2(.2,.1)*t)/4.7);float net=mix(1.,.62+.75*pow(clamp(1.9-(cz.w+cy.w)*.5,0.,1.7),3.),smoothstep(.04,.3,D)*(1.-smoothstep(.6,1.3,D))*near);
+float path=D*sqrt(1.+run*run);vec3 gone=exp(-path*vec3(.62,.72,1.05));
+vec3 body=stone*mix(.92,.78,smoothstep(0.,.1,D))*mix(1.,.82,deep)*(sky3+key*share)*net*gone+vec3(.036,.029,.022)*(sky3+key*.2)*(1.-gone);
+body*=mix(.34,1.,day);
+// What it mirrors: under the low sun brown gold on every ripple that leans away; from above, under the higher one, a cool, faint sky.
+vec3 refl=mirrored(normalize(R),.05+.9*s);float rY=dot(refl,vec3(.2126,.7152,.0722));
+refl=mix(mix(refl,rY*vec3(1.42,.96,.66),.8),mix(refl,rY*vec3(1.02,.99,1.04),.7)*2.2,day)*F*mix(.3,1.,lip_)*mix(.4,1.,smoothstep(.0,.18,D0));
+rY=dot(refl,vec3(.2126,.7152,.0722));{float k=mix(.16,.5,day);refl*=k*(1.-exp(-rY/k))/max(rY,1e-5);}
+// The sun itself on the finest of them: small, few and gold.
+vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));{float gk=mix(.10,.42,day);glit=gk*(1.-exp(-gY/gk))*vec3(1.30,.96,.62)*mix(.3,1.,still)*lip_;}
+vec3 water=body*(1.-F)+(refl+glit)*(1.-.35*b);
 // The banks: the same picture dry, dark and shining where the water keeps it wet.
-vec4 dry=texture2D(rBed,uv);float damp=exp(-max(z0,0.)/.09)*.6+.4*exp(-max(riverHeight(wide),0.)/.20);
+vec4 dry=texture2D(rBed,uv);float wetIn=smoothstep(-.006,.05,-z0),damp=exp(-max(z0,0.)/.09)*.6+.4*exp(-max(riverHeight(wide),0.)/.20);
 vec3 sand=dry.rgb*dry.rgb*mix(vec3(1.),vec3(.60,.585,.58),damp)*(sky3+key*dry.a*.8*min(seaKey.y/.242,1.4))*.74;
-{vec3 Rb=reflect(V,vec3(0.,1.,0.));Rb.y=abs(Rb.y)+.02;float fb=.03+.6*pow(1.-max(E.y,0.),5.);sand+=mirrored(normalize(Rb),.38)*fb*damp*damp*dry.a*1.6;}
+{vec3 Rb=reflect(V,vec3(0.,1.,0.));Rb.y=abs(Rb.y)+.02;float fb=.03+.6*pow(1.-max(E.y,0.),5.);vec3 m=mirrored(normalize(Rb),.38);sand+=mix(vec3(dot(m,vec3(.2126,.7152,.0722)))*vec3(1.2,.98,.76),m,.3)*fb*damp*damp*dry.a*1.2;}
 vec3 c2=mix(sand,water,wetIn);
 // White water: born where the standing waves tumble and stones part them, carried on and torn.
-float A=form.a*form.a;A*=mix(.55,1.35,boil);
+float A=form.a*form.a;A*=mix(.55,1.35,(boil-.45)/.9);
 // (And where it bends over the lip the streams tear into white, the falls' own beginning.)
-A=max(A,(1.-smoothstep(-1.4,2.2,near_))*(.20+.75*smoothstep(.36,.66,seaNoise(vec2(at.y*2.3+3.,(tau+t)*1.7))*.6+seaNoise(vec2(at.y*6.1,(tau+t)*2.9))*.4)));vec2 fu=vec2(name/${f(RIVER.foam[0])},(tau+t)/${f(RIVER.foam[1])});vec2 fm=texture2D(rFoam,fu,.8).rg;float rank=.5+.5*fm.r;
-float white=smoothstep(1.-A-.26,1.-A+.26,rank)*smoothstep(.006,.08,A)*wetIn;
-// (Not where a stream is drawn out across the river.)
-white*=mix(1.,whole,smoothstep(-1.,2.4,near_));
+A=max(A,(1.-smoothstep(-1.4,2.2,near_))*(.12+.66*smoothstep(.38,.70,seaNoise(vec2(at.y*2.3+3.,(tau+t)*1.7))*.6+seaNoise(vec2(at.y*6.1,(tau+t)*2.9))*.4)));
+vec2 torn=vec2(seaNoise(w*vec2(2.1,1.3)),seaNoise(w.yx*vec2(1.7,2.4)+5.))-.5,fu=vec2((name+torn.x*.22)/${f(RIVER.foam[0])},(tau+t+torn.y*.16)/${f(RIVER.foam[1])}),fm=texture2D(rFoam,fu,.4).rg;float rank=.5+.5*fm.r+.16*(seaNoise(w*vec2(5.3,3.1))-.5);
+float white=smoothstep(1.-A-.30,1.-A+.36,rank)*smoothstep(.006,.08,A)*wetIn;
 white=mix(white,A*.8*wetIn,smoothstep(.06,.4,fp));
 vec3 froth=(sky3*.62+key*min(seaKey.y/.242,1.)*.242*2.2*fm.g*fm.g*2.*.75)*vec3(1.,.985,.97)*(.55+.45*smoothstep(.55,1.,rank))*(1.-.5*b);
-c2=mix(c2,froth*1.35,white*.9);
+c2=mix(c2,froth*1.2,white*.85);
 float keep_=1.-smoothstep(.10,.42,riverHeight(wide)+.62*(seaNoise(p*.8+9.)-.42)+.30*(seaNoise(p*2.9)-.5)+.16*(seaNoise(p*9.)-.5));
 // (Its surface ends at a cut edge on the cliff's side, where no skin lies: there it runs out in wet earth.)
 vec3 earth=vec3(.098,.072,.053)*clamp(dot(dry.rgb*dry.rgb,vec3(3.1)),.3,1.9)*(.8+.4*seaNoise(p*3.))*(sky3+key*dry.a*.5);
