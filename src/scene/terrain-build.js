@@ -2866,6 +2866,17 @@ export const SHADING_EARLY = 150;
 // within The watch's 6 s hold plus the tour's 6 s wait for the ground (index.js
 // GROUND_WAIT_S) after a Watch opening; a slower link cuts over the placeholder ground.
 export const LINK_WAIT_MS = 12000;
+// A driver that has not met the program goes on compiling its own code in the background once
+// the link reports ready, and a first draw inside that time waits it out: 0.5 to 0.65 s after a
+// link of 5 s, on both NVIDIA's and AMD's drivers, on the cut to the first ground shot. So the
+// ground takes a slow link's program this share of the link's time later, within the
+// link's own wait. A program the driver keeps from an earlier visit links in a fraction of a
+// second and waits for nothing.
+const DRIVER_SHARE = 0.25;
+export function driverWait(linkMs) {
+  if (!(linkMs > 800)) return 0;
+  return Math.max(0, Math.min(linkMs * DRIVER_SHARE, 2500, LINK_WAIT_MS - linkMs));
+}
 
 // The estate tufts (estate-ground-detail.js) on the film terrain: a blade
 // where a root covers the soil, in the trunk's deep cavity (sky occlusion
@@ -4895,6 +4906,7 @@ export function settleRoots(
       renderer.properties === properties &&
       !renderer.getContext?.()?.isContextLost?.();
     stand.userData.valid = valid;
+    const began = performance.now();
     probe = stand;
     linking = true;
     // The shore's programs link beside the stand-in's, before the shore lands.
@@ -4917,7 +4929,7 @@ export function settleRoots(
     }
     stand.userData.settled = Promise.resolve(pending).catch(() => {});
     // A link still pending after LINK_WAIT_MS is left to the switch's draw.
-    stand.userData.settled.then(() => {
+    const land = () => {
       if (probe !== stand) return;
       linking = false;
       if (!valid()) {
@@ -4925,6 +4937,11 @@ export function settleRoots(
         return;
       }
       linked = state;
+    };
+    stand.userData.settled.then(() => {
+      const wait = driverWait(performance.now() - began);
+      if (wait) setTimeout(land, wait);
+      else land();
     });
   }
   function afterRender() {
