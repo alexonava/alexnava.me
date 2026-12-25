@@ -72,6 +72,12 @@ test("the shelf and ground share optional albedo and detail bindings without rec
     before,
     /filmLimit\(gl_FragColor\.rgb[^\n]*\n\s*if\(slateCoastStudy>\.5\)\{float floorLight=0\.036\*babelLimit\.x;gl_FragColor\.rgb\+=\(1\.-slateBehindText\(\)\)/,
   );
+  // Until the colour lands, or without it, the rock is one mottled stone: drawn beds and joints read as contour lines.
+  const plain = before.match(
+    /if\(slateBedrock>0\.\)\{\n(diffuseColor\.rgb=[^\n]*)\}\}\nif\(coastAlbedoOn/,
+  )[1];
+  assert.doesNotMatch(plain, /fract|floor|step|abs|fwidth/);
+  assert.equal(COAST_ROCK.bed, undefined);
   // Two turned lookups of each map, blended by a noise, so the tile never repeats.
   assert.equal(before.match(/texture2D\(coastAlbedo,rock[UV]\)/g).length, 2);
   assert.equal(before.match(/texture2D\(coastDetail,rock[UV]\)/g).length, 2);

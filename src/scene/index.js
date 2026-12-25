@@ -1612,6 +1612,7 @@ const GROUND_WAIT_S = 6;
           }
           post.setLensSources?.({
             star,
+            ghosts: LENS_FX.flare.ghostShots.includes(shot?.name),
             flame: flame
               ? lensSource(camera, treeArchitecture.light.getWorldPosition(lensPoint), 1, lensFlame)
               : null,
@@ -1624,6 +1625,7 @@ const GROUND_WAIT_S = 6;
         // The mist's share is the shot's on screen, over the plain's datum.
         setMistShot(cinematic.shot?.name, filmActive && cinematicApplied);
         setMistDatum(environmentRoot.position.y + groundHeight(ESTATE.tree.x, ESTATE.tree.z));
+        plainGround.plainRise.value = -environmentRoot.position.y;
         // The shot's ground calm follows the shot on screen, so it changes on a cut.
         slateCalmFor(
           groundContacts,

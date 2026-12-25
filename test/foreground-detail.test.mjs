@@ -1086,3 +1086,19 @@ for (const tier of ["high", "balanced"])
       original.dispose();
     }
   });
+
+test("far off, where a tuft would break to specks, the blades stay in the ground and the stones do not", () => {
+  const material = grassMaterial(),
+    shader = {
+      uniforms: {},
+      vertexShader: ShaderLib.lambert.vertexShader,
+      fragmentShader: ShaderLib.lambert.fragmentShader,
+    };
+  material.onBeforeCompile(shader, null);
+  // projectionMatrix[1][1] is one over the half height of the frame a unit away: the frame is 36 units high there.
+  assert.match(
+    shader.vertexShader,
+    /if\(aGrass\.y > 0\.0 && -\(modelViewMatrix\*vec4\(position, 1\.\)\)\.z > 18\.\*projectionMatrix\[1\]\[1\]\) transformed\.y -= 3\.;/,
+  );
+  material.dispose();
+});

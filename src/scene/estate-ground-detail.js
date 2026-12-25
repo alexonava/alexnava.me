@@ -75,7 +75,9 @@ const outside = ({ x: cx, z: cz, radius, stretch, c, s }, x, z) => {
 // (sway in units at that vertex, sky lean of its normal). Litter and stones
 // carry zeros, so they neither sway nor change their shading.
 const GRASS_VERTEX = `float grassPhase = grassTime*${GROWTH.speed.toFixed(3)}+dot(position.xz, vec2(.61, .43));
-transformed.xz += aGrass.x*(vec2(.8, .5)*sin(grassPhase)+vec2(.25, .4)*sin(grassPhase*2.3+position.z*1.7));`;
+transformed.xz += aGrass.x*(vec2(.8, .5)*sin(grassPhase)+vec2(.25, .4)*sin(grassPhase*2.3+position.z*1.7));
+// Where the frame stands this many units high about it a blade is far under a pixel, and a tuft breaks to specks: it stays in the ground.
+if(aGrass.y > 0.0 && -(modelViewMatrix*vec4(position, 1.)).z > 18.*projectionMatrix[1][1]) transformed.y -= 3.;`;
 // The wind's clock wraps after a whole number of both its waves' cycles
 // (speed and 2.3 times it), so it never jumps and its float stays precise.
 const WIND_PERIOD = (20 * Math.PI * 10) / GROWTH.speed;

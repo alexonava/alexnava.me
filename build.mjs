@@ -257,6 +257,8 @@ async function materialAssetManifest() {
       `coast-water-${part}.webp`,
       ["high", "balanced"],
     ]),
+    ["burst", "coast-water-burst.webp", ["high"]],
+    ["burst", "coast-water-burst-balanced.webp", ["balanced"]],
     ["beach", "coast-water-beach.bin", ["high", "balanced"]],
   ]) {
     const bytes = await readFile(join(__dirname, "images", "materials", name)),

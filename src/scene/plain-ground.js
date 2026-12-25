@@ -31,9 +31,12 @@ export const PLAIN = Object.freeze({
   // The ripples the ebb left: relief in units, and the share of it left on the calm sand between their patches.
   ripple: 0.28,
   calm: 0.14,
-  // Heights here are the tools', from the estate's own zero: the page's world stands this much lower.
+  // Heights here are the tools', from the estate's own zero. The page's world stands this much lower on wide
+  // screens; upright ones have their own (quality.js sceneOffsetY), so the uniform follows the world on screen.
   rise: 7.5,
   // The flame's light on the sand at one unit, and its colour.
+  // The lantern stands on a low hump of sand, this much over the plain: its light needs dry sand to lie on.
+  apron: 0.09,
   flame: Object.freeze({ gain: 20, color: [1, 0.45, 0.13], height: 0.62 * 0.7984 }),
 });
 // The plain's light, shot by shot, against the page's own key and environment (film-light.js): the slate's shares were
@@ -74,7 +77,7 @@ export const PLAIN_SHOTS = Object.freeze({
     mirror: 2.1,
     gloss: Object.freeze([0.52, 0.018, 0.1]),
     flame: 1.6,
-    wet: Object.freeze([0, 0.026, 0, 0.9]),
+    wet: Object.freeze([0, 0.009, 0, 0.42]),
     zenith: Object.freeze([0.3, 0.37, 0.64, 0]),
     plane: Object.freeze({
       at: [54.911, 32.622],
@@ -90,7 +93,7 @@ export const PLAIN_SHOTS = Object.freeze({
     mirror: 2.6,
     gloss: Object.freeze([0.52, 0.018, 0.1]),
     flame: 1.3,
-    wet: Object.freeze([0, 0.014, 0.1, 0.7]),
+    wet: Object.freeze([0, 0.007, 0.1, 0.6]),
     zenith: Object.freeze([0.62, 0.66, 0.85, 0]),
     plane: Object.freeze({
       at: [56.25, 31.938],
@@ -146,6 +149,8 @@ export const plainUniforms = () => ({
   plainMirror: { value: null },
   // x: 0 the shared sun, 1 Root and lantern's own; y: 1 once the five pictures are up (0: plain damp sand)
   plainState: { value: new Vector2(0, 0) },
+  // how far the page's world stands below the estate's own zero (index.js sets it with the frame)
+  plainRise: { value: PLAIN.rise },
   // the lantern's foot: x, z, and the reach its ripples keep clear of
   plainFoot: { value: new Vector4(50.9177, 33.3599, 0.9, 2.2) },
   // the shot's own light (PLAIN_SHOTS): x the key's share, y the mirrored sky's, z the flame's; the sky's on the sand; the damp gloss
@@ -191,6 +196,7 @@ uniform sampler2D plainBroad, plainNear, plainTile, plainLightBroad, plainLightN
 uniform vec4 plainGloss, plainWet, plainZenith, plainShare, plainPlane, plainWindow, plainSheet;
 uniform vec3 plainSkyTint;
 uniform vec2 plainState;
+uniform float plainRise;
 uniform vec4 plainFoot;
 struct PlainGround { vec2 slope; float c; float damp; float film; float water; float lies; float depth; float lost; vec2 wave; vec3 color; float rough; float sun; float sky; vec2 grain; };
 vec3 plainForm(vec3 t){ vec3 s=(t-.5)*2.; s=sign(s)*s*s; return vec3(s.xy*${f(PLAIN.slope)},s.z); }
@@ -207,15 +213,15 @@ PlainGround plainAt(vec2 p, float dist){
   vec2 b2=min(b,1.-b)*${f(PLAIN.broad[2])}; float on=smoothstep(0.,12.,min(b2.x,b2.y)); form=mix(vec3(0.,0.,.25),form,on); light=mix(vec3(1.),light,on);
   float px=max(length(dFdx(p)),length(dFdy(p))), seen=1.-smoothstep(.30,1.1,px), fine=1.-smoothstep(.008,.05,px), reach=max(.019,px*.7);
   vec3 t13=plainTileAt(p/13.); float t37=plainTileAt(mat2(.6216,.7833,-.7833,.6216)*p/37.+vec2(.8333,.3333)).b;
-  float tone=.45*t13.b+.55*t37, lamp=length(p-plainFoot.xy), c=form.z;
+  float tone=.45*t13.b+.55*t37, lamp=length(p-plainFoot.xy), c=form.z+${f(PLAIN.apron)}*(1.-smoothstep(.7,2.4,lamp+2.6*(tone-.5)));
   // ripples in patches with clear bounds; none in deep water, on dry crowns or about the lantern
   float a=smoothstep(.47,.56,.35*t13.b+.65*t37), k=${f(PLAIN.ripple)}*(${f(PLAIN.calm)}+${f(1 - PLAIN.calm)}*a)*smoothstep(.42,.22,c)*smoothstep(-.16,-.03,c)*smoothstep(plainFoot.z,plainFoot.w,lamp); g.lost=k*smoothstep(.10,.9,px); k*=seen;
   vec2 rs=vec2(plainTileAt((p+vec2(reach,0.))/13.).r,plainTileAt((p+vec2(0.,reach))/13.).r)-t13.r;
   float rel=(t13.r-.56)*k; g.wave=rs/reach; g.slope=form.xy+g.wave*k;
-#ifdef SLATE_LITE
-  float grain=.5; g.grain=vec2(0.);
-#else
   float grain=plainTileAt(p/3.4).g;
+#ifdef SLATE_LITE
+  g.grain=vec2(0.);
+#else
   g.grain=(vec2(plainTileAt((p+vec2(.0066,0.))/3.4).g,plainTileAt((p+vec2(0.,.0066))/3.4).g)-grain)*(.016/.0066)*fine;
 #endif
   // the last water lies level between the ripples: its edge is where the sand rises out of it
@@ -250,13 +256,14 @@ vec2 plainWaves(vec2 p, float px, float t, float run, vec2 still){
 #endif
 }
 // Where the ray from p along r meets a standing plane, read from the sheet; a is 0 off its window. The plane is met behind p too: the
-// picture is the tree's from under the water, right for any water on the ray's line.
-vec4 plainStand(vec3 p, vec3 r, vec4 plane, vec4 window, vec4 sheet, float range){
+// picture is the tree's from under the water, right for any water on the ray's line. Toward the picture's foot it softens
+// and gives out: its last rows hold the roots' cut ends, and drawn on they stood as a block with a ruled side.
+vec4 plainStand(vec3 p, vec3 r, vec4 plane, vec4 window, vec4 sheet, float range, float soft){
   float d=dot(r.xz,plane.zw); float off=step(-1e-3,d); d=min(d,-1e-3);
-  vec3 h=p+r*(dot(plane.xy-p.xz,plane.zw)/d); vec2 q=vec2(dot(h.xz-plane.xy,vec2(plane.w,-plane.z)),h.y+${f(PLAIN.rise)}), s=(q-window.xz)/(window.yw-window.xz), c=clamp(s,.004,.996);
+  vec3 h=p+r*(dot(plane.xy-p.xz,plane.zw)/d); vec2 q=vec2(dot(h.xz-plane.xy,vec2(plane.w,-plane.z)),h.y+plainRise), s=(q-window.xz)/(window.yw-window.xz), c=clamp(s,.004,.996); float low=smoothstep(-.03,.08,s.y);
   // as blurred as neighbouring pixels' rays stand apart on the plane: ripples far below break the picture softly, never into dashes
-  vec2 e=(window.yw-window.xz)/(sheet.zw*1024.), px=fwidth(q); vec4 t=textureLod(plainMirror,sheet.xy+vec2(c.x,1.-c.y)*sheet.zw,clamp(log2(max(px.x/e.x,px.y/e.y)),0.,4.5));
-  t.a*=(1.-off)*step(abs(s.x-.5),.5)*step(-.2,s.y); t.rgb*=t.rgb*range; return t;
+  vec2 e=(window.yw-window.xz)/(sheet.zw*1024.), px=fwidth(q); vec4 t=textureLod(plainMirror,sheet.xy+vec2(c.x,1.-c.y)*sheet.zw,clamp(log2(max(px.x/e.x,px.y/e.y)),0.,4.5)+soft+2.*(1.-low));
+  t.a*=(1.-off)*step(abs(s.x-.5),.5)*low; t.rgb*=t.rgb*range; return t;
 }
 `;
 // The plain's own light, at the end of the ground's: what the slate's lights and its mirror gave the plain is laid aside. The page's key and
@@ -267,11 +274,11 @@ const PLAIN_LIGHT = `
 #ifdef SLATE_LITE
 #define PLAIN_GLOSS 1.
 #define PLAIN_FILM_SLOPE .02
-#define PLAIN_FILM_RIPPLE .6
+#define PLAIN_FILM_RIPPLE .35
 #else
 #define PLAIN_GLOSS 2.5
 #define PLAIN_FILM_SLOPE .05
-#define PLAIN_FILM_RIPPLE .9
+#define PLAIN_FILM_RIPPLE .55
 #endif
 if(plainW>0.){
   vec3 plV=normalize(cameraPosition-vMudWorld), plN=plainNormal(plain.slope+plain.grain*(1.-.2*plain.damp)), plSun=vec3(0.), plSky=vec3(0.);
@@ -282,7 +289,7 @@ if(plainW>0.){
   plSky=iblIrradiance*(RECIPROCAL_PI/PLAIN_SKY)*plainSkyTint*plain.sky;
   #endif
   vec3 plLd=vec3(plainFoot.x,PLAIN_FLAME_Y,plainFoot.y)-vMudWorld; float plL2=dot(plLd,plLd);
-  vec3 plLamp=PLAIN_FLAME*(plainShare.z*max(dot(plN,plLd),0.)/(plL2*sqrt(plL2)))*.55*smoothstep(.55,1.1,length(plLd.xz));
+  vec3 plLamp=PLAIN_FLAME*(plainShare.z*max(dot(plN,plLd),0.)/(plL2*sqrt(plL2)))*1.9*smoothstep(.55,1.1,length(plLd.xz));
   vec3 plC=plain.color*(plSun*max(dot(plN,babelKeyDir),0.)+plSky+plLamp);
   if(babelFlashLight.w>0.) plC+=plain.color*(1.-slateBehind)*(1.-slateBehind)*(babelFlashLight.rgb*max(dot(plN,babelFlashKey),0.)*.35+(babelFlashSky.rgb*(.5+.5*plN.y)+babelFlashSky.w)*.3);
   float plCover=max(plain.water,plain.film);
@@ -309,14 +316,18 @@ if(plainW>0.){
     vec3 plW=plainNormal(plWv+mix(PLAIN_FILM_RIPPLE,PLAIN_FILM_SLOPE,plain.lies)*plRip), plR=reflect(-plV,plW), plT=reflect(-plV,plainNormal(plWv+plainGloss.w*mix(.12,PLAIN_FILM_SLOPE,plain.lies)*plRip));
     // ripples too far to see still turn the mirror up, to the violet over the horizon's orange
     float plLost=1.1*plain.lost*(1.-plain.lies)*(1.-plain.water)+plainRun*(.1+.1*smoothstep(.02,.35,plPx));
-    plR.y=abs(plR.y); plR.y+=.055*exp(-8.*plR.y)+plLost; plR=normalize(plR); plT.y=max(abs(plT.y),.004);
+    plR.y=abs(plR.y); plR.y+=.055*exp(-8.*plR.y)+plLost;
+    // A steep little face would show the deep blue overhead, a speck in the evening's gold: it stops short of that.
+    float plTop=max(.16,plV.y+.05); plR.y=min(plR.y,plTop+.08*(1.-exp(min(plTop-plR.y,0.)/.08))); plR=normalize(plR); plT.y=max(abs(plT.y),.004);
     float plF=.02+.98*pow(1.-clamp(dot(plW,plV)+.5*plLost,0.,1.),5.);
     vec3 plM=plainHeaven(textureCubeUV(envMap,plR,clamp(sqrt(1.4*plLost+.5*plainWet.y),.05,.5)).rgb,plR.y)*envMapIntensity*plainShare.y;
-    if(plainShare.w>0.){ vec4 t=plainStand(vMudWorld,plT,plainPlane,plainWindow,plainSheet,2.); plM=mix(plM,t.rgb,t.a*(1.-.6*smoothstep(.02,.14,plLost))); }
-    { vec2 to=normalize(cameraPosition.xz-plainFoot.xy); vec4 t=plainStand(vMudWorld,plT,vec4(plainFoot.xy,to),PLAIN_LAMP_WINDOW,PLAIN_LAMP_SHEET,8.*plainShare.z); plM=mix(plM,t.rgb,t.a*max(plainZenith.w,plTall)); }
+    if(plainShare.w>0.){ float still=max(plain.water,.4*plain.lies)*(1.-.45*plainRun); vec4 t=plainStand(vMudWorld,plT,plainPlane,plainWindow,plainSheet,2.,3.4*(1.-still)); plM=mix(plM,t.rgb,t.a*mix(.5,1.,still)); }
+    { vec2 to=normalize(cameraPosition.xz-plainFoot.xy); vec4 t=plainStand(vMudWorld,plT,vec4(plainFoot.xy,to),PLAIN_LAMP_WINDOW,PLAIN_LAMP_SHEET,8.*plainShare.z,0.); plM=mix(plM,t.rgb,t.a*max(plainZenith.w,plTall)); }
     // the low sun's and the flame's own light on the water, broken by its ripples: glints, never a sheet
+    // The flame's stands in one long path: it is read on half the ripples' slope, over a lobe that is theirs.
     float plAl=clamp(.04+.4*plPx,.04,.34);
-    plM+=(plSun*plainWet.z*plainGlint(plW,plV,babelKeyDir,plAl)+PLAIN_FLAME*(plainWet.w*(1.+2.*plTall)*smoothstep(.55,1.1,length(plLd.xz))/plL2)*plainGlint(plW,plV,plLd/sqrt(plL2),plAl))*(1.-slateBehind);
+    vec3 plG2=plainNormal(1.1*(plWv+mix(PLAIN_FILM_RIPPLE,PLAIN_FILM_SLOPE,plain.lies)*plRip));
+    plM+=(plSun*plainWet.z*plainGlint(plW,plV,babelKeyDir,plAl)+PLAIN_FLAME*(plainWet.w*(1.+plTall)*smoothstep(.6,2.,length(plLd.xz))/plL2)*plainGlint(plG2,plV,plLd/sqrt(plL2),max(plAl,.13)))*(1.-slateBehind);
     plC=plC*(1.-plF*plCover)+plM*plF*plCover*plFlash*mix(1.,.6,slateBehind);
   }
   #endif
@@ -355,7 +366,7 @@ export function shadePlain(shader, uniforms) {
     { window, sheet } = LANTERN_PLANE,
     v4 = (v) => `vec4(${v.map((x) => f(+x.toFixed(5))).join(",")})`,
     light = PLAIN_LIGHT.replace(/PLAIN_SKY/g, f(1.5))
-      .replace("PLAIN_FLAME_Y", f(+(1.3383 + PLAIN.flame.height - PLAIN.rise).toFixed(4)))
+      .replace("PLAIN_FLAME_Y", `${f(+(1.3383 + PLAIN.flame.height).toFixed(4))}-plainRise`)
       .replace(
         /PLAIN_FLAME\*/g,
         `${v3(PLAIN.flame.color.map((c) => +(c * PLAIN.flame.gain).toFixed(3)))}*`,

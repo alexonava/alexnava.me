@@ -416,9 +416,11 @@ export const LENS_FX = Object.freeze({
   // ghosts along the line from the star through the frame's centre, shaped as the aperture (six
   // blades turned `angle` radians) and a little brighter at the rim: [t along it (1 at the
   // centre), radius in frame heights, r, g, b, strength]. Its light adds as light does to film,
-  // never past white.
+  // never past white. The ghosts stand in the open sky alone (`ghostShots`): over bark, stone and
+  // dark water they read as stains (the ruling of 2026-12-24), so there only the glow is left.
   flare: Object.freeze({
     on: 1,
+    ghostShots: Object.freeze(["The watch"]),
     angle: 0.3,
     ghosts: Object.freeze([
       Object.freeze([0.4, 0.03, 1, 0.72, 0.42, 0.14]),
@@ -471,6 +473,7 @@ uniform vec4 uFlamePrev;
 uniform vec4 uKeep;
 uniform vec4 uKeepPrev;
 uniform vec4 uLens;
+uniform vec2 uGhosts;
 uniform float uLensTime;
 uniform vec4 slateText;
 uniform vec4 slateAbout;
@@ -560,7 +563,7 @@ ${
     ? `${SOLAR_AUREOLE_GLSL}
 // The star through the lens at v (LENS_FX.flare), easing in over the frame's edge with it: the
 // aureole past the star's own and the ghosts.
-vec3 lensFlare(vec2 v, vec4 star) {
+vec3 lensFlare(vec2 v, vec4 star, float ghosts) {
   vec2 aspect = lensAspect();
   float inside = min(min(star.x, 1.0 - star.x) * aspect.x, min(star.y - uBars, 1.0 - uBars - star.y));
   float shown = star.w * smoothstep(-star.z, 2.0 * star.z, inside);
@@ -568,22 +571,18 @@ vec3 lensFlare(vec2 v, vec4 star) {
   float r = length((v - star.xy) * aspect) / star.z, h = max(r - 1.0, 0.0);
   vec3 c = solarAureole(h) * smoothstep(${lensNumber(SOLAR_LOOK.near[0])}, ${lensNumber(SOLAR_LOOK.near[1])}, r);
   // The ghosts: the aperture's shape, a little brighter at its rim.
-${LENS_FLARE.ghosts.length ? "  vec2 g, e;\n" : ""}${LENS_FLARE.ghosts
-        .map(
-          ([
-            t,
-            size,
-            red,
-            green,
-            blue,
-            strength,
-          ]) => `  g = star.xy + (0.5 - star.xy) * ${lensNumber(t)};
+  if (ghosts > 0.0) {
+  vec2 g, e;
+${LENS_FLARE.ghosts
+  .map(
+    ([t, size, red, green, blue, strength]) => `  g = star.xy + (0.5 - star.xy) * ${lensNumber(t)};
   e = (v - g) * aspect / ${lensNumber(size)};
   e = ${lensTurn("e.x", "e.y")};
   e.x = max(abs(e.x), max(abs(0.5 * e.x + 0.866 * e.y), abs(0.5 * e.x - 0.866 * e.y)));
   c += ${lensVec3([red, green, blue])} * (${lensNumber(strength)} * (1.0 - smoothstep(0.75, 1.0, e.x)) * (0.55 + 0.45 * smoothstep(0.35, 0.95, e.x)));`,
-        )
-        .join("\n")}
+  )
+  .join("\n")}
+  }
   return c * shown;
 }
 `
@@ -633,6 +632,8 @@ const VIGNETTE_GRAIN_SHADER = {
     // and the kept rect, for the live frame and the kept one.
     uStar: { value: new Vector4(0, 0, 0, 0) },
     uStarPrev: { value: new Vector4(0, 0, 0, 0) },
+    // Whether each frame's shot shows the star's ghosts (LENS_FX.flare.ghostShots): live, kept.
+    uGhosts: { value: new Vector2(0, 0) },
     uFlame: { value: new Vector4(0, 0, 0, 0) },
     uFlamePrev: { value: new Vector4(0, 0, 0, 0) },
     uKeep: { value: new Vector4(2, 2, -1, -1) },
@@ -889,8 +890,8 @@ void main() {
       ? `
   // The star through the lens, going with each frame's own star's turn (starTurn), off the text.
   if (uLayered > 0.5 && uLens.z > 0.0) {
-    vec3 flare = lensFlare(vUv, uStar);
-    if (uProgress < 1.0) flare = lensFlare(prevUv, uStarPrev) * (1.0 - turnPrev) + flare * turnNow;
+    vec3 flare = lensFlare(vUv, uStar, uGhosts.x);
+    if (uProgress < 1.0) flare = lensFlare(prevUv, uStarPrev, uGhosts.y) * (1.0 - turnPrev) + flare * turnNow;
     color = 1.0 - (1.0 - color) * exp(-flare * (1.0 - guard));
   }`
       : ""
@@ -1255,6 +1256,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       finalUniforms.uCodeTexel.value.set(1 / width, 1 / height);
       // The kept frame keeps its lens: the outgoing star, flame and kept rect.
       finalUniforms.uStarPrev.value.copy(finalUniforms.uStar.value);
+      finalUniforms.uGhosts.value.y = finalUniforms.uGhosts.value.x;
       finalUniforms.uFlamePrev.value.copy(finalUniforms.uFlame.value);
       finalUniforms.uKeepPrev.value.copy(finalUniforms.uKeep.value);
       protectionFrom = finalUniforms.uTextProtection.value;
@@ -1622,8 +1624,10 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     },
     // The lens's sources this frame (lensSource()): the star and the flame as
     // [x, y, size, on], or null for none, and the rect it keeps whole as the
-    // frame's [x0, y0, x1, y1] from its top-left corner (LENS_FX.keep), or null.
-    setLensSources({ star = null, flame = null, keep = null } = {}) {
+    // frame's [x0, y0, x1, y1] from its top-left corner (LENS_FX.keep), or null; and whether
+    // the star shows its ghosts.
+    setLensSources({ star = null, flame = null, keep = null, ghosts = false } = {}) {
+      finalUniforms.uGhosts.value.x = ghosts ? 1 : 0;
       const source = (uniform, value) =>
         value
           ? uniform.value.set(value[0], value[1], value[2], value[3])

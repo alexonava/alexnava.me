@@ -23,8 +23,8 @@ import { readBeach, TILT } from "./coast-beach.js";
 import { loadCoastImage } from "./coast-detail.js";
 import { raiseSeaWaves, seaWaveTexture } from "./sea-waves.js";
 
-// The coast's water: the picture of the falls and of the splash at their foot, the foam, the
-// beach's sand and shape, and the sea's own waves (raised in script). None of it is part of the
+// The coast's water: the picture of the falls and of the splash at their foot, the waves thrown up
+// by the stacks (coast-splash.js), the foam, the beach's sand and shape, and the sea's own waves (raised in script). None of it is part of the
 // opening: it loads at low priority once the page is shown and lands whole on an unseen tour cut,
 // as the coast's stone does (coast-rock.js). Without it the sea lies calm and plain.
 const FILES = {
@@ -35,6 +35,7 @@ const FILES = {
     ground: "coast-water-ground.webp",
     lay: "coast-water-lay.webp",
     grit: "coast-water-grit.webp",
+    burst: "coast-water-burst.webp",
     beach: "coast-water-beach.bin",
   },
   urls =
@@ -46,7 +47,10 @@ const FILES = {
             Object.fromEntries(
               Object.entries({
                 ...FILES,
-                ...(tier === "balanced" && { flow: "coast-water-flow-balanced.webp" }),
+                ...(tier === "balanced" && {
+                  flow: "coast-water-flow-balanced.webp",
+                  burst: "coast-water-burst-balanced.webp",
+                }),
               }).map(([key, name]) => [key, `/images/materials/${name}`]),
             ),
           ]),
@@ -61,6 +65,7 @@ export const COAST_WATER = Object.freeze({
     ground: 28 * 1024,
     lay: 8 * 1024,
     grit: 44 * 1024,
+    burst: 88 * 1024,
     beach: 8 * 1024,
   }),
 });
@@ -208,6 +213,7 @@ export async function loadCoastWater(
       waves: seaWaveTexture(waves),
       sand: picture(images.sand, { colorSpace: SRGBColorSpace }),
       lay: picture(images.lay, { format: RedFormat }),
+      burst: picture(images.burst, { format: RedFormat }),
     };
   for (const [name, target] of Object.entries(targets)) {
     maps[name] = target.texture;

@@ -433,6 +433,8 @@ test("the moon's shadow on the coast: the rock casts it, and the cliffs, the sta
   assert.equal(falls.mesh.castShadow, false);
   // The stone's own light and shadow are baked (coast-rock.js): only the water reads the map.
   assert.ok(!cliff.material.fragmentShader.includes("seaSun=seaShadow("));
+  // Seen along the plain, from the tree's shots, its thinning edge is whole or gone: half there it drew black dashes.
+  assert.match(cliff.material.fragmentShader, /E\.y<\.18\)cover=step\(\.5,cover\);/);
   for (const { mesh, material } of [sea, falls]) {
     const u = material.uniforms,
       fragment = material.fragmentShader;
@@ -653,11 +655,12 @@ test("the ranges sink past the fault in both mountain programs, off until the se
     "./coast-detail.js",
     "./coast-beach.js",
     "./coast-rock.js",
+    "./coast-splash.js",
     "./coast-water.js",
     "./falls-flow.js",
     "./sea-waves.js",
   ]);
-  for (const water of ["coast-beach", "falls-flow", "sea-waves"])
+  for (const water of ["coast-beach", "coast-splash", "falls-flow", "sea-waves"])
     assert.deepEqual(
       imports(`src/scene/${water}.js`),
       ["three"],
@@ -1147,8 +1150,8 @@ test("disposing a film with pending coastal programs settles ready and releases 
     }
     assert.equal(
       resources.size,
-      12,
-      "the sea, the beach, the cliffs and the falls' three parts, each with its own material",
+      15,
+      "the sea, the beach, the cliffs and the falls' three parts, each with its own material, and the two splashes on one card",
     );
     const freed = new Map([...resources].map((resource) => [resource, 0]));
     for (const resource of resources)

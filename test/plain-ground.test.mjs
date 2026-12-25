@@ -81,8 +81,7 @@ test("each tree shot that stands on the plain has its own light, and a cut leave
 test("the pictures bind and withdraw as one, and without them the plain is damp sand", () => {
   const uniforms = plainUniforms(),
     maps = Object.fromEntries(PLAIN_KINDS.map((kind) => [kind, { kind }]));
-  const bound = () =>
-    Object.values(uniforms).filter(({ value }) => value && "kind" in value).length;
+  const bound = () => Object.values(uniforms).filter(({ value }) => value?.kind).length;
   setPlainMaps(uniforms, maps);
   assert.equal(bound(), PLAIN_KINDS.length);
   assert.equal(uniforms.plainLightNear.value.kind, "light-near");
@@ -109,6 +108,9 @@ test("the plain owns the ground's light in both programs, and leaves the coast i
       // Its ripples are filtered by the long side of a pixel's reach, or they sparkle as the lens moves.
       "plPm=max(plPa,plPb)",
       "plainWaves(vMudWorld.xz,plPm,",
+      // What stands on the plain is mirrored about the plain's height on this screen, which its shape moves.
+      "h.y+plainRise",
+      "-plainRise",
       "smoothstep(.015,.12,plPm)",
     ])
       assert.ok(code.includes(term), term);

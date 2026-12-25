@@ -1894,6 +1894,8 @@ test("the star through the lens: the aureole past the star's own and soft ghosts
   assert.equal("burst" in flare || "streak" in flare, false);
   // A few soft ghosts, spread along the line through the frame's centre so they never bunch.
   assert.ok(flare.ghosts.length >= 2 && flare.ghosts.length <= 5);
+  // They stand in the open sky alone: over bark, stone and dark water they read as spots.
+  assert.deepEqual(flare.ghostShots, ["The watch"]);
   const along = flare.ghosts.map(([t]) => t).sort((a, b) => a - b);
   along.slice(1).forEach((t, i) => assert.ok(t - along[i] >= 0.3, `ghosts at ${along[i]}, ${t}`));
   for (const [, size, , , , strength] of flare.ghosts) assert.ok(size <= 0.1 && strength <= 0.15);
@@ -1921,7 +1923,7 @@ test("the star through the lens: the aureole past the star's own and soft ghosts
   // Each frame's flare goes with its own star's turn in the dissolve.
   assert.match(
     shader,
-    /if \(uProgress < 1\.0\) flare = lensFlare\(prevUv, uStarPrev\) \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
+    /if \(uProgress < 1\.0\) flare = lensFlare\(prevUv, uStarPrev, uGhosts\.y\) \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
   );
   pipeline.dispose();
 });

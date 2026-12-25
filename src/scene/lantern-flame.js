@@ -31,10 +31,10 @@ export const FLAME = Object.freeze({
 // Light held in the clear glass: halo around the flame, faint fill, warm rim,
 // a soft glare (a quarter less under bloom), and transmission.
 const GLASS = {
-  halo: 0.05,
+  halo: 0.12,
   fill: 0.015,
   rim: 0.6,
-  glare: 0.05,
+  glare: 0.12,
   transmission: 0.92,
   roughness: 0.1,
   environment: 0.7,

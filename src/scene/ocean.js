@@ -22,6 +22,7 @@ import {
 } from "./coast-detail.js";
 import { BEACH, beachFrameGlsl, beachGeometry, beachGroundGlsl, foamGlsl } from "./coast-beach.js";
 import { coastRockStub, createCoastRock } from "./coast-rock.js";
+import { createSplashes } from "./coast-splash.js";
 import { createCoastWater } from "./coast-water.js";
 import {
   FORM,
@@ -342,7 +343,7 @@ const waveTerms = (list) =>
 // white water, no beach and no falling sheet (on: 1 once they are here).
 export const WATER_MAPS = Object.freeze(
   Object.fromEntries(
-    ["waves", "flow", "foot", "foam", "sand", "ground", "lay", "grit"].map((name) => [
+    ["waves", "flow", "foot", "foam", "sand", "ground", "lay", "grit", "burst"].map((name) => [
       name,
       { value: null },
     ]),
@@ -771,6 +772,26 @@ export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, she
   };
   const beach = createBeach({ lib, rendering, uniforms, sea });
   mesh.add(beach.mesh);
+  const splashes = createSplashes({
+    uniforms,
+    picture: WATER_MAPS.burst,
+    clock,
+    relight: (own) => lighting(rendering, own, uniforms),
+    swell: waveTerms(sea.swell),
+    sets: sea.surf.sets,
+    level: sea.level,
+    text: sea.text,
+    shade: sea.shade,
+    pars: `#define SEA_PI 3.1415927
+uniform vec4 babelFlash;
+varying vec4 vSlateClip;
+${lib.SLATE_TEXT_GUARD}
+${lib.HIGHLIGHT_GLSL}
+${ENV_PARS}
+${coastGlsl()}
+${NOISE_GLSL}`,
+  });
+  mesh.add(...splashes.meshes);
   const water = createCoastWater({
     tier: rendering?.assetTier ?? rendering?.tier ?? "high",
     renderer: rendering?.renderer,
@@ -795,6 +816,7 @@ export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, she
       for (const map of Object.values(WATER_MAPS)) map.value = null;
       water.dispose();
       beach.dispose();
+      splashes.dispose();
       mesh.removeFromParent();
       mesh.geometry.dispose();
       material.dispose();
@@ -1112,7 +1134,7 @@ export function stacksSurfGlsl(stacks = STACKS, sea = SEA) {
     });
   return `float se=1e4;vec2 sq=vec2(1.,0.);
 ${near.join("\n")}
-if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-sd*max(se,0.));float e=se,facing=.5+.5*dot(sd,${glslVec(...seaward)}),breaks=seaWash(sg,0.),torn=.6*seaNoise(P.xz*1.3+seaTime*vec2(.05,-.04))+.4*seaNoise(P.zx*3.1-seaTime*vec2(.07,.05)),ragged=e+.34*(torn-.5),body=(1.-smoothstep(.02,.25+1.1*facing,ragged))*mix(.15,1.,facing)*(.3+.7*breaks),splash=max(.55*(1.-smoothstep(0.,${glsl(stacks.surf)}*(.35+.9*facing),e)),seaWash(sg,max(e,0.)*${glsl(sea.surf.reach / stacks.surf)}/(.35+.9*facing)))*facing,tail=(1.-smoothstep(.25,${glsl(stacks.surf)}*(.4+1.1*(1.-facing)),e))*smoothstep(.2,.85,breaks)*.32*(1.-facing);
+if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-sd*max(se,0.));float e=se,facing=.5+.5*dot(sd,${glslVec(...seaward)}),breaks=seaWash(sg,0.),torn=.6*seaNoise(P.xz*1.3+seaTime*vec2(.05,-.04))+.4*seaNoise(P.zx*3.1-seaTime*vec2(.07,.05)),ragged=e+.34*(torn-.5),body=(1.-smoothstep(.02,.25+1.1*max(facing,.7*coastStudy),ragged))*mix(.15+.8*coastStudy,1.,facing)*(.3+.7*breaks),splash=max(.55*(1.-smoothstep(0.,${glsl(stacks.surf)}*(.35+.9*facing),e)),seaWash(sg,max(e,0.)*${glsl(sea.surf.reach / stacks.surf)}/(.35+.9*facing)))*facing,tail=(1.-smoothstep(.25,${glsl(stacks.surf)}*(.4+1.1*(1.-facing)),e))*smoothstep(.2,.85,breaks)*(.32+.5*coastStudy)*(1.-facing);
 sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));}`;
 }
 
@@ -1215,9 +1237,9 @@ cover=smoothstep(.5-w*2.2,.5+w*2.2,cover+(seaNoise(vRock.xz/.11)-.5)*.55*(1.-smo
 // The shelf's own inner end, and joints no light reaches, lie under the soil.
 vec3 flat_=cross(dFdx(vRock),dFdy(vRock));float buried=smoothstep(7.8,8.6,vSeam);
 cover*=1.-buried*(1.-smoothstep(.3,.6,abs(flat_.y)/max(length(flat_),1e-9))*smoothstep(.02,.1,dot(c,vec3(.2126,.7152,.0722))));
-// Far off, seen along the ground, the sea stands behind this edge and is not drawn yet: there the stone is
-// wholly here or not at all, or it would mix with black.
-if(l>90.)cover=step(.5,cover);
+// Far off, or seen along the ground from a low eye, the sea stands behind this edge and is not drawn yet: there
+// the stone is wholly here or not at all, or it would mix with black.
+if(l>90.||E.y<.18)cover=step(.5,cover);
 if(cover<.02)discard;}
 float level=smoothstep(.25,.8,N.y)*smoothstep(-4.,-1.5,vRock.y)*smoothstep(-3.,1.,vSeam);
 c*=mix(1.,day>.5?${glsl(ROCK_LOOK.top[1])}:${glsl(ROCK_LOOK.top[0])},level)*(1.-${glsl(ROCK_LOOK.stain)}*level*smoothstep(1.5,7.5,inland));

@@ -486,9 +486,18 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
           binary,
         );
     for (const file of [
-      ...["flow", "flow-balanced", "foot", "foam", "sand", "ground", "lay", "grit"].map(
-        (part) => `${part}.webp`,
-      ),
+      ...[
+        "flow",
+        "flow-balanced",
+        "foot",
+        "foam",
+        "sand",
+        "ground",
+        "lay",
+        "grit",
+        "burst",
+        "burst-balanced",
+      ].map((part) => `${part}.webp`),
       "beach.bin",
     ])
       await writeFile(path.join(fixture, "images", "materials", `coast-water-${file}`), binary);

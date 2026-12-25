@@ -5,6 +5,7 @@ import { NoColorSpace, SRGBColorSpace, Texture } from "three";
 import {
   COAST_ALBEDO,
   COAST_ALBEDO_URL,
+  COAST_RETRY,
   createCoastAlbedo,
   createCoastDetail,
   loadCoastImage,
@@ -225,4 +226,46 @@ test("colour streaming enforces its own byte cap and timeout remains a procedura
   assert.equal(late.closed, 1);
   assert.equal(r.controller.take({ running: false }), false);
   r.controller.dispose();
+});
+
+test("a colour that times out or fails is tried again after each wait, and lands when it comes", async () => {
+  const image = bitmap();
+  let clock = 0,
+    loads = 0;
+  const r = rig({
+    now: () => clock,
+    loadImage: async () => {
+      if (++loads < 3) throw new Error("stalled");
+      return image;
+    },
+  });
+  await tick();
+  r.controller.take({ running: true, cut: true });
+  await tick();
+  assert.equal(loads, 1, "not before its wait is over");
+  for (const wait of COAST_RETRY.slice(0, 2)) {
+    clock += wait;
+    r.controller.take({ running: true, cut: false });
+    await tick();
+  }
+  assert.equal(loads, 3);
+  assert.equal(r.controller.take({ running: true }), false, "it still waits for a cut");
+  assert.equal(r.controller.take({ running: true, cut: true }), true);
+  r.controller.dispose();
+  // After the last wait it lets the stone stay plain.
+  let tries = 0;
+  const lost = rig({
+    now: () => clock,
+    loadImage: async () => {
+      tries++;
+      throw new Error("offline");
+    },
+  });
+  for (let k = 0; k < 9; k++) {
+    await tick();
+    clock += 60000;
+    lost.controller.take({ running: true, cut: true });
+  }
+  assert.equal(tries, 1 + COAST_RETRY.length);
+  lost.controller.dispose();
 });

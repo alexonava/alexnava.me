@@ -6,6 +6,9 @@ export const LANTERN_AUTHORING_HEIGHT = 2.48;
 // The lantern's glass mirrors the film's sky (night-environment.js) at this share; its iron
 // carries its evening in its maps (lantern-flame.js).
 export const LANTERN_ENVIRONMENT = 0.7;
+// The flame's own light on the iron, against the strength it was path-traced at: enough that the
+// lantern reads as lit against the evening sky.
+export const IRON_GLOW = 1.7;
 
 // The asset controller owns the GLB and its maps. This assembly owns only its
 // geometry/material clones; its authored PBR and masked emission receive no
@@ -40,7 +43,7 @@ export function createLanternArchitecture({ asset, anisotropy = 4 }) {
         material.envMapIntensity = LANTERN_ENVIRONMENT;
         // The emission map holds the flame's light on the iron at 1/ironGain of its strength.
         const ironGain = asset.scene.userData?.lantern?.ironGain;
-        if (ironGain > 0) material.emissiveIntensity = ironGain;
+        if (ironGain > 0) material.emissiveIntensity = IRON_GLOW * ironGain;
         clonedMaterials.set(source, material);
         materials.add(material);
         Object.values(material).forEach((value) => {

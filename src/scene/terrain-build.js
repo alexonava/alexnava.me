@@ -1968,9 +1968,9 @@ export const LANTERN_FLAME = Object.freeze({
     tip: Object.freeze([1, 0.24, 0.035]),
   }),
   glass: Object.freeze({
-    halo: Object.freeze([0.05, 0.075, 0.4, 0.62]),
+    halo: Object.freeze([0.12, 0.075, 0.4, 0.62]),
     fill: 0.015,
-    glare: Object.freeze([0.05, 0.11, 0.45, 0.8]),
+    glare: Object.freeze([0.12, 0.11, 0.45, 0.8]),
     warm: Object.freeze([1, 0.48, 0.14]),
     pale: Object.freeze([1, 0.62, 0.28]),
   }),
@@ -2603,8 +2603,9 @@ export const PLAIN_MUD = Object.freeze({
 // the guard never acts, or it would bring mud to the shelf's own edge (coastRockLand()). shelf:
 // [its share of its tone under the high key, up to, wholly paled by, and that share under a low
 // sun]: as dark as the cliff's shelf where they meet. lit: [up to, none by] a shot's clearing
-// (mud-ground.js SLATE_LOOK), which the shelf does not take, leaves it alone. Wherever the maps are not on it is dark layered stone: beds along
-// the fault (`bed` apart), each its own tone about `tone`, crossed by two sets of joints. It
+// (mud-ground.js SLATE_LOOK), which the shelf does not take, leaves it alone. `tone` is the stone's mean
+// colour; the scan lies over it, and until that picture lands (or if it never does) a soft mottle
+// of the same mean, with no drawn line that a plain this wide would show as a map's contours. It
 // keeps `film` less of the plain's wet film and is `rough` and `dry` (mud-ground.js, by the
 // SLATE_ROCK_* defines). The cliff and its shelf are the coast's own stone
 // (coast-rock.js, lit by ocean.js ROCK_LOOK).
@@ -2615,8 +2616,7 @@ export const COAST_ROCK = Object.freeze({
   lit: Object.freeze([14, 30]),
   line: 9,
   clear: Object.freeze([SHORE.shelf + 3, SHORE.shelf + 12]),
-  tone: Object.freeze([0.07, 0.065, 0.062]),
-  bed: 1.6,
+  tone: Object.freeze([0.16, 0.144, 0.138]),
   film: 0.85,
   rough: 0.9,
   dry: 0.8,
@@ -2660,13 +2660,7 @@ rockIn=rockLand+2.*rockRag*mix(${glsl(COAST_ROCK.ragged[0])},${glsl(COAST_ROCK.r
 slateBedrock=1.-smoothstep(${glsl(COAST_ROCK.band[0])},${glsl(COAST_ROCK.band[1])},rockIn);
 slateShadowRock=(1.-smoothstep(16.,34.,rockLand))*(1.-smoothstep(.1,.5,babelKeyDir.y));}
 if(slateBedrock>0.){
-float rockC=rockSea+(slateNoise(vMudWorld.xz/7.)-.5)*3.;
-float rockBed=floor(rockC/${glsl(COAST_ROCK.bed)}), rockStrata=fract(sin(rockBed*12.9898)*43758.5453);
-float rockBedEdge=1.-smoothstep(.0,.12,min(fract(rockC/${glsl(COAST_ROCK.bed)}),1.-fract(rockC/${glsl(COAST_ROCK.bed)})));
-vec2 rockJ=vMudWorld.xz+(vec2(slateNoise(vMudWorld.xz/3.),slateNoise(vMudWorld.xz/3.+7.))-.5)*1.4;
-float rockJoint=max(1.-smoothstep(.0,.07,abs(fract(dot(rockJ,vec2(.6,.8))/3.1)-.5)*2.),1.-smoothstep(.0,.06,abs(fract(dot(rockJ,vec2(-.8,.6))/4.7)-.5)*2.));
-vec3 rockTone=${glslVec(...COAST_ROCK.tone)}*(.6+.9*rockStrata)*(1.-.7*max(rockJoint,rockBedEdge*.8))*(.8+.4*slateNoise(vMudWorld.xz/1.1));
-diffuseColor.rgb=mix(diffuseColor.rgb,rockTone,slateBedrock);}}
+diffuseColor.rgb=mix(diffuseColor.rgb,${glslVec(...COAST_ROCK.tone)}*(.62+.32*slateNoise(vMudWorld.xz/6.1)+.28*slateNoise(vMudWorld.xz/1.7+3.)+.16*slateNoise(vMudWorld.xz/.45+11.)),slateBedrock);}}
 if(coastAlbedoOn>.5||coastDetailOn>.5){
 if(slateBedrock>0.){
 // Both lookups (the cliff's tops use the first alone), blended by a noise.
@@ -2674,8 +2668,7 @@ vec2 rockU=vMudWorld.xz/${glsl(COAST_ALBEDO.tile)},rockV=mat2(${COAST_BEDROCK.se
 float rockW=smoothstep(.3,.7,slateNoise(vMudWorld.xz/${glsl(COAST_BEDROCK.blendCell)}));
 if(coastAlbedoOn>.5){
 vec3 rockScan=clamp(mix(texture2D(coastAlbedo,rockU).rgb,texture2D(coastAlbedo,rockV).rgb,rockW)/${glslVec(...COAST_ALBEDO.mean)},vec3(.5),vec3(1.8));
-vec3 rockColour=vec3(.17,.1525,.1465)*mix(vec3(1.),rockScan,.6);
-diffuseColor.rgb=mix(diffuseColor.rgb,rockColour,slateBedrock*.9);
+diffuseColor.rgb=mix(diffuseColor.rgb,${glslVec(...COAST_ROCK.tone)}*mix(vec3(1.),rockScan,.6),slateBedrock);
 }
 // Beside the cliff's shelf it is as dark as the shelf, paling inland.
 diffuseColor.rgb*=mix(1.,mix(mix(${glsl(COAST_ROCK.shelf[3])},${glsl(COAST_ROCK.shelf[0])},smoothstep(.1,.5,babelKeyDir.y)),1.,smoothstep(${glsl(COAST_ROCK.shelf[1])},${glsl(COAST_ROCK.shelf[2])},rockIn)),slateBedrock);

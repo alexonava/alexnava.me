@@ -203,8 +203,9 @@ test("one load fetches every part at low priority, within its limits, and frees 
           ]),
         ),
     });
-  assert.equal(urls.length, 8);
-  assert.ok(urls.some((url) => url.endsWith("coast-water-flow-balanced.webp")));
+  assert.equal(urls.length, 9);
+  for (const own of ["flow", "burst"])
+    assert.ok(urls.some((url) => url.endsWith(`coast-water-${own}-balanced.webp`)));
   assert.deepEqual(
     Object.keys(water.maps).sort(),
     Object.keys(WATER_MAPS).sort(),
@@ -212,7 +213,7 @@ test("one load fetches every part at low priority, within its limits, and frees 
   );
   assert.equal(freed.filter((name) => name === "image").length, names.length, "drawn, then freed");
   water.dispose();
-  assert.equal(freed.filter((name) => name === "image").length, 7);
+  assert.equal(freed.filter((name) => name === "image").length, 8);
   for (const name of names) assert.ok(freed.includes(name));
   await assert.rejects(
     loadCoastWater("high", {
@@ -221,7 +222,10 @@ test("one load fetches every part at low priority, within its limits, and frees 
       renderer: {},
     }),
   );
-  assert.ok(Object.values(COAST_WATER.maxBytes).reduce((sum, n) => sum + n, 0) < 300 * 1024);
+  // The thrown waves' picture (coast-splash.js) has its own limit beside the rest's.
+  const { burst, ...rest } = COAST_WATER.maxBytes;
+  assert.ok(Object.values(rest).reduce((sum, n) => sum + n, 0) < 300 * 1024);
+  assert.ok(burst <= 88 * 1024);
 });
 
 test("drawing the grey planes hands the renderer back as it was, even when it fails", () => {

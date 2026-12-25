@@ -19,6 +19,9 @@ export const COAST_DETAIL = Object.freeze({
   timeoutMs: 8000,
   tile: 6.56,
 });
+// A download that times out or fails is tried again after each of these waits, with twice the time
+// each time: a page that stalls past the first deadline must not go without the stone's colour for good.
+export const COAST_RETRY = Object.freeze([3000, 10000, 30000]);
 export const COAST_ALBEDO_URL =
   typeof __BABEL_COAST_ALBEDO_URL__ !== "undefined"
     ? __BABEL_COAST_ALBEDO_URL__
@@ -111,11 +114,15 @@ function createCoastMaterial({
   loadImage = loadCoastImage,
   createTexture = (image) => new Texture(image),
   timeoutMs = settings.timeoutMs,
+  retry = COAST_RETRY,
+  now = () => performance.now(),
 } = {}) {
   let active = false,
     revealed = false,
     disposed = false,
     attempted = false,
+    failures = 0, // in a row; Infinity: the picture itself is wrong, so no more tries
+    retryAt = Infinity,
     applied = false,
     generation = 0,
     pending = null,
@@ -141,18 +148,28 @@ function createCoastMaterial({
     cached.image.close?.();
     cached = null;
   }
+  function failed(forGood = false) {
+    retryAt = forGood || failures >= retry.length ? Infinity : now() + retry[failures];
+    failures++;
+    report("fallback");
+  }
   function start() {
-    if (disposed || !active || !revealed || !eligible || attempted || cached) return;
+    if (disposed || !active || !revealed || !eligible || cached || pending) return;
+    if (attempted && now() < retryAt) return;
     attempted = true;
+    retryAt = Infinity;
     const current = ++generation,
       abort = new AbortController();
-    const timer = setTimeout(() => {
-      if (current !== generation || disposed) return;
-      generation++;
-      pending = null;
-      abort.abort();
-      report("fallback");
-    }, timeoutMs);
+    const timer = setTimeout(
+      () => {
+        if (current !== generation || disposed) return;
+        generation++;
+        pending = null;
+        abort.abort();
+        failed();
+      },
+      timeoutMs * 2 ** failures,
+    );
     pending = { abort, timer };
     report("loading");
     Promise.resolve()
@@ -182,14 +199,14 @@ function createCoastMaterial({
           } catch {
             texture?.dispose();
             image?.close?.();
-            report("fallback");
+            failed(true);
           }
         },
         () => {
           if (current !== generation || disposed) return;
           clearTimeout(timer);
           pending = null;
-          report("fallback");
+          failed();
         },
       );
   }
@@ -224,7 +241,7 @@ function createCoastMaterial({
       } catch {
         reset();
         free();
-        report("fallback");
+        failed(true);
         return false;
       }
     },
