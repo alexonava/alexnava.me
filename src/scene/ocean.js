@@ -33,6 +33,7 @@ import {
   coastShelfFragment,
   coastShelfGeometry,
   coastShelfVertex,
+  LAND_EVENING,
   landGlsl,
   lipDipGlsl,
 } from "./coast-river.js";
@@ -201,7 +202,8 @@ export const landFactor = (d) => smooth(SHORE.shelf, SHORE.shelf + SHORE.hills, 
 // (`back`, units a second) and the seconds it takes to thin (`fade`); how much
 // of the foot breaks at once (`cover`, in `cell`-unit patches), its albedo
 // (moonlit white water) and its far mean; strewn: the foam earlier breakers left on the water in the
-// coast's shots, how far from a stack and from the cliffs' foot it drifts, and its cover. rim: past `from` of the radius the
+// coast's shots, how far from a stack and from the cliffs' foot it drifts, and its cover, seen along the water and
+// from above (Over the fault). rim: past `from` of the radius the
 // rim rises so any eye sees the sea out to `slope` below eye level (the open
 // horizon), and the swell dies away with it, so the horizon is a straight line.
 // margin: how far inland the sea still draws. text: how much of
@@ -283,7 +285,7 @@ export const SEA = Object.freeze({
     cell: 14,
     albedo: 0.8,
     far: 0.45,
-    strewn: Object.freeze([15, 17, 0.66]),
+    strewn: Object.freeze([15, 17, 0.84, 0.66]),
   }),
   rim: Object.freeze({ from: 0.55, slope: 0.0025 }),
   margin: 2,
@@ -629,7 +631,11 @@ ${stacksSurfGlsl()}
 // on the side away from the sun the water there keeps the shadow it stands in, easing out from the
 // outline; the thin foam on it keeps its light, so the rock always meets the sea at a line.
 if(se<${glsl(sea.foot[1])}){float foot=(1.-smoothstep(${glsl(sea.foot[0])},${glsl(sea.foot[1])},se))*smoothstep(.45,.85,-dot(normalize(sq+1e-4),normalize(seaKey.xz)));c-=glit*foot;}
-float near=min(se/${glsl(surf.strewn[0])},max(z-1.,0.)/${glsl(surf.strewn[1])}),strewn=coastStudy>.5&&near<1.?${glsl(surf.strewn[2])}*smoothstep(0.,.6,1.-near)*smoothstep(.5,.9,.6*seaNoise(along.yx/vec2(12.5,4.4)+seaTime*vec2(.012,.03)+g.yx*1.5)+.4*seaNoise(along.yx/vec2(4.6,1.9)-seaTime*vec2(.02,.036))+.13*(1.-near)):0.;
+float near=min(se/${glsl(surf.strewn[0])},max(z-1.,0.)/${glsl(surf.strewn[1])}),strewn=0.;
+// Seen along the water it lies broad over the bay, as in the owner's picture; from above, in Over the fault, in thin
+// drifts along the crests between the stacks' own trails.
+if(coastStudy>.5&&near<1.)strewn=smoothstep(0.,.6,1.-near)*(coastClouds>.5?${glsl(surf.strewn[3])}*smoothstep(.5,.9,.6*seaNoise(along.yx/vec2(12.5,4.4)+seaTime*vec2(.012,.03)+g.yx*1.5)+.4*seaNoise(along.yx/vec2(4.6,1.9)-seaTime*vec2(.02,.036))+.13*(1.-near)):
+${glsl(surf.strewn[2])}*smoothstep(.48,.92,.62*seaNoise(P.xz/7.3+seaTime*vec2(.024,.017)+g*2.)+.38*seaNoise(P.zx/2.9-seaTime*vec2(.03,.041))+.16*(1.-near)));
 if(waterOn>.5&&(z<${glsl(surf.reach)}||sf>0.||strewn>0.)){
 // The swell at the rock, z inland across the fault (the swell meets it nearly head on, so its
 // mean heading serves in the bays too): the last crest to strike there, and what it left.
@@ -647,6 +653,9 @@ k=max(k,strewn);
 // White water under the pixel takes its mean.
 // Against the rock it lies solid; elsewhere the swell's patches thin it a little.
 k*=.86+.14*smoothstep(.25,.75,n);
+// From above the cells of what lies loose, off the stacks' own, would show as rings: there the swell pulls them about
+// and tears them through.
+if(coastClouds>.5&&strewn>sf){float loose=(1.-smoothstep(.02,.2,sf))*(1.-smoothstep(.45,.8,k)),a=seaNoise(fq*.55+3.),d=seaNoise(fq.yx*.8+7.);fq+=loose*vec2(1.1,.8)*(vec2(a,d)-.5);k*=1.-loose*.5*smoothstep(.45,.65,.6*seaNoise(fq*1.3+11.)+.4*d);}
 vec2 tilt;vec2 fo=foamOver(fq+seaTime*vec2(.10,.05),fx,fy,clamp(k,0.,1.),tilt);foamed=fo.x;
 float foam=mix(fo.x,max(${glsl(surf.far)}*(1.-smoothstep(0.,${glsl(surf.reach)},z))*(.6+.8*swash),max(.45*sf,.4*strewn)),clamp(fp*.4-.6,0.,1.))*(1.-${glsl(sea.text)}*b);
 // It rides the waves: their faces catch the sun, their backs fall into shade.
@@ -737,6 +746,7 @@ function sharedUniforms(lib, clock) {
     seaAir: lib.HORIZON_AIR_UNIFORM ?? { value: new Vector3() },
     babelLimit: lib.HIGHLIGHT_UNIFORM ?? { value: { x: 4, y: 5 } },
     coastClouds: lib.CLOUD_BREAK_UNIFORM ?? { value: 0 },
+    coastUpright: lib.UPRIGHT_SUN_UNIFORM ?? { value: 0 },
     seaKey: { value: new Vector3(0.71, 0.62, 0.31) },
     seaKeyColor: { value: new Vector3(1, 1, 1) },
     seaFill: { value: new Vector3(0, 1, 0) },
@@ -1173,13 +1183,13 @@ if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-s
 sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));}
 // In the coast's own shots, seen from near, each swell leaves a stack its own white water: a collar that wraps the
 // whole foot, swells as the crest strikes and drains to a ragged line; and two arms that part round the rock and trail
-// off with the swell, drawn out in threads that tear and go.
+// off with the swell, drawn out in threads that tear and go: short ones where the eye looks along them.
 if(coastStudy>.5&&se<${glsl(stacks.trail[0])}){vec2 dw=${glslVec(Math.cos(heading), Math.sin(heading))},w=sq+g*1.6;w=vec2(dot(w,dw),dot(w,vec2(-dw.y,dw.x)));vec2 sd=normalize(sq+1e-4);
 float out_=max(se,0.),wide=max(length(sq)-out_,2.5),struck=seaWash(seaSurge(P.xz-sd*out_),0.),facing=.5-.5*dot(sd,dw),rag=.5*seaNoise(P.xz*.55+seaTime*vec2(.04,-.03))+.32*seaNoise(P.zx*1.5-seaTime*vec2(.05,.06))+.18*seaNoise(P.xz*3.7);
 float collar=max(1.-smoothstep(.15,(${glsl(stacks.collar[0])}+${glsl(stacks.collar[1])}*struck)*(.75+.5*facing),se+2.6*(rag-.5)),1.-smoothstep(.1,.85,se+1.1*(rag-.5)));
 float past=max(w.x-wide*.3,0.),bend=1.6*(seaNoise(vec2(w.x*.17-seaTime*.05,sq.x*.02+4.))-.5)*min(past*.25,1.5),side=abs(w.y+bend),arm=abs(side-wide*(.92+.022*past))/(.8+.15*past);
 float thread=.5*seaNoise(vec2(w.x*.15-seaTime*.11,(w.y+bend)*.75+7.))+.32*seaNoise(vec2(w.x*.42-seaTime*.26,(w.y+bend)*1.7))+.18*seaNoise(vec2(w.x*1.1,w.y*2.9));
-float trail=max(1.-smoothstep(.15,1.35,arm),.55*(1.-smoothstep(wide*.6,wide*1.1,side)))*smoothstep(-.5*wide,.5*wide,w.x)*exp(-past/${glsl(stacks.trail[1])})*smoothstep(.36,.70,thread+.22*exp(-past*.22))*smoothstep(0.,2.5,sn-se)*(1.-smoothstep(${glsl(stacks.trail[0] * 0.6)},${glsl(stacks.trail[0])},se));
+float trail=max(1.-smoothstep(.15,1.35,arm),.55*(1.-smoothstep(wide*.6,wide*1.1,side)))*smoothstep(-.5*wide,.5*wide,w.x)*exp(-past/${glsl(stacks.trail[1])})*smoothstep(.36,.70,thread+.22*exp(-past*.22))*smoothstep(0.,2.5,sn-se)*mix(1.-smoothstep(5.,13.,past),1.,coastClouds)*(1.-smoothstep(${glsl(stacks.trail[0] * 0.6)},${glsl(stacks.trail[0])},se));
 sf=max(collar*mix(.62,1.1,smoothstep(.3,.6,rag)),${glsl(stacks.trail[2])}*trail);}`;
 }
 
@@ -1310,8 +1320,8 @@ vec3 slab=slabLight(vW.xz,-.4);light=mix(light,slab*pow(clamp(y/${glsl(ROCK_LOOK
 // What stands steep is broken as they are, from its own side.
 float steep=coastClouds*(1.-smoothstep(.5,.74,N.y));if(steep>0.){float cut=slabCut(vW.zx+.15*vW.y,vW.y*1.2,smoothstep(.4,.6,N.x*N.x/max(1.-N.y*N.y,1e-3)),${glsl(COAST_SHELF.side / 1.7)});light*=mix(1.,clamp(cut,.35,1.45),steep*mix(.45,.7,land));}
 // What it turns from the sun, which stands beyond the stacks there, has the sky's light alone.
-float turned=smoothstep(.16,-.14,dot(N,normalize(seaKey.xyz)))*coastClouds;
-c=mix(c,eveningOn(light*(1.-.12*turned),mix(1.,cloud,land)*(1.-turned)),max(coastClouds,flat_));}
+float turned=smoothstep(.16,-.14,dot(N,normalize(seaKey.xyz))+.16*coastUpright)*coastClouds;
+c=mix(c,eveningOn(light*(1.-.12*turned),mix(1.,cloud,land)*(1.-turned),mix(${glsl(LAND_EVENING.warm[0])}+${glsl(LAND_EVENING.warm[1])}*coastUpright,${glsl(LAND_EVENING.warm[2])}*coastUpright,land)),max(coastClouds,flat_));}
 // On the land the page's own scan carries the grain a map cannot hold.
 float close=1.-smoothstep(${glsl(ROCK_LOOK.near[0])},${glsl(ROCK_LOOK.near[1])},l);
 if(coastAlbedoOn>.5&&close>0.){vec3 dx=dFdx(vRock),dy=dFdy(vRock),a=cross(dx,dy);a=abs(a)/max(length(a),1e-9);ivec3 ma=a.x>a.y&&a.x>a.z?ivec3(0,1,2):a.y>a.z?ivec3(1,2,0):ivec3(2,0,1);
@@ -1692,6 +1702,8 @@ export const COAST_SHOTS = Object.freeze([
     look: Object.freeze({
       tone: Object.freeze([1.3, 1.75, 0.3]),
       clouds: 1,
+      // An upright frame holds the shadiest of its ground: more sun comes through there.
+      upright: 1,
       ambient: 0.24,
       hemisphere: 0.42,
     }),

@@ -1490,7 +1490,7 @@ const GROUND_WAIT_S = 6;
         // The shot on screen's own sun (directed-shots.js `sun`), or the moon: changed only
         // here, where it cannot show (hidden preparation and cuts), by commitShotSky().
         const shotSun = cinematicApplied ? (cinematic.shot?.sun ?? null) : null,
-          look = shotLook(filmActive && cinematicApplied ? cinematic.shot : null);
+          look = shotLook(filmActive && cinematicApplied ? cinematic.shot : null, height > width);
         if (!canvasShown)
           commitShotSky(
             shotSun,

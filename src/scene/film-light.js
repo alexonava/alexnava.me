@@ -114,9 +114,14 @@ export const SHOT_LOOK_DEFAULT = Object.freeze({
   hemisphere: 0.45,
 });
 const FILM_TONE_BASE = Object.freeze([filmExposure(), FILM_TONE.contrast, FILM_TONE.mid]);
-export function shotLook(shot) {
+// upright: whether the frame is taller than wide.
+export function shotLook(shot, upright = false) {
   if (!shot) return null;
-  return { ...SHOT_LOOK_DEFAULT, ...(shot.look ?? {}) };
+  return {
+    ...SHOT_LOOK_DEFAULT,
+    ...(shot.look ?? {}),
+    upright: upright ? (shot.look?.upright ?? 0) : 0,
+  };
 }
 // The air at the horizon, a little under the sky's own glow there (HORIZON_SHARE of
 // GOLDEN_SKY.horizon as shown), as the scene light the shot on screen shows as it: what far
@@ -134,6 +139,9 @@ export const HIGHLIGHT_UNIFORM = { value: new Vector2(1, 1) };
 // How far the breaks of the evening's cloud part the coast's land into gold and shade in the shot
 // on screen (coast-river.js LAND_EVENING; a look's `clouds`, 0 to 1), set with its tone.
 export const CLOUD_BREAK_UNIFORM = { value: 0 };
+// The same evening in an upright frame, which holds little but the ground at the lens's feet and the shaded side of
+// one stack: how far more of the sun, and of its warmth in the shade, reaches them there (a look's `upright`, 0 to 1).
+export const UPRIGHT_SUN_UNIFORM = { value: 0 };
 export const HIGHLIGHT_GLSL = `uniform vec2 babelLimit;
 vec3 filmLimit(vec3 c,float top){float p=dot(c,vec3(.2126,.7152,.0722)),a=${HIGHLIGHT.from.toFixed(2)}*top;return p>a?c*((a+(top-a)*(1.-exp((a-p)/(top-a))))/p):c;}`;
 // The limits a tone [exposure, contrast, mid] sets, as scene light: [lit surfaces, white water].
@@ -158,6 +166,7 @@ export function applyShotTone(look) {
   );
   HIGHLIGHT_UNIFORM.value.set(...highlightLimits(value.toArray(), look?.limit));
   CLOUD_BREAK_UNIFORM.value = look?.clouds ?? 0;
+  UPRIGHT_SUN_UNIFORM.value = look?.upright ?? 0;
   return value.toArray().join() !== before;
 }
 applyShotTone(null);

@@ -3,6 +3,7 @@ import { EARTH } from "./filmic-earth.js";
 import { MIST_PARS, MIST_UNIFORMS } from "./drifting-mist.js";
 import {
   CLOUD_BREAK_UNIFORM,
+  UPRIGHT_SUN_UNIFORM,
   COAST_MOOD,
   FLASH_GROUND,
   HIGHLIGHT_GLSL,
@@ -119,6 +120,7 @@ export function createFilmScene({
               HIGHLIGHT_GLSL,
               HIGHLIGHT_UNIFORM,
               CLOUD_BREAK_UNIFORM,
+              UPRIGHT_SUN_UNIFORM,
               RANGE_MIST,
               OPEN_SEA,
               DIRECTED_SHOTS,

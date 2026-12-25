@@ -11,9 +11,17 @@ import {
   coastRiverGeometry,
   coastShelfGeometry,
   LAND_EVENING,
+  landGlsl,
   lipDipGlsl,
 } from "../src/scene/coast-river.js";
 import { COAST_WATER } from "../src/scene/coast-water.js";
+import { resolveDirectedShot } from "../src/scene/directed-shots.js";
+import {
+  applyShotTone,
+  CLOUD_BREAK_UNIFORM,
+  shotLook,
+  UPRIGHT_SUN_UNIFORM,
+} from "../src/scene/film-light.js";
 import { COAST_SHOTS, createFalls, riverFalls } from "../src/scene/ocean.js";
 import {
   filmHeight,
@@ -66,6 +74,29 @@ test("the cloud's breaks, the lip's blocks and its dips are Over the fault's alo
   const { shade, more, pools } = LAND_EVENING;
   assert.ok(shade > 0 && shade < 0.5, "shade keeps some of the light, and is shade");
   assert.ok(more >= 0 && pools.length > 2);
+});
+
+test("an upright frame of Over the fault has more sun and a warmer shade, by the same view and tone", () => {
+  const set = (shot, upright) => {
+    applyShotTone(
+      shotLook(resolveDirectedShot(shot, ...(upright ? [390, 844] : [1440, 900])), upright),
+    );
+    return [CLOUD_BREAK_UNIFORM.value, UPRIGHT_SUN_UNIFORM.value];
+  };
+  try {
+    for (const shot of COAST_SHOTS) {
+      const over = shot.name === "Over the fault" ? 1 : 0;
+      assert.deepEqual(set(shot, false), [over, 0], shot.name);
+      assert.deepEqual(set(shot, true), [over, over], shot.name);
+    }
+    const { look } = COAST_SHOTS.find(({ name }) => name === "Over the fault");
+    assert.deepEqual(shotLook({ look }, true).tone, shotLook({ look }).tone);
+  } finally {
+    applyShotTone(null);
+  }
+  const { warm } = LAND_EVENING;
+  assert.ok(warm[0] + warm[1] <= 1 && warm[2] <= 1);
+  assert.match(landGlsl(), /if\(coastUpright>0\.\)\{/, "a wide frame keeps its own clouds");
 });
 
 test("the water dips at the lip only, and never rises over the river", () => {

@@ -39,11 +39,22 @@ export const COAST_RIVER = Object.freeze({
   // Over the fault looks down on the lip: there blocks of the ledge stand in it and part the water, which dips
   // between them. Each block: feet up the course and across it, its half sizes, its height over the water, its turn.
   blocks: Object.freeze([
-    Object.freeze([4.15, -1.9, 0.5, 0.72, 0.42, 0.5]),
-    Object.freeze([5.95, 0.2, 0.62, 0.85, 0.5, -0.5]),
-    Object.freeze([6.45, 1.35, 0.36, 0.45, 0.26, 0.9]),
-    Object.freeze([7.7, 2.85, 0.75, 0.7, 0.55, 0.3]),
+    Object.freeze([3.95, -2.05, 0.4, 0.6, 0.34, 0.5]),
+    Object.freeze([4.75, -0.95, 0.24, 0.3, 0.22, 2.1]),
+    Object.freeze([5.95, 0.35, 0.8, 1.1, 0.6, -0.6]),
+    Object.freeze([6.75, 1.75, 0.27, 0.36, 0.24, 4]),
+    Object.freeze([7.7, 2.8, 0.62, 0.9, 0.44, 1.1]),
   ]),
+  // Broken stone, no pebble: the five sides each is cut to (which way, how far out in its sizes), and a corner of its
+  // top that has split off (which way, from where, the share of its height that is left).
+  cut: Object.freeze([
+    Object.freeze([0.2, 0.95]),
+    Object.freeze([1.25, 0.72]),
+    Object.freeze([2.7, 1]),
+    Object.freeze([3.75, 0.74]),
+    Object.freeze([5.1, 0.86]),
+  ]),
+  split: Object.freeze([2, 0.12, 0.52]),
   // The lip runs slantwise: feet up the course in its middle, and how that grows across it.
   slant: Object.freeze([5.05, 0.7]),
   // How far the water dips between them, feet, and over how much of the course: no more than the falls' run has, for the
@@ -94,12 +105,17 @@ export const LAND_EVENING = Object.freeze({
     Object.freeze([-92, 121, 34, 12]),
     Object.freeze([-43, 98, 14, 10]),
     Object.freeze([-28, 107, 9, 5]),
-    // An upright phone's foreground.
     Object.freeze([-33, 95, 5.5, 4.5]),
     Object.freeze([-7, 118, 17, 13]),
     Object.freeze([-17, 99, 8, 6]),
   ]),
+  // What comes through besides in an upright frame (film-light.js UPRIGHT_SUN_UNIFORM): on the ground at its foot.
+  upright: Object.freeze([Object.freeze([-37, 95, 13, 11]), Object.freeze([-21, 113, 6, 7])]),
   torn: Object.freeze([0.85, 13, 4.1]),
+  // How far the shade is warmed by the sunlit stone, sand and water about it: the stacks', and what an upright
+  // frame adds to theirs and to the land's. glow: the share of light an upright frame's eye, used to its shade, adds.
+  warm: Object.freeze([0.4, 0.45, 0.85]),
+  glow: 0.3,
 });
 
 const f = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(+v.toFixed(6))),
@@ -332,11 +348,15 @@ const riverPlace = (shape = COAST_RIVER) => {
   return `vec2 riverUv(vec2 at){at.x=${f(shape.turn)}-abs(at.x-${f(shape.turn)});at.y=(${edge}-abs(${edge}-abs(at.y)))*sign(at.y);return at/${vec(shape.size)}+vec2(0.,.5);}
 float riverHeight(float v){return v*${f(shape.height[0])}+(${f(shape.height[1])});}
 // The lip's own blocks at a place: their height over the water, and how far off the nearest stands, in its sizes.
-vec2 lipBlocks(vec2 at){vec2 o=vec2(-1.,9.);if(at.x>9.5)return o;at+=.13*vec2(sin(at.y*5.1+1.),sin(at.x*6.3+2.))+.05*sin(at.yx*13.);
+vec2 lipBlocks(vec2 at){vec2 o=vec2(-1.,9.);if(at.x>9.5)return o;at+=.06*vec2(sin(at.y*5.1+1.),sin(at.x*6.3+2.))+.035*sin(at.yx*13.);
 ${shape.blocks
   .map(
     ([u, a, ru, ra, h, turn]) =>
-      `{vec2 q=at-${vec([u, a])};q=abs(vec2(q.x*${f(Math.cos(turn))}+q.y*${f(Math.sin(turn))},q.y*${f(Math.cos(turn))}-q.x*${f(Math.sin(turn))})/${vec([ru, ra])});float r=pow(q.x*q.x*q.x+q.y*q.y*q.y,.3333);o=vec2(max(o.x,${f(h)}*min(2.6*(1.-r),1.-.25*q.x-.2*q.y)),min(o.y,r));}`,
+      `{vec2 q=at-${vec([u, a])};q=vec2(q.x*${f(Math.cos(turn))}+q.y*${f(Math.sin(turn))},q.y*${f(Math.cos(turn))}-q.x*${f(Math.sin(turn))})/${vec([ru, ra])};float r=${shape.cut
+        .map(([way, out]) => `dot(q,${vec([Math.cos(way) / out, Math.sin(way) / out])})`)
+        .reduce(
+          (most, side) => `max(${most},${side})`,
+        )};o=vec2(max(o.x,${f(h)}*min(3.4*(1.-r),(1.-.24*q.x-.16*q.y)*mix(1.,${f(shape.split[2])},smoothstep(0.,.14,dot(q,${vec([Math.cos(shape.split[0]), Math.sin(shape.split[0])])})-${f(shape.split[1])})))),min(o.y,r));}`,
   )
   .join("\n")}
 return o;}`;
@@ -344,13 +364,19 @@ return o;}`;
 
 // The plateau's stone at a place, by its light on the level (its hue the slab's own); how much of the sun comes
 // through the cloud there; and a stone's light in the evening's two colours. Needs seaNoise().
-export const landGlsl = (shelf = COAST_SHELF, evening = LAND_EVENING) => `uniform float coastClouds;
+const pool = ([s, n, a, b]) =>
+  `{vec2 q=(p-vec2(${f(s)},${f(n)}))/vec2(${f(a)},${f(b)});v=max(v,1.6-.6*dot(q,q)-.4*length(q));}`;
+export const landGlsl = (
+  shelf = COAST_SHELF,
+  evening = LAND_EVENING,
+) => `uniform float coastClouds,coastUpright;
 vec3 slabLight(vec2 xz,float bias){const vec2 D=${vec(shelf.along)};xz/=${f(shelf.side)};vec3 s=texture2D(waterSlabs,vec2(dot(xz,D),dot(xz,vec2(-D.y,D.x))),bias).rgb;return s*s*${f(shelf.full)};}
 float cloudBreak(vec2 xz){if(coastClouds<=0.)return 1.;vec2 p=vec2(dot(xz,vec2(-.8660254,.5)),dot(xz,vec2(.5,.8660254)));
-float v=0.;${evening.pools.map(([s, n, a, b]) => `{vec2 q=(p-vec2(${f(s)},${f(n)}))/vec2(${f(a)},${f(b)});v=max(v,1.6-.6*dot(q,q)-.4*length(q));}`).join("")}
+float v=0.;${evening.pools.map(pool).join("")}
+if(coastUpright>0.){${evening.upright.map(pool).join("")}}
 v+=${f(evening.torn[0])}*(.68*seaNoise(p/${f(evening.torn[1])}+3.7)+.32*seaNoise(p/${f(evening.torn[2])}+8.3)-.5)*1.6;return mix(1.,smoothstep(.15,1.05,v),coastClouds);}
-vec3 eveningOn(vec3 light,float sun){float y=dot(light,vec3(.2126,.7152,.0722)),over=max(y-${f(evening.open)},0.);
-return light/max(y,1e-3)*(mix(${vec(shelf.tone)},${vec(evening.sky)},max(coastClouds,${f(evening.plain)}))*(min(y,${f(evening.open)})+${f(evening.shade)}*(1.-sun)*over)+${vec(evening.sun)}*(1.+${f(evening.more)}*coastClouds)*over*sun);}`;
+vec3 eveningOn(vec3 light,float sun,float warm){float y=dot(light,vec3(.2126,.7152,.0722)),over=max(y-${f(evening.open)},0.);
+return light/max(y,1e-3)*(mix(${vec(shelf.tone)},${vec(evening.sky)},max(coastClouds,${f(evening.plain)})*(1.-warm))*(min(y,${f(evening.open)})+${f(evening.shade)}*(1.-sun)*over)+${vec(evening.sun)}*(1.+${f(evening.more)}*coastClouds)*over*sun)*(1.+${f(evening.glow)}*coastUpright);}`;
 
 // The plateau's slabs and the river's banks: one stone, one light. aRiver as their geometries leave it.
 export const coastShelfVertex = (
@@ -407,7 +433,7 @@ light=mix(light,(${f(shelf.open[0])}+.62*max(dot(F,normalize(seaKey.xyz)),0.)*sm
 // The pale stone about it lights a bank's shade; what is seen of the ground between its pieces is wet and dark.
 if(vRiver.z>.5)light+=.09*exp(-light/.1);else damp=(1.-smoothstep(4.,5.2,abs(vRiver.y)))*(1.-smoothstep(${f(shelf.bank[2] - 3)},${f(shelf.bank[2])},vRiver.x));
 // Under the low sun it has the shade's light, and the evening's.
-vec3 c=mix(${vec(shelf.low.slice(0, 3))}*mix(vec3(1.),own,.5)*pow(light,${f(shelf.low[3])}),eveningOn(own*light,cloud),day);
+vec3 c=mix(${vec(shelf.low.slice(0, 3))}*mix(vec3(1.),own,.5)*pow(light,${f(shelf.low[3])}),eveningOn(own*light,cloud,${f(LAND_EVENING.warm[2])}*coastUpright),day);
 c*=mix(vec3(1.),${gold},day*smoothstep(.12,.6,dot(c,vec3(.2126,.7152,.0722))));
 c*=mix(1.,${breaks},day*(1.-b)*(1.-coastClouds));
 float close=1.-smoothstep(${f(near[0])},${f(near[1])},l);

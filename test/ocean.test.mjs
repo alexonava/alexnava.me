@@ -508,6 +508,14 @@ test("the moon's shadow on the coast: the rock casts it, and the cliffs, the sta
   );
   // Seen along the plain, from the tree's shots, its thinning edge is whole or gone: half there it drew black dashes.
   assert.match(cliff.material.fragmentShader, /E\.y<\.18\)cover=step\(\.5,cover\);/);
+  // The broken coast keeps its broad white water in the bay (the owner's picture): Over the fault alone thins it.
+  const [broad, thin] = SEA.surf.strewn.slice(2);
+  assert.ok(broad >= 0.84 && thin < broad);
+  assert.ok(
+    flat(sea.material.fragmentShader).includes(
+      flat(`strewn=smoothstep(0.,.6,1.-near)*(coastClouds>.5?${thin}*`),
+    ),
+  );
   for (const { mesh, material } of [sea, falls]) {
     const u = material.uniforms,
       fragment = material.fragmentShader;
