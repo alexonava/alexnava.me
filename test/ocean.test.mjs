@@ -640,7 +640,7 @@ test("the ranges sink past the fault in both mountain programs, off until the se
   assert.equal(silhouette.match(/uSea: SEA_SINK|uniforms\.uSea = SEA_SINK/g)?.length, 2);
   assert.equal(silhouette.match(/\$\{SINK_GLSL\}/g)?.length, 2);
   // The sea's module is the terrain chunk's own (terrain-build.js imports it), and imports
-  // only its optional texture and stone owners and the film's switch: nothing first-party enters from the
+  // only its optional texture and stone owners: nothing first-party enters from the
   // entry, and what it shares with that entry is restated or lent.
   const imports = (path) =>
     [...flat(source(path)).matchAll(/import [^;]*? from "([^"]+)";/g)].map((match) => match[1]);
@@ -649,7 +649,6 @@ test("the ranges sink past the fault in both mountain programs, off until the se
     "three",
     "./coast-detail.js",
     "./coast-rock.js",
-    "./film-switch.js",
   ]);
   assert.deepEqual(imports("src/scene/coast-rock.js"), [
     "three",

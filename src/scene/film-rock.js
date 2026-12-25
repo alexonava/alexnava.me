@@ -317,6 +317,7 @@ export function createFilmRock({
   pageStone = null,
   load = loadFilmRock,
   pack = packLight,
+  turn = (job) => job(),
   frame = globalThis.requestAnimationFrame,
 } = {}) {
   let active = false,
@@ -411,12 +412,16 @@ vSlateClip=gl_Position;
     tries++;
     status = "loading";
     const abort = new AbortController(),
-      timer = setTimeout(() => abort.abort(), FILM_ROCK.timeoutMs),
-      current = (pending = { abort }),
+      current = (pending = { abort });
+    // The stacks wait their turn among the film's parts (film-switch.js filmTurn).
+    void turn(() => (pending === current && !disposed ? fetchStones(abort, current) : null));
+  }
+  function fetchStones(abort, current) {
+    const timer = setTimeout(() => abort.abort(), FILM_ROCK.timeoutMs),
       wanted = spare(() => pending === current && !disposed),
       // The time limit is the network's: a page in the background may pack for minutes.
       wait = () => (clearTimeout(timer), wanted());
-    load({ tier, signal: abort.signal, loadImage, blocks, wait })
+    return load({ tier, signal: abort.signal, loadImage, blocks, wait })
       .then(async (rock) => {
         try {
           await send([...rock.stones.flatMap(({ maps }) => Object.values(maps)), rock.shore], wait);
@@ -448,16 +453,17 @@ vSlateClip=gl_Position;
     packing = true;
     const wait = spare(() => !disposed),
       images = Object.fromEntries(Object.entries(from).map(([name, map]) => [name, map.image]));
-    pack(images, { blocks, wait })
-      .then(async (maps) => {
-        try {
-          await send(Object.values(maps), wait);
-          pageMaps = maps;
-        } catch {
-          for (const map of Object.values(maps)) map.dispose();
-        }
-      })
-      .catch(() => {});
+    void turn(() => (disposed ? null : pack(images, { blocks, wait }).then(sendPage))).catch(
+      () => {},
+    );
+    async function sendPage(maps) {
+      try {
+        await send(Object.values(maps), wait);
+        pageMaps = maps;
+      } catch {
+        for (const map of Object.values(maps)) map.dispose();
+      }
+    }
   }
   start();
   return {

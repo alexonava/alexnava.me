@@ -1,6 +1,8 @@
 // The film's new content stays behind a switch in the page's address until it is
 // approved: ?film=rock shows one part, ?film=rock,tree two, ?film=all every one.
 // Without it nothing here loads, and no shader or picture changes.
+// This module is the scene entry's: the terrain's chunk and the film's own borrow it
+// (`lib.filmSwitch`), so every part goes by one rule and waits in one line.
 export function filmPart(name, search = globalThis.location?.search ?? "") {
   const parts = (new URLSearchParams(search).get("film") ?? "").split(",");
   return parts.includes(name) || parts.includes("all");
@@ -41,3 +43,55 @@ export function afterOpening(start, isOver) {
   look();
   return () => clearTimeout(timer);
 }
+
+// The shots the film's tree has a picture for (film-tree.js), in the order its mesh file keeps
+// them. The tree is asked for as the first of them comes near, never before.
+export const FILM_TREE_SHOTS = Object.freeze([
+  "Portrait",
+  "Lantern study",
+  "Close-up",
+  "Root and lantern",
+]);
+
+// One piece of the film at a time: its files, its maps on the card and its programs are done, or
+// have failed, before the next piece starts. A piece the next shot needs (`first`) goes ahead of
+// those that wait, and starts at once; the others leave it a moment to ask. A piece that has begun
+// is never broken off.
+export function createFilmTurns(restMs = FILM_WAIT.watchMs) {
+  const waiting = [];
+  let busy = false,
+    timer = 0;
+  async function start() {
+    const at = waiting.findIndex(({ first }) => first),
+      [piece] = waiting.splice(Math.max(at, 0), 1);
+    busy = true;
+    try {
+      piece.resolve(await piece.job());
+    } catch (error) {
+      piece.reject(error);
+    }
+    busy = false;
+    arrange();
+  }
+  function arrange() {
+    if (busy || !waiting.length) return;
+    clearTimeout(timer);
+    timer = setTimeout(start, waiting.some(({ first }) => first) ? 0 : restMs);
+    timer.unref?.();
+  }
+  return (job, first = false) =>
+    new Promise((resolve, reject) => {
+      waiting.push({ job, first, resolve, reject });
+      arrange();
+    });
+}
+export const filmTurn = createFilmTurns();
+
+// What the terrain's chunk borrows for the stacks (ocean.js).
+export const filmSwitch = Object.freeze({
+  filmPart,
+  filmFits,
+  afterOpening,
+  openingOver,
+  filmTurn,
+});

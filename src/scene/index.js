@@ -41,6 +41,14 @@ import {
   applyShotTone,
 } from "./film-light.js";
 import {
+  afterOpening,
+  FILM_TREE_SHOTS,
+  filmFits,
+  filmPart,
+  filmTurn,
+  openingOver,
+} from "./film-switch.js";
+import {
   configureGroundShading,
   createSlateContacts,
   filmGroundSurface,
@@ -684,6 +692,8 @@ const GROUND_WAIT_S = 6;
               plain: plainGround,
             });
             setPlainMaps(plainGround, plainMaps);
+            plainMirror = plainMaps?.mirror ?? null;
+            if (filmTree?.mirror) plainGround.plainMirror.value = filmTree.mirror;
             warmGround?.();
             for (const texture of [colorMap, normalMap, roughnessMap, bumpMap].filter(Boolean)) {
               if (!groundRepeats.has(texture)) groundRepeats.set(texture, texture.repeat.clone());
@@ -1025,25 +1035,40 @@ const GROUND_WAIT_S = 6;
         },
       });
       subsystemRegistry.register(lanternMount);
-      // The film level's tree (film-tree.js): off unless the address asks for it (?film=tree or
-      // ?film=1), fetched once the scene has opened and shown from the next cut.
+      // The film level's tree (film-tree.js), by the rule of every film part (film-switch.js): behind
+      // the address's switch, on strong computers alone, once the opening is over. Then the shot on
+      // screen and the next one say which of its pieces to fetch, and it changes over on a cut.
       let filmTree = null,
-        filmTreeAsked = /[?&]film=(?:tree|1)(?:&|$)/.test(window.location.search);
+        filmTreeDue = false,
+        filmTreeShot = null,
+        plainMirror = null;
+      const filmTreeFits = () => filmPart("tree") && filmFits(rendering),
+        reportFilmTree = (state) => qualityDebug && (qualityDebug.filmTree = state);
+      if (filmTreeFits()) {
+        reportFilmTree("waiting");
+        const callOff = afterOpening(
+          // Data saver may have come on while the opening ran.
+          () => (filmTreeDue = filmTreeFits()),
+          () => openingOver(renderer.domElement.parentNode),
+        );
+        subsystemRegistry.register({ dispose: callOff });
+      }
       function startFilmTree() {
-        filmTreeAsked = false;
-        const report = (state) => qualityDebug && (qualityDebug.filmTree = state);
-        report("loading");
+        filmTreeDue = false;
+        reportFilmTree("loading");
         import("./film-tree.js")
           .then(({ createFilmTree }) => {
             if (runtimeDisposed) return;
             filmTree = createFilmTree({
               renderer,
               anisotropy: chooseAnisotropy(8),
-              warm: (mesh) => warmShaders("film-tree", mesh),
-              onError: () => report("failed"),
+              turn: filmTurn,
+              link: linkFilmTree,
+              onError: () => reportFilmTree("failed"),
               lib: {
                 breeze: TREE_BREEZE,
                 exposure: filmExposure(),
+                shots: FILM_TREE_SHOTS,
                 sway: SWAY_VERTEX,
                 tone: FILM_TONE,
                 toneUniform: FILM_TONE_UNIFORM,
@@ -1051,9 +1076,39 @@ const GROUND_WAIT_S = 6;
               },
             });
             subsystemRegistry.register(filmTree);
-            filmTree.ready.then((loaded) => loaded && report("ready"));
           })
-          .catch(() => report("failed"));
+          .catch(() => reportFilmTree("failed"));
+      }
+      // Linked with the lights of the shots that show it: over The watch the tree's are off.
+      function linkFilmTree(mesh) {
+        const visible = environmentRoot.visible;
+        environmentRoot.visible = true;
+        try {
+          return rendering.compileShaders(60000, mesh);
+        } finally {
+          environmentRoot.visible = visible;
+        }
+      }
+      // Asks for the pieces the tour comes to, each frame.
+      function followFilmTree() {
+        const next = [cinematic.shot?.name, cameraTour?.nextShot?.name].filter((name) =>
+          FILM_TREE_SHOTS.includes(name),
+        );
+        if (filmTreeDue && next.length) startFilmTree();
+        if (!filmTree) return;
+        filmTree.near(next);
+        if (qualityDebug) {
+          qualityDebug.filmTreeShots = filmTree.shots;
+          qualityDebug.filmTreeShown = filmTree.shown;
+          if (filmTree.shots.length === FILM_TREE_SHOTS.length) reportFilmTree("ready");
+        }
+      }
+      // The film's tree stands in its own shots alone, and the plain mirrors the tree that stands.
+      // In the walk no lens is a shot's, so the page's own tree does.
+      function showFilmTree(shot) {
+        filmTreeShot = shot;
+        if (filmTree?.show(shot, treeArchitecture)) rendering.invalidateShadows();
+        plainGround.plainMirror.value = filmTree?.mirror ?? plainMirror;
       }
       const architectureAssets = createArchitectureAssetController({
         async loadAsset(url, options) {
@@ -1455,7 +1510,7 @@ const GROUND_WAIT_S = 6;
           running: liveView.running,
           cut: transition.cut || !environmentRoot.visible,
         });
-        if (filmTreeAsked && canvasShown) startFilmTree();
+        if (filmTree || filmTreeDue) followFilmTree();
         // The rocks appear on a cut too, with their ground contacts.
         if (rockScatter.take({ cut: transition.cut, running: liveView.running, nowMs })) {
           groundContacts.slateRockContact.value = 1;
@@ -1559,9 +1614,12 @@ const GROUND_WAIT_S = 6;
           const growthShown = !filmActive || Boolean(cinematic.shot?.growth);
           if (growthRoot) growthRoot.visible = growthShown;
           GROWTH_SHOT.value = growthShown ? 1 : 0;
-          if (filmTree?.show(filmActive ? cinematic.shot?.name : null, treeArchitecture))
-            rendering.invalidateShadows();
           shownShot = cinematic.shot;
+        }
+        if (filmTree) {
+          const shot = filmActive && cinematicApplied ? (cinematic.shot?.name ?? null) : null;
+          if (shot !== filmTreeShot) showFilmTree(shot);
+          if (walk?.active) filmTree.giveBack();
         }
         // The shot's light mood.
         {

@@ -7,16 +7,19 @@ import {
   NoColorSpace,
   RedFormat,
   RGFormat,
+  RGBAFormat,
   ShaderMaterial,
+  Sphere,
   Texture,
   Vector3,
   Vector4,
 } from "three";
 
 // The film level's tree: the full-detail trunk, roots and limbs under light that was
-// path-traced on the 12-million-point master for each shot by itself. The page asks for it
-// only when the address does (?film=tree), after the scene has opened, and shows it from the
-// next cut.
+// path-traced on the 12-million-point master for each shot by itself. It loads by the film's one
+// rule (film-switch.js), a piece at a time: the mesh with the pictures of the first shot that
+// needs it, then each other shot's pictures as that shot comes near. It takes over on a cut, and
+// only in a shot whose own pictures are all here; anywhere else the page's tree stands.
 //
 // Two pictures make each shot. `still` is the shot itself, path-traced through its own lens at
 // the middle of its move and laid back onto the wood through that lens (`lens`), so the page
@@ -29,7 +32,8 @@ import {
 // Nothing is laid over it either: the scene's haze and ground mist filled the cracks and took
 // a quarter of the relief the pictures hold, so the wood stands clear of both.
 // The lantern's flame is a picture of its own, so it still flickers. The page's tree stays
-// in the scene, undrawn: the cameras, the ground and the reflections go on measuring it.
+// in the scene, undrawn: the cameras and the ground go on measuring it. The wet plain takes its
+// reflection from this tree too (`mirror`, in the place of plain-ground.js's own sheet).
 //
 // It is a lazy chunk, so it takes what it shares with the scene's entry (the breeze and the
 // tone) as `lib`, never by import (build.mjs fingerprintChunks()).
@@ -39,10 +43,15 @@ export const FILM_TREE = Object.freeze({
   // The master's height in its own units (the page's file stores 32767 for it).
   height: 27.709,
   timeoutMs: 60000,
+  // How much of a frame the unpacking may take, and how many numbers it does between looks at the
+  // clock; how often a piece that fails is asked for.
+  sliceMs: 4,
+  step: 8192,
+  tries: 2,
   // The whole piece, the mesh and every picture (test/film-tree.test.mjs).
   budget: 9e6,
-  // The order of the mesh file's shares, one a shot.
-  shots: Object.freeze(["Portrait", "Lantern study", "Close-up", "Root and lantern"]),
+  // How many shots share the mesh file (film-switch.js FILM_TREE_SHOTS, in its order).
+  shares: 4,
 });
 
 // Each picture's numbers, as tools print them (see docs/ASSETS.md, "Film tree"): `top`, the
@@ -94,15 +103,20 @@ const URLS =
     : new Proxy({}, { get: (_, name) => `/images/film/${String(name)}` });
 
 // The page file (tools: pack2.py): 'FT02', the counts, then one deflated run of byte planes,
-// every value the zigzagged difference from the one before it.
-export async function decodeFilmTree(buffer, treeHeight = 22) {
+// every value the zigzagged difference from the one before it. `wait` ends when the page can
+// spare the next slice, and throws once nobody wants the tree.
+export async function decodeFilmTree(
+  buffer,
+  treeHeight = 22,
+  { wait = async () => {}, now = () => performance.now() } = {},
+) {
   const head = new DataView(buffer);
   if (buffer.byteLength < 16 || head.getUint32(0, true) !== 0x32305446)
     throw new Error("Not a film tree file");
   const points = head.getUint32(4, true),
     triangles = head.getUint32(8, true),
     shots = head.getUint32(12, true);
-  if (!points || !triangles || shots !== FILM_TREE.shots.length || points > 4e5 || triangles > 4e5)
+  if (!points || !triangles || shots !== FILM_TREE.shares || points > 4e5 || triangles > 4e5)
     throw new Error("Film tree counts out of range");
   const stream = new Blob([new Uint8Array(buffer, 16)])
       .stream()
@@ -110,30 +124,49 @@ export async function decodeFilmTree(buffer, treeHeight = 22) {
     raw = new Uint8Array(await new Response(stream).arrayBuffer());
   if (raw.length !== points * (10 + shots) + triangles * 9)
     throw new Error("Film tree file is cut short");
+  const work = unpack(raw, points, triangles, shots, treeHeight / 32767);
+  for (let until = 0; ;) {
+    if (now() >= until) {
+      await wait();
+      until = now() + FILM_TREE.sliceMs;
+    }
+    const { done, value } = work.next();
+    if (done) return value;
+  }
+}
+
+function* unpack(raw, points, triangles, shots, unit) {
   let at = 0;
-  const plane = (out, stride, offset, signed) => {
-    const high = at + points;
+  const { step } = FILM_TREE,
+    place = new Float32Array(points * 3),
+    uv = new Uint16Array(points * 2),
+    share = new Uint8Array(points * shots),
+    low = [Infinity, Infinity, Infinity],
+    high = [-Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < 5; k++) {
+    const above = at + points;
     let value = 0;
     for (let i = 0; i < points; i++) {
-      const z = raw[at + i] | (raw[high + i] << 8);
+      const z = raw[at + i] | (raw[above + i] << 8);
       value = (value + ((z >>> 1) ^ -(z & 1))) & 0xffff;
-      out[i * stride + offset] = signed ? (value << 16) >> 16 : value;
+      if (k > 2) uv[i * 2 + k - 3] = value;
+      else {
+        const v = ((value << 16) >> 16) * unit;
+        place[i * 3 + k] = v;
+        if (v < low[k]) low[k] = v;
+        if (v > high[k]) high[k] = v;
+      }
+      if (i % step === step - 1) yield;
     }
     at += 2 * points;
-  };
-  const place = new Float32Array(points * 3),
-    uv = new Uint16Array(points * 2),
-    unit = treeHeight / 32767;
-  for (let k = 0; k < 3; k++) plane(place, 3, k, true);
-  for (let k = 0; k < 2; k++) plane(uv, 2, k, false);
-  for (let i = 0; i < place.length; i++) place[i] *= unit;
-  const share = new Uint8Array(points * shots);
+  }
   for (let k = 0; k < shots; k++) {
     let value = 0;
     for (let i = 0; i < points; i++) {
       const z = raw[at + i];
       value = (value + ((z >>> 1) ^ -(z & 1))) & 0xff;
       share[i * shots + k] = value;
+      if (i % step === step - 1) yield;
     }
     at += points;
   }
@@ -146,13 +179,23 @@ export async function decodeFilmTree(buffer, treeHeight = 22) {
     if (point < 0 || point >= points) throw new Error("Film tree corner out of range");
     index[i] = point;
     if (point >= next) next = point + 1;
+    if (i % step === step - 1) yield;
+  }
+  // The sphere three.js would otherwise measure in one go, about the box's middle.
+  const middle = low.map((v, k) => (v + high[k]) / 2);
+  let reach = 0;
+  for (let i = 0; i < points; i++) {
+    let square = 0;
+    for (let k = 0; k < 3; k++) square += (place[i * 3 + k] - middle[k]) ** 2;
+    if (square > reach) reach = square;
+    if (i % step === step - 1) yield;
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(place, 3));
   geometry.setAttribute("uv", new BufferAttribute(uv, 2, true));
   geometry.setAttribute("share", new BufferAttribute(share, shots, true));
   geometry.setIndex(new BufferAttribute(index, 1));
-  geometry.computeBoundingSphere();
+  geometry.boundingSphere = new Sphere(new Vector3(...middle), Math.sqrt(reach));
   return geometry;
 }
 
@@ -240,7 +283,7 @@ function material(flame, lib) {
 }
 
 async function get(name, signal) {
-  const response = await fetch(URLS[name], { signal });
+  const response = await fetch(URLS[name], { signal, priority: "low" });
   if (!response.ok) throw new Error(`Film tree ${name}: ${response.status}`);
   return response;
 }
@@ -260,99 +303,184 @@ async function picture(name, format, anisotropy, signal) {
   texture.needsUpdate = true;
   return texture;
 }
+function free(textures) {
+  for (const texture of textures) {
+    texture?.dispose();
+    texture?.image?.close?.();
+  }
+}
+// All of them, or the first failure once every one has ended, so nothing is left behind.
+async function all(promises) {
+  const ends = await Promise.allSettled(promises),
+    failed = ends.find(({ status }) => status === "rejected");
+  if (!failed) return ends.map(({ value }) => value);
+  free(ends.map(({ value }) => value));
+  throw failed.reason;
+}
 
-// `warm(object)` links a program ahead of its first frame. show(shot, tree) runs on a cut and
-// returns whether the object drawn has changed.
-export function createFilmTree({ renderer, lib, anisotropy = 8, warm, onError }) {
-  const abort = new AbortController(),
-    timer = setTimeout(() => abort.abort(), FILM_TREE.timeoutMs),
-    textures = {},
-    waiting = [];
+// `turn(job)` runs a piece when the film's others are done (film-switch.js filmTurn), `link(mesh)`
+// links a program ahead of its first frame, `frame` is the page's next frame. near(shots) names
+// the shot on screen and the next one; show(shot, tree) runs on a cut and returns whether the
+// object drawn has changed.
+export function createFilmTree({
+  renderer,
+  lib,
+  anisotropy = 8,
+  turn = (job) => job(),
+  link = async () => true,
+  frame = globalThis.requestAnimationFrame,
+  onError,
+}) {
+  const sets = {},
+    asked = {},
+    pending = new Set(),
+    materials = [material(false, lib), material(true, lib)];
   let mesh = null,
-    linked = false,
+    mirror = null,
     host = null,
     architecture = null,
     current = null,
+    // The page's own maps still to go back to the card, once its tree has left it.
+    parted = [],
+    abort = null,
     retired = false,
     disposed = false;
-  const materials = [material(false, lib), material(true, lib)];
-  const ready = (async () => {
-    const geometry = await decodeFilmTree(
-      await (await get("tree.bin", abort.signal)).arrayBuffer(),
-      lib.treeHeight,
-    );
-    if (disposed) {
-      geometry.dispose();
-      return false;
+  const gone = () => retired || disposed;
+  async function nextFrame() {
+    if (frame) await new Promise((next) => frame(next));
+    if (gone()) throw new Error("Film tree called off");
+  }
+  // One picture a frame goes to the card, and its decoded copy (some 360 MB in all) is let go.
+  async function send(textures) {
+    for (const texture of textures) {
+      await nextFrame();
+      renderer.initTexture(texture);
+      texture.image?.close?.();
     }
-    mesh = new Mesh(geometry, materials[0]);
-    mesh.name = "film-tree";
-    mesh.castShadow = true;
-    mesh.visible = false;
+  }
+  async function takeMesh(signal, wait) {
+    const file = await (await get("tree.bin", signal)).arrayBuffer(),
+      geometry = await decodeFilmTree(file, lib.treeHeight, { wait }),
+      sheet = await picture("tree-mirror.webp", RGBAFormat, 4, signal);
+    try {
+      await send([sheet]);
+    } catch (error) {
+      free([sheet]);
+      throw error;
+    }
+    const made = new Mesh(geometry, materials[0]);
+    made.name = "film-tree";
+    made.castShadow = true;
     // The cameras fit the page's own tree (directed-shots.js measureShotSteps()).
-    mesh.userData.excludeFromShot = true;
-    for (const [shot, { file, flame }] of Object.entries(FILM_TREE_PICTURES)) {
-      const take = (kind, format) =>
-        picture(`${file}-${kind}.webp`, format, anisotropy, abort.signal);
-      const [still, stillHue, light, hue, stillGlow, glow] = await Promise.all([
+    made.userData.excludeFromShot = true;
+    for (const entry of materials) {
+      made.material = entry;
+      await link(made);
+    }
+    made.visible = false;
+    if (gone()) {
+      geometry.dispose();
+      free([sheet]);
+      throw new Error("Film tree called off");
+    }
+    mesh = made;
+    mirror = sheet;
+  }
+  async function takeSet(shot, signal) {
+    const { file, flame } = FILM_TREE_PICTURES[shot],
+      take = (kind, format) => picture(`${file}-${kind}.webp`, format, anisotropy, signal),
+      pictures = await all([
         take("s", RedFormat),
         take("d", RGFormat),
         take("y", RedFormat),
         take("c", RGFormat),
-        flame ? take("g", RedFormat) : null,
-        flame ? take("f", RedFormat) : null,
+        ...(flame ? [take("g", RedFormat), take("f", RedFormat)] : []),
       ]);
-      const set = [still, stillHue, light, hue, stillGlow, glow].filter(Boolean);
-      if (disposed) {
-        set.forEach((texture) => texture.dispose());
-        return false;
-      }
-      waiting.push(...set);
-      textures[shot] = { still, stillHue, stillGlow, light, hue, glow };
+    try {
+      await send(pictures);
+    } catch (error) {
+      free(pictures);
+      throw error;
     }
-    for (const entry of materials) {
-      mesh.material = entry;
-      await warm?.(mesh);
+    const [still, stillHue, light, hue, stillGlow = null, glow = null] = pictures;
+    sets[shot] = { still, stillHue, stillGlow, light, hue, glow };
+  }
+  async function piece(shot) {
+    if (gone()) return;
+    const stop = (abort = new AbortController()),
+      timer = setTimeout(() => stop.abort(), FILM_TREE.timeoutMs);
+    try {
+      // The time limit is the network's: a page in the background may unpack for minutes.
+      if (!mesh) await takeMesh(stop.signal, nextFrame);
+      await takeSet(shot, stop.signal);
+    } finally {
+      clearTimeout(timer);
+      if (abort === stop) abort = null;
     }
-    linked = !retired;
-    return linked;
-  })()
-    .catch((error) => {
-      if (!disposed) onError?.(error);
-      return false;
-    })
-    .finally(() => clearTimeout(timer));
+  }
   function restore() {
-    if (host) host.material.visible = true;
+    if (host) host.layers.enable(0);
     if (mesh) mesh.visible = false;
     current = null;
   }
-  // The decoded pictures are let go once the card has them (some 360 MB), so a lost context
-  // cannot be filled again: the page's tree, which three.js restores, takes over for good.
+  // The page's tree with nothing left to draw gives its maps and its mesh's copy on the card back.
+  // Their sources stay, so three.js puts them there again whenever it is drawn after all; giveBack()
+  // sends the maps ahead.
+  function part() {
+    if (lib.shots.some((shot) => !sets[shot])) return;
+    parted = mapsOf(host.material);
+    for (const map of parted) map.dispose();
+    host.geometry.dispose();
+  }
+  // The decoded pictures are gone once the card has them, so a lost context cannot be filled
+  // again: the page's tree, which three.js restores, takes over for good.
   const canvas = renderer.domElement,
     lost = () => {
       restore();
-      linked = false;
+      parted = [];
       retired = true;
+      abort?.abort();
     };
   canvas?.addEventListener?.("webglcontextlost", lost);
   return {
-    ready,
     get shown() {
       return current;
     },
+    // Which shots it can stand in now.
+    get shots() {
+      return Object.keys(sets);
+    },
+    // What the wet plain mirrors in the shot on screen; null: the page's own sheet.
+    get mirror() {
+      return current ? mirror : null;
+    },
+    near(shots) {
+      for (const shot of shots) {
+        if (gone() || !lib.shots.includes(shot) || sets[shot] || pending.has(shot)) continue;
+        if ((asked[shot] ?? 0) >= FILM_TREE.tries) continue;
+        asked[shot] = (asked[shot] ?? 0) + 1;
+        pending.add(shot);
+        Promise.resolve(turn(() => piece(shot), true))
+          .catch((error) => {
+            if (!gone()) onError?.(error, shot);
+          })
+          .finally(() => pending.delete(shot));
+      }
+    },
     show(shot, tree) {
       const own = tree?.root.getObjectByName("meshy-tree") ?? null,
-        set = own && linked && !waiting.length ? textures[shot] : null;
+        set = own && mesh && !gone() ? sets[shot] : null;
       if (host && host !== own) {
         restore();
         mesh?.removeFromParent();
+        parted = [];
       }
       host = own;
       architecture = tree;
       if (!set) {
         const changed = current !== null;
         restore();
+        parted = [];
         return changed;
       }
       if (mesh.parent !== own) own.add(mesh);
@@ -367,7 +495,7 @@ export function createFilmTree({ renderer, lib, anisotropy = 8, warm, onError })
       u.tStill.value = set.still;
       u.tStillHue.value = set.stillHue;
       u.tStillFlame.value = set.stillGlow;
-      u.uShot.value.fromArray(FILM_TREE.shots.map((name) => Number(name === shot)));
+      u.uShot.value.fromArray(lib.shots.map((name) => Number(name === shot)));
       // The lens reads places in tree heights, the mesh stands in the page's units.
       u.uLens.value.forEach((row, i) => {
         row.fromArray(lens, i * 4);
@@ -381,16 +509,19 @@ export function createFilmTree({ renderer, lib, anisotropy = 8, warm, onError })
       const changed = current === null;
       current = shot;
       mesh.visible = true;
-      own.material.visible = false;
+      // Off every layer the page's tree is skipped by each pass, its shadow's too, and its mesh is
+      // not sent to the card; what hangs under it (this tree) is still drawn.
+      own.layers.disableAll();
+      part();
       return changed;
     },
-    // Every frame: one picture goes to the card, or the flame flickers with the page's own.
+    // A page that is about to draw its own tree (the walk) gets its maps ahead of it, one a call.
+    giveBack() {
+      const map = parted.shift();
+      if (map) renderer.initTexture(map);
+    },
+    // Every frame: the flame flickers with the page's own.
     update() {
-      const texture = waiting.shift();
-      if (texture && !retired) {
-        renderer.initTexture(texture);
-        texture.image.close?.();
-      }
       const flame = current && mesh.userData.flame;
       if (flame)
         materials[1].uniforms.uFlame.value
@@ -400,14 +531,16 @@ export function createFilmTree({ renderer, lib, anisotropy = 8, warm, onError })
     dispose() {
       if (disposed) return;
       disposed = true;
-      abort.abort();
+      abort?.abort();
       canvas?.removeEventListener?.("webglcontextlost", lost);
       restore();
       mesh?.removeFromParent();
       mesh?.geometry.dispose();
       materials.forEach((entry) => entry.dispose());
-      for (const set of Object.values(textures))
-        for (const texture of Object.values(set)) texture?.dispose();
+      free([mirror, ...Object.values(sets).flatMap(Object.values)]);
     },
   };
 }
+const mapsOf = (material) => [
+  ...new Set(Object.values(material).filter((value) => value?.isTexture)),
+];

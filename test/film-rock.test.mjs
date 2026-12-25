@@ -8,9 +8,11 @@ import { packBlocks, packLight } from "../src/scene/film-pack.js";
 import { createFilmRock, FILM_ROCK, loadFilmRock, unpackFilmRock } from "../src/scene/film-rock.js";
 import {
   afterOpening,
+  createFilmTurns,
   FILM_WAIT,
   filmFits,
   filmPart,
+  filmSwitch,
   openingOver,
 } from "../src/scene/film-switch.js";
 import { dripClock } from "../src/scene/terrain-build.js";
@@ -24,6 +26,7 @@ const lib = {
   SLATE_TEXT_GUARD: "",
   MIST_PARS: "",
   HIGHLIGHT_GLSL: "",
+  filmSwitch,
 };
 const folder = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "images", "film"),
   tick = () => new Promise((resolve) => setImmediate(resolve)),
@@ -225,14 +228,52 @@ test("the stacks' script and files both wait for the opening's end", async () =>
     await readFile(path.join(folder, "..", "..", "src", "scene", "ocean.js"), "utf8"),
   );
   assert.equal(source.split('import("./film-rock.js")').length, 2);
-  assert.match(source, /const filmed = filmPart\("rock"\) && filmFits\(rendering\);/);
+  assert.match(source, /const filmed = filmRockWanted\(lib, rendering\);/);
+  assert.match(source, /filmSwitch\?\.filmPart\("rock"\) && filmSwitch\.filmFits\(rendering\)/);
   // Data saver may come on while the opening runs, so the fetch asks again.
   assert.match(
     source,
-    /const fetchFilm = \(\) => \{ ?if \(!filmFits\(rendering\)\) return; void import\("\.\/film-rock\.js"\)/,
+    /const fetchFilm = \(\) => \{ ?if \(!filmRockWanted\(lib, rendering\)\) return; void import\("\.\/film-rock\.js"\)/,
   );
-  assert.match(source, /filmed \? afterOpening\( ?fetchFilm, \(\) => rock\.ready && openingOver\(/);
+  assert.match(
+    source,
+    /filmed \? lib\.filmSwitch\.afterOpening\( ?fetchFilm, \(\) => rock\.ready && lib\.filmSwitch\.openingOver\(/,
+  );
   assert.equal(source.split("fetchFilm").length, 3, "nothing else fetches them");
+});
+
+test("the film's parts load one at a time, the next shot's first", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const turn = createFilmTurns(500),
+    log = [],
+    piece = (name) => () => {
+      log.push(name);
+      return new Promise((resolve, reject) => Object.assign(ends, { [name]: { resolve, reject } }));
+    },
+    ends = {},
+    wait = async (ms) => {
+      t.mock.timers.tick(ms);
+      await settle();
+    };
+  const rock = turn(piece("rock"));
+  await wait(400);
+  assert.deepEqual(log, [], "it leaves the next shot's own a moment to ask");
+  const tree = turn(piece("tree"), true);
+  await wait(0);
+  assert.deepEqual(log, ["tree"]);
+  await wait(5000);
+  assert.deepEqual(log, ["tree"], "nothing starts beside it");
+  const late = turn(piece("late"), true);
+  ends.tree.reject(new Error("offline"));
+  await assert.rejects(tree, /offline/);
+  await wait(0);
+  assert.deepEqual(log, ["tree", "late"], "a failure holds nobody up");
+  ends.late.resolve(1);
+  assert.equal(await late, 1);
+  await wait(500);
+  assert.deepEqual(log, ["tree", "late", "rock"]);
+  ends.rock.resolve(2);
+  assert.equal(await rock, 2);
 });
 
 test("the stacks load at once, wherever the tour is", async () => {
