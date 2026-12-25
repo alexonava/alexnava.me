@@ -125,7 +125,7 @@ vec3 frothText(vec3 c,vec3 broad,float grain){float b=slateBehind(slateText,vSla
 const vec3 W=vec3(.2126,.7152,.0722);float Y=max(dot(c,W),1e-4),M=max(dot(broad,W),1e-4),T=.40*pow(M,.42)*pow(Y/M,.85)*pow(grain,.5);T/=sqrt(1.+pow(T/1.2,2.));return mix(c/Y,vec3(.945,.985,1.13),.72*b)*Y*pow(min(T/Y,1.),b);}
 vec3 frothLit(vec4 f,vec3 Nm,vec3 sunTo,vec3 sun,vec3 sky){
 float Y=dot(sun,vec3(.2126,.7152,.0722)),low=max(sunTo.y,.14),turn=max(dot(Nm,sunTo)*.82+.045,0.)/low;
-vec3 key=mix(vec3(Y),sun,.55)*low*.60,shade=mix(vec3(dot(sky,vec3(.2126,.7152,.0722))),sky,.13)*vec3(1.,.972,1.012);
+vec3 key=mix(vec3(Y),sun,.42)*low*.60,shade=mix(vec3(dot(sky,vec3(.2126,.7152,.0722))),sky,.13)*vec3(1.025,.985,.965);
 // (Its hollows see less of the sky, and what light goes round among the lumps fills them again a little.)
 return ${vec([0.84, 0.835, 0.82])}*(key*(3.*(1.-exp(-turn*f.y*(.36+.64*min(f.y,1.6))/3.))+.04)+shade*1.75*(.55+.45*smoothstep(-.10,.09,f.z))*(.50+.50*min(f.y,1.6))*f.w);}
 `;

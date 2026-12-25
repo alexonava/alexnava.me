@@ -476,16 +476,18 @@ vec3 V=vSeaW-cameraPosition;float L=length(V);V/=max(L,1e-4);float t=L;
 vec3 P=vSeaW,E=-V;vec2 dx=dFdx(vP),dy=dFdy(vP),dUp=vec2(dFdx(vSeaW.y),dFdy(vSeaW.y));float fp=max(length(dx),length(dy));
 float d=seaCoast(P.xz),z=-d,b=slateBehindText();
 if(z<70.)seaSun=seaShadow(P,vec3(0.,1.,0.));
-vec2 uv=bayAt(vP);float in_=bayShare(uv),own=0.,edgeFar=99.;
+vec2 uv=bayAt(vP);float in_=bayShare(uv),own=0.,run=99.;
 vec4 A=vec4(0.,0.,0.,-30.),B=vec4(0.),C=vec4(0.),S=vec4(0.,0.,99.,-30.);vec2 bs=vec2(0.);vec3 sandAt=vec3(0.,1.,0.);
 if(in_>0.){A=texture2D(wBayA,uv);B=texture2D(wBayB,uv);C=texture2D(wBayC,uv);bs=C.xy*(1.+bayRear(B.z).x*${glsl(BREAK.bay)});}
 float eta=P.y-vSeaY,depth=mix(30.,max(A.x-A.w,0.),in_);
 // Over the beach the water is the run-up's own sheet, on the sand.
 if(in_>0.&&wBeach.z>0.){vec2 q=shoreUv(vP);if(all(greaterThan(q,vec2(0.)))&&all(lessThan(q,vec2(1.)))){
 S=texture2D(wShore,q);own=shoreOwns(q,S.x);
-if(S.x<-.012&&own>.5)discard;
 if(own>0.){vec2 e=vec2(1.5/256.,0.);vec4 n1=texture2D(wShore,q+e.xy),n2=texture2D(wShore,q-e.xy),n3=texture2D(wShore,q+e.yx),n4=texture2D(wShore,q-e.yx);
-edgeFar=max(S.x,0.)/max(length(vec2(n1.x-n2.x,n3.x-n4.x))*${glsl(256 / 3 / 48)},.012);
+// How far in from the sheet's edge this is, feet. The sand's own unevenness lets the sheet through here and holds it
+// there, from a stride down to a finger's width, so its edge is torn like water's and never a drawn curve.
+{vec2 a_=vec2(dot(vP,${vec([TX, TZ])}),dot(vP,${vec([NX, NZ])}));run=(S.x+.004)/max(length(vec2(n1.x-n2.x,n3.x-n4.x))*${glsl(256 / 3 / 48)},.012)-max(.30+1.5*frothLump(a_/3.3+9.)+.95*frothLump(a_/1.15+3.)+.55*frothLump(a_/.43)+.3*frothLump(a_/.17+5.),0.);
+if(run<0.&&own>.5)discard;}
 vec2 g=vec2(max(n1.x,-.05)+n1.w-max(n2.x,-.05)-n2.w,max(n3.x,-.05)+n3.w-max(n4.x,-.05)-n4.w)*${glsl(256 / 3 / 48)};
 bs=mix(bs,${vec([TX, TZ])}*g.x+${vec([NX, NZ])}*g.y,own);depth=mix(depth,max(S.x,0.),own);
 sandAt=normalize(vec3(0.,1.,0.)-${vec([TX, 0, TZ])}*(n1.w-n2.w)*${glsl(256 / 3 / 48)}-${vec([NX, 0, NZ])}*(n3.w-n4.w)*${glsl(256 / 3 / 48)});}}}
@@ -523,7 +525,9 @@ ${mirror}
 }
 vec3 refl=sky*F;
 // The sun's road: what each facet throws, the finest ones by their spread.
-float road=smoothstep(110.,420.,L)*coastStudy*(1.-smoothstep(.1,.24,seaKey.y)),ag=sqrt(v*mix(1.,.5,smoothstep(120.,900.,L))+turn+.0009+.012*road);
+// (And how far the eye looks down on it, in the bay's shots under the higher sun.)
+float over_=smoothstep(.08,.28,E.y)*smoothstep(.1,.24,seaKey.y)*coastStudy;
+float road=smoothstep(110.,420.,L)*coastStudy*(1.-smoothstep(.1,.24,seaKey.y)),ag=sqrt(v*mix(1.,.5,smoothstep(120.,900.,L))*mix(1.,.45,over_)+turn*mix(1.,.14,over_)+.0009+.012*road);
 // (Its own facets, untilted: a sun low before the eye lights the slopes that lean away.)
 vec3 Ns=normalize(vec3(-g.x,1.,-g.y));Ns=normalize(Ns+E*max(.004-dot(Ns,E),0.));vec3 glit=seaGGX(Ns,E,ag,${glsl(f0)});
 // (A far pixel holds many facets: half its light comes from the wide spread of them, so no glint ends in a hard level step.)
@@ -531,11 +535,12 @@ if(road>0.)glit=mix(glit,seaGGX(normalize(Ns+vec3(0.,.06,0.)),E,min(ag*2.1,.6),$
 float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=1.+4.6*smoothstep(150.,1200.,L)+30.*road*smoothstep(330.,900.,L);
 // Near the eye each glint stands alone and keeps its gold; only the far road runs to white.
 float gk=mix(.8,mix(1.35,5.,smoothstep(90.,380.,L)),1.-smoothstep(.1,.24,seaKey.y));// Seen from above each keeps its own light and dark: a soft shoulder, never one flat tone.
-glit*=mix(gk*(1.-exp(-gY/gk)),.30*gk*log(1.+gY/gk),smoothstep(.26,.50,E.y)*coastStudy)/max(gY,1e-5);
+// (And there only the facets that truly face the sun burn, gold on the dark sea; the rest of its light is no beige veil.)
+glit*=mix(gk*(1.-exp(-gY/gk)),2.*gk*pow(gY/(gY+6.*gk),1.5),over_)/max(gY,1e-5);glit*=mix(vec3(1.),vec3(1.34,.93,.56),over_);
 // Far off the road gathers gold under the sun.
 glit*=mix(vec3(1.),vec3(1.5,1.24,.92),coastStudy*smoothstep(300.,1100.,L));
 glit*=1.-rockHides;
-refl*=1.-${glsl(shade)}*b;glit*=1.-${glsl(shade)}*b;
+refl*=mix(vec3(1.),vec3(1.22,1.02,1.42),over_);refl*=1.-${glsl(shade)}*b;glit*=1.-${glsl(shade)}*b;
 // The water's own body: light gone down, scattered back up and dyed by its depth; the bed
 // under the shallows; air beaten into it pales it.
 float sunOn=seaSun;seaSun=1.;vec3 down=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))*mix(.5,1.,sunOn);seaSun=sunOn;
@@ -554,9 +559,9 @@ if(through*lit_>0.){vec2 goes=normalize(V.xz+1e-6),along=vec2(-goes.y,goes.x);fl
 float brim=1.-smoothstep(.15,.46,lean),up_=vP.x*goes.x+vP.y*goes.y,side_=dot(vP,along)+.5*seaNoise(vP*.7);
 side_+=.9*seaNoise(vec2(up_*.8,side_*.35+7.));float streak=seaNoise(vec2(side_*1.7,up_*.7-seaTime*.55))*.5+seaNoise(vec2(side_*4.7+3.,up_*1.3-seaTime*.9))*.5,rip=clamp(.5+4.5*dot(sb.xy*kb+sc.xy*kc,goes),0.,1.);
 // (Seen from above, under the higher sun or far out it is only a hint: there it would lie on the sea like a lamp.)
-float crown_=mix(.22,1.,(1.-smoothstep(.1,.24,seaKey.y))*(1.-smoothstep(140.,230.,L)));
+float crown_=mix(.22,1.,(1.-smoothstep(.1,.24,seaKey.y))*(1.-smoothstep(80.,170.,L)));
 float veil_=smoothstep(.30,.85,streak)*rip*rip*2.;
-vec3 shine=seaKeyColor*(.35+.65*sunOn)*through*.09*lit_*(vec3(3.,1.9,1.05)*crown_*brim*smoothstep(.25,.9,rear)*(.35+.65*rip)+vec3(.46,.31,.33)*face*(.08+.92*veil_)*(1.-.7*brim));
+vec3 shine=seaKeyColor*(.35+.65*sunOn)*through*.09*lit_*(vec3(2.3,1.72,1.22)*crown_*brim*smoothstep(.25,.9,rear)*(.35+.65*rip)+vec3(.46,.31,.33)*face*(.08+.92*veil_)*(1.-.7*brim));
 body+=shine;}
 refl=mix(refl,vec3(dot(refl,vec3(.2126,.7152,.0722)))*vec3(.95,.995,1.09),.7*in_*smoothstep(.1,.2,seaKey.y));refl*=1.+shoal.w*in_;
 vec3 c=body*(1.-F)+refl+glit;
@@ -640,6 +645,8 @@ foamed=mix(foamed,on,ride);f=mix(f,r,ride);bumps*=1.-ride;}
 // The lip: a thin bright line where the front has only just begun to break.
 {float lip=smoothstep(-.30,-.02,front.x)*(1.-smoothstep(.12,.5,front.x))*smoothstep(.03,.2,front.y)*(1.-smoothstep(.22,.5,front.y))*wade;foamed=max(foamed,lip*.85*smoothstep(-.22,.12,frothLump(sn/.8)+.25*front.y));}
 ${stone ? "foamed*=mix(1.,smoothstep(0.,.9,se),filmShoreOn*coastStudy);" : ""}
+// (What rides on the sheet thins out before its edge, and is torn there.)
+if(own>0.)foamed*=mix(1.,smoothstep(-.1,1.,(run-.25-.9*frothLump(sn/.9+21.)-.5*frothLump(sn/.31))/1.5),own);
 // The water's slope under it, with the heap's own.
 vec2 hg=vec2(0.);if(front.w>0.){vec2 q=sn-come;float h0=heapAt(front,q),e=max(.16,px*1.5),r=min(h0/max(front.w,1e-3),1.6);
 hg=vec2(heapAt(front,q+vec2(e,0.))-h0,heapAt(front,q+vec2(0.,e))-h0)/e-rollWay*wade*r*(heapShape(front.x+.2,front.y)-heapShape(front.x-.2,front.y))/.4;hg*=min(1.,1.3/max(length(hg),1e-3));}
@@ -653,9 +660,13 @@ white*=mix(1.,.86+.14*foamed,1.-ride);white=frothText(white,frothLit(vec4(0.,.8,
 c=mix(c,down*vec3(.075,.092,.092)+refl*.7+glit*.4,clamp(1.1*lifeK*(.4+foamed),0.,.72)*(1.-foamed)*smoothstep(.05,.3,lifeK));
 c=mix(c,white,foamed);
 }
-// The sheet's edge on the sand: a fine thread of bubbles, broken along its length, the sand dark and wet under it.
-if(own>.5){float run=edgeFar+.10*frothLump(sn/.33)+.05*frothLump(sn/.12);c*=1.-.16*exp(-run/.22)*(1.-foamed);
-float wide_=.03+.24*smoothstep(-.12,.30,frothLump(sn/3.1+9.))+.10*S.y,t_=(1.-smoothstep(.1*wide_,wide_,run))*smoothstep(.0,.42,frothLump(sn/2.3)+.7*frothLump(sn/.42+5.)+.5*frothLump(sn/.16)+.4*S.y);vec3 sk=seaLight(vec3(0.,1.,0.),0.);sk=vec3(dot(sk,vec3(.2126,.7152,.0722)))*vec3(.62,.59,.56);sk=frothText(sk,sk,1.);c=mix(c,sk,t_*.46*(1.-foamed));foamed=max(foamed,t_*.4);}
+// The sheet's edge on the sand: the bubbles it pushes before it lie there in a thin line, thick in some places and
+// gone in others; behind it the sheet is clear, and under it the sand is dark and wet.
+if(own>.5){float climb=smoothstep(-.05,.06,S.z),patch_=frothLump(sn/2.6+9.),wide_=(.10+.55*smoothstep(-.18,.34,patch_))*(.6+.7*climb)+.9*px,bead=.5+.75*frothLump(sn/.52+5.)+.8*frothLump(sn/.21)+.45*frothLump(sn/.10+7.);
+float t_=(1.-smoothstep(.25*wide_,wide_,run))*smoothstep(.30,.72,bead+.5*patch_+.30*climb+.3*S.y);
+c*=1.-.20*exp(-run/.5)*(1.-foamed);float keep=seaSun;seaSun=0.;vec3 sk=seaLight(vec3(0.,1.,0.),0.);seaSun=keep;
+vec4 thin_=vec4(0.,.62+.5*bead,.02,1.);if(t_>.01){vec2 g2;vec4 l_=laceAt(sn*1.9+vec2(3.,7.),ds_*1.9,dt_*1.9,.62+.2*patch_,g2);t_*=smoothstep(.10,.75,l_.x+.25*(bead-.5));thin_.y*=l_.y;}vec3 bub=frothText(frothLit(thin_,vec3(0.,1.,0.),seaKey,seaKeyColor*seaSun/SEA_PI,sk),frothLit(vec4(0.,.8,.05,1.),vec3(0.,1.,0.),seaKey,seaKeyColor*seaSun/SEA_PI,sk),1.);
+c=mix(c,bub,t_*.8*(1.-foamed));foamed=max(foamed,t_*.8);}
 ${finish.replace(
   "gl_FragColor=",
   "c*=1.+.87*road*smoothstep(300.,700.,L)*gY*gY/(gY*gY+1.);gl_FragColor=",
@@ -1145,7 +1156,7 @@ export function createFilmWater({
     // What runs back down the stacks after a strike, on the film's own rock (it may land on a
     // later cut than the water).
     const drains = new Map();
-    // Small ones of the film's own stones stand at the lip's right end and along the pool's far wall.
+    // Small ones of the film's own stones lie along the foot of the pool's far wall.
     let block = null;
     const fitBlock = () => {
       const rock = curtain && stand.parent?.getObjectByName(BLOCKS.mesh);
@@ -1169,7 +1180,7 @@ export function createFilmWater({
             .replace("filmTide=filmTideAt(vW.xz);", "filmTide=vec2(poolAt(vW.xz),.35);")
             .replace(
               "float hs=vW.y-vSeaY;",
-              `c*=vec3(${BLOCKS.dim.join()});c+=vec3(.115,.078,.052)*exp(-dot(c,vec3(.2126,.7152,.0722))/.05);$&`,
+              `c*=vec3(${BLOCKS.dim.join()});c+=vec3(.104,.080,.062)*exp(-dot(c,vec3(.2126,.7152,.0722))/.05);$&`,
             ),
           extensions: { derivatives: true },
         }),

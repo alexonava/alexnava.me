@@ -121,9 +121,8 @@ function lumps(x, y) {
     [u, v] = [x - i, y - j].map((k) => k * k * (3 - 2 * k));
   return mix(mix(at(i, j), at(i + 1, j), u), mix(at(i, j + 1), at(i + 1, j + 1), u), v);
 }
-// The block right of the lip was one smooth post with ruled edges, and the wall behind the pool met
-// the water in one line. One of the film's own sea stacks, small, stands before that post, and smaller
-// ones lie along the wall's foot: broken stone in the same light, for no new download.
+// The wall behind the pool meets the water in one line. Small copies of one of the film's own sea
+// stacks lie along its foot: broken stone in the same light, for no new download.
 export const BLOCKS = Object.freeze({
   mesh: "film-rock-side",
   // That stack's corner in its mesh, and its size.
@@ -132,8 +131,6 @@ export const BLOCKS = Object.freeze({
   // Each stone's place: a, t, its foot's height over the sea; its scale across and up; its turn.
   stones: Object.freeze(
     [
-      [-6.9, -4.2, 3.7, 0.46, 0.86, 0.9],
-      [-7, -3.6, -1.5, 0.5, 0.7, 2.4],
       [-4.9, -4, -1.3, 0.24, 0.32, 2.3],
       [-3, -2, -1.5, 0.3, 0.29, 0.4],
       [0.9, 0.9, -1.4, 0.23, 0.31, 1.7],
@@ -141,7 +138,7 @@ export const BLOCKS = Object.freeze({
     ].map((stone) => Object.freeze(stone)),
   ),
   // The stack stands in the open sun; these stand by the browner, wet cliff: their light's share.
-  dim: Object.freeze([0.53, 0.49, 0.45]),
+  dim: Object.freeze([0.51, 0.49, 0.47]),
 });
 export function lipBlocks(rock, sea) {
   const { position, normal, uv } = rock.attributes,
@@ -469,13 +466,17 @@ export const wetStoneFragment = ({ pars }, pool) => `${pars}
 ${pool}
 void main(){
 vec2 d=vSeaW.xz-${vec(FORM.lip)};float a0=dot(d,${vec(FORM.across)}),y=vSeaW.y+7.5,l=smoothstep(-.5,-12.,y),a=a0;
-if(abs(a0)>9.||abs(dot(d,${vec(FORM.along)}))>9.||y>.75)discard;
+float t0=dot(d,${vec(FORM.along)});if(abs(a0)>9.||t0>9.||t0<-22.||y>2.2)discard;
 a+=.35*sin(a*2.3+y*.9)*sin(y*1.7+a)+.2*sin(y*4.1+a*5.);
 float back=dot(d,${vec(FORM.along)})-.85*a0,wet=(1.-smoothstep(-.4,2.6,back+.9*(seaNoise(vec2(a0*1.1,y*.7))-.5)))*smoothstep(-5.2-1.5*l,-3.9-1.3*l,a)*(1.-smoothstep(3.6+.8*l,4.6+1.2*l,a))*(1.-smoothstep(.35,.75,y));
+// The river keeps its own rock banks wet too: dark at the water, drying up and away from it along no even line.
+float shore_=abs(a0+.05*min(t0+4.,0.))-3.7+1.5*(seaNoise(vSeaW.xz*.8)-.5)+.8*(seaNoise(vSeaW.xz*2.7+5.)-.5),banks=(1.-smoothstep(-.2,2.1,shore_))*(1.-smoothstep(.5,1.9,y+.5*(seaNoise(vSeaW.xz*1.6+3.)-.5)))*smoothstep(-.6,.1,y)*(1.-smoothstep(-1.5,.5,t0));wet=max(wet,banks);
 float A=.58*wet,b=slateBehindText();if(A<.004&&y>-9.)discard;
 vec3 E=normalize(cameraPosition-vSeaW),n=normalize(cross(dFdx(vSeaW),dFdy(vSeaW)));if(dot(n,E)<0.)n=-n;
 seaSun=seaShadow(vSeaW,n);vec3 R=reflect(-E,n);R.y=max(R.y,.05);
 vec3 skin=seaEnv(normalize(R),.35)*(.03+.5*pow(1.-max(dot(n,E),0.),5.))*wet+min(seaGGX(n,E,.3,.02),vec3(.5))*wet*.4;
+// (Along the river it is seen from low down: there its broad faces would shine like glass, so only damp grain does.)
+skin*=mix(1.,.10+.30*seaNoise(vSeaW.xz*5.3+y*4.)*seaNoise(vSeaW.xz*13.),smoothstep(0.,.3,banks));
 vec3 c=skin/max(A,.05);
 // Where the pool beats against it the froth climbs a little and drains again, never in one line.
 float up=vSeaW.y-vSeaY-poolAt(vSeaW.xz+${vec(FORM.along)}*1.6),lick=seaNoise(vec2(a0*1.3+4.,seaTime*.45))*.6+seaNoise(vec2(a0*4.1,y*2.+seaTime*.7))*.4;

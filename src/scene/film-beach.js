@@ -41,6 +41,8 @@ export const BEACH = Object.freeze({
   // sea takes both, everywhere in the bay, so no line shows where the water ends.
   soaked: Object.freeze([0.5, 0.465, 0.43]),
   film: 0.2,
+  // How much darker it is yet where a sheet has only just gone, and the seconds that takes to fade.
+  fresh: Object.freeze([0.26, 2.6]),
   // The sand's own fine relief at its three tile sizes, feet; and twice the mean square of the
   // slopes a far pixel cannot hold.
   grain: Object.freeze([0.0045, 0.0022, 0.012]),
@@ -264,6 +266,8 @@ g.colour=mix(g.colour*(1.+(1.-.4*g.wet)*(.62*g1.y+.42*g2.y+.55*g3)),tone,g.stone
 // Stones a pixel cannot hold lie flat, so they never sparkle or turn to black specks.
 float up=st>.003&&st*.62>relief*.5?1.-smoothstep(.015,.07,pix):0.;g.relief=relief+up*(st*.62-relief*.5);g.slope=tl+up*(ts*.62-tl*.5);
 g.colour*=(1.-g.wet*${vec(BEACH.soaked.map((v) => +(1 - v).toFixed(3)))})*(1.-${glsl(BEACH.film)}*g.film*(1.-g.stone));
+// Where the sheet has only just gone it is darkest, and pales as the last water sinks in.
+g.colour*=1.-${glsl(BEACH.fresh[0])}*exp(-since/${glsl(BEACH.fresh[1])})*(1.-g.stone);
 float sunk=1.-.60*g.film*(1.-g.stone);g.relief*=sunk;g.slope*=sunk;
 // The part of that film that mirrors the sky is gone in two seconds, on the sea's side only: the pool hardly moves.
 float shred=texture2D(bGrain,turned(p*vec2(1.,.34),.25).yx/5.3,1.).r-.42+.4*g1.x;whole=smoothstep(-.14,.36,shred+.4*g2.x-.06*since);
@@ -294,7 +298,9 @@ void main(){
 vec3 V=vSeaW-cameraPosition;float L=length(V);V/=max(L,1e-4);float t=L;vec3 P=vSeaW,E=-V,n=normalize(vN);
 float b=slateBehindText(),d=seaCoast(P.xz),z=-d,h=P.y-vSeaY;
 vec2 p=vec2(dot(vP,${vec([TX, TZ])}),dot(vP,${vec([0.5, -TX])})),q=(p-${vec([s, n])})/${glsl(span)};vec4 now=texture2D(wShore,q),land=flowLanding(P.xz,seaTime);
-BeachGround g=beachGroundAt(p,h,sinceAt(now,texture2D(wDrying,q).xy),land.x);
+// Water creeps on between the grains, further here than there, so the line a run-up leaves is ragged.
+vec2 creep=(texture2D(bGrain,p.yx/2.1,1.).rg+texture2D(bGrain,p/.7,1.).rg-1.)*.62/${glsl(span)};
+BeachGround g=beachGroundAt(p,h,sinceAt(texture2D(wShore,q+creep),texture2D(wDrying,q+creep).xy),land.x);
 float high=smoothstep(.14,.18,seaKey.y),beside=smoothstep(${BEACH.beside.map(glsl).join(",")},dot(cameraPosition.xz,${vec([TX, TZ])})),gleam=mix(${glsl(BEACH.gleam[0])},${glsl(BEACH.gleam[1])},high),shine=${glsl(BEACH.shine)}*high*beside;beachGleam(g,gleam);
 vec2 slope=g.slope;vec3 N=shoreNormal(n,slope);
 seaSun=seaShadow(P,n);
@@ -313,5 +319,7 @@ float foamed=0.,left=.58*now.y*(1.-smoothstep(-.01,.03,now.x))*smoothstep(-.42,-
 if(left>.04){vec2 dx=dFdx(vP),dy=dFdy(vP),da=vec2(dot(dx,${vec([TX, TZ])}),dot(dx,${vec([0.5, -TX])})),db=vec2(dot(dy,${vec([TX, TZ])}),dot(dy,${vec([0.5, -TX])}));
 vec2 bumps;vec4 f=laceAt(p,da,db,left,bumps);foamed=f.x*.92;f.w=1.;vec2 m=slope*.4+bumps*.5;vec3 Nf=normalize(n-vec3(m.x*${glsl(TX)}+m.y*.5,0.,m.x*${glsl(TZ)}+m.y*${glsl(-TX)}));
 float on=seaSun;seaSun=0.;vec3 sky=seaLight(n,babelFlash.x*(1.-b));seaSun=on;vec3 sun=seaKeyColor*on/SEA_PI;c=mix(c,frothText(frothLit(f,Nf,seaKey,sun,sky),frothLit(vec4(0.,.8,.05,1.),n,seaKey,sun,sky),1.),foamed);}
-${finish}`;
+// (Behind the words the sunlit sand is a little darker, so they stand clear of it on a small screen: after its
+// highlight limit, which would take the difference back.)
+${finish.replace("coastAir(filmLimit(c,", "coastAir((1.-.44*b*(1.-foamed))*filmLimit(c,")}`;
 };

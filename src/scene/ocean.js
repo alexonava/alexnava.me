@@ -1360,7 +1360,8 @@ float soft=.55+.5*sqrt(lost);torn+=.25*smoothstep(-soft,soft,1.5*lace+lie)*(.55+
 // The sky alone lights white water in the shade: pale, never the shadow's violet.
 vec3 lit=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));lit=mix(lit,dot(lit,vec3(.2126,.7152,.0722))*vec3(1.02,1.,.97),.7*filmHigh()*(1.-seaSun));
 torn*=smoothstep(0.,.15+fp,reach-d)*smoothstep(0.,.45,thick)*(.6+.4*thick);
-if(own)torn*=1.-smoothstep(.3,1.3,d);
+// (That water often falls lower than this line: what stays on the stone then is a few thin shreds of its own colour, no bar.)
+if(own){torn*=(1.-smoothstep(.3,1.3,d))*mix(.12,.6,smoothstep(.38,.66,seaNoise(p*2.7+seaTime*.05)*.6+seaNoise(p*7.1)*.4));lit=dot(lit,vec3(.2126,.7152,.0722))*vec3(1.12,.965,.95);}
 return mix(c,${glsl(sea.surf.albedo)}*${glslVec(...foam.tint)}*mix(vec3(1.),${glslVec(...high.foam)},filmHigh())*lit,${glsl(foam.cover)}*torn*(1.-${glsl(sea.text)}*b));}`;
 }
 // The stone's light in the sea's mirror at the height the ray meets it, and how much of it the

@@ -42,6 +42,9 @@ export const SPLASH = Object.freeze({
   // Loose drops shed by one strike: how many, and the most seconds one is seen.
   drops: 9000,
   life: 0.95,
+  // A great strike goes up between the stacks as a column: its share of the run's own width, and
+  // how much higher it is thrown.
+  slim: Object.freeze([0.54, 1.12]),
   // How high each strike was thrown in its own run (feet).
   tall: Object.freeze({ A: 9.4, B: 9.4, C: 5.8 }),
   // How much of the sun's and the sky's light it returns, and where the brightest is eased off.
@@ -55,7 +58,7 @@ export const SPLASH = Object.freeze({
   form: 1.75,
   solid: 1.35,
   // The sun is lost in a thick heart: how thick (none, whole), and its share at the edge and there.
-  heart: Object.freeze([0.35, 0.9, 1.1, 0.34]),
+  heart: Object.freeze([0.28, 0.78, 1.1, 0.24]),
   // Seconds (of the run's own time) in which its last thin water goes.
   gone: 0.45,
   // Pictures are read this much sharper than their size on the screen asks for.
@@ -95,7 +98,7 @@ const chance = (a, b) => {
   return v - Math.floor(v);
 };
 // The strikes in the air at an instant, for the shader. Returns how many.
-//  at: place (x, z), size (feet on the sea a foot of the run), lean; now, next: each picture's
+//  at: place (x, z), size (feet on the sea a foot of the run), lean (and its share of the width); now, next: each picture's
 //  cell in the sheet; from: those cells' corners on the card (now, next); mix: how far between
 //  them, the seconds between them in texels a foot a second, the run's box (left, top); last: how
 //  much is still to be seen, which run, its age, a number of its own.
@@ -107,7 +110,7 @@ export function strikesAt(time, loop, { at, now, next, from, mix, last }) {
       great = run !== "C";
     if (count >= SPLASH.most || (!great && way === 0 && luck < 0.12)) return;
     const { times, cells, box, tex } = SHEET.runs[run],
-      size = (height * (0.86 + 0.26 * luck)) / SPLASH.tall[run],
+      size = (height * (great ? SPLASH.slim[1] : 1) * (0.86 + 0.26 * luck)) / SPLASH.tall[run],
       // A smaller throw is a quicker one: gravity is the same.
       age = (time - start - turn * loop) / Math.sqrt(size),
       end = times.length - 1;
@@ -123,7 +126,7 @@ export function strikesAt(time, loop, { at, now, next, from, mix, last }) {
       s * TX + n * NX,
       s * TZ + n * NZ,
       size,
-      way || (chance(i + 7, turn % 911) < 0.5 ? 1 : -1),
+      (way || (chance(i + 7, turn % 911) < 0.5 ? 1 : -1)) * (great ? SPLASH.slim[0] : 1),
     );
     now[count].set(...cells[a].slice(0, 4));
     next[count].set(...cells[b].slice(0, 4));
