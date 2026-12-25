@@ -109,7 +109,8 @@ vec4 rollerAt(vec2 sn,vec2 c,out vec2 come){come=vec2(0.);vec4 pa,pb,sa,sb;front
 vec4 any=max(sa,sb);if(max(max(any.x,any.y),max(any.z,any.w))<.004)return vec4(-1.,0.,9.,0.);
 const vec4 va=${speed(plane(0))},vb=${speed(plane(4))};
 // Its toe runs in lobes and fingers that travel with it, never as a drawn line.
-float bent=1.9*frothLump(vec2(sn.x/4.3,wClock*.45+sn.y/9.))+mix(.12,1.1,rollFine)*frothLump(vec2(sn.x/1.7+7.,wClock*.9+sn.y/4.))+.55*rollFine*frothLump(sn/.62+vec2(3.,wClock*1.3));
+// (Its lobes are broad and narrow by turns: of one width they stood along the crest like teeth.)
+float wide_=frothLump(vec2(sn.x/13.,wClock*.2+5.)),bent=mix(1.15,1.75,rollFine)*frothLump(vec2(sn.x/4.7+4.6*wide_,wClock*.45+sn.y/9.))+1.5*wide_+mix(.12,1.1,rollFine)*frothLump(vec2(sn.x/1.7+7.,wClock*.9+sn.y/4.))+.55*rollFine*frothLump(sn/.62+vec2(3.,wClock*1.3));
 vec4 da=pa*min(va,9.)+bent,db=pb*min(vb,9.)+bent,wa=sa*exp(-max(pa,0.)*.9)*step(-.4,da)*step(da,vec4(60.)),wb=sb*exp(-max(pb,0.)*.9)*step(-.4,db)*step(db,vec4(60.));
 int k=0;float best=0.;for(int i=0;i<4;i++){if(wa[i]>best){best=wa[i];k=i;}if(wb[i]>best){best=wb[i];k=i+4;}}
 if(best<.004)return vec4(-1.,0.,9.,0.);int m=k&3;bool one=k<4;float d=one?da[m]:db[m],S=one?sa[m]:sb[m],p=max(one?pa[m]:pb[m],0.),v=min(one?va[m]:vb[m],9.);
