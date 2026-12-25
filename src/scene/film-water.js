@@ -706,12 +706,18 @@ const LOOK = {
   "beach-lay": { mips: true },
   "bay-sand": { mips: true },
 };
-export async function loadFilmWater({ signal, fetcher = globalThis.fetch, loadImage } = {}) {
-  const made = {},
-    own = fetcher === globalThis.fetch ? {} : { fetcher };
-  try {
-    await Promise.all([
+// Every picture and the beach's mesh. held: what an earlier try brought, which is not asked for again;
+// a try that fails leaves there what did come (the caller frees it).
+export async function loadFilmWater({
+  signal,
+  fetcher = globalThis.fetch,
+  loadImage,
+  held: made = {},
+} = {}) {
+  const own = fetcher === globalThis.fetch ? {} : { fetcher },
+    done = await Promise.allSettled([
       ...FILM_WATER.files.map(async (name) => {
+        if (made[name]) return;
         const image = await loadImage(urls[`water-${name}.webp`], {
           signal,
           maxBytes: FILM_WATER.maxBytes,
@@ -721,19 +727,18 @@ export async function loadFilmWater({ signal, fetcher = globalThis.fetch, loadIm
         made[name] = plane(image, LOOK[name]);
       }),
       (async () => {
+        if (made.shore) return;
         const response = await fetcher(urls[`water-${FILM_WATER.mesh}.bin`], { signal });
         if (!response.ok) throw new Error("Beach response");
         const shape = await readBeach(await response.arrayBuffer());
         made.shore = beachFloor(shape);
         made.shore.userData.shape = shape;
       })(),
-    ]);
-    beachColour(made["beach-sand"]);
-    return made;
-  } catch (error) {
-    releaseMaps(made);
-    throw error;
-  }
+    ]),
+    failed = done.find(({ status }) => status === "rejected");
+  if (failed) throw failed.reason;
+  beachColour(made["beach-sand"]);
+  return made;
 }
 function releaseMaps(maps) {
   for (const map of Object.values(maps)) {
@@ -1034,6 +1039,8 @@ export function createFilmWater({
     landed = false,
     tries = 0,
     pending = null,
+    // What a try that failed did bring, for the second.
+    held = {},
     owned = null,
     status = "waiting",
     last = null,
@@ -1376,9 +1383,11 @@ export function createFilmWater({
   }
   function fetchWater(abort, current) {
     const timer = setTimeout(() => abort.abort(), FILM_WATER.timeoutMs),
-      live = () => pending === current && !disposed;
-    return load({ signal: abort.signal, loadImage })
+      live = () => pending === current && !disposed,
+      kept = held;
+    return load({ signal: abort.signal, loadImage, held: kept })
       .then(async (maps) => {
+        if (live()) held = {};
         const passes = makePasses(rendering.renderer, maps),
           drop = () => {
             passes.dispose();
@@ -1430,6 +1439,8 @@ export function createFilmWater({
       })
       .catch((error) => {
         if (pending === current) status = "failed";
+        // Nothing asks a third time, nor after it was let go.
+        if (!live() || tries >= 2 || held !== kept) releaseMaps(kept);
         globalThis.BabelSite?.sceneDebug && console.warn("film water", error);
       })
       .finally(() => {
@@ -1446,6 +1457,10 @@ export function createFilmWater({
     },
     setActive(next) {
       active = Boolean(next);
+      if (!active) {
+        releaseMaps(held);
+        held = {};
+      }
       if (active || !pending) return;
       pending.abort.abort();
       pending = null;
@@ -1502,6 +1517,8 @@ export function createFilmWater({
     },
     dispose() {
       disposed = true;
+      releaseMaps(held);
+      held = {};
       if (near) near.value = 0;
       if (tide) {
         tide.filmBayOn.value = 0;

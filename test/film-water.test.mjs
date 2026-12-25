@@ -9,6 +9,7 @@ import {
   createFilmWater,
   FILM_WATER,
   filmSeaFragment,
+  loadFilmWater,
   seaGrid,
   SWELL,
   swellAt,
@@ -609,6 +610,65 @@ test("a failed load is tried once more, then the page's own sea stands", async (
   await settle();
   assert.equal(light.calls(), 0, "lighter tiers never ask for it");
   light.owner.dispose();
+});
+
+test("a second try asks only for what the first did not bring", async () => {
+  const asked = [],
+    freed = [],
+    brought = (name) => {
+      const map = new Texture();
+      map.addEventListener("dispose", () => freed.push(name));
+      return map;
+    };
+  let seen = null;
+  const load = async ({ held }) => {
+      asked.push(["level", "wall"].filter((name) => !held[name]));
+      seen ??= held;
+      held.level ??= brought("level");
+      throw new Error("one picture failed");
+    },
+    r = rig({ load });
+  r.owner.setActive(true);
+  r.owner.take({ revealed: true, cut: true });
+  await settle();
+  assert.deepEqual([asked, freed], [[["level", "wall"]], []], "what came is kept");
+  r.owner.take({ revealed: true, cut: true });
+  await settle();
+  assert.deepEqual(asked[1], ["wall"], "and not asked for again");
+  assert.deepEqual([freed, r.owner.status], [["level"], "failed"], "after the last try it goes");
+  r.owner.dispose();
+  // Let go between the two tries, nothing of the first stays behind.
+  freed.length = 0;
+  seen = null;
+  const left = rig({ load });
+  left.owner.setActive(true);
+  left.owner.take({ revealed: true, cut: true });
+  await settle();
+  left.owner.setActive(false);
+  assert.deepEqual(freed, ["level"]);
+  left.owner.dispose();
+});
+
+test("the film water's loader keeps what came beside a file that failed", async () => {
+  const calls = [],
+    held = {},
+    loadImage = async (url) => {
+      calls.push(url);
+      if (calls.length === 1) throw new Error("lost");
+      return { width: 4, height: 4, close() {} };
+    },
+    fetcher = async (url) => {
+      calls.push(url);
+      return { ok: false };
+    };
+  await assert.rejects(loadFilmWater({ loadImage, fetcher, held }));
+  const first = calls.length;
+  assert.equal(first, FILM_WATER.files.length + 1, "each file once");
+  assert.equal(Object.keys(held).length, FILM_WATER.files.length - 1);
+  await assert.rejects(loadFilmWater({ loadImage, fetcher, held }));
+  assert.equal(calls.length - first, 2, "only the two that failed, again");
+  assert.equal(calls[first], calls[0]);
+  for (const map of Object.values(held)) map.dispose();
 });
 
 test("leaving while it loads drops what arrives late", async () => {
