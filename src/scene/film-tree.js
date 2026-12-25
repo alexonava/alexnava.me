@@ -59,12 +59,18 @@ export const FILM_TREE = Object.freeze({
 // way from a place on the wood (in tree heights) to the still, three rows of four; `gain`,
 // the still's own exposure, trimmed
 // until the wood's tones in the page read as the still's; `flame`, the flame picture's top and colour.
+// Three fit it to the wet plain it stands on, and take no relief from the wood: `glow`, how many times
+// brighter the lantern burns there than in the render; `sun`, the plain's warmer sun on the lit wood
+// (a tint, at the wood's own brightness); `foot`, where the water stands (the page's height), how
+// far the wood drinks it, and how much darker it is there.
 export const FILM_TREE_PICTURES = Object.freeze({
   Portrait: {
     file: "portrait",
     top: 1.8637,
     red: [0.1747, 0.6972],
     blue: [0.0499, 0.6033],
+    sun: [1.1, 1, 0.84],
+    foot: [-6.265, 0.6, 0.45],
     // prettier-ignore
     lens: [-0.8670634, 0.01778272, -0.122352, 0.4531511, -0.07345392, -0.9298276, 0.2258096, 0.9799775, -0.09055357, 0.03427826, 0.2783768, 1.0],
   },
@@ -74,14 +80,18 @@ export const FILM_TREE_PICTURES = Object.freeze({
     red: [0.2329, 0.68],
     blue: [0.0611, 0.5049],
     flame: [0.5257, 0.2071, 0.043],
+    glow: 4,
+    sun: [1.12, 1, 0.78],
+    foot: [-6.23, 0.45, 0.45],
     // prettier-ignore
     lens: [-0.434533, -0.06493603, 2.242159, 0.6496697, 0.7468268, -4.590177, 1.066579, 0.8958858, 1.19875, -0.08549254, 1.711993, 1.0],
   },
   "Close-up": {
     file: "close",
-    top: 1.3234,
-    red: [0.1881, 0.6203],
-    blue: [0.1294, 0.5863],
+    top: 1.155,
+    red: [0.1892, 0.6291],
+    blue: [0.1232, 0.5849],
+    sun: [1.09, 1, 0.86],
     // prettier-ignore
     lens: [0.009189946, 0.1303365, 1.070097, 0.555629, 0.6458555, -1.148199, 0.3014533, 1.291191, 0.6975996, 0.2176919, 0.3256049, 1.0],
   },
@@ -92,6 +102,9 @@ export const FILM_TREE_PICTURES = Object.freeze({
     blue: [0.0596, 0.5624],
     gain: 0.93,
     flame: [0.4151, 0.1611, 0.0338],
+    glow: 4,
+    sun: [1.1, 1, 0.82],
+    foot: [-6.38, 0.5, 0.45],
     // prettier-ignore
     lens: [-0.9258465, -0.06537831, 1.264114, 0.6019084, 0.2680081, -2.12438, 0.4642036, 0.8852966, 0.5244664, -0.1085375, 0.9084025, 1.0],
   },
@@ -222,10 +235,12 @@ attribute vec4 share;
 uniform vec4 uShot;
 uniform vec4 uLens[3];
 uniform vec4 babelBreeze;
+varying float vHeight;
 #include <common>
 void main(){
 vUv=uv;
 vec4 rest=vec4(position,1.);
+vHeight=(modelMatrix*rest).y;
 vStill=vec3(dot(uLens[0],rest),dot(uLens[1],rest),dot(uLens[2],rest));
 vShare=dot(share,uShot);
 vec3 transformed=position;
@@ -239,7 +254,8 @@ varying float vShare;
 uniform sampler2D tLight,tHue,tFlame,tStill,tStillHue,tStillFlame;
 uniform vec4 uHue;
 uniform float uTop;
-uniform vec3 uFlame;
+uniform vec3 uFlame,uSun,uFoot;
+varying float vHeight;
 #include <common>
 ${filmRetoneGLSL(tone)}
 void main(){
@@ -247,10 +263,12 @@ vec2 at=vStill.xy/vStill.z;
 float s=smoothstep(0.,1.,vShare),y=mix(texture2D(tLight,vUv).r,texture2D(tStill,at).r,s);
 vec2 h=uHue.xz+uHue.yw*mix(texture2D(tHue,vUv).rg,texture2D(tStillHue,at).rg,s);
 vec3 hue=vec3(h.x,1.-h.x-h.y,h.y),light=hue*(uTop*y*y/dot(hue,vec3(.2126,.7152,.0722)));
+light*=mix(vec3(1.),uSun,smoothstep(.2,.6,y));
 #ifdef FLAME
 float f=mix(texture2D(tFlame,vUv).r,texture2D(tStillFlame,at).r,s);
 light+=uFlame*(f*f);
 #endif
+light*=1.-uFoot.z*(1.-smoothstep(.15,1.,(vHeight-uFoot.x)/uFoot.y+.5*(y-.3)));
 gl_FragColor=vec4(filmRetone(light),1.);
 }`;
 
@@ -270,6 +288,8 @@ function material(flame, lib) {
       uHue: { value: new Vector4() },
       uTop: { value: 1 },
       uFlame: { value: new Vector3() },
+      uSun: { value: new Vector3(1, 1, 1) },
+      uFoot: { value: new Vector3(0, 1, 0) },
       uBaked: { value: new Vector3() },
     },
     vertexShader: vertex(lib.sway),
@@ -487,7 +507,7 @@ export function createFilmTree({
       const numbers = FILM_TREE_PICTURES[shot],
         chosen = materials[set.glow ? 1 : 0],
         u = chosen.uniforms,
-        { red, blue, top, lens, gain = 1, flame } = numbers,
+        { red, blue, top, lens, gain = 1, flame, glow = 1, sun, foot = [0, 1, 0] } = numbers,
         [exposure, contrast, mid] = FILM_TREE.tone;
       u.tLight.value = set.light;
       u.tHue.value = set.hue;
@@ -503,9 +523,11 @@ export function createFilmTree({
       });
       u.uHue.value.set(red[0], red[1] - red[0], blue[0], blue[1] - blue[0]);
       u.uTop.value = top;
+      u.uSun.value.fromArray(luminance(sun));
+      u.uFoot.value.fromArray(foot);
       u.uBaked.value.set(lib.exposure * exposure * gain, contrast, mid);
       mesh.material = chosen;
-      mesh.userData.flame = flame ?? null;
+      mesh.userData.flame = flame?.map((v) => v * glow) ?? null;
       const changed = current === null;
       current = shot;
       mesh.visible = true;
@@ -541,6 +563,8 @@ export function createFilmTree({
     },
   };
 }
+// A tint that leaves the luminance of white as it is.
+const luminance = ([r, g, b]) => [r, g, b].map((v) => v / (0.2126 * r + 0.7152 * g + 0.0722 * b));
 const mapsOf = (material) => [
   ...new Set(Object.values(material).filter((value) => value?.isTexture)),
 ];
