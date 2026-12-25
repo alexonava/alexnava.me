@@ -91,6 +91,46 @@ test("the first environment capture waits for both sky and filter programs and c
   texture.dispose();
 });
 
+test("the filter stays between the cuts' draws, its working target freed, and goes with the sky", () => {
+  const renderer = parallelRenderer();
+  renderer.extensions.has = () => false;
+  let made = 0,
+    freed = 0,
+    working = 0,
+    fail = false;
+  const environment = createNightEnvironment(renderer, {
+    createGenerator: () => {
+      made++;
+      return {
+        _pingPongRenderTarget: { dispose: () => working++ },
+        fromScene() {
+          if (fail) throw new Error("lost");
+          return { texture: new Texture(), dispose() {} };
+        },
+        dispose: () => freed++,
+      };
+    },
+  });
+  const sky = skyMaterial();
+  environment.setSky(sky);
+  assert.ok(environment.capture());
+  assert.ok(environment.refresh());
+  assert.ok(environment.refresh());
+  assert.deepEqual([made, freed, working], [1, 0, 3], "one filter, its programs linked once");
+  environment.contextLost();
+  assert.equal(freed, 1);
+  environment.restore();
+  environment.setSky(sky);
+  assert.ok(environment.capture());
+  assert.equal(made, 2, "a new context gets its own");
+  fail = true;
+  assert.equal(environment.refresh(), null);
+  assert.equal(freed, 2, "a failed draw frees it");
+  environment.dispose();
+  assert.equal(freed, 2);
+  sky.dispose();
+});
+
 test("disposing during environment preparation never starts a late capture", async () => {
   const renderer = parallelRenderer();
   let settle;
