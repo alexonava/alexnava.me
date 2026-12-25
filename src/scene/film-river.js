@@ -82,7 +82,7 @@ float path=D*sqrt(1.+run*run);vec3 gone=exp(-path*vec3(.70,.62,.88));
 vec3 body=stone*mix(.55,1.5,smoothstep(0.,.24,D0))*mix(1.,.74,smoothstep(0.,.1,D))*(sky3+key*share*net)*gone+vec3(.030,.040,.036)*(sky3+key*.2)*(1.-gone);
 body*=mix(1.,mix(.45,.74,smoothstep(.2,.6,E.y)),coastStudy);
 vec3 refl=mirrored(P,normalize(R),.08+1.0*s);F=min(F*(1.+1.5*down*smoothstep(.02,.30,dot(g,E.xz))),1.);
-vec3 glit=seaGGX(N,E,sqrt(v+mix(.0010,.0022,down)),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));{float gk=mix(2.6,1.35,down);glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);}glit*=mix(.35,1.,still)*mix(.12,1.,whole);
+vec3 glit=seaGGX(N,E,sqrt(v+mix(.0010,.0050,down)),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));{float gk=mix(2.6,.85,down);glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);}glit*=mix(.35,1.,still)*mix(.12,1.,whole);
 vec3 water=body*(1.-F)+(refl*F*(1.-smoothstep(.1,.7,gY))*mix(.35,1.,smoothstep(.02,.22,D0))*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(11.5,9.4,6.0),down),coastStudy)+glit)*(1.-.35*b);
 // The banks: the same picture dry, dark and shining where the water keeps it wet.
 vec4 dry=texture2D(rBed,uv);float damp=exp(-max(z0,0.)/.09)*.6+.4*exp(-max(riverHeight(wide),0.)/.20);

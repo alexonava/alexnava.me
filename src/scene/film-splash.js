@@ -203,7 +203,10 @@ float Y=dot(sun,vec3(.2126,.7152,.0722));sun*=${glsl(SPLASH.top)}*(1.-exp(-Y/${g
 seaSun=0.;vec3 sky=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-shy));sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*vec3(1.08,.95,1.06),.86)*(.82+.3*bead);
 // The thin torn edge glows with the sun that comes through it; the thick heart has the sky's shade.
 float thin=(1.-A)*(1.-A);sun*=(.66+.62*bead)*(vec3(1.06,.93,.82)+thin*vec3(1.5,1.05,.62));
-gl_FragColor=vec4(sun+sky*max(light.y,.4)*mix(.7,1.,A)*${glsl(SPLASH.sky)},1.)*(A*(1.-.9*shy));
+// Spray scatters the glitter of the sea behind it: that light is put out more than the spray's own
+// cover would, and comes back spread evenly, so no bright streak shows through as a slat.
+float cover=1.-pow(1.-A,2.6);vec3 lit=sun+sky*max(light.y,.4)*mix(.7,1.,A)*${glsl(SPLASH.sky)};
+gl_FragColor=vec4(lit*mix(A,cover,.45),cover)*(1.-.9*shy);
 }`;
 
 // The drops a strike sheds. Each is born on the thin water of one of the strike's own pictures, with
