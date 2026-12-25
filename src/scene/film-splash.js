@@ -54,6 +54,8 @@ export const SPLASH = Object.freeze({
   // Its thick hearts keep their own shade, and hide what is behind them.
   form: 1.75,
   solid: 1.35,
+  // The sun is lost in a thick heart: how thick (none, whole), and its share at the edge and there.
+  heart: Object.freeze([0.35, 0.9, 1.1, 0.34]),
   // Seconds (of the run's own time) in which its last thin water goes.
   gone: 0.45,
   // Pictures are read this much sharper than their size on the screen asks for.
@@ -183,7 +185,7 @@ dx*=${glsl(SPLASH.crisp)};dy*=${glsl(SPLASH.crisp)};
 float A0=textureGrad(pSheet,spot(p0,a,c.xy),dx,dy).r*inside(p0,a,c.xy),A1=textureGrad(pSheet,spot(p1,b,c.zw),dx,dy).r*inside(p1,b,c.zw);
 float k=smoothstep(.2,.8,f),A=(1.-pow(1.-mix(A0,A1,k),${glsl(SPLASH.solid)}))*grow*pLast[vStrike].x;
 // It meets the sea in torn froth, never along a line. (Read with the water, so the tears ride with it.)
-float low=m.w-vCard.y/${glsl(TEX)};A=min(A,.97)*smoothstep(-.75,.10,low+.9*(seaNoise(p0*.16+c.xy)-.5)*smoothstep(1.4,0.,low));
+float low=m.w-vCard.y/${glsl(TEX)};A=min(A,.97)*smoothstep(-.75,.22,low+(1.*(seaNoise(p0*.055+c.xy)-.5)+.9*(seaNoise(p0*.16+c.xy)-.5))*smoothstep(2.,0.,low));
 // How much water stands about this place, drop or gap: the light of the sea behind is lost in it.
 float S0=textureLod(pSheet,spot(p0,a,c.xy),3.6).r*inside(p0,a,c.xy),S1=textureLod(pSheet,spot(p1,b,c.zw),3.6).r*inside(p1,b,c.zw),about=(1.-exp(-5.*mix(S0,S1,k)))*grow*pLast[vStrike].x*smoothstep(-.4,.5,low);
 if(max(A,about)<.004)discard;
@@ -195,6 +197,7 @@ vec3 sun=seaKeyColor*(light.x*through*${glsl(SPLASH.sun)});
 float Y=dot(sun,vec3(.2126,.7152,.0722));sun*=${glsl(SPLASH.top)}*(1.-exp(-Y/${glsl(SPLASH.top)}))/max(Y,1e-4);
 seaSun=0.;vec3 sky=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-shy));sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*vec3(1.08,.95,1.06),.86);
 // The thin torn edge glows with the sun that comes through it; the thick heart has the sky's shade.
+sun*=mix(${glsl(SPLASH.heart[2])},${glsl(SPLASH.heart[3])},smoothstep(${glsl(SPLASH.heart[0])},${glsl(SPLASH.heart[1])},mix(S0,S1,k)*(1.+.7*(seaNoise(p0*.045+c.xy)-.5))));
 float thin=(1.-A)*(1.-A);sun*=(vec3(1.06,.93,.82)+thin*vec3(1.5,1.05,.62));
 // Between its drops is their own dim mist: so no bright streak of the sea shows through as a slat.
 float cover=max(A,${glsl(SPLASH.veil)}*about);sky*=max(light.y,.3)*${glsl(SPLASH.sky)};
