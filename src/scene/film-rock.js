@@ -171,17 +171,19 @@ vec3 hue=vec3(1.,day>.5?texture2D(filmDayHue,vRockUv).rg:texture2D(filmCoastHue,
 s*=s;hue*=hue;vec3 c=${glsl(knee)}*s/max(1.-s,.02)*hue/max(dot(hue,vec3(.2126,.7152,.0722)),.02);
 // The tide's own damp stands dark along the waterline, its upper edge torn by the stone's
 // grain; over it the swell wets the foot as it rises and drains back between crests.
-float hs=vW.y-vSeaY;
+float hs=vW.y-vSeaY;filmTide=filmTideAt(vW.xz);float tidal=step(0.,filmTide.y),stood=filmTide.x+max(filmTide.y,0.);
 // The low blocks at the hero's foot dry off between crests: only their feet stand dark, and the
 // sky's light off the water keeps their sides pale.
 vec2 low=(vW.xz-${vec2(FILM_ROCK.blocks)})*${glsl(1 / FILM_ROCK.blocks[2])};float block=1.-${glsl(FILM_ROCK.blocks[3])}*(1.-smoothstep(.55,1.15,dot(low,low)));
 c*=1.+${glsl(FILM_ROCK.blocks[4])}*(1.-block)*(1.-smoothstep(.06,.3,dot(c,vec3(.2126,.7152,.0722))))*smoothstep(.36,.62,hs);
-if(hs<4.){vec2 sg=seaSurge(vW.xz);float run=.55+1.5*max(sg.x,0.)*smoothstep(0.,.5,sg.y)*exp(-max(sg.y-.6,0.)/2.6);
+if(hs<4.){vec2 sg=seaSurge(vW.xz);float run=mix(.55+1.5*max(sg.x,0.)*smoothstep(0.,.5,sg.y)*exp(-max(sg.y-.6,0.)/2.6),stood+.3,tidal);
 float line=run+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);
 c*=1.-.34*(1.-smoothstep(line-.12,line+.16,hs))*block;
 float damp=${glsl(band[0])}+${glsl(band[1])}*(.5*seaNoise(vec2(vW.x*.7-vW.z*.6,vW.y*.4)+3.)+.32*seaNoise(vec2(vW.x*3.7+vW.z*2.9,vW.y*1.7))+.18*seaNoise(vec2(vW.x*15.-vW.z*11.,vW.y*5.))-.5);
-damp*=block;
-c*=1.-mix(${glsl(band[2])},${glsl(band[3])},day)*(1.-smoothstep(damp-.04,damp+.05,hs))*(1.-.55*max(smoothstep(.35,.9,normalize(vN).y),smoothstep(.25,.9,dot(c,vec3(.2126,.7152,.0722)))));}
+// (Under the film's water it follows the highest that water lately stood, and is no black band: a
+// thin skin, drying upward.)
+damp=mix(damp*block,stood+.7*damp,tidal);
+c*=1.-mix(${glsl(band[2])},${glsl(band[3])},day)*(1.-.45*tidal)*(1.-smoothstep(damp-.04-.7*tidal,damp+.05+.2*tidal,hs))*(1.-.55*max(smoothstep(.35,.9,normalize(vN).y),smoothstep(.25,.9,dot(c,vec3(.2126,.7152,.0722)))));}
 c*=1.+babelFlash.x*(1.-b)*2.5;
 if(day<.5){
 // The target's grade, then its air: both from the light the picture was made in.

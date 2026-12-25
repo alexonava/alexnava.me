@@ -688,6 +688,29 @@ gl_FragColor=vec4(c,${SEA_SHARED.layer});
 }`;
 }
 
+// What the film's sea (film-water.js) takes of this shader, word for word, so both stand in
+// one light, air and mirrored rock: its pars, the rock its mirror meets, the distance to the
+// stacks (`se`), and its last lines (the spray, the air, the output).
+export function filmSeaParts(fragment, sea = SEA, film = false) {
+  const main = fragment.indexOf("void main(){"),
+    mirror = fragment.indexOf("if(z>-", main),
+    mirrorEnd = fragment.indexOf("vec3 refl=sky*F;", mirror),
+    finish = fragment.lastIndexOf(sprayOver(FALLS, "P", "vSeaY"));
+  if (Math.min(main, mirror, mirrorEnd, finish) < 0) throw new Error("Sea shader seams");
+  return {
+    level: sea.level,
+    slope: sea.rim.slope,
+    f0: sea.f0,
+    mask: sea.mask,
+    shade: sea.shade,
+    stone: film,
+    pars: fragment.slice(0, main),
+    mirror: fragment.slice(mirror, mirrorEnd),
+    shore: stacksSurfGlsl(STACKS, sea, film),
+    finish: fragment.slice(finish),
+  };
+}
+
 // How fast the water's clocks run in the coast's shots, a share of real time: big water
 // falls and heaves slowly, so a little slow motion gives the falls and the swell their
 // size (1 takes it away everywhere). The clocks themselves run at it (terrain-build.js
@@ -765,6 +788,7 @@ function sharedUniforms(lib, clock, plunge = null, falls = FALLS) {
     seaLace: { value: 1 },
     seaFine: { value: 1 },
     coastStudy: lib.COAST_MOOD ?? { value: 0 },
+    textNear: lib.TEXT_NEAR ?? { value: 0 },
     // The horizon's air and the highlight limit (film-light.js), set with the shot's tone.
     seaAir: lib.HORIZON_AIR_UNIFORM ?? { value: new Vector3() },
     babelLimit: lib.HIGHLIGHT_UNIFORM ?? { value: { x: 4, y: 5 } },
@@ -794,9 +818,20 @@ function sharedUniforms(lib, clock, plunge = null, falls = FALLS) {
 // shared GLSL and uniforms: SLATE_TEXT_GUARD, MIST_PARS and MIST_UNIFORMS (with
 // the text boxes), FLASH_GROUND and RANGE_MIST. clock: a drip clock
 // (terrain-build.js dripClock()) on the sea's own time.
-export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, sheet = null } = {}) {
+export function createSea({
+  lib,
+  clock,
+  rendering,
+  sea = SEA,
+  curtain = null,
+  plunge = null,
+  sheet = null,
+  land = null,
+} = {}) {
   const uniforms = sharedUniforms(lib, clock, plunge),
-    film = filmPart("rock") && filmFits(rendering);
+    // Which of the film's parts this sea meets: its stacks, and its own water.
+    filmed = filmFits(rendering),
+    film = filmed && filmPart("rock");
   if (film) Object.assign(uniforms, FILM_SHORE.uniforms);
   // Where the falls land (x, z, radius), if they do.
   uniforms.seaFalls = {
@@ -823,10 +858,64 @@ export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, she
     clock.tick(performance.now());
     update();
   };
+  // The film's sea, behind the page's switch: its module and maps are fetched only with it
+  // on, and it stands in this one's place, in this one's light and air (film-water.js).
+  // It waits, as the film's stacks do, for the opening's end and for the page's own stone,
+  // which its wet stone lies on.
+  let water = null,
+    waterActive = false,
+    disposed = false;
+  const fetchWater = () => {
+    // Data saver may have come on while the opening ran.
+    if (!filmFits(rendering)) return;
+    void import("./film-water.js")
+      .then(({ createFilmWater }) => {
+        if (disposed) return;
+        water = createFilmWater({
+          uniforms,
+          glsl: filmSeaParts(material.fragmentShader, sea, film),
+          clock,
+          parent: () => mesh.parent,
+          stand: mesh,
+          curtain,
+          land,
+          rendering,
+          tide: FILM_TIDE.uniforms,
+          loadImage: loadCoastImage,
+          light: (own, ownUniforms) => lighting(rendering, own, ownUniforms),
+        });
+        water.setActive(waterActive);
+      })
+      .catch((error) => {
+        globalThis.BabelSite?.sceneDebug && console.warn("film water", error);
+      });
+  };
+  const callOff =
+    filmed && filmPart("water")
+      ? afterOpening(
+          fetchWater,
+          () =>
+            (land?.stoneHere?.() ?? true) &&
+            openingOver(rendering?.renderer?.domElement?.parentNode),
+        )
+      : null;
   return {
     mesh,
     material,
+    setActive(active) {
+      waterActive = Boolean(active);
+      water?.setActive(waterActive);
+    },
+    get film() {
+      return water?.status ?? null;
+    },
+    take(state) {
+      water?.take(state);
+    },
     dispose() {
+      disposed = true;
+      callOff?.();
+      water?.dispose();
       mesh.removeFromParent();
       mesh.geometry.dispose();
       material.dispose();
@@ -1075,6 +1164,23 @@ export const FILM_SHORE = Object.freeze({
   }),
   uniforms: Object.freeze({ filmShore: { value: null }, filmShoreOn: { value: 0 } }),
 });
+// The film's water (?film=water, film-water.js), once it stands, lends the film's stone its own level:
+// the bay's pictures at this instant, over `box` (that chunk's BAY.box: least s and n, their extent),
+// so the stone is wet and foams where that water is, not where the page's calmer swell would be.
+export const FILM_TIDE = Object.freeze({
+  box: Object.freeze([-135, 78, 192, 156]),
+  uniforms: Object.freeze({
+    filmBayA: { value: null },
+    filmBayC: { value: null },
+    filmBayOn: { value: 0 },
+  }),
+});
+// filmTideAt(p): the film water's height there and how much higher it lately stood; the second is
+// under 0 while the page's own water stands.
+export const filmTideGlsl = ([s, n, ds, dn] = FILM_TIDE.box) =>
+  `uniform sampler2D filmBayA,filmBayC;uniform float filmBayOn;
+vec2 filmTideAt(vec2 p){if(filmBayOn<.5)return vec2(0.,-1.);vec2 u=vec2((dot(p,${glslVec(NX, NZ)})-${glsl(n)})/${glsl(dn)},(dot(p,${glslVec(TX, TZ)})+${glsl(-s)})/${glsl(ds)});
+float a=texture2D(filmBayA,u).x;return vec2(a,clamp(texture2D(filmBayC,u).z-a,0.,3.));}`;
 // Where the water meets that stone, drawn by the sea and by the stone's own foot alike, so
 // neither ends at a hard line. filmHeave(p): the swell's height there. filmLap(c, p, d, al,
 // px, b): over the colour c of a point d feet out from the waterline (under 0 up the stone),
@@ -1119,9 +1225,11 @@ export function filmLapGlsl({ lap, foam, low, high } = FILM_SHORE, sea = SEA) {
           `pk=(p-${glslVec(x, z)})*${glsl(1 / radius)};pocket=max(pocket,exp(-dot(pk,pk)*1.6));`,
       )
       .join("\n");
-  return `float filmHides=0.,filmFrom=1e4;vec2 filmWay=vec2(1.,0.);vec3 filmRay=vec3(0.,1.,0.);
+  return `// The film water's own height and how much higher it lately stood (filmTideAt()); y under 0: the page's swell.
+vec2 filmTide=vec2(0.,-1.);
+float filmHides=0.,filmFrom=1e4;vec2 filmWay=vec2(1.,0.);vec3 filmRay=vec3(0.,1.,0.);
 float filmHigh(){return smoothstep(${glsl(low[0])},${glsl(low[1])},seaKey.y);}
-float filmHeave(vec2 p){return ${heave};}
+float filmHeave(vec2 p){return filmTide.y<0.?${heave}:filmTide.x;}
 vec3 filmLap(vec3 c,vec2 p,float d,vec2 al,float px,float b){
 c=mix(c,${glslVec(...lap.colour)},${glsl(lap.most)}*exp(-d*d*${glsl(1 / lap.reach ** 2)}));
 if(d>6.5)return c;
@@ -1131,6 +1239,8 @@ vec2 slosh=${glsl(foam.slosh)}*(${glslVec(...first.d)}*cos(a1)+${glsl(second.a /
 float pocket=0.,fp=length(al),fine=max(px,fp*.25);vec2 pk;
 ${pockets}
 wash=max(wash,.62*pocket);
+// Under the film's water it is only the line where the two meet: that water's own froth lies beyond it.
+bool own=filmTide.y>=0.;if(own){pocket=0.;wash=.34+.5*smoothstep(.1,1.2,filmTide.y);}
 float gather=smoothstep(.3,.75,.6*seaNoise(p/2.3+seaTime*vec2(.012,.008))+.4*seaNoise(p.yx/.9-seaTime*vec2(.02,.014))),
 reach=mix(${glsl(foam.reach[0])}+${glsl(foam.reach[1])}*gather*gather,${glsl(foam.reach[2])},pocket)*(.5+.8*wash);
 // How thick it lies: 1 against the stone, 0 at its outer edge; a little way up the stone.
@@ -1142,6 +1252,7 @@ float soft=.55+.5*sqrt(lost);torn+=.25*smoothstep(-soft,soft,1.5*lace+lie)*(.55+
 // The sky alone lights white water in the shade: pale, never the shadow's violet.
 vec3 lit=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));lit=mix(lit,dot(lit,vec3(.2126,.7152,.0722))*vec3(1.02,1.,.97),.7*filmHigh()*(1.-seaSun));
 torn*=smoothstep(0.,.15+fp,reach-d)*smoothstep(0.,.45,thick)*(.6+.4*thick);
+if(own)torn*=1.-smoothstep(.3,1.3,d);
 return mix(c,${glsl(sea.surf.albedo)}*${glslVec(...foam.tint)}*mix(vec3(1.),${glslVec(...high.foam)},filmHigh())*lit,${glsl(foam.cover)}*torn*(1.-${glsl(sea.text)}*b));}`;
 }
 // The stone's light in the sea's mirror at the height the ray meets it, and how much of it the
@@ -1410,7 +1521,7 @@ export function createCliff({
   for (const name of ["rockCoast", "rockCoastHue", "rockDay", "rockDayHue"])
     uniforms[name] = { value: null };
   const filmed = filmPart("rock") && filmFits(rendering);
-  if (filmed) uniforms.rockPack = { value: 0 };
+  if (filmed) Object.assign(uniforms, FILM_TIDE.uniforms, { rockPack: { value: 0 } });
   uniforms.coastAlbedo = { value: null };
   uniforms.coastAlbedoOn = { value: 0 };
   uniforms.rockOn = { value: 0 };
@@ -1541,7 +1652,7 @@ vSlateClip=gl_Position;
           uniforms,
           glsl: {
             level: SEA.level,
-            pars: `${lib.SLATE_TEXT_GUARD}\n${lib.HIGHLIGHT_GLSL}\n${ENV_PARS}\n${NOISE_GLSL}\n${sprayGlsl(FALLS)}\n${coastGlsl()}\n${surgeGlsl()}\n${filmLapGlsl()}`,
+            pars: `${lib.SLATE_TEXT_GUARD}\n${lib.HIGHLIGHT_GLSL}\n${ENV_PARS}\n${NOISE_GLSL}\n${sprayGlsl(FALLS)}\n${coastGlsl()}\n${surgeGlsl()}\n${filmLapGlsl()}\n${filmTideGlsl()}`,
             weather: `c*=mix(vec3(1.),${glslVec(...ROCK_LOOK.gold)},smoothstep(.12,.6,dot(c,vec3(.2126,.7152,.0722))));c=filmLimit(c,babelLimit.x);
 ${landMist()}
 c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
@@ -1594,6 +1705,8 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
     get ready() {
       return rock.ready;
     },
+    // The water it paints on its own lip (its half-width, w): the film's water takes its place.
+    river: uniforms.cliffRiver.value,
     setActive(active) {
       rock.setActive(active);
       filmActive = Boolean(active);
@@ -2429,7 +2542,7 @@ export function fallsGeometry(drop, height, falls = FALLS, level = SEA.level) {
   geometry.setAttribute("aFall", new BufferAttribute(course, 3));
   geometry.setAttribute("aTravel", new BufferAttribute(travel, 1));
   geometry.setIndex(new BufferAttribute(indices, 1));
-  geometry.userData.falls = { across, ring, rows };
+  geometry.userData.falls = { across, ring, rows, run: falls.run };
   geometry.computeVertexNormals();
   const out = falls.push * middle.fall;
   return {
@@ -2820,6 +2933,7 @@ vSlateClip=gl_Position;
     material,
     plunge,
     sheet,
+    half: drop.lip[2],
     splash: splash.points,
     dispose() {
       splash.dispose();

@@ -7,6 +7,7 @@ import {
   HIGHLIGHT_GLSL,
   HIGHLIGHT_UNIFORM,
   HORIZON_AIR_UNIFORM,
+  TEXT_NEAR,
 } from "./film-light.js";
 import { RANGE_MIST, SEA_SINK } from "./hill-silhouette.js";
 import { SLATE_TEXT_GUARD } from "./mud-ground.js";
@@ -114,6 +115,7 @@ export function createFilmScene({
               MIST_UNIFORMS,
               FLASH_GROUND,
               COAST_MOOD,
+              TEXT_NEAR,
               HORIZON_AIR_UNIFORM,
               HIGHLIGHT_GLSL,
               HIGHLIGHT_UNIFORM,

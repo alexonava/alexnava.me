@@ -473,16 +473,19 @@ for (const [file, budget, owner] of [
     assert.equal(app.includes(opening ? url : file.slice(0, -5)), opening);
   });
 
-test("the film's files are named only in their own lazy chunk, behind the switch", async () => {
-  // The terrain's chunk imports it, one step past what the entry itself imports.
+test("the film's files are named only in their own lazy chunks, behind the switch", async () => {
+  // The terrain's chunk imports them, one step past what the entry itself imports.
   const names = await readdir(scriptsDir),
-    owners = names.filter((name) => name.startsWith("scene.film-rock."));
-  assert.equal(owners.length, 1);
-  const text = await readFile(path.join(scriptsDir, owners[0]), "utf8");
-  assert.deepEqual(chunkImports(text).dynamic, []);
+    owners = names.filter((name) => /^scene\.film-(?:rock|water)\./.test(name)),
+    texts = await Promise.all(owners.map((name) => readFile(path.join(scriptsDir, name), "utf8")));
+  assert.equal(owners.length, 2);
+  for (const text of texts) assert.deepEqual(chunkImports(text).dynamic, []);
   for (const name of await readdir(path.join(distDir, "images", "film")))
-    assert.ok(text.includes(`/images/film/${name}`), name);
-  for (const name of names.filter((name) => name !== owners[0]))
+    assert.ok(
+      texts.some((text) => text.includes(`/images/film/${name}`)),
+      name,
+    );
+  for (const name of names.filter((name) => !owners.includes(name)))
     assert.doesNotMatch(await readFile(path.join(scriptsDir, name), "utf8"), /images\/film/, name);
 });
 

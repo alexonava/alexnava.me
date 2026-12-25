@@ -132,6 +132,39 @@ On the card each stone has three maps, made from its four pictures by [film-pack
 
 `rock-shore.webp` is the distance from the stone's waterline with the sea half a foot under its mean (red), at it (green) and half a foot over (blue), for the torn foam and the dark water where the two meet (`FILM_SHORE`, `filmLapGlsl()` in [ocean.js](../src/scene/ocean.js)). It is lossless.
 
+## The film's water
+
+`images/film/`, own artwork behind `?film=water` ([film-water.js](../src/scene/film-water.js)); without the switch nothing here is requested. One channel each and linear data unless named otherwise; two planes stand one above the other.
+
+| File                      |   Bytes | Size      | Tier | Holds                                                                                       |
+| ------------------------- | ------: | --------- | ---- | ------------------------------------------------------------------------------------------- |
+| `water-level.webp`        | 135,496 | 1872×1536 | high | The bay's water level: 96 moments, a quarter of a second apart                              |
+| `water-inshore.webp`      | 100,142 | 1872×1536 | high | How fast it runs in toward the cliff                                                        |
+| `water-along.webp`        | 104,968 | 1872×1536 | high | How fast it runs along the cliff                                                            |
+| `water-floor.webp`        |   5,144 | 312×384   | high | The bed, for depth and for where the water meets rock                                       |
+| `water-froth.webp`        | 130,288 | 2048×768  | high | The rolling front's froth, tiling, at four ages: thickness, the sun on it, height           |
+| `water-crest.webp`        |  32,266 | 512×768   | high | That froth close to, tiling: the sun on its torn lumps, and how much sky its hollows see    |
+| `water-fronts.webp`       |  83,090 | 624×1664  | high | Where each breaking front rolls: how far behind its lip, how long ago it broke              |
+| `water-foam.webp`         |  83,124 | 512×1024  | high | White water, tiling, two planes: which of it whitens first, and its height                  |
+| `water-plain.webp`        | 164,920 | 512×2048  | high | Four tiles, one above another: sand, where water lies first, stones, which stone            |
+| `water-beach.bin`         |  14,556 | deflated  | high | The beach's heights, a quarter of a unit apart, deflated (`readBeach()`)                    |
+| `water-beach-sand.webp`   |  22,060 | 1024×1024 | high | The dry sand's colour (RGB, sRGB)                                                           |
+| `water-beach-ground.webp` |  43,172 | 1024×1024 | high | Its relief, and where stones lie                                                            |
+| `water-beach-lay.webp`    |   5,762 | 256×256   | high | How thick pebbles and shell grit lie                                                        |
+| `water-beach-grit.webp`   |  86,282 | 512×1024  | high | Pebbles, tiling, two planes: height, and a number for each stone                            |
+| `water-beach-grain.webp`  |  44,306 | 256×512   | high | Sand, tiling, two planes: grain and speckle                                                 |
+| `water-bay-sand.webp`     |   2,510 | 156×192   | high | How far the beach's sand runs out over the bay's stone                                      |
+| `water-beach-wash.webp`   |  97,738 | 1152×1536 | high | The run-up on the beach, 96 moments, two planes: depth, white water                         |
+| `water-beach-dry.webp`    |  15,728 | 576×384   | high | Seconds since each place was last wet, 24 moments                                           |
+| `water-falls.webp`        | 381,064 | 2304×2048 | high | The falls' water at six ages of its fall, two planes: cover and light, a 5.12-second loop   |
+| `water-splash.webp`       |  32,386 | 1024×1024 | high | Water thrown up where they land, 32 moments, two planes: cover and light                    |
+| `water-burst.webp`        | 239,992 | 1536×2470 | high | Three strikes on stone in pictures: how much light the water stops; its motion, sun and sky |
+| `water-drain.webp`        |  59,882 | 1248×1248 | high | What runs off the stacks afterwards: how much, how wet, when it comes, for how long         |
+| `water-river.webp`        | 129,784 | 1152×2048 | high | The river's last run: bed, its sun, height, standing waves, white water, time to the lip    |
+| `water-river-foam.webp`   |  61,610 | 256×1024  | high | The river's white water, tiling, two planes: which of it whitens first, and its light       |
+
+Together 2,076,270 bytes, fetched on the high tier alone after the reveal. The bay's five maps and the beach's run-up and drying come from one run of a shallow-water solver over the page's own bay, stacks and beach (`BAY`: 192 by 156 units, a 24-second loop fed by `SWELL`; `BEACH`: 48 units square, on the same clock): a change to the cliffs, the stacks, the beach or the swell needs a new run. The falls' pictures belong to the measured shape in [film-falls-form.js](../src/scene/film-falls-form.js), which one script writes with them. The wind's waves are not files: the card sums them each frame (`WIND`). The strikes on the rocks were simulated drop by drop, lit by the coast's own sun and drawn from its lens ([film-splash.js](../src/scene/film-splash.js); [film-splash-sheet.js](../src/scene/film-splash-sheet.js) says where each picture lies); the card adds the loose drops itself ([film-drops.js](../src/scene/film-drops.js)). The river's picture belongs to its course and lip as they stand ([film-river.js](../src/scene/film-river.js)). Maps of two planes become two-channel mipmapped maps on the card once, and `water-plain.webp` two 512px ones, a slope, a height and a rank each ([film-plain.js](../src/scene/film-plain.js) `plainTiles()`).
+
 ## The sky's plates
 
 `images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` is lit by the sun The watch shows, `moon` from the shared key's direction (the code keeps the night's name) for every shot without a sun of its own, and `close-up`, `root-and-lantern` and `broken-coast` by each shot's own sun. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.
