@@ -1560,7 +1560,15 @@ vW=w.xyz;vRock=position;vSeam=seam;vRockUv=uv;vN=normalize(mat3(modelMatrix)*nor
 gl_Position=projectionMatrix*viewMatrix*w;
 vSlateClip=gl_Position;
 }`,
-    fragmentShader: cliffFragment(lib, filmed),
+    // (The film's water takes the painted river's width away, film-water.js, but the banks keep
+    // their stone: their width is written in.)
+    fragmentShader:
+      filmPart("water") && filmFits(rendering)
+        ? cliffFragment(lib, filmed).replaceAll(
+            "cliffRiver.w+",
+            `${glsl(uniforms.cliffRiver.value.w)}+`,
+          )
+        : cliffFragment(lib, filmed),
     extensions: { derivatives: true },
   });
   const update = lighting(rendering, material, uniforms);

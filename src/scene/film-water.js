@@ -163,6 +163,8 @@ export const BREAK = Object.freeze({
 });
 export const FILM_WATER = Object.freeze({
   timeoutMs: 30000,
+  // How long its programs may take to link before it lands without them.
+  linkMs: 60000,
   maxBytes: 640 * 1024,
   grid: Object.freeze([336, 264]),
   files: Object.freeze([
@@ -871,6 +873,9 @@ export function createWaterPasses(renderer, maps) {
     },
     pairs,
     tick,
+    // What update() draws with, to link ahead.
+    parts: () =>
+      [...wind, bay, ...(shore ? [shore] : [])].map(({ material }) => new Mesh(triangle, material)),
     // The maps made once: the foam's, and those that come as two grey planes.
     bake() {
       const material = pass(FOAM, { wTile: { value: maps.foam } }),
@@ -1018,7 +1023,11 @@ export function createFilmWater({
     sea = null,
     fitStone = () => {},
     fitCliff = () => {},
-    standCliff = () => {};
+    standCliff = () => {},
+    looked = 0;
+  // Parts not drawn yet, and those of them whose programs have linked.
+  const waiting = new Set(),
+    linked = new Set();
   const near = uniforms?.textNear,
     shown = () => landed && active && (rendering?.tier ?? "high") === "high",
     kept = stand.visible,
@@ -1043,6 +1052,36 @@ export function createFilmWater({
         shown() ? (land ? 0 : (lip.run + 4) * lip.ring * 6) : whole,
       );
     };
+  // Its programs link beside the page's frames, one part a frame, never in the draw of the cut that
+  // shows them: all at once they held the first coast shot still for seconds.
+  async function link(parts) {
+    const { renderer, compilePrograms, camera, homeScene, composer } = rendering ?? {};
+    if (!compilePrograms || !renderer.extensions?.has?.("KHR_parallel_shader_compile")) return;
+    const valid = () => !disposed,
+      waits = [];
+    for (const part of parts) {
+      // (Never from inside a draw, where take() may be called: compiling there ends that draw's lights.)
+      await (frame ? new Promise((next) => frame(next)) : null);
+      if (disposed) return;
+      const previous = renderer.getRenderTarget(),
+        // This part alone, not what hangs on it.
+        alone = { traverse: (visit) => visit(part), traverseVisible() {} };
+      try {
+        // Against the composer's target, whose program keys the scene's own pass uses.
+        renderer.setRenderTarget(composer?.readBuffer ?? null);
+        waits.push(compilePrograms(renderer, alone, camera, homeScene, valid, FILM_WATER.linkMs));
+      } finally {
+        renderer.setRenderTarget(previous);
+      }
+    }
+    await Promise.all(waits);
+  }
+  // A part made after the others linked (the film's stone may come later): drawn from the first unseen moment after its program links.
+  const whenLinked = (part, when = () => true) => {
+    waiting.add(part);
+    swap(part, () => !waiting.has(part) && when());
+    if (status === "ready" || landed) link([part]).then(() => linked.add(part));
+  };
   function build({ passes, maps, skin, tiles, mirror, splashes }) {
     const own = {
         ...uniforms,
@@ -1131,6 +1170,7 @@ export function createFilmWater({
       block?.geometry.dispose();
       block?.material.dispose();
       block?.removeFromParent();
+      waiting.delete(block);
       const { uniforms: maps, vertexShader, fragmentShader } = rock.material;
       block = new Mesh(
         geometry,
@@ -1153,7 +1193,7 @@ export function createFilmWater({
       block.userData.rock = rock;
       block.onBeforeRender = rock.onBeforeRender;
       // The low sun's picture sees the cliff from behind, as the owner chose it.
-      swap(block, () => own.seaKey.value.y > 0.16);
+      whenLinked(block, () => own.seaKey.value.y > 0.16);
       mesh.add(block);
     };
     fitStone = () => {
@@ -1165,6 +1205,7 @@ export function createFilmWater({
         was?.part.geometry.dispose();
         was?.part.material.dispose();
         was?.part.removeFromParent();
+        waiting.delete(was?.part);
         drains.delete(name);
         const geometry = drainGeometry(rock, stand.parent.matrixWorld, lent.level, name);
         if (!geometry) continue;
@@ -1182,6 +1223,7 @@ export function createFilmWater({
           relit(...seen);
           drainsAt(clock.uniform.value, BAY.loop, name, runs);
         };
+        whenLinked(part);
         drains.set(name, { rock, part });
       }
       fitBlock();
@@ -1269,7 +1311,8 @@ export function createFilmWater({
           wetStoneFragment(lent, poolGlsl(BAY.box)),
           0.61,
         );
-        // The page's stone may land after the water, with points of its own.
+        // The cliff changes only as the water lands; the page's stone may come later still, with
+        // points of its own.
         let fitted = null;
         fitCliff = () => {
           if (fitted === cliff.geometry) return;
@@ -1277,7 +1320,6 @@ export function createFilmWater({
           standCliff = setBackStone(fitted, lent.level);
           rendering?.invalidateShadows?.();
         };
-        fitCliff();
       }
       veil(
         "FilmFalls",
@@ -1373,6 +1415,10 @@ export function createFilmWater({
             if (disposed) return;
           }
         }
+        sea = build(owned);
+        await link([sea, ...sea.children, ...(passes.parts?.() ?? [])]);
+        if (disposed) return;
+        waiting.clear();
         status = "ready";
       })
       .catch((error) => {
@@ -1414,13 +1460,19 @@ export function createFilmWater({
       // The Next button is no cut of the tour's, but its eye jumps.
       const jumped = Boolean(eye && last && Math.hypot(...eye.map((v, k) => v - last[k])) > 3);
       last = eye;
-      if (landed && !disposed) {
-        fitCliff();
-        if (cut || jumped) fitStone();
+      const unseen = cut || jumped || !(uniforms.coastStudy?.value > 0.5);
+      if ((landed || status === "ready") && !disposed) {
+        if (landed) fitCliff();
+        // (The film's stone may land after the water.)
+        if (cut || jumped || ++looked % 30 === 0) fitStone();
+        if (unseen && linked.size) {
+          for (const part of linked) waiting.delete(part);
+          linked.clear();
+        }
       }
       if (landed || disposed || !active || status !== "ready" || (running && !cut && !jumped))
         return false;
-      sea = build(owned);
+      fitCliff();
       // The cliff paints no water on its lip while the film's own runs over it.
       const run = land?.run?.();
       if (run) {

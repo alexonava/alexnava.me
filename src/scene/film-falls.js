@@ -141,7 +141,7 @@ export const BLOCKS = Object.freeze({
     ].map((stone) => Object.freeze(stone)),
   ),
   // The stack stands in the open sun; these stand by the browner, wet cliff: their light's share.
-  dim: Object.freeze([0.56, 0.5, 0.44]),
+  dim: Object.freeze([0.53, 0.49, 0.45]),
 });
 export function lipBlocks(rock, sea) {
   const { position, normal, uv } = rock.attributes,

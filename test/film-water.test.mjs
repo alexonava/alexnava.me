@@ -50,7 +50,15 @@ import { FORM } from "../src/scene/film-falls-form.js";
 import { createMirror, FILM_PLAIN, plainSteps } from "../src/scene/film-plain.js";
 import { unpackFilmRock } from "../src/scene/film-rock.js";
 import { filmPart } from "../src/scene/film-switch.js";
-import { createFalls, createSea, FALLS, FILM_TIDE, filmSeaParts, SEA } from "../src/scene/ocean.js";
+import {
+  createCliff,
+  createFalls,
+  createSea,
+  FALLS,
+  FILM_TIDE,
+  filmSeaParts,
+  SEA,
+} from "../src/scene/ocean.js";
 import { RIVER_LINE, riverAt } from "../src/scene/terrain-build.js";
 
 const lib = {
@@ -344,6 +352,28 @@ test("the stone reads the water's level from the bay's own square", () => {
   );
 });
 
+test("the river's banks keep their stone while the cliff paints no water of its own", () => {
+  const was = globalThis.location,
+    text = (search) => {
+      globalThis.location = { search };
+      const { mesh, river } = createCliff({
+        lib,
+        clock: { uniform: { value: 0 }, tick() {} },
+        drop,
+      });
+      return [mesh.material.fragmentShader, river.w];
+    };
+  try {
+    const [plain] = text(""),
+      [film, width] = text("?film=water");
+    assert.ok(plain.includes("smoothstep(cliffRiver.w+1.8,cliffRiver.w+4.2,"));
+    assert.ok(!film.includes("cliffRiver.w+") && film.includes("if(cliffRiver.w>0."));
+    assert.equal(width, drop.lip[2]);
+  } finally {
+    globalThis.location = was;
+  }
+});
+
 test("the beach's mirror stays low and its sand keeps its slopes", () => {
   // (Steeper slopes than the map holds would cut its ripples flat: sand-r2's reach 168.)
   assert.ok(BEACH.sloped["beach-ground"][0] >= 168);
@@ -558,6 +588,50 @@ test("the water loads after the opening, lands on a cut, and gives way on lighte
   assert.equal(r.stand.visible, true);
   assert.equal(r.curtain.mesh.onBeforeRender, r.before);
   assert.deepEqual([...r.freed].sort(), [...FILM_WATER.files, "passes"].sort());
+});
+
+test("the water's programs link before it lands, and what comes later waits for its own", async () => {
+  const linking = [],
+    { owner, parent, stand, rendering } = rig({
+      uniforms: { coastStudy: { value: 1 }, seaKey: { value: { y: 0.3 } } },
+    }),
+    coast = new Object3D();
+  coast.add(stand);
+  rendering.renderer.extensions = { has: (name) => name === "KHR_parallel_shader_compile" };
+  rendering.compilePrograms = (renderer, part) =>
+    new Promise((resolve) => part.traverse((mesh) => linking.push({ mesh, resolve })));
+  owner.setActive(true);
+  owner.take({ revealed: true, cut: false });
+  await settle();
+  assert.ok(linking.length > 5, "every part's program is sent");
+  assert.notEqual(owner.status, "ready");
+  assert.equal(owner.take({ revealed: true, cut: true }), false, "no cut waits for them");
+  linking.splice(0).forEach(({ resolve }) => resolve(true));
+  await settle();
+  assert.equal(owner.status, "ready");
+  assert.equal(owner.take({ revealed: true, cut: true }), true);
+  assert.equal(parent.children.length, 1);
+  // The film's stone comes: its own small stones hide until they are linked and nobody looks.
+  const file = await readFile(path.join(folder, "rock-side.bin")),
+    rock = new Mesh(
+      await unpackFilmRock(file.buffer.slice(file.byteOffset, file.byteOffset + file.length)),
+      { uniforms: {}, vertexShader: "", fragmentShader: "void main(){float hs=vW.y-vSeaY;}" },
+    );
+  rock.name = BLOCKS.mesh;
+  coast.add(rock);
+  owner.take({ revealed: true, cut: true });
+  assert.equal(linking.length, 0, "nothing compiles inside the draw that asked");
+  await settle();
+  const block = parent.children[0].getObjectByName("FilmLipBlock");
+  assert.equal(block.visible, false);
+  assert.ok(linking.some(({ mesh }) => mesh === block));
+  linking.splice(0).forEach(({ resolve }) => resolve(true));
+  await settle();
+  owner.take({ revealed: true, cut: false });
+  assert.equal(block.visible, false, "never in the middle of a shot");
+  owner.take({ revealed: true, cut: true });
+  assert.equal(block.visible, true);
+  owner.dispose();
 });
 
 test("the words' long shade draws in by degrees where the film's sea stands, and comes back", async () => {
