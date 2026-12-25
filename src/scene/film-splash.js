@@ -41,7 +41,7 @@ export const SPLASH = Object.freeze({
   grid: Object.freeze([8, 18]),
   // Loose drops shed by one strike: how many, and the most seconds one is seen.
   drops: 9000,
-  life: 0.95,
+  life: 1.15,
   // A great strike goes up between the stacks as a column: its share of the run's own width, and
   // how much higher it is thrown.
   slim: Object.freeze([0.54, 1.12]),
@@ -146,8 +146,14 @@ export function strikesAt(time, loop, { at, now, next, from, mix, last }) {
 
 const { width: WIDE, height: HIGH } = SHEET;
 const TEX = SHEET.runs.A.tex;
-const vertex = ({ level, bay }) => `in vec2 aCard;
-uniform vec4 pAt[${SPLASH.most}],pNow[${SPLASH.most}],pNext[${SPLASH.most}],pFrom[${SPLASH.most}],pMix[${SPLASH.most}];uniform sampler2D wBayA;
+// A great strike stands in a narrow column where it was drawn, seen against the low sun. The page opens it: it spreads as
+// it climbs and sways, never between two upright sides; and seen from over the fault it is broader, lower and looser.
+// f: feet on the card; at: as pAt. The card and the drops it sheds are opened alike.
+const FLUNG = `uniform vec3 seaKey;
+vec2 flung(vec2 f,vec4 at,float own){float up=clamp(f.y/(9.*at.z),0.,1.25),great=1.-smoothstep(.6,.95,abs(at.w)),day=smoothstep(.10,.22,seaKey.y);
+f.x*=1.+great*(.85*up*up+day*(.35+.35*up));f.x+=at.z*great*up*(.55*sin(f.y*.8/at.z+own)+.30*sin(f.y*1.9/at.z+own*2.3));f.y*=1.-.16*great*day*smoothstep(0.,.5,up);return f;}`;
+const vertex = ({ level, bay }) => `in vec2 aCard;${FLUNG}
+uniform vec4 pAt[${SPLASH.most}],pNow[${SPLASH.most}],pNext[${SPLASH.most}],pFrom[${SPLASH.most}],pMix[${SPLASH.most}],pLast[${SPLASH.most}];uniform sampler2D wBayA;
 varying vec3 vSeaW;varying vec4 vSlateClip;varying vec2 vCard;flat varying int vStrike;
 float stand(vec2 w){return textureLod(wBayA,vec2((dot(w,${vec([NX, NZ])})-${glsl(bay[1])})/${glsl(bay[3])},(dot(w,${vec([TX, TZ])})+${glsl(-bay[0])})/${glsl(bay[2])}),1.).x;}
 void main(){
@@ -156,7 +162,7 @@ int i=gl_InstanceID;vec4 at=pAt[i],a=pNow[i],b=pNext[i],c=pFrom[i],m=pMix[i];
 vec2 lo=min(c.xy,c.zw),hi=max(c.xy+a.zw,c.zw+b.zw),p=mix(lo,hi,aCard);vCard=p;vStrike=i;
 vec2 right=normalize(vec2(viewMatrix[0].x,viewMatrix[2].x));
 vec2 f=vec2(m.z+p.x/${glsl(TEX)},m.w-p.y/${glsl(TEX)})*at.z;
-vec2 w=at.xy+right*f.x*at.w;
+f=flung(f,at,pLast[i].w);vec2 w=at.xy+right*f.x*at.w;
 // Under the waterline the card folds forward and lies on the sea along the same lines of sight:
 // what was drawn there is the froth in front of the strike.
 float sea=modelMatrix[3].y+${glsl(level)},high=cameraPosition.y-sea;
@@ -180,9 +186,11 @@ void main(){
 vec4 a=pNow[vStrike],b=pNext[vStrike],c=pFrom[vStrike],m=pMix[vStrike];float f=min(m.x,1.),grow=clamp(2.-m.x,0.,1.);
 // Back to where this water was in the picture before, on to where it will be in the next.
 vec4 g0=textureLod(pGoes,spot(vCard,a,c.xy),0.),g1=textureLod(pGoes,spot(vCard,b,c.zw),0.);
-vec2 go=mix(pace(g0),pace(g1),f)*m.y,p0=vCard-go*f,p1=vCard+go*(1.-f);
+// (Its drops were drawn as upright dashes: here their paths wander, each a little its own way.)
+vec2 own=fract(pLast[vStrike].w*vec2(.137,.0713))*40.,card=vCard+(1.-smoothstep(.6,.95,abs(pAt[vStrike].w)))*(vec2(9.,5.)*(vec2(seaNoise(vCard*.045+own),seaNoise(vCard*.045+own.yx+31.))-.5)+vec2(5.,3.5)*(vec2(seaNoise(vCard*.17+own+7.),seaNoise(vCard*.17+own.yx+53.))-.5));
+vec2 go=mix(pace(g0),pace(g1),f)*m.y,p0=card-go*f,p1=card+go*(1.-f);
 g0=textureLod(pGoes,spot(p0,a,c.xy),0.);g1=textureLod(pGoes,spot(p1,b,c.zw),0.);
-p0=vCard-pace(g0)*m.y*f;p1=vCard+pace(g1)*m.y*(1.-f);
+p0=card-pace(g0)*m.y*f;p1=card+pace(g1)*m.y*(1.-f);
 vec2 dx=dFdx(vCard)/SIZE,dy=dFdy(vCard)/SIZE;
 dx*=${glsl(SPLASH.crisp)};dy*=${glsl(SPLASH.crisp)};
 float A0=textureGrad(pSheet,spot(p0,a,c.xy),dx,dy).r*inside(p0,a,c.xy),A1=textureGrad(pSheet,spot(p1,b,c.zw),dx,dy).r*inside(p1,b,c.zw);
@@ -191,17 +199,25 @@ float k=smoothstep(.2,.8,f),A=(1.-pow(1.-mix(A0,A1,k),${glsl(SPLASH.solid)}))*gr
 float low=m.w-vCard.y/${glsl(TEX)};A=min(A,.97)*smoothstep(-.75,.22,low+(1.*(seaNoise(p0*.055+c.xy)-.5)+.9*(seaNoise(p0*.16+c.xy)-.5))*smoothstep(2.,0.,low));
 // How much water stands about this place, drop or gap: the light of the sea behind is lost in it.
 float S0=textureLod(pSheet,spot(p0,a,c.xy),3.6).r*inside(p0,a,c.xy),S1=textureLod(pSheet,spot(p1,b,c.zw),3.6).r*inside(p1,b,c.zw),about=(1.-exp(-5.*mix(S0,S1,k)))*grow*pLast[vStrike].x*smoothstep(-.4,.5,low);
+// (Its thin outer water is torn into separate sprays; its heart holds.)
+float great=1.-smoothstep(.6,.95,abs(pAt[vStrike].w)),day=smoothstep(.10,.22,seaKey.y),heart=mix(S0,S1,k),clot=1.;
+// (thrown: the pace, feet a second, each place's water left the stone with. It keeps that all its way, so these tears fly with it.)
+if(great>0.){float t=pLast[vStrike].z+.06;vec2 thrown=vec2(m.z+card.x/${glsl(TEX)},m.w-card.y/${glsl(TEX)}+${glsl(DROPS.gravity / 2)}*t*t)/t*${glsl(TEX * 0.7)}+own*9.;
+float tear=.55*seaNoise(thrown*vec2(.040,.026))+.30*seaNoise(thrown*vec2(.11,.07)+7.)+.15*seaNoise(thrown*.27),keep=mix(1.,smoothstep(.30,.62,tear+mix(.95,.6,day)*heart)*mix(1.,smoothstep(.1,1.5,low+2.2*(tear-.42)),day),great);A*=keep;about*=mix(1.,keep*mix(1.,.30,day),great);
+// (From over the fault it is seen against dark water, as clots and drops with gaps between them, never one soft cloud.)
+if(day>0.){clot=.40*seaNoise(thrown*vec2(.060,.034)+3.)+.34*seaNoise(thrown*vec2(.15,.09)+11.)+.26*seaNoise(thrown*.33);
+A*=mix(1.,smoothstep(.31,.61,clot+.10*heart),great*day);clot=mix(1.,mix(.42,1.45,smoothstep(.38,.62,seaNoise(thrown*vec2(.045,.03)+19.)*.6+clot*.4)),great*day);}}
 if(max(A,about)<.004)discard;
 vec2 light=mix(g0.zw,g1.zw,k);light.x=pow(light.x*light.x*${glsl(SHEET.sun)},${glsl(SPLASH.form)});
 float shy=slateBehindText();vec3 E=normalize(cameraPosition-vSeaW);
 // It was lit with the sun low behind it: from elsewhere, or by a higher sun, less comes through.
-float through=clamp((.16+seaHG(dot(-seaKey,E),.6))/${glsl(0.16 + 0.64 / (4 * Math.PI * (1.36 - 1.2 * 0.967) ** 1.5))},.34,1.2);
+float through=clamp((.16+seaHG(dot(-seaKey,E),.6))/${glsl(0.16 + 0.64 / (4 * Math.PI * (1.36 - 1.2 * 0.967) ** 1.5))},mix(.34,.85,day),1.2);
 vec3 sun=seaKeyColor*(light.x*through*${glsl(SPLASH.sun)});
 float Y=dot(sun,vec3(.2126,.7152,.0722));sun*=${glsl(SPLASH.top)}*(1.-exp(-Y/${glsl(SPLASH.top)}))/max(Y,1e-4);
-seaSun=0.;vec3 sky=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-shy));sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*vec3(1.08,.95,1.06),.86);
+seaSun=0.;vec3 sky=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-shy));sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*mix(vec3(1.08,.95,1.06),vec3(1.05,1.,.95),day),.86);
 // The thin torn edge glows with the sun that comes through it; the thick heart has the sky's shade.
-sun*=mix(${glsl(SPLASH.heart[2])},${glsl(SPLASH.heart[3])},smoothstep(${glsl(SPLASH.heart[0])},${glsl(SPLASH.heart[1])},mix(S0,S1,k)*(1.+.7*(seaNoise(p0*.045+c.xy)-.5))));
-float thin=(1.-A)*(1.-A);sun*=(vec3(1.06,.93,.82)+thin*vec3(1.5,1.05,.62));
+sun*=mix(${glsl(SPLASH.heart[2])},mix(${glsl(SPLASH.heart[3])},.62,day),smoothstep(${glsl(SPLASH.heart[0])},${glsl(SPLASH.heart[1])},mix(S0,S1,k)*(1.+.7*(seaNoise(p0*.045+c.xy)-.5))));
+float thin=(1.-A)*(1.-A);sun*=clot*(vec3(1.06,.93,.82)+thin*vec3(1.5,1.05,.62));
 // Between its drops is their own dim mist: so no bright streak of the sea shows through as a slat.
 float cover=max(A,${glsl(SPLASH.veil)}*about);sky*=max(light.y,.3)*${glsl(SPLASH.sky)};
 gl_FragColor=vec4((sun+sky*mix(.7,1.,A))*A+sky*${glsl(SPLASH.gap)}*(cover-A),cover)*(1.-.9*shy);
@@ -211,13 +227,14 @@ gl_FragColor=vec4((sun+sky*mix(.7,1.,A))*A+sky*${glsl(SPLASH.gap)}*(cover-A),cov
 // the motion that water has there, and flies on alone: so they leave the tops and torn edges, and
 // nothing else. pCells: a row a run, three texels a picture: its cell, its corner and moment.
 const shedVertex = ({ level }) => `${DROP}
+${FLUNG.replace("uniform vec3 seaKey;\n", "")}
 uniform vec4 pAt[${SPLASH.most}],pMix[${SPLASH.most}],pLast[${SPLASH.most}];uniform sampler2D pCells,pSheet,pGoes;
 void main(){
 int i=gl_VertexID/${SPLASH.drops};vec4 at=pAt[i],last=pLast[i],m=pMix[i];
 wSeed=uint(gl_VertexID)*1973u+uint(last.w)*9277u+26699u;next();
 float u0=next(),u1=next(),u2=next(),r1=next(),r2=next(),r3=next(),r4=next(),r5=next();int run=int(last.y),count=int(texelFetch(pCells,ivec2(0,run),0).w);
 // (Most leave while the water still climbs and tops out.)
-int k=int(floor(u0*float(count)*.62));vec4 cell=texelFetch(pCells,ivec2(k*2+1,run),0),from=texelFetch(pCells,ivec2(k*2+2,run),0);
+int k=int(floor(u0*float(count)*.72));vec4 cell=texelFetch(pCells,ivec2(k*2+1,run),0),from=texelFetch(pCells,ivec2(k*2+2,run),0);
 float t=last.z-from.z-r5*.07,life=${glsl(SPLASH.life)}*(.45+.55*r4);
 vec2 p=vec2(u1,u2)*(cell.zw-4.)+2.,uv=(cell.xy+p)/${vec([WIDE, HIGH])};
 float A=textureLod(pSheet,uv,1.).r;vec4 g=textureLod(pGoes,uv,0.);
@@ -225,13 +242,13 @@ float A=textureLod(pSheet,uv,1.).r;vec4 g=textureLod(pGoes,uv,0.);
 float over=textureLod(pSheet,uv-vec2(0.,7.)/${vec([WIDE, HIGH])}*step(9.,p.y),1.).r,edge=smoothstep(.03,.10,A)*(1.-smoothstep(.30,.75,max(A,.0)))+.55*smoothstep(.12,.5,A-over);
 vec2 go=(g.xy*2.-1.)*${glsl(SHEET.go)},f0=vec2(m.z+(from.x+p.x)/${glsl(TEX)},m.w-(from.y+p.y)/${glsl(TEX)});
 bool gone=t<=0.||t>life||r3>edge;
-float a0=6.2831853*r1,out_=sqrt(-2.*log(1.-.995*r2));vec3 own=vec3(cos(a0),sin(a0),next()*2.-1.)*out_*vec3(1.1,1.3,1.6);
+float a0=6.2831853*r1,out_=sqrt(-2.*log(1.-.995*r2));vec3 own=vec3(cos(a0),sin(a0),next()*2.-1.)*out_*vec3(2.1,1.5,2.0);
 go=go*(1.+.16*(r4-.3))+own.xy;
 vec2 right=normalize(vec2(viewMatrix[0].x,viewMatrix[2].x)),deep=vec2(-right.y,right.x);
-vec3 q[2];for(int j=0;j<2;j++){float s=max(t+float(j)*${glsl(DROPS.shutter * 0.45)},0.),d=(1.-exp(-.55*s))/.55;
-vec2 f=(f0+vec2(go.x*d,go.y*d-.5*${glsl(DROPS.gravity)}*s*s))*at.z;vec2 w=at.xy+right*f.x*at.w+deep*own.z*d*at.z;q[j]=vec3(w.x,modelMatrix[3].y+${glsl(level)}+f.y+.15,w.y);}
+vec3 q[2];for(int j=0;j<2;j++){float s=max(t+float(j)*${glsl(DROPS.shutter * 0.24)},0.),d=(1.-exp(-.55*s))/.55;
+vec2 f=flung((f0+vec2(go.x*d,go.y*d-.5*${glsl(DROPS.gravity)}*s*s))*at.z,at,last.w);vec2 w=at.xy+right*f.x*at.w+deep*own.z*d*at.z;q[j]=vec3(w.x,modelMatrix[3].y+${glsl(level)}+f.y+.15,w.y);}
 // A few are large. They tumble, and each flashes as it turns.
-float size=.023*exp(1.25*(u1*7.-floor(u1*7.)+r4-1.))*(at.z<.8?1.15:1.),flash=.35+1.9*pow(.5+.5*sin(t*(26.+30.*r4)+a0),5.);
+float size=.023*exp(1.25*(u1*7.-floor(u1*7.)+r4-1.))*(at.z<.8?1.15:1.)*(1.+.7*smoothstep(.10,.22,seaKey.y)*(1.-smoothstep(.6,.95,abs(at.w)))),flash=.35+1.9*pow(.5+.5*sin(t*(26.+30.*r4)+a0),5.);
 show(q[0],q[1],size,min(1.,(.55+.6*r2)*flash)*smoothstep(life,life*.6,t)*smoothstep(0.,.05,t),.10*r3,false,gone||q[0].y<modelMatrix[3].y+${glsl(level)}-.4);
 }`;
 function createShed({ own, now, maps, glsl: lent, light, ready }) {
