@@ -3,17 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import {
-  BufferAttribute,
-  BufferGeometry,
-  Matrix4,
-  Mesh,
-  Object3D,
-  PerspectiveCamera,
-  Scene,
-  Texture,
-  Vector4,
-} from "three";
+import { BufferAttribute, BufferGeometry, Matrix4, Mesh, Object3D, Texture, Vector4 } from "three";
 import {
   BAY,
   createFilmWater,
@@ -47,14 +37,13 @@ import {
   wideLip,
 } from "../src/scene/film-falls.js";
 import { FORM } from "../src/scene/film-falls-form.js";
-import { createMirror, FILM_PLAIN, plainSteps } from "../src/scene/film-plain.js";
+import { plainSteps } from "../src/scene/film-plain.js";
 import { unpackFilmRock } from "../src/scene/film-rock.js";
-import { filmPart } from "../src/scene/film-switch.js";
+import { filmPart, filmSwitch } from "../src/scene/film-switch.js";
 import {
   createCliff,
   createFalls,
   createSea,
-  FALLS,
   FILM_TIDE,
   filmSeaParts,
   SEA,
@@ -67,6 +56,7 @@ const lib = {
     FLASH_GROUND: { babelFlash: { value: { x: 0, y: 0, z: 0, w: 0 } } },
     SLATE_TEXT_GUARD: "",
     MIST_PARS: "",
+    filmSwitch,
   },
   drop = { lip: [80, 80, 3], heading: [-0.8, 0.6], along: 20 },
   folder = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "images", "film"),
@@ -381,7 +371,7 @@ test("the beach's mirror stays low and its sand keeps its slopes", () => {
   assert.ok(BEACH.shine <= 0.2);
 });
 
-test("the shore's skin keeps the ground's own points and knows the river on each", () => {
+test("the river's skin keeps the ground's own points and knows the river on each", () => {
   // A square of ground about the river's lip end and one cap triangle.
   const [x, z] = RIVER_LINE[Math.floor(RIVER_LINE.length / 2)],
     geometry = new BufferGeometry(),
@@ -404,7 +394,7 @@ test("the shore's skin keeps the ground's own points and knows the river on each
   );
   geometry.setIndex([3, 4, 5, 0, 1, 2]);
   geometry.userData.riverBedIndexCount = 3;
-  const steps = plainSteps({ geometry, riverAt, tree: { x, z }, water: () => -0.25 });
+  const steps = plainSteps({ geometry, riverAt, water: () => -0.25 });
   let step;
   do step = steps.next();
   while (!step.done);
@@ -428,12 +418,7 @@ test("the river runs whole over the slanted lip in the river's own frame", () =>
       drop: { lip: [end[0], end[1], w], heading: [-dx, -dz], along: 0 },
       height: () => 0,
     }),
-    { geometry } = falls.mesh,
-    lip = wideLip(
-      { ...geometry.userData.falls, body: geometry.attributes.position.array },
-      { lip: [end[0], end[1]], riverAt },
-      7.5,
-    ),
+    lip = wideLip(falls.start, { lip: [end[0], end[1]], riverAt }, 7.5),
     { position, aRiver, aFlow, normal } = lip.attributes;
   assert.ok(lip.index.array.every((i) => i < position.count));
   for (const name of Object.keys(lip.attributes))
@@ -448,56 +433,9 @@ test("the river runs whole over the slanted lip in the river's own frame", () =>
   falls.dispose();
 });
 
-test("the pools' mirror is one half-size picture, drawn only near the tree and over its level", () => {
-  let target = null,
-    drawn = [];
-  const renderer = {
-      autoClear: true,
-      info: { autoReset: true },
-      shadowMap: { autoUpdate: true },
-      getRenderTarget: () => target,
-      getActiveCubeFace: () => 0,
-      getActiveMipmapLevel: () => 0,
-      setRenderTarget: (next) => (target = next),
-      getCurrentViewport: (v) => v.set(0, 0, 1600, 900),
-      getClearColor: (c) => c,
-      getClearAlpha: () => 1,
-      setClearColor() {},
-      clear() {},
-      render: (scene, camera) => drawn.push([target.width, target.height, camera]),
-      state: { viewport() {} },
-    },
-    mirror = createMirror({ renderer }),
-    scene = new Scene(),
-    camera = new PerspectiveCamera(40, 16 / 9, 0.1, 500),
-    tree = { x: 0, z: 0 };
-  camera.position.set(0, 3, 20);
-  camera.lookAt(0, 3, 0);
-  camera.updateMatrixWorld();
-  assert.equal(mirror.update(scene, camera, 5, tree), false, "never from under its level");
-  assert.equal(mirror.update(scene, camera, 1, { x: 900, z: 0 }), false, "never far from the tree");
-  assert.equal(drawn.length, 0);
-  assert.notEqual(mirror.update(scene, camera, 1, tree), false);
-  assert.equal(drawn.length, 1);
-  const [width, height, eye] = drawn[0];
-  assert.deepEqual([width, height], [1600 * FILM_PLAIN.mirror.size, 900 * FILM_PLAIN.mirror.size]);
-  assert.equal(target, null, "the shot's own target is put back");
-  assert.ok(Math.abs(eye.matrixWorld.elements[13] - (2 * 1 - 3)) < 1e-9, "as far under as over");
-  // A point on the level meets its own reflection; one over it is drawn as from below.
-  const at = (v) => new Vector4(...v, 1).applyMatrix4(mirror.matrix),
-    own = new Vector4(2, 1, 0, 1)
-      .applyMatrix4(camera.matrixWorldInverse)
-      .applyMatrix4(camera.projectionMatrix),
-    met = at([2, 1, 0]);
-  assert.ok(Math.abs(Math.abs(met.x / met.w) - own.x / own.w) < 1e-6);
-  assert.ok(at([0, 0.5, 0]).z < -at([0, 0.5, 0]).w, "nothing under the water is drawn");
-  mirror.dispose();
-});
-
 function rig({ load, tier = "high", uniforms = {} } = {}) {
   const freed = [],
     parent = new Object3D(),
-    geometry = new BufferGeometry(),
     stand = new Mesh(),
     rendering = {
       tier,
@@ -509,15 +447,10 @@ function rig({ load, tier = "high", uniforms = {} } = {}) {
       },
     },
     curtain = {
-      mesh: new Mesh(geometry),
+      mesh: new Mesh(),
+      start: (w) => [w, 0, 0],
       sheet: [0, 0, 1, 0],
-      plunge: [5, 0, 6],
-      half: 3,
-    },
-    before = curtain.mesh.onBeforeRender;
-  geometry.setAttribute("position", new BufferAttribute(new Float32Array(23 * 34 * 3), 3));
-  geometry.setIndex(new BufferAttribute(new Uint16Array(22 * 34 * 6), 1));
-  geometry.userData.falls = { across: 15, ring: 34, rows: 23, run: FALLS.run };
+    };
   let calls = 0;
   const owner = createFilmWater({
     uniforms,
@@ -557,7 +490,7 @@ function rig({ load, tier = "high", uniforms = {} } = {}) {
       dispose: () => freed.push("passes"),
     }),
   });
-  return { owner, parent, stand, rendering, curtain, before, freed, calls: () => calls };
+  return { owner, parent, stand, rendering, curtain, freed, calls: () => calls };
 }
 
 test("the water loads after the opening, lands on a cut, and gives way on lighter tiers", async () => {
@@ -574,19 +507,16 @@ test("the water loads after the opening, lands on a cut, and gives way on lighte
   assert.equal(r.owner.take({ cut: true, eye: [0.2, 0, 0] }), true);
   assert.equal(r.owner.status, "landed");
   const [sea] = r.parent.children;
-  assert.deepEqual([sea.visible, r.stand.visible], [true, false]);
-  r.curtain.mesh.onBeforeRender();
-  assert.equal(r.curtain.mesh.geometry.drawRange.count, (FALLS.run + 4) * 34 * 6);
+  // Its sea and falls stand in the place of the page's own, never beside them.
+  const three = () => [sea.visible, r.stand.visible, r.curtain.mesh.visible];
+  assert.deepEqual(three(), [true, false, false]);
   r.rendering.tier = "balanced";
-  assert.deepEqual([sea.visible, r.stand.visible], [false, true]);
-  r.curtain.mesh.onBeforeRender();
-  assert.equal(r.curtain.mesh.geometry.drawRange.count, 22 * 34 * 6);
+  assert.deepEqual(three(), [false, true, true]);
   r.rendering.tier = "high";
   assert.equal(sea.visible, true);
   r.owner.dispose();
   assert.equal(r.parent.children.length, 0);
-  assert.equal(r.stand.visible, true);
-  assert.equal(r.curtain.mesh.onBeforeRender, r.before);
+  assert.deepEqual([r.stand.visible, r.curtain.mesh.visible], [true, true]);
   assert.deepEqual([...r.freed].sort(), [...FILM_WATER.files, "passes"].sort());
 });
 

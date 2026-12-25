@@ -504,7 +504,11 @@ function* groundDetailSteps(groundHeight) {
     function apply() {
       mesh.visible = active;
       const share = tier === "balanced" ? GROWTH.balanced : 1;
-      geometry.setDrawRange(0, ends[Math.max(0, Math.ceil(count * share) - 1)] ?? 0);
+      // The wet plain has its own grass (plain-ground.js); `bare` leaves these blades undrawn.
+      geometry.setDrawRange(
+        0,
+        mesh.userData.bare ? 0 : (ends[Math.max(0, Math.ceil(count * share) - 1)] ?? 0),
+      );
       // The litter's fine pieces (gravel, clods, leaves) thin out the same way.
       for (const child of mesh.children) {
         // Cut only at a whole piece (finePieces: each piece's first vertex), so

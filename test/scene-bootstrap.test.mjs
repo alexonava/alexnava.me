@@ -275,8 +275,11 @@ test("the first frame and reveal wait for the complete opening and linked shader
   assert.match(index, /warmShaders\("tree", replacement\.root\);/);
   // A ground program that changes before the reveal links through compileAsync.
   assert.equal(
-    (index.match(/contacts: groundContacts, lite: liteGround \}\); warmGround\?\.\(\);/g) || [])
-      .length,
+    (
+      index.match(
+        /contacts: groundContacts, lite: liteGround, plain: plainGround,? \}\); setPlainMaps\(plainGround, plainMaps\); warmGround\?\.\(\);/g,
+      ) || []
+    ).length,
     1,
   );
   assert.match(index, /warmGround = \(\) => canvasShown \|\| warmShaders\("ground"\);/);
@@ -335,15 +338,12 @@ test("the ground shading has one call site, which takes the tint and shading fro
   assert.equal((index.match(/configureGroundShading\(/g) || []).length, 1);
   assert.match(
     index,
-    /const surface = filmGroundSurface\(\{ film: filmActive, surface: GROUND_SURFACE_MATERIAL \}\);[^]*?configureGroundShading\(material, filmActive, \{\s*detail: detailMap,\s*grit: liteGround \? null : gritMap,\s*relief: liteGround \? null : reliefMap,\s*contacts: groundContacts,\s*lite: liteGround,?\s*\}\);[^]*?material\.roughness = surface\.roughness; material\.metalness = surface\.metalness; material\.color\.setHex\(surface\.color\);/,
+    /const surface = filmGroundSurface\(\{ film: filmActive, surface: GROUND_SURFACE_MATERIAL \}\);[^]*?configureGroundShading\(material, filmActive, \{\s*detail: detailMap,\s*grit: liteGround \? null : gritMap,\s*relief: liteGround \? null : reliefMap,\s*contacts: groundContacts,\s*lite: liteGround,\s*plain: plainGround,?\s*\}\);\s*setPlainMaps\(plainGround, plainMaps\);[^]*?material\.roughness = surface\.roughness; material\.metalness = surface\.metalness; material\.color\.setHex\(surface\.color\);/,
   );
 });
 
-test("only the high ground, which has the close soil, takes the soil roughness", () => {
-  assert.match(
-    index,
-    /onSoilRoughnessChange: liteGround \? undefined : \(texture\) => \{ groundContacts\.slateSoilRoughness\.value = texture; groundContacts\.slateSoilRoughnessOn\.value = texture \? 1 : 0; invalidateContent\(\); \}/,
-  );
+test("the wet plain, which has no close soil, asks for no soil roughness on any tier", () => {
+  assert.doesNotMatch(index, /onSoilRoughnessChange/);
 });
 
 test("main.js gates the scene on preferences and capabilities, with no user-agent, Lighthouse or viewport escape hatch", () => {
@@ -518,7 +518,7 @@ test("a cut to a tree shot waits for the film's own ground, which may land while
   assert.match(index, /filmDetailReady\.then\(\(detail\) => detail && warmShaders\("grass"\)\);/);
   assert.match(
     index,
-    /if \(cinematicApplied && cinematic\.shot !== shownShot\) \{ commitShotSky\(shotSun, letterboxShare\(width, height\), look\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); growthRoot/,
+    /if \(cinematicApplied && cinematic\.shot !== shownShot\) \{ commitShotSky\(shotSun, letterboxShare\(width, height\), look, cinematicApplied \? cinematic\.shot\?\.name : null\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); growthRoot/,
   );
   const terrain = flat(source("src/scene/terrain-build.js"));
   assert.match(

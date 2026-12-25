@@ -34,7 +34,7 @@ import {
   ZeroFactor,
 } from "three";
 import { RIVER, RIVER_BAKE } from "./film-river.js";
-import { createMirror, createPlain, glsl, plainSteps, plainTiles, vec } from "./film-plain.js";
+import { createPlain, glsl, plainSteps, plainTiles, vec } from "./film-plain.js";
 import {
   beachColour,
   beachFloor,
@@ -101,8 +101,8 @@ import {
 // The mesh is a grid laid on the screen, not on the sea: every part of the picture gets the
 // same share of its points, near water or far (seaGrid(), the vertex shader).
 const urls =
-  typeof __BABEL_FILM_URLS__ !== "undefined"
-    ? JSON.parse(__BABEL_FILM_URLS__)
+  typeof __BABEL_FILM_WATER_URLS__ !== "undefined"
+    ? JSON.parse(__BABEL_FILM_WATER_URLS__)
     : new Proxy({}, { get: (_, file) => `/images/film/${String(file)}` });
 
 const RAD = Math.PI / 180;
@@ -656,15 +656,10 @@ c=mix(c,white,foamed);
 // The sheet's edge on the sand: a fine thread of bubbles, broken along its length, the sand dark and wet under it.
 if(own>.5){float run=edgeFar+.10*frothLump(sn/.33)+.05*frothLump(sn/.12);c*=1.-.16*exp(-run/.22)*(1.-foamed);
 float wide_=.03+.24*smoothstep(-.12,.30,frothLump(sn/3.1+9.))+.10*S.y,t_=(1.-smoothstep(.1*wide_,wide_,run))*smoothstep(.0,.42,frothLump(sn/2.3)+.7*frothLump(sn/.42+5.)+.5*frothLump(sn/.16)+.4*S.y);vec3 sk=seaLight(vec3(0.,1.,0.),0.);sk=vec3(dot(sk,vec3(.2126,.7152,.0722)))*vec3(.62,.59,.56);sk=frothText(sk,sk,1.);c=mix(c,sk,t_*.46*(1.-foamed));foamed=max(foamed,t_*.4);}
-${
-  // The standing mist (mistFragment()) takes the place of most of the page's own spray here.
-  finish
-    .replace("seaSpray(P,vSeaY)", "seaSpray(P,vSeaY)*.35")
-    .replace(
-      "gl_FragColor=",
-      "c*=1.+.87*road*smoothstep(300.,700.,L)*gY*gY/(gY*gY+1.);gl_FragColor=",
-    )
-}`;
+${finish.replace(
+  "gl_FragColor=",
+  "c*=1.+.87*road*smoothstep(300.,700.,L)*gY*gY/(gY*gY+1.);gl_FragColor=",
+)}`;
 }
 
 // A picture sent to the card as one channel (or, colour: as it is).
@@ -1008,6 +1003,7 @@ export function createFilmWater({
   loadImage,
   load = loadFilmWater,
   passes: makePasses = createWaterPasses,
+  turn = (job) => job(),
   frame = globalThis.requestAnimationFrame,
 } = {}) {
   let active = false,
@@ -1039,19 +1035,8 @@ export function createFilmWater({
         set() {},
       });
   swap(stand, () => kept && !shown());
-  if (curtain?.splash) swap(curtain.splash, () => !shown());
-  // The page's falls keep their lip; below it the film's sheets fall.
-  const lip = curtain?.mesh.geometry.userData.falls,
-    whole = curtain?.mesh.geometry.index.count,
-    before = curtain?.mesh.onBeforeRender;
-  if (curtain)
-    curtain.mesh.onBeforeRender = (...seen) => {
-      before.apply(curtain.mesh, seen);
-      curtain.mesh.geometry.setDrawRange(
-        0,
-        shown() ? (land ? 0 : (lip.run + 4) * lip.ring * 6) : whole,
-      );
-    };
+  // The page's falls too, whole: the river's last run, the sheet and the splash.
+  if (curtain) swap(curtain.mesh, () => !shown());
   // Its programs link beside the page's frames, one part a frame, never in the draw of the cut that
   // shows them: all at once they held the first coast shot still for seconds.
   async function link(parts) {
@@ -1082,7 +1067,7 @@ export function createFilmWater({
     swap(part, () => !waiting.has(part) && when());
     if (status === "ready" || landed) link([part]).then(() => linked.add(part));
   };
-  function build({ passes, maps, skin, tiles, mirror, splashes }) {
+  function build({ passes, maps, skin, tiles, splashes }) {
     const own = {
         ...uniforms,
         ...Object.fromEntries(
@@ -1229,11 +1214,12 @@ export function createFilmWater({
       fitBlock();
     };
     fitStone();
-    // The wet shore and the river, on the ground's own points (film-plain.js).
+    // The river, on the ground's own points (film-plain.js): in the coast's shots alone, but for
+    // its last run over the lip, which takes the place of the page's own everywhere.
     if (skin) {
       const { ground } = land,
         lipAt = curtain?.sheet,
-        lay = (name, geometry, over, looks, order) => {
+        lay = (name, geometry, over, order) => {
           const part = createPlain({
             name,
             geometry,
@@ -1241,25 +1227,21 @@ export function createFilmWater({
             glsl: lent,
             land,
             tiles,
-            mirror: looks,
             light,
             lip: lipAt,
           });
           part.matrix.copy(over.matrix);
           part.renderOrder = order;
+          if (over === ground) swap(part, () => own.coastStudy.value > 0.5);
           mesh.add(part);
         };
       ground.updateMatrix();
-      lay("FilmPlain", skin, ground, mirror, 0.6);
+      lay("FilmPlain", skin, ground, 0.6);
       if (curtain) {
         const [x, z] = lipAt;
-        const last = wideLip(
-            { ...lip, body: curtain.mesh.geometry.attributes.position.array },
-            { lip: [x, z], riverAt: land.riverAt },
-            RISE,
-          ),
+        const last = wideLip(curtain.start, { lip: [x, z], riverAt: land.riverAt }, RISE),
           over = new BufferGeometry();
-        lay("FilmLip", last, curtain.mesh, null, 0.62);
+        lay("FilmLip", last, curtain.mesh, 0.62);
         // The river hides what falls behind its edge: up to the brink it stands in the depth too.
         over.setAttribute("position", last.attributes.position);
         over.setIndex(last.userData.over);
@@ -1366,10 +1348,14 @@ export function createFilmWater({
     tries++;
     status = "loading";
     const abort = new AbortController(),
-      timer = setTimeout(() => abort.abort(), FILM_WATER.timeoutMs),
-      current = (pending = { abort }),
+      current = (pending = { abort });
+    // It waits its turn among the film's parts (film-switch.js filmTurn).
+    void turn(() => (pending === current && !disposed ? fetchWater(abort, current) : null));
+  }
+  function fetchWater(abort, current) {
+    const timer = setTimeout(() => abort.abort(), FILM_WATER.timeoutMs),
       live = () => pending === current && !disposed;
-    load({ signal: abort.signal, loadImage })
+    return load({ signal: abort.signal, loadImage })
       .then(async (maps) => {
         const passes = makePasses(rendering.renderer, maps),
           drop = () => {
@@ -1401,7 +1387,6 @@ export function createFilmWater({
         owned = { maps, passes, splashes };
         if (land) {
           owned.tiles = plainTiles(rendering.renderer, maps.plain);
-          owned.mirror = createMirror({ renderer: rendering.renderer });
           maps.plain.dispose();
           maps.plain.image?.close?.();
           delete maps.plain;
@@ -1500,10 +1485,6 @@ export function createFilmWater({
         tide.filmBayOn.value = 0;
         tide.filmBayA.value = tide.filmBayC.value = null;
       }
-      if (curtain) {
-        curtain.mesh.onBeforeRender = before;
-        curtain.mesh.geometry.setDrawRange(0, Infinity);
-      }
       pending?.abort.abort();
       pending = null;
       if (sea) {
@@ -1518,7 +1499,6 @@ export function createFilmWater({
       if (owned) {
         owned.passes.dispose();
         owned.splashes?.dispose();
-        owned.mirror?.dispose();
         for (const tile of owned.tiles ?? []) tile.dispose();
         if (!sea) owned.skin?.dispose();
         releaseMaps(owned.maps);

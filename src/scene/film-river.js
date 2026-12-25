@@ -83,7 +83,7 @@ vec4 cz=texture2D(wSlopeC,vec2(w.x,w.y*.6)/3.7+vec2(t*.013,0.));float net=mix(1.
 float path=D*sqrt(1.+run*run);vec3 gone=exp(-path*vec3(.70,.62,.88));
 vec3 body=stone*mix(.55,1.5,smoothstep(0.,.24,D0))*mix(1.,.74,smoothstep(0.,.1,D))*(sky3+key*share*net)*gone+vec3(.036,.034,.030)*(sky3+key*.2)*(1.-gone);
 body*=mix(1.,mix(.45,.74,smoothstep(.2,.6,E.y)),coastStudy);
-vec3 refl=mirrored(P,normalize(R),.08+1.0*s);F=min(F*(1.+1.5*down*smoothstep(.02,.30,dot(g,E.xz))),1.);
+vec3 refl=mirrored(normalize(R),.08+1.0*s);F=min(F*(1.+1.5*down*smoothstep(.02,.30,dot(g,E.xz))),1.);
 vec3 glit=seaGGX(N,E,sqrt(v+mix(.0010,.0050,down)),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));{float gk=mix(1.1,.42,down);glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);glit=mix(glit,vec3(dot(glit,vec3(.2126,.7152,.0722))),.35);}
 // Over the lip every stream bends at its own place, so the light there is torn into threads, never one bar.
 float thread=mix(1.,.10+1.25*smoothstep(.40,.72,seaNoise(vec2(at.y*3.1+.5*seaNoise(vec2(at.x*2.,t*.8)),t*.7))*.5+seaNoise(vec2(at.y*8.7,at.x*.9-t*1.6))*.5),down);glit*=thread;glit*=mix(.35,1.,still)*mix(.12,1.,whole);
@@ -91,7 +91,7 @@ vec3 water=body*(1.-F)+(refl*F*(1.-smoothstep(.1,.7,gY))*mix(.35,1.,smoothstep(.
 // The banks: the same picture dry, dark and shining where the water keeps it wet.
 vec4 dry=texture2D(rBed,uv);float damp=exp(-max(z0,0.)/.09)*.6+.4*exp(-max(riverHeight(wide),0.)/.20);
 vec3 sand=dry.rgb*dry.rgb*mix(vec3(1.),vec3(.60,.585,.58),damp)*(sky3+key*dry.a*.8*min(seaKey.y/.242,1.4))*.74;
-{vec3 Rb=reflect(V,vec3(0.,1.,0.));Rb.y=abs(Rb.y)+.02;float fb=.03+.6*pow(1.-max(E.y,0.),5.);sand+=mirrored(P,normalize(Rb),.38)*fb*damp*damp*dry.a*1.6;}
+{vec3 Rb=reflect(V,vec3(0.,1.,0.));Rb.y=abs(Rb.y)+.02;float fb=.03+.6*pow(1.-max(E.y,0.),5.);sand+=mirrored(normalize(Rb),.38)*fb*damp*damp*dry.a*1.6;}
 vec3 c2=mix(sand,water,wetIn);
 // White water: born where the standing waves tumble and stones part them, carried on and torn.
 float A=form.a*form.a;A*=mix(.55,1.35,boil);vec2 fu=vec2(name/${f(RIVER.foam[0])},(tau+t)/${f(RIVER.foam[1])});vec2 fm=texture2D(rFoam,fu,.8).rg;float rank=.5+.5*fm.r;

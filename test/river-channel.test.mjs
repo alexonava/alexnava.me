@@ -4,12 +4,13 @@ import { readFileSync } from "node:fs";
 import { BufferGeometry, Mesh, MeshStandardMaterial, Raycaster, ShaderLib, Vector3 } from "three";
 import {
   coastDistance,
-  fallsGeometry,
-  FALLS,
+  fallsFrame,
   riverFalls,
   riverRunStart,
   SHORE,
+  SEA,
 } from "../src/scene/ocean.js";
+import { FLOW, fallsRunGeometry } from "../src/scene/falls-flow.js";
 import {
   createEarthGeometry,
   filmHeight,
@@ -231,7 +232,7 @@ for (const tier of ["high", "balanced"])
   test(`${tier} actual coastal bed and closed head continue the inland water without submerging a landing eye`, async () => {
     const drop = riverFalls(RIVER_LINE),
       cliff = await coastStone(tier),
-      { geometry: fall } = fallsGeometry(drop, terrain.userData.riverCoastHeight),
+      fall = fallsRunGeometry(fallsFrame(drop, terrain.userData.riverCoastHeight).start, SEA.level),
       cliffMesh = new Mesh(cliff, material),
       fallMesh = new Mesh(fall, material);
     cliffMesh.updateMatrixWorld(true);
@@ -264,17 +265,22 @@ for (const tier of ["high", "balanced"])
 
 test("the cap uses the falls' exact fifteen head vertices and shoals to half a metre", () => {
   const drop = riverFalls(RIVER_LINE),
-    { geometry: falls } = fallsGeometry(drop, terrain.userData.riverCoastHeight),
+    falls = fallsRunGeometry(fallsFrame(drop, terrain.userData.riverCoastHeight).start, SEA.level),
     fp = falls.attributes.position,
+    [columns, rows] = FLOW.run,
     p = terrain.attributes.position,
     surface = terrain.attributes.slateRiverSurface;
   try {
+    const near = (i, [x, z]) => Math.hypot(fp.getX(i) - x, fp.getZ(i) - z) < 0.01,
+      forward = near(0, riverRunStart(drop, -1));
     for (let k = 0; k < 15; k++) {
+      // Its columns run the lip's way, twice as many as the cap's.
+      const c = (forward ? k : 14 - k) * (columns / 14) * (rows + 1);
       const [x, z] = riverRunStart(drop, (k / 14) * 2 - 1),
         top = channel.water(x, z);
-      assert.ok(Math.abs(fp.getX(k) - x) < 0.00001 && Math.abs(fp.getZ(k) - z) < 0.00001);
+      assert.ok(Math.abs(fp.getX(c) - x) < 0.00001 && Math.abs(fp.getZ(c) - z) < 0.00001);
       assert.ok(
-        Math.abs(fp.getY(k) - top) < 0.00001,
+        Math.abs(fp.getY(c) - top) < 0.00001,
         "falls head takes the upper datum, never the deep bed",
       );
       let found = false;
@@ -284,7 +290,7 @@ test("the cap uses the falls' exact fifteen head vertices and shoals to half a m
           Math.abs(p.getX(i) - x) < 0.00001 &&
           Math.abs(-p.getY(i) - z) < 0.00001
         ) {
-          assert.ok(Math.abs(p.getZ(i) - fp.getY(k)) < 0.00001);
+          assert.ok(Math.abs(p.getZ(i) - fp.getY(c)) < 0.00001);
           found = true;
           break;
         }
@@ -292,7 +298,6 @@ test("the cap uses the falls' exact fifteen head vertices and shoals to half a m
     }
     const [x, z] = drop.lip;
     assert.ok(Math.abs(channel.depth(x, z) - 1.64) < 0.001);
-    assert.ok(Math.abs(FALLS.depth - 1.64) < 0.001);
   } finally {
     falls.dispose();
   }

@@ -1,3 +1,4 @@
+import { filmSwitch } from "./film-switch.js";
 import { DIRECTED_SHOTS, measureShot, measureShotSteps } from "./directed-shots.js";
 import { EARTH } from "./filmic-earth.js";
 import { MIST_PARS, MIST_UNIFORMS } from "./drifting-mist.js";
@@ -133,6 +134,7 @@ export function createFilmScene({
               estatePathDistance,
               rockKeepouts,
               originalGeometry,
+              filmSwitch,
               active,
             });
             // Its own link has taken the prelinked program from Three's cache.

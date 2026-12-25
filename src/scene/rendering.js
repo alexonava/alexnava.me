@@ -227,6 +227,8 @@ export function createSceneRendering({
       }
     };
     objects.traverseVisible((object) => {
+      // On no layer at all it is never drawn (the page's tree under the film's, film-tree.js).
+      if (object.layers?.mask === 0) return;
       for (const material of [object.material].flat()) {
         if (!material || materials.has(material)) continue;
         materials.add(material);

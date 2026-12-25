@@ -284,20 +284,25 @@ test("the byte tables in Assets match the files they list", () => {
   const [limit, now] = ["Limit", "Now"].map((name) => budgets.header.indexOf(name));
   const sum = (files) => files.reduce((total, file) => total + sizes.get(file), 0);
   const models = (tier) => [...sizes.keys()].filter((file) => file.endsWith(`-${tier}.glb`));
-  const slateTier = new Map(
-    ["## Slate maps", "## Coast detail", "## Coast stone", "## The sky's plates"].flatMap(
-      (heading) => {
-        const [table] = tables(section(markdown, heading)),
-          tierColumn = table.header.indexOf("Tier");
-        return table.rows.map((row) => [
-          "images/materials/" + row[0].replaceAll("`", ""),
-          row[tierColumn],
-        ]);
-      },
-    ),
+  // The slate maps are published but no shot asks for them, so they are in no scene's total.
+  const materialTier = new Map(
+    [
+      "## The wet plain",
+      "## Coast detail",
+      "## Coast stone",
+      "## Coast water",
+      "## The sky's plates",
+    ].flatMap((heading) => {
+      const [table] = tables(section(markdown, heading)),
+        tierColumn = table.header.indexOf("Tier");
+      return table.rows.map((row) => [
+        "images/materials/" + row[0].replaceAll("`", ""),
+        row[tierColumn],
+      ]);
+    }),
   );
-  const slates = (tier) =>
-    [...slateTier].filter(([, own]) => own === tier || own === "both").map(([file]) => file);
+  const materials = (tier) =>
+    [...materialTier].filter(([, own]) => own === tier || own === "both").map(([file]) => file);
   const largest = (tier) => {
     const file = models(tier).sort((a, b) => sizes.get(b) - sizes.get(a))[0];
     return `${grouped(sizes.get(file))} (${path.posix.basename(file, `-${tier}.glb`)})`;
@@ -306,7 +311,7 @@ test("the byte tables in Assets match the files they list", () => {
     [/^Any one model, (high|balanced)$/, (tier) => largest(tier)],
     [
       /^Complete scene, (high|balanced)\b/,
-      (tier) => grouped(sum([...models(tier), ...slates(tier)])),
+      (tier) => grouped(sum([...models(tier), ...materials(tier)])),
     ],
     [/^`public\/og\.png`$/, () => grouped(sizes.get("public/og.png"))],
   ];

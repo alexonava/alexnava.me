@@ -225,23 +225,23 @@ return mix(c,texture2D(bSand,q).rgb/${glsl(BEACH.gain)}*${SOAK}*(1.+.37*t+.33*g3
 };
 // The ground (the beach package's own beachGroundAt()). p: (s, n); h: height over the still sea;
 // since: seconds since water last lay here; struck: how white the falls' own water lies there.
-// slope: the relief's, feet a foot along (s, n), for beachNormal(). film: the mirror of the thin
+// slope: the relief's, feet a foot along (s, n), for shoreNormal(). film: the mirror of the thin
 // water, never one sheet: it tears into shreds down the slope and lies over the grain in small
 // waves (wave: their slope; sheet: its roughness), so a low sun comes back in broken streaks.
 // shine: the torn film that mirrors the sky behind a falling sheet.
 const tilt = (map) => glsl(BEACH.sloped[map][0]),
   GROUND = `struct BeachGround{vec3 colour;float relief,wet,film,rough,stone,shine,sheet;vec2 slope,wave;};
 // A stored slope, per side of the picture, along (rows, columns); of a tile laid down turned by a: along (s, n).
-vec2 beachTilt(vec4 x,float full){return (x.ab*255.-128.)*full/127.;}
-vec2 beachTilt(vec4 x,float full,float a){return turned(beachTilt(x,full),-a);}
+vec2 shoreTilt(vec4 x,float full){return (x.ab*255.-128.)*full/127.;}
+vec2 shoreTilt(vec4 x,float full,float a){return turned(shoreTilt(x,full),-a);}
 BeachGround beachGroundAt(vec2 p,float h,float since,float struck){
 vec2 q=(p-${vec(BEACH.box.slice(0, 2))})/${glsl(BEACH.box[2])};BeachGround g;g.colour=texture2D(bSand,q).rgb/${glsl(BEACH.gain)};
 vec2 px=fwidth(p);float pix=max(px.x,px.y);vec4 gr=texture2D(bGround,q);
-float relief=${glsl(BEACH.relief[0])}+${glsl(BEACH.relief[1])}*gr.r,lay=texture2D(bLay,q).r,st=0.,num=0.,whole;vec2 tl=${glsl(BEACH.relief[1] / BEACH.box[2])}*beachTilt(gr,${tilt("beach-ground")}).yx,ts=vec2(0.);
+float relief=${glsl(BEACH.relief[0])}+${glsl(BEACH.relief[1])}*gr.r,lay=texture2D(bLay,q).r,st=0.,num=0.,whole;vec2 tl=${glsl(BEACH.relief[1] / BEACH.box[2])}*shoreTilt(gr,${tilt("beach-ground")}).yx,ts=vec2(0.);
 // The sand itself, the same tile at three sizes: fine relief, speckle, broad mottling. (Where the
 // wind and the sheet have combed it into ripples, coarse grains would cut their crests into beads.)
 vec4 a1=texture2D(bGrain,turned(p,.3).yx/2.4,.5),a2=texture2D(bGrain,turned(p,1.9).yx/.83,.5),a3=texture2D(bGrain,turned(p,1.1).yx/8.7,1.6);vec2 g1=a1.rg-.5,g2=a2.rg-.5;float g3=a3.r-.5;
-vec2 tg=(${BEACH.grain.map((v, i) => `${glsl(+(v / [2.4, 0.83, 8.7][i]).toFixed(6))}*beachTilt(a${i + 1},${tilt("beach-grain")},${[0.3, 1.9, 1.1][i]})`).join("+")})*(1.-.85*smoothstep(.02,.12,length(tl)));
+vec2 tg=(${BEACH.grain.map((v, i) => `${glsl(+(v / [2.4, 0.83, 8.7][i]).toFixed(6))}*shoreTilt(a${i + 1},${tilt("beach-grain")},${[0.3, 1.9, 1.1][i]})`).join("+")})*(1.-.85*smoothstep(.02,.12,length(tl)));
 since*=clamp(1.+2.3*g1.x+1.9*g2.x+2.6*g3,.25,2.); // sand dries grain by grain: the line of a run-up is broken by them
 g.wet=max(1.-smoothstep(.02,.34,h),exp(-max(since-1.5,0.)/7.)*(1.-smoothstep(20.,24.,since)));
 g.film=max(exp(-since/4.2)*(1.-smoothstep(19.,24.,since))*(1.-smoothstep(1.6,2.,h)),1.-smoothstep(-.02,.12,h));
@@ -255,7 +255,7 @@ ${[
 ]
   .map(
     ([size, turn, k]) =>
-      `{vec2 u=turned(p,${glsl(turn)}).yx/${glsl(size)};vec4 x=texture2D(bGrit,u);float a=x.r,i=texture2D(bGrit,u,-1.).g,o=i>.77?(i-.77)*2.2:i*1.3;a=${glsl(+(BEACH.grit * k).toFixed(4))}*a*a;float on=smoothstep(o-.02,o+.06,lay)*step(.001,a);a*=on;if(a>st){st=a;num=i;ts=on*${glsl(+((BEACH.grit * k) / size).toFixed(5))}*beachTilt(x,${tilt("beach-grit")},${glsl(turn)});}}`,
+      `{vec2 u=turned(p,${glsl(turn)}).yx/${glsl(size)};vec4 x=texture2D(bGrit,u);float a=x.r,i=texture2D(bGrit,u,-1.).g,o=i>.77?(i-.77)*2.2:i*1.3;a=${glsl(+(BEACH.grit * k).toFixed(4))}*a*a;float on=smoothstep(o-.02,o+.06,lay)*step(.001,a);a*=on;if(a>st){st=a;num=i;ts=on*${glsl(+((BEACH.grit * k) / size).toFixed(5))}*shoreTilt(x,${tilt("beach-grit")},${glsl(turn)});}}`,
   )
   .join("\n")}
 g.stone=smoothstep(.0015,.007,st);
@@ -275,9 +275,9 @@ g.rough=pow(pow(g.rough,4.)+${glsl(BEACH.lost)}*smoothstep(.02,.20,pix)*dry*dry,
 return g;}
 // k: how much of its mirrors shows in the shot, before the sand and its film are lit.
 void beachGleam(inout BeachGround g,float k){g.film*=k;g.rough=mix(.94,g.rough,k);g.sheet=mix(.5,g.sheet,k);}
-vec3 beachNormal(vec3 n,vec2 slope){return normalize(n-n.y*vec3(dot(slope,vec2(${glsl(TX)},.5)),0.,dot(slope,vec2(.5,${glsl(-TX)}))));}
+vec3 shoreNormal(vec3 n,vec2 slope){return normalize(n-n.y*vec3(dot(slope,vec2(${glsl(TX)},.5)),0.,dot(slope,vec2(.5,${glsl(-TX)}))));}
 // The film's own normal and its mirror straight on: its small waves lean it a little, so it shows the lighter sky lower down.
-vec4 beachFilm(vec3 n,vec3 V,float shine,vec2 wave){n=beachNormal(n,wave);return vec4(normalize(n-shine*.34*vec3(normalize(V.xz+1e-5),0.).xzy),mix(.053,.25,shine));}`;
+vec4 beachFilm(vec3 n,vec3 V,float shine,vec2 wave){n=shoreNormal(n,wave);return vec4(normalize(n-shine*.34*vec3(normalize(V.xz+1e-5),0.).xzy),mix(.053,.25,shine));}`;
 
 // white: the foam's own GLSL (film-froth.js laceGlsl, frothLitGlsl).
 // landing: the falls' own mark on what they strike (film-falls.js landingGlsl).
@@ -296,7 +296,7 @@ float b=slateBehindText(),d=seaCoast(P.xz),z=-d,h=P.y-vSeaY;
 vec2 p=vec2(dot(vP,${vec([TX, TZ])}),dot(vP,${vec([0.5, -TX])})),q=(p-${vec([s, n])})/${glsl(span)};vec4 now=texture2D(wShore,q),land=flowLanding(P.xz,seaTime);
 BeachGround g=beachGroundAt(p,h,sinceAt(now,texture2D(wDrying,q).xy),land.x);
 float high=smoothstep(.14,.18,seaKey.y),beside=smoothstep(${BEACH.beside.map(glsl).join(",")},dot(cameraPosition.xz,${vec([TX, TZ])})),gleam=mix(${glsl(BEACH.gleam[0])},${glsl(BEACH.gleam[1])},high),shine=${glsl(BEACH.shine)}*high*beside;beachGleam(g,gleam);
-vec2 slope=g.slope;vec3 N=beachNormal(n,slope);
+vec2 slope=g.slope;vec3 N=shoreNormal(n,slope);
 seaSun=seaShadow(P,n);
 vec3 c=g.colour*seaLight(N,babelFlash.x*(1.-b));
 // The sand's own mirror and the film's; the sun's shadow falls on both (seaGGX() holds seaSun), and
@@ -313,5 +313,5 @@ float foamed=0.,left=.58*now.y*(1.-smoothstep(-.01,.03,now.x))*smoothstep(-.42,-
 if(left>.04){vec2 dx=dFdx(vP),dy=dFdy(vP),da=vec2(dot(dx,${vec([TX, TZ])}),dot(dx,${vec([0.5, -TX])})),db=vec2(dot(dy,${vec([TX, TZ])}),dot(dy,${vec([0.5, -TX])}));
 vec2 bumps;vec4 f=laceAt(p,da,db,left,bumps);foamed=f.x*.92;f.w=1.;vec2 m=slope*.4+bumps*.5;vec3 Nf=normalize(n-vec3(m.x*${glsl(TX)}+m.y*.5,0.,m.x*${glsl(TZ)}+m.y*${glsl(-TX)}));
 float on=seaSun;seaSun=0.;vec3 sky=seaLight(n,babelFlash.x*(1.-b));seaSun=on;vec3 sun=seaKeyColor*on/SEA_PI;c=mix(c,frothText(frothLit(f,Nf,seaKey,sun,sky),frothLit(vec4(0.,.8,.05,1.),n,seaKey,sun,sky),1.),foamed);}
-${finish.replace("seaSpray(P,vSeaY)", "seaSpray(P,vSeaY)*.35")}`;
+${finish}`;
 };

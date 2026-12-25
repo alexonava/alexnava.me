@@ -27,6 +27,7 @@ import { compilePrograms, linkedPrograms, shaderWaitBudget } from "../src/scene/
 import { createHillSilhouette } from "../src/scene/hill-silhouette.js";
 import { retireShaderMaterial } from "../src/scene/preparation-tasks.js";
 import { createOpeningPreparation } from "../src/scene/opening-preparation.js";
+import { PLAIN_FILES } from "../src/scene/plain-ground.js";
 import { flat } from "./support/code.mjs";
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -1435,7 +1436,8 @@ function recordingGroundRequests(t) {
       requests.push({ url, signal, resolve, reject });
     });
   globalThis.createImageBitmap = async ({ url }) => {
-    const size = Number(url.match(/-(\d+)\.webp$/)[1]);
+    // A picture's own size: 1024, or 512 on balanced, where the repeating tile is 384.
+    const size = !url.includes("-balanced") ? 1024 : url.includes("-tile-") ? 384 : 512;
     return { width: size, height: size, close() {} };
   };
   t.after(() => {
@@ -1446,7 +1448,7 @@ function recordingGroundRequests(t) {
   return requests;
 }
 
-test("a bounded hidden ground preparation keeps a late slate result off the opening hold", async (t) => {
+test("a bounded hidden ground preparation keeps a late map result off the opening hold", async (t) => {
   const createGroundTextures = await loadGroundTextures(),
     requests = recordingGroundRequests(t),
     film = createGround(createGroundTextures);
@@ -1457,25 +1459,21 @@ test("a bounded hidden ground preparation keeps a late slate result off the open
     const before = film.published.at(-1);
     for (const { url, resolve } of requests) resolve({ ok: true, blob: async () => ({ url }) });
     await flush();
-    assert.equal(film.published.at(-1).colorMap, before.colorMap);
+    const held = () => {
+      const now = film.published.at(-1);
+      return now.colorMap === before.colorMap && !now.plainMaps;
+    };
+    assert.ok(held());
     film.ground.update({ revealed: true, still: false });
-    assert.equal(
-      film.published.at(-1).colorMap,
-      before.colorMap,
-      "a late decode cannot replace the first hold",
-    );
+    assert.ok(held(), "a late decode cannot replace the first hold");
     film.ground.update({ revealed: true, cut: true });
-    assert.notEqual(
-      film.published.at(-1).colorMap,
-      before.colorMap,
-      "the next unseen cut may adopt it",
-    );
+    assert.ok(film.published.at(-1).plainMaps, "the next unseen cut may adopt it");
   } finally {
     film.ground.dispose();
   }
 });
 
-test("a ground reset retires late staged slate maps before a later cut or still", async (t) => {
+test("a ground reset retires late staged maps before a later cut or still", async (t) => {
   const createGroundTextures = await loadGroundTextures(),
     requests = recordingGroundRequests(t),
     film = createGround(createGroundTextures);
@@ -1490,7 +1488,7 @@ test("a ground reset retires late staged slate maps before a later cut or still"
     film.ground.applyQuality({ tier: "low" }, { assetTier: "high" });
     assert.equal(film.statuses.at(-1).status, "ready", "adaptive quality retains the startup maps");
     film.ground.applyQuality({ tier: "low" });
-    assert.equal(film.statuses.at(-1).status, "procedural", "an actual map reset withdraws slate");
+    assert.equal(film.statuses.at(-1).status, "procedural", "an actual map reset withdraws them");
     const count = film.published.length;
     for (const frame of [
       { revealed: true, cut: true },
@@ -1517,7 +1515,7 @@ test("a known optional soil failure settles opening preparation without waiting 
       return result;
     });
     await flush();
-    assert.equal(requests.length, 6);
+    assert.equal(requests.length, 7);
     for (const { url, resolve, reject } of requests) {
       if (url.includes("soil-roughness")) reject(new Error("optional map missing"));
       else resolve({ ok: true, blob: async () => ({ url }) });
@@ -1531,8 +1529,8 @@ test("a known optional soil failure settles opening preparation without waiting 
   }
 });
 
-test("the lite ground requests no soil roughness and its opening settles on the required maps", async (t) => {
-  // Phones and laptops: index.js passes no onSoilRoughnessChange (scene-bootstrap).
+test("the ground requests no soil roughness and its opening settles on the required maps", async (t) => {
+  // index.js passes no onSoilRoughnessChange on any tier (scene-bootstrap).
   const createGroundTextures = await loadGroundTextures(),
     requests = recordingGroundRequests(t),
     film = createGround(createGroundTextures, { tier: "balanced", groundSize: 512 });
@@ -1546,11 +1544,7 @@ test("the lite ground requests no soil roughness and its opening settles on the 
     await flush();
     assert.deepEqual(
       requests.map(({ url }) => url),
-      [
-        "/images/materials/slate-color-512.webp",
-        "/images/materials/slate-normal-512.webp",
-        "/images/materials/slate-detail-512.webp",
-      ],
+      PLAIN_FILES.map((name) => `/images/materials/${name}-balanced.webp`),
     );
     requests.forEach(({ url, resolve }) => resolve({ ok: true, blob: async () => ({ url }) }));
     await flush();
@@ -1562,7 +1556,7 @@ test("the lite ground requests no soil roughness and its opening settles on the 
   }
 });
 
-test("known slate failure settles hidden preparation immediately and disposal settles a pending run", async (t) => {
+test("a known map failure settles hidden preparation immediately and disposal settles a pending run", async (t) => {
   const createGroundTextures = await loadGroundTextures(),
     requests = recordingGroundRequests(t),
     film = createGround(createGroundTextures);
@@ -1582,7 +1576,7 @@ test("known slate failure settles hidden preparation immediately and disposal se
   assert.equal(await opening, true);
 });
 
-test("successful slate maps avoid full procedural painting until a real film reset", async (t) => {
+test("successful ground maps avoid full procedural painting until a real film reset", async (t) => {
   const createGroundTextures = await loadGroundTextures();
   const requests = recordingGroundRequests(t);
   for (const tier of ["high", "balanced"]) {
@@ -1590,28 +1584,19 @@ test("successful slate maps avoid full procedural painting until a real film res
     const film = createGround(createGroundTextures, { tier });
     assert.equal(requests.length, 0, "inactive film requests no maps");
     film.ground.setFilmActive(true);
-    const size = tier === "high" ? 1024 : 512;
     assert.deepEqual(
       requests.map(({ url }) => url),
-      [
-        `/images/materials/slate-color-${size}.webp`,
-        `/images/materials/slate-normal-${size}.webp`,
-        "/images/materials/slate-detail-512.webp",
-        ...(tier === "high"
-          ? [
-              `/images/materials/slate-grit-${size}.webp`,
-              `/images/materials/slate-relief-${size}.webp`,
-            ]
-          : []),
-      ],
+      PLAIN_FILES.map(
+        (name) => `/images/materials/${name}${tier === "high" ? "" : "-balanced"}.webp`,
+      ),
     );
     requests.forEach(({ url, resolve }) => resolve({ ok: true, blob: async () => ({ url }) }));
     await flush();
     assert.equal(film.statuses.at(-1).status, "ready");
-    assert.notEqual(film.published.at(-1).colorMap, film.ground.colorMap);
-    assert.equal(film.ground.ensureProcedural(), false, "first reveal already has slate");
+    assert.ok(film.published.at(-1).plainMaps);
+    assert.equal(film.ground.ensureProcedural(), false, "first reveal already has its maps");
     await nextTask();
-    assert.deepEqual(film.sizes(), [4, 4], "successful slate never grows the unused canvases");
+    assert.deepEqual(film.sizes(), [4, 4], "successful maps never grow the unused canvases");
     assert.equal(film.draws.filter((draw) => draw !== "fillRect").length, 0);
 
     film.ground.setFilmActive(false);
@@ -1623,7 +1608,7 @@ test("successful slate maps avoid full procedural painting until a real film res
   }
 });
 
-test("a real slate failure paints once while disposal cancels late fallback work", async (t) => {
+test("a real map failure paints once while disposal cancels late fallback work", async (t) => {
   const createGroundTextures = await loadGroundTextures();
   const requests = recordingGroundRequests(t);
   const failed = createGround(createGroundTextures);

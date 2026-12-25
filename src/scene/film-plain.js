@@ -3,16 +3,12 @@ import {
   BufferGeometry,
   CustomBlending,
   GLSL3,
-  HalfFloatType,
   LinearFilter,
   LinearMipmapLinearFilter,
-  Matrix4,
   Mesh,
   NoColorSpace,
   OneFactor,
   OrthographicCamera,
-  PerspectiveCamera,
-  Plane,
   RGBAFormat,
   RawShaderMaterial,
   RepeatWrapping,
@@ -29,39 +25,30 @@ import {
 
 import { riverGlsl, riverMain } from "./film-river.js";
 
-// The film's fresh water and wet shore (part of ?film=water, built and landed by film-water.js):
-// one skin laid over the page's own ground, on its own points, so it stands exactly where the
-// ground does. It carries
-// - the wet plain about the tree: damp sand, pebbles, and shallow pools that mirror the sky,
-//   the tree and the lantern;
-// - the river: clear water over a bed of stones, darker and greener with its depth, with the
-//   current's own ripples and lines of foam, between wet banks, down to the falls' brink.
+// The film's river (part of ?film=water, built and landed by film-water.js): one skin laid over
+// the page's own ground, on its own points, so it stands exactly where the ground does. Clear
+// water over a bed of stones, darker with its depth, with the current's own ripples and lines of
+// foam, between banks it keeps wet, down to the falls' brink. It is drawn in the coast's shots
+// alone: about the tree the page's own wet plain (plain-ground.js) and its river stay.
 export const FILM_PLAIN = Object.freeze({
   file: "plain",
   // How many feet each tile covers, and the feet of relief its lightest grey stands for.
   sand: Object.freeze([12, 0.1]),
   stone: Object.freeze([4, 0.16]),
-  // The wet shore: whole within the first distance of the tree, gone by the second; and how
-  // near the fault it ends.
-  reach: Object.freeze([74, 104]),
-  shore: Object.freeze([6, 12]),
-  // The share of level ground that lies under water, and how much the ground's own fall and
-  // the pools' map each decide it.
-  pools: Object.freeze([0.5, 0.5, 0.2]),
+  // How far from the river's middle its banks are drawn, in its own half widths.
+  banks: 1.9,
   // The river's pace, feet a second, quiet and at the brink.
   pace: Object.freeze([1.7, 3.2]),
-  // The mirror: its share of the picture's size, how far off it is still drawn.
-  mirror: Object.freeze({ size: 0.5, far: 190, layer: 3 }),
 });
 
 export const glsl = (value) =>
     Number.isInteger(value) ? value.toFixed(1) : String(+value.toFixed(6)),
   vec = (values) => `vec${values.length}(${values.map(glsl).join(",")})`;
 
-// The skin's points: the ground's own, near the tree or by the river, each with what the water
+// The skin's points: the ground's own by the river, each with what the water
 // needs to know there. Yields now and then, so it never holds a frame.
 export function* plainSteps(land, shape = FILM_PLAIN) {
-  const { geometry, riverAt, tree, water } = land,
+  const { geometry, riverAt, water } = land,
     from = geometry.attributes,
     source = from.position.array,
     index = geometry.index.array,
@@ -69,7 +56,6 @@ export function* plainSteps(land, shape = FILM_PLAIN) {
     count = from.position.count,
     seen = new Int32Array(count).fill(-1),
     river = new Map(),
-    far = shape.reach[1] + 4,
     kept = [],
     list = [],
     rims = new Map();
@@ -81,7 +67,7 @@ export function* plainSteps(land, shape = FILM_PLAIN) {
       info = {
         at,
         rise: source[v * 3 + 2] - water(x, z),
-        in: at.r < 1.9 || Math.hypot(x - tree.x, z - tree.z) < far,
+        in: at.r < shape.banks,
       };
     river.set(v, info);
     return info;
@@ -231,115 +217,6 @@ export function plainTiles(renderer, picture) {
   return made;
 }
 
-// The one true mirror a shot may draw (docs/STYLE.md): the tree and the lantern, seen from
-// under the water's level at half the picture's size. Its alpha is where they stand.
-export function createMirror({ renderer, shape = FILM_PLAIN.mirror }) {
-  const target = new WebGLRenderTarget(2, 2, {
-      type: HalfFloatType,
-      format: RGBAFormat,
-      generateMipmaps: true,
-      minFilter: LinearMipmapLinearFilter,
-      magFilter: LinearFilter,
-    }),
-    eye = new PerspectiveCamera(),
-    flip = new Matrix4(),
-    turn = new Matrix4().makeScale(-1, 1, 1),
-    size = new Vector4(),
-    place = new Vector3(),
-    plane = new Plane(),
-    clip = new Vector4(),
-    q = new Vector4(),
-    clear = new Color(),
-    matrix = new Matrix4();
-  target.texture.colorSpace = NoColorSpace;
-  eye.matrixAutoUpdate = false;
-  eye.matrixWorldAutoUpdate = false;
-  eye.layers.set(shape.layer);
-  let marked = null,
-    count = 0;
-  const mark = (scene) =>
-    scene.traverse((object) => {
-      if (object.isLight) object.layers.enable(shape.layer);
-      else if (object.name === "supplied-meshy-tree" || object.name === "supplied-meshy-lantern")
-        object.traverse((part) => part.layers.enable(shape.layer));
-    });
-  return {
-    texture: target.texture,
-    matrix,
-    // Draws the shot's mirror for a lens over the level; false where none is to be seen.
-    update(scene, camera, level, tree) {
-      place.setFromMatrixPosition(camera.matrixWorld);
-      if (
-        place.y < level + 0.2 ||
-        Math.hypot(place.x - tree.x, place.z - tree.z) > shape.far ||
-        !camera.isPerspectiveCamera
-      )
-        return false;
-      if (marked !== scene || count++ % 45 === 0) mark((marked = scene));
-      renderer.getCurrentViewport(size);
-      const width = Math.max(2, Math.round(size.z * shape.size)),
-        height = Math.max(2, Math.round(size.w * shape.size));
-      if (target.width !== width || target.height !== height) target.setSize(width, height);
-      // The lens under the level, turned in its own x so faces keep their winding.
-      flip.set(1, 0, 0, 0, 0, -1, 0, 2 * level, 0, 0, 1, 0, 0, 0, 0, 1);
-      eye.matrixWorld.multiplyMatrices(flip, camera.matrixWorld).multiply(turn);
-      eye.matrixWorldInverse.copy(eye.matrixWorld).invert();
-      eye.projectionMatrix.copy(camera.projectionMatrix);
-      eye.projectionMatrix.elements[8] *= -1;
-      eye.near = camera.near;
-      eye.far = camera.far;
-      // Its near plane lies on the water, so nothing under it is drawn (Lengyel's).
-      plane.set(place.set(0, 1, 0), -(level - 0.03)).applyMatrix4(eye.matrixWorldInverse);
-      clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
-      const p = eye.projectionMatrix.elements;
-      q.set(
-        (Math.sign(clip.x) + p[8]) / p[0],
-        (Math.sign(clip.y) + p[9]) / p[5],
-        -1,
-        (1 + p[10]) / p[14],
-      );
-      clip.multiplyScalar(2 / clip.dot(q));
-      p[2] = clip.x;
-      p[6] = clip.y;
-      p[10] = clip.z + 1;
-      p[14] = clip.w;
-      eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
-      matrix.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse);
-      const into = renderer.getRenderTarget(),
-        face = renderer.getActiveCubeFace(),
-        mip = renderer.getActiveMipmapLevel(),
-        { autoClear } = renderer,
-        { autoUpdate } = renderer.shadowMap,
-        reset = renderer.info.autoReset,
-        { background, matrixWorldAutoUpdate } = scene,
-        alpha = renderer.getClearAlpha();
-      renderer.getClearColor(clear);
-      renderer.autoClear = true;
-      renderer.shadowMap.autoUpdate = false;
-      renderer.info.autoReset = false;
-      scene.background = null;
-      scene.matrixWorldAutoUpdate = false;
-      try {
-        renderer.setClearColor(0x000000, 0);
-        renderer.setRenderTarget(target);
-        renderer.render(scene, eye);
-      } finally {
-        renderer.setClearColor(clear, alpha);
-        renderer.setRenderTarget(into, face, mip);
-        renderer.autoClear = autoClear;
-        renderer.shadowMap.autoUpdate = autoUpdate;
-        renderer.info.autoReset = reset;
-        scene.background = background;
-        scene.matrixWorldAutoUpdate = matrixWorldAutoUpdate;
-      }
-      return true;
-    },
-    dispose() {
-      target.dispose();
-    },
-  };
-}
-
 export const plainVertex = `attribute vec4 aRiver,aFlow;attribute vec3 aShade;
 varying vec3 vSeaW,vN,vShade;varying vec4 vSlateClip,vRiver,vFlow;varying float vSeaY;
 void main(){
@@ -347,14 +224,13 @@ vec4 w=modelMatrix*vec4(position,1.);vSeaW=w.xyz;vN=mat3(modelMatrix)*normal;vRi
 gl_Position=projectionMatrix*(modelViewMatrix*vec4(position,1.));vSlateClip=gl_Position;
 }`;
 
-export const plainFragment = ({ pars }, { tree, foot }, shape = FILM_PLAIN) => {
-  const [share, fall, rank] = shape.pools,
-    turned = (a) => `mat2(${[Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)].map(glsl)})`;
+export const plainFragment = ({ pars }, { foot }, shape = FILM_PLAIN) => {
+  const turned = (a) => `mat2(${[Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)].map(glsl)})`;
   return `${pars}
-uniform sampler2D pSand,pStone,pMirror,wSlopeB,wSlopeC;
-uniform mat4 pMirrorAt;uniform vec4 pLevel,pLamp,pLampColor,pLip;uniform vec3 pFogColor;uniform vec2 pFog;
+uniform sampler2D pSand,pStone,wSlopeB,wSlopeC;
+uniform vec4 pLamp,pLampColor,pLip;uniform vec3 pFogColor;uniform vec2 pFog;
 varying vec3 vN,vShade;varying vec4 vRiver,vFlow;
-const vec2 TREE=${vec([tree.x, tree.z])},FOOT=${vec([foot.x, foot.z])};
+const vec2 FOOT=${vec([foot.x, foot.z])};
 ${riverGlsl}// Slopes come back in the ground's own x and z whatever way a tile is turned.
 vec4 sandAt(vec2 p,mat2 m,float size){vec4 s=texture2D(pSand,m*p/size);s.xy=((s.xy-.5)*${glsl(2 * STEEP[0])})*m;return s;}
 vec4 stoneAt(vec2 p,mat2 m,float size){vec4 s=texture2D(pStone,m*p/size);s.xy=((s.xy-.5)*${glsl(2 * STEEP[1])})*m;return s;}
@@ -363,20 +239,8 @@ vec3 landLight(vec3 n,vec3 P,float sky,float lamp){
 vec3 c=seaKeyColor*max(dot(n,seaKey),0.)*seaSun*.36+(seaFillColor*max(dot(n,seaFill),0.)+seaAmbient+mix(seaHemiGround,seaHemiSky,.5*n.y+.5)+seaEnv(n,1.)*2.)*sky*1.95;
 vec3 l=pLamp.xyz-P;float d=length(l);
 return c+pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*(.08+.92*max(dot(n,l/max(d,.01)),0.))*lamp*2.3;}
-// What a ray leaving P along R meets: the sky, or the tree and the lantern in the shot's mirror.
-vec3 mirrored(vec3 P,vec3 R,float rough){
-vec3 sky=seaEnv(normalize(R+vec3(0.,.012,0.)),clamp(rough,0.,1.))*(1.+babelFlash.y*(1.-slateBehindText()));
-if(pLevel.y<.5)return sky;
-vec2 r=normalize(R.xz+1e-6),a=TREE-P.xz,b=FOOT-P.xz;float side=abs(b.x*r.y-b.y*r.x),ahead=dot(b,r);
-// (It passes from one to the other softly, or the picture tears in two at the lantern's sides.)
-float d=mix(length(a),max(ahead,.5),(1.-smoothstep(.7,2.4,side))*smoothstep(0.,2.,ahead));
-vec4 q=pMirrorAt*vec4(P+R*(d/max(length(R.xz),.05)),1.);vec2 uv=q.xy/q.w*.5+.5;
-if(q.w<=0.)return sky;
-float lod=log2(1.+rough*64.),edge=smoothstep(0.,.02,min(uv.x,1.-uv.x))*smoothstep(0.,.02,min(uv.y,1.-uv.y));
-vec4 m=textureLod(pMirror,uv,lod);
-if(rough>.03){float k=rough*.16;m=m*.4+.3*textureLod(pMirror,uv+vec2(0.,k),lod)+.3*textureLod(pMirror,uv-vec2(0.,k),lod);}
-return mix(sky,m.rgb+sky*(1.-clamp(m.a,0.,1.)),edge);}
-float landSmith(float c){return .02+.98*pow(1.-clamp(c,0.,1.),5.);}
+// What a ray leaving P along R meets: the sky.
+vec3 mirrored(vec3 R,float rough){return seaEnv(normalize(R+vec3(0.,.012,0.)),clamp(rough,0.,1.))*(1.+babelFlash.y*(1.-slateBehindText()));}
 void main(){
 vec3 P=vSeaW,V=P-cameraPosition;float L=length(V);V/=max(L,1e-4);vec3 E=-V,n=normalize(vN);
 vec2 p=P.xz;float b=slateBehindText(),fp=max(length(dFdx(p)),length(dFdy(p)));
@@ -385,7 +249,7 @@ float sky=1.-vShade.x,lampOn=1.-vShade.z,near=1.-smoothstep(.02,.12,fp);
 {vec2 q=abs(p-FOOT);float e=length(max(q-.3,0.));sky*=1.-.55*exp(-e*4.5);}
 float lipOn=step(1.5,vFlow.w);
 seaSun=seaShadow(vFlow.w>.5?P+vec3(0.,.9*pLip.w*(1.-smoothstep(2.,9.,length(p-pLip.xy))),0.):P,n);
-float toLip=length(p-pLip.xy),rapid=pLip.w*(1.-smoothstep(3.,27.,toLip)),toTree=length(p-TREE);
+float toLip=length(p-pLip.xy),rapid=pLip.w*(1.-smoothstep(3.,27.,toLip));
 // How low the eye lies over it, in the coast's shots.
 float low_=coastStudy*(1.-smoothstep(.2,.55,E.y)),half_=max(vRiver.z,.5),r=abs(vRiver.y)/half_;
 // (In the coast's shots the river's last run has its own picture, film-river.js: only beyond it is this
@@ -431,11 +295,11 @@ vec3 absorb=exp(-(D+.05)*(1.+run*run*.6)*vec3(.46,.37,.66));
 float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,P,sky,lampOn);down=mix(k,vec3(dot(k,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75*coastStudy)*net;}
 // (Under a low eye the bed is lost, and the sand at its edge is dark with water.)
 vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,.30,coastStudy*(1.-smoothstep(.2,.6,E.y)))+mix(vec3(.030,.035,.021),vec3(.018,.014,.018),low_)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
-vec3 refl=mirrored(P,normalize(R),.10+1.1*s);
+vec3 refl=mirrored(normalize(R),.10+1.1*s);
 vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.2*(1.-exp(-gY/2.2))/max(gY,1e-5)*mix(1.,.10,low_);
 // The flame on the ripples.
 {vec3 l=pLamp.xyz-P;float d=length(l);l/=max(d,.01);float nh=max(dot(N,normalize(l+E)),0.),a2=v*2.+.0016;glit+=pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*exp(-(1.-nh)*2./a2)*(.05+F)*.5*lampOn;}
-c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(mix(mix(vec3(1.25,1.02,.84),vec3(.60,.45,.32)*mix(.45,1.35,smoothstep(.25,.75,seaNoise(vec2(along*.5-seaTime*.6,over_*1.3)))),low_),mix(vec3(.24,.22,.25),vec3(.135,.10,.135),low_),smoothstep(mix(.05,-.02,low_),mix(.27,.38,low_),R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy)*mix(1.,1.8,(1.-coastStudy)*smoothstep(40.,70.,toTree))+glit)*(1.-.35*b);
+c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(mix(mix(vec3(1.25,1.02,.84),vec3(.60,.45,.32)*mix(.45,1.35,smoothstep(.25,.75,seaNoise(vec2(along*.5-seaTime*.6,over_*1.3)))),low_),mix(vec3(.24,.22,.25),vec3(.135,.10,.135),low_),smoothstep(mix(.05,-.02,low_),mix(.27,.38,low_),R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy)+glit)*(1.-.35*b);
 // Foam: threads the current draws out, gathered in its slack lines, by the stones and in the rapid.
 float line=seaFlowD(vec2(along*.05-seaTime*.03,over_*.75),seaTime*.05).x,lane=1.-smoothstep(.0,.20,abs(line));
 float cover=max(.30*lane*smoothstep(.45,.75,boil),.14*smoothstep(.72,.97,r)*(1.-smoothstep(.97,1.08,r)));
@@ -452,55 +316,17 @@ c=mix(c,mix(landLight(Nf,P,sky,lampOn),vec3(dot(landLight(Nf,P,sky,lampOn),vec3(
 // so it never lets the ground through).
 T=mix(0.,max(1.-smoothstep(.0,.30,vFlow.z),smoothstep(.35,1.,vRiver.w)),lipOn);c*=1.-T;
 }else{
-vec4 s1=sandAt(p,${turned(0.35)},${glsl(shape.sand[0])}),s2=sandAt(p,${turned(1.9)},${glsl(shape.sand[0] * 0.29)}),w1=sandAt(p,${turned(0.2)},61.),w2=sandAt(p,${turned(2.5)},19.);
-float mask=seaNoise(p/7.3+4.)*.62+seaNoise(p/2.1)*.38,M=smoothstep(.57,.76,mask);
-vec4 k1=stoneAt(p,${turned(0.7)},${glsl(shape.stone[0])}),k2=stoneAt(p,${turned(2.1)},${glsl(shape.stone[0] * 2.3)});
-float h1=k1.z*${glsl(shape.stone[1])}-(1.-M)*.19-.012,h2=k2.z*${glsl(shape.stone[1] * 2.3)}-.20-(1.-M)*.34,stone=max(smoothstep(0.,.008,h1),smoothstep(0.,.012,h2)),up=max(max(h1,h2),0.);
-float two=step(h1,h2);
-// Stones a pixel cannot hold are no scales: they sink back into the sand's own tone.
-{float hold=1.-smoothstep(.02,.11,fp);stone*=mix(.25,1.,hold)*(1.-coastStudy);up*=hold;}
-float relief=(s1.z-.5)*${glsl(shape.sand[1])}+(s2.z-.5)*${glsl(shape.sand[1] * 0.29)};
-float e=P.y-pLevel.x,riverSide=1.-smoothstep(1.,1.75,r),rise=mix(9.,vRiver.w,step(r,2.4));
-// The water's height over the sand here, feet: where the ground lies low, and in the shallow pans between.
-// (Hollows under the roots and beside the river fill whatever the map says.)
-float H=clamp(e,-.10,.45)*${glsl(fall)}+(w1.w*.68+w2.w*.32-${glsl(share)})*${glsl(rank)};
-H=min(H,min(rise,1.)*.9);H=min(H,(e+.16)*1.1);
-float d=-(H+relief*.5+up),pool=smoothstep(.0,.030+fp*.2,d),film=smoothstep(-.11,.0,-(H+relief*.5+up*.4));
-float damp=1.-smoothstep(.03,.16,H+relief);
-// Sand: pale and dull where it has drained, dark and shining where water still fills it.
-vec2 grit=(s2.xy*.55+s1.xy)*mix(.35,1.,near);float tone=.5+.5*seaFlowD(p/9.,1.).x;
-vec3 sand=mix(vec3(.196,.160,.143),vec3(.160,.138,.133),tone)*(.70+.30*s1.z+.22*(s2.z-.5));
-vec3 rock=mix(vec3(.17,.152,.142),vec3(.31,.27,.24),two>.5?k2.w:k1.w);
-vec3 albedo=mix(sand*mix(1.,.46,max(damp,film)),rock*.8,stone);
-vec2 ss=mix(grit*(1.-.75*film),(two>.5?k2.xy:k1.xy)*.55*mix(.4,1.,near),stone);
-vec3 Ns=normalize(n+vec3(-ss.x,0.,-ss.y));
-// The far side of a stone is hidden by its near one.
-Ns=normalize(Ns+E*max(.30*stone-dot(Ns,E),0.));float crev=mix(1.,mix(.5,1.,smoothstep(0.,.05,up)),max(stone,M*.6)*near);
-vec3 lit=albedo*landLight(Ns,P,sky*crev,lampOn);
-// The wet skin on it.
-float neS=max(dot(Ns,E),.04),wetness=max(film,damp*.55),rough=mix(.42,.10,film)*mix(1.,.8,stone);
-vec3 Rs=reflect(V,Ns);Rs.y=abs(Rs.y)+.02;float Fs=(.035+.9*pow(1.-neS,5.))*wetness*mix(.75,1.,film);
-vec3 gloss=mirrored(P,normalize(Rs),rough)*Fs*sky;
-{vec3 g=seaGGX(Ns,E,mix(.34,.16,film),.03)*wetness;float gY=dot(g,vec3(.2126,.7152,.0722));gloss+=g*vec3(1.16,.98,.66)*.30*log(1.+gY/.5)/max(gY,1e-5);
-vec3 l=pLamp.xyz-P;float dl=length(l);l/=max(dl,.01);float a2=mix(.09,.02,film),nh=max(dot(Ns,normalize(l+E)),0.);gloss+=pLampColor.rgb*pow(clamp(1.-dl/pLamp.w,0.,1.),pLampColor.w)*exp(-(1.-nh)*2./a2)*(.05+Fs)*.35*lampOn*wetness;}
-vec3 shore=lit*(1.-Fs)+gloss;
-if(pool>0.){
-// A pool: still, level, a breath of wind on it; the sand and stones show through where one looks down.
-vec4 sf=texture2D(wSlopeC,p/6.1+seaTime*.004),sg=texture2D(wSlopeB,p/37.+seaTime*.0012);float calm=smoothstep(.0,.07,d);
-vec2 g=(sf.xy*.055+sg.xy*.075)*calm;vec3 N=normalize(mix(n,vec3(0.,1.,0.),.55+.45*calm)+vec3(-g.x,0.,-g.y));
-float ne=max(dot(N,E),.02),F=landSmith(ne),v=max(sf.z-dot(sf.xy,sf.xy),0.)*.002+.00016;
-vec3 R=reflect(V,N);R.y=abs(R.y)+.004;
-vec3 under=lit*exp(-d*vec3(2.2,1.7,1.9))*.86,refl=mirrored(P,normalize(R),.6*sqrt(v))*F*mix(1.,sky,.85);
-vec3 glit=seaGGX(N,E,sqrt(v+.0010),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=vec3(1.16,.98,.66)*.52*log(1.+gY/.8)/max(gY,1e-5);
-{vec3 l=pLamp.xyz-P;float dl=length(l);l/=max(dl,.01);float nh=max(dot(N,normalize(l+E)),0.);glit+=pLampColor.rgb*pow(clamp(1.-dl/pLamp.w,0.,1.),pLampColor.w)*(exp(-(1.-nh)*2./(.0010+v))*.9+exp(-(1.-nh)*2./.02)*.10)*(.06+F)*lampOn;}
-shore=mix(shore,under*(1.-F)+refl+glit,pool);
-}
-// The evening's gold, not the pink of the clouds' undersides: what blue it has over its green goes.
-{float pink=max(shore.b-shore.g*.86,0.)*smoothstep(0.,.25,1.-shore.b/max(shore.r,1e-4));shore+=pink*vec3(-.10,.24,-.85);}shore*=1.-.42*b;
-float zone=(1.-smoothstep(${glsl(shape.reach[0])},${glsl(shape.reach[1])},toTree+9.*(w1.w-.5)))*smoothstep(${glsl(shape.shore[0])},${glsl(shape.shore[1])},seaCoast(p)+7.*(w1.w-.5))*(1.-coastStudy);
-// Off the wet shore only the river's banks are wet: they darken and shine.
-float bank=riverSide*riverSide*(1.-smoothstep(.05,.8,vRiver.w+relief+.5*(w2.w-.5)));
-T=(1.-zone)*(1.-.45*bank);c=shore*zone+gloss*bank*(1.-zone)*.05;
+// The ground beside it: sand and pebbles the current keeps wet, dark and shining at the water's
+// edge, drying as the bank climbs, along no even line.
+vec4 s1=sandAt(p,${turned(0.35)},${glsl(shape.sand[0] * 0.5)}),k1=stoneAt(p,${turned(0.7)},${glsl(shape.stone[0])});
+float lie=vRiver.w+.55*(seaNoise(p*.9+4.)-.5)+.30*(seaNoise(p*3.1)-.5)+.12*(s1.z-.5),beside=1.-smoothstep(1.05,${glsl(shape.banks - 0.05)},r+.3*(seaNoise(p*.6)-.5));
+float damp=beside*(1.-smoothstep(.05,1.15,lie)),film=beside*(1.-smoothstep(-.05,.22,lie)),pebble=smoothstep(.12,.24,k1.z)*film;
+vec3 Ns=normalize(n+vec3(-1.,0.,-1.)*mix(vec3(s1.x,0.,s1.y)*.5,vec3(k1.x,0.,k1.y)*.45,pebble)*near);
+float neS=max(dot(Ns,E),.05),Fs=(.03+.85*pow(1.-neS,5.))*(film+.25*damp);
+vec3 Rs=reflect(V,Ns);Rs.y=abs(Rs.y)+.02;
+c=mirrored(Rs,mix(.45,.16,film))*Fs*sky*mix(vec3(1.),vec3(.62,.50,.42),coastStudy)*(1.-.35*b);
+{vec3 g=seaGGX(Ns,E,mix(.34,.17,film),.03)*(film+.2*damp);float gY=dot(g,vec3(.2126,.7152,.0722));c+=g*.22*log(1.+gY/.5)/max(gY,1e-5)*(1.-.35*b);}
+T=1.-.62*damp-.12*film+.10*pebble*k1.w;
 }
 if(pic>0.)${riverMain}
 if(T>.996)discard;
@@ -514,19 +340,14 @@ gl_FragColor=vec4(c,T);
 };
 
 // The skin itself. geometry: plainSteps(); own: the film water's uniforms (its clock, light and
-// passes); place: the matrix it stands by. The mirror belongs to the wet shore only.
-export function createPlain({ name, geometry, own, glsl: lent, land, tiles, mirror, light, lip }) {
-  land.ground.updateWorldMatrix(true, false);
-  const level = land.level + land.ground.matrixWorld.elements[13],
-    material = new ShaderMaterial({
+// passes).
+export function createPlain({ name, geometry, own, glsl: lent, land, tiles, light, lip }) {
+  const material = new ShaderMaterial({
       name,
       uniforms: {
         ...own,
         pSand: { value: tiles[0].texture },
         pStone: { value: tiles[1].texture },
-        pMirror: { value: mirror?.texture ?? null },
-        pMirrorAt: { value: mirror?.matrix ?? new Matrix4() },
-        pLevel: { value: new Vector4(level, 0, 0, 0) },
         pLamp: { value: new Vector4(0, 0, 0, 1) },
         pLampColor: { value: new Vector4(0, 0, 0, 1) },
         pLip: { value: new Vector4(lip?.[0] ?? 0, lip?.[1] ?? 0, 0, lip ? 1 : 0) },
@@ -554,9 +375,9 @@ export function createPlain({ name, geometry, own, glsl: lent, land, tiles, mirr
   mesh.name = name;
   mesh.frustumCulled = false;
   mesh.matrixAutoUpdate = false;
-  mesh.onBeforeRender = (renderer, scene, camera) => {
+  mesh.onBeforeRender = (renderer, scene) => {
     relight();
-    const { pLamp, pLampColor, pLevel, pFogColor, pFog } = material.uniforms,
+    const { pLamp, pLampColor, pFogColor, pFog } = material.uniforms,
       lamp = land.lantern?.();
     if (lamp) {
       lamp.getWorldPosition(at);
@@ -570,7 +391,6 @@ export function createPlain({ name, geometry, own, glsl: lent, land, tiles, mirr
       pFog.value.x = scene.fog.near;
       pFog.value.y = scene.fog.far;
     }
-    if (mirror) pLevel.value.y = mirror.update(scene, camera, level, land.tree) ? 1 : 0;
   };
   return mesh;
 }

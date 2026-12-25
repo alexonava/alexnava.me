@@ -24,6 +24,9 @@ import {
 import {
   COAST_MOOD,
   BARK_MOOD,
+  FILM_TONE,
+  FILM_TONE_UNIFORM,
+  filmExposure,
   GLINT_MOOD,
   GRASS_MOOD,
   GROWTH_SHOT,
@@ -38,11 +41,20 @@ import {
   applyShotTone,
 } from "./film-light.js";
 import {
+  afterOpening,
+  FILM_TREE_SHOTS,
+  filmFits,
+  filmPart,
+  filmTurn,
+  openingOver,
+} from "./film-switch.js";
+import {
   configureGroundShading,
   createSlateContacts,
   filmGroundSurface,
   slateCalmFor,
 } from "./mud-ground.js";
+import { plainUniforms, setPlainShot, setPlainMaps } from "./plain-ground.js";
 import { ESTATE, estateLantern } from "./estate-layout.js";
 import { isWalkKey, walkAllowed } from "./walk-key.js";
 import { createRockScatter, estateContacts } from "./rock-scatter.js";
@@ -70,9 +82,12 @@ import { createArchitectureAssetController, loadArchitectureAsset } from "./arch
 import { createLanternMount } from "./lantern.js";
 import {
   advanceTreeBreeze,
+  ARCHITECTURE,
   createTreeArchitecture,
   prepareArchitecture,
   setTreeBreezeTier,
+  SWAY_VERTEX,
+  TREE_BREEZE,
 } from "./architecture.js";
 import { createSceneAtmosphere } from "./atmosphere.js";
 import { createSceneEnvironment } from "./environment.js";
@@ -472,13 +487,18 @@ const GROUND_WAIT_S = 6;
       const followSun = () =>
         atmosphereSystem.followSun(camera.getWorldPosition(plateEye), solarBody.root.position);
       let growthRoot = null;
+      // The plain's own form, water and light (plain-ground.js).
+      const plainGround = plainUniforms();
       const sunEye = new Vector3(),
         sunAt = new Vector3();
       let starShot = null,
         environmentDirty = false;
-      function commitShotSky(sun, bar, look) {
+      function commitShotSky(sun, bar, look, name) {
         const toned = applyShotTone(look);
         let changed = rendering.setShotSun(sun) || toned;
+        // Root and lantern's sun has its own share of the plain's baked light.
+        plainGround.plainState.value.x = sun?.plate === "root-and-lantern" ? 1 : 0;
+        setPlainShot(plainGround, name);
         if (sun?.at) {
           const { at, reach } = shotStar(sun, bar);
           camera.updateMatrixWorld();
@@ -640,15 +660,6 @@ const GROUND_WAIT_S = 6;
             if (status.status === "ready") qualityState.holdSampling();
             if (qualityDebug) qualityDebug.ground = status;
           },
-          // Only the close soil samples the soil roughness, and the lite ground has none, so
-          // phones and laptops never request it and their opening does not wait on it.
-          onSoilRoughnessChange: liteGround
-            ? undefined
-            : (texture) => {
-                groundContacts.slateSoilRoughness.value = texture;
-                groundContacts.slateSoilRoughnessOn.value = texture ? 1 : 0;
-                invalidateContent();
-              },
           onDetailChange({
             colorMap,
             normalMap,
@@ -659,6 +670,7 @@ const GROUND_WAIT_S = 6;
             gritMap = null,
             reliefMap = null,
             filmTiled = false,
+            plainMaps = null,
           }) {
             const material = groundSurface?.material;
             if (!material) return;
@@ -677,8 +689,12 @@ const GROUND_WAIT_S = 6;
               relief: liteGround ? null : reliefMap,
               contacts: groundContacts,
               lite: liteGround,
+              plain: plainGround,
             });
+            setPlainMaps(plainGround, plainMaps);
             warmGround?.();
+            plainMirror = plainMaps?.mirror ?? null;
+            if (filmTree?.mirror) plainGround.plainMirror.value = filmTree.mirror;
             for (const texture of [colorMap, normalMap, roughnessMap, bumpMap].filter(Boolean)) {
               if (!groundRepeats.has(texture)) groundRepeats.set(texture, texture.repeat.clone());
               texture.repeat
@@ -1019,6 +1035,81 @@ const GROUND_WAIT_S = 6;
         },
       });
       subsystemRegistry.register(lanternMount);
+      // The film level's tree (film-tree.js), by the rule of every film part (film-switch.js): behind
+      // the address's switch, on strong computers alone, once the opening is over. Then the shot on
+      // screen and the next one say which of its pieces to fetch, and it changes over on a cut.
+      let filmTree = null,
+        filmTreeDue = false,
+        filmTreeShot = null,
+        plainMirror = null;
+      const filmTreeFits = () => filmPart("tree") && filmFits(rendering),
+        reportFilmTree = (state) => qualityDebug && (qualityDebug.filmTree = state);
+      if (filmTreeFits()) {
+        reportFilmTree("waiting");
+        const callOff = afterOpening(
+          // Data saver may have come on while the opening ran.
+          () => (filmTreeDue = filmTreeFits()),
+          () => openingOver(renderer.domElement.parentNode),
+        );
+        subsystemRegistry.register({ dispose: callOff });
+      }
+      function startFilmTree() {
+        filmTreeDue = false;
+        reportFilmTree("loading");
+        import("./film-tree.js")
+          .then(({ createFilmTree }) => {
+            if (runtimeDisposed) return;
+            filmTree = createFilmTree({
+              renderer,
+              anisotropy: chooseAnisotropy(8),
+              turn: filmTurn,
+              link: linkFilmTree,
+              onError: () => reportFilmTree("failed"),
+              lib: {
+                breeze: TREE_BREEZE,
+                exposure: filmExposure(),
+                shots: FILM_TREE_SHOTS,
+                sway: SWAY_VERTEX,
+                tone: FILM_TONE,
+                toneUniform: FILM_TONE_UNIFORM,
+                treeHeight: ARCHITECTURE.treeHeight,
+              },
+            });
+            subsystemRegistry.register(filmTree);
+          })
+          .catch(() => reportFilmTree("failed"));
+      }
+      // Linked with the lights of the shots that show it: over The watch the tree's are off.
+      function linkFilmTree(mesh) {
+        const visible = environmentRoot.visible;
+        environmentRoot.visible = true;
+        try {
+          return rendering.compileShaders(60000, mesh);
+        } finally {
+          environmentRoot.visible = visible;
+        }
+      }
+      // Asks for the pieces the tour comes to, each frame.
+      function followFilmTree() {
+        const next = [cinematic.shot?.name, cameraTour?.nextShot?.name].filter((name) =>
+          FILM_TREE_SHOTS.includes(name),
+        );
+        if (filmTreeDue && next.length) startFilmTree();
+        if (!filmTree) return;
+        filmTree.near(next);
+        if (qualityDebug) {
+          qualityDebug.filmTreeShots = filmTree.shots;
+          qualityDebug.filmTreeShown = filmTree.shown;
+          if (filmTree.shots.length === FILM_TREE_SHOTS.length) reportFilmTree("ready");
+        }
+      }
+      // The film's tree stands in its own shots alone, and the plain mirrors the tree that stands.
+      // In the walk no lens is a shot's, so the page's own tree does.
+      function showFilmTree(shot) {
+        filmTreeShot = shot;
+        if (filmTree?.show(shot, treeArchitecture)) rendering.invalidateShadows();
+        plainGround.plainMirror.value = filmTree?.mirror ?? plainMirror;
+      }
       const architectureAssets = createArchitectureAssetController({
         async loadAsset(url, options) {
           const asset = await loadArchitectureAsset(url, options);
@@ -1419,6 +1510,7 @@ const GROUND_WAIT_S = 6;
           running: liveView.running,
           cut: transition.cut || !environmentRoot.visible,
         });
+        if (filmTree || filmTreeDue) followFilmTree();
         // The rocks appear on a cut too, with their ground contacts.
         if (rockScatter.take({ cut: transition.cut, running: liveView.running, nowMs })) {
           groundContacts.slateRockContact.value = 1;
@@ -1498,9 +1590,20 @@ const GROUND_WAIT_S = 6;
         // here, where it cannot show (hidden preparation and cuts), by commitShotSky().
         const shotSun = cinematicApplied ? (cinematic.shot?.sun ?? null) : null,
           look = shotLook(filmActive && cinematicApplied ? cinematic.shot : null);
-        if (!canvasShown) commitShotSky(shotSun, letterboxShare(width, height), look);
+        if (!canvasShown)
+          commitShotSky(
+            shotSun,
+            letterboxShare(width, height),
+            look,
+            cinematicApplied ? cinematic.shot?.name : null,
+          );
         if (cinematicApplied && cinematic.shot !== shownShot) {
-          commitShotSky(shotSun, letterboxShare(width, height), look);
+          commitShotSky(
+            shotSun,
+            letterboxShare(width, height),
+            look,
+            cinematicApplied ? cinematic.shot?.name : null,
+          );
           // Every shot but The watch shows the ground: its grass is whole by now, since the
           // film's ground lands on it, unless this cut stopped waiting for that ground
           // (GROUND_WAIT_S) or a script stepped here.
@@ -1512,6 +1615,11 @@ const GROUND_WAIT_S = 6;
           if (growthRoot) growthRoot.visible = growthShown;
           GROWTH_SHOT.value = growthShown ? 1 : 0;
           shownShot = cinematic.shot;
+        }
+        if (filmTree) {
+          const shot = filmActive && cinematicApplied ? (cinematic.shot?.name ?? null) : null;
+          if (shot !== filmTreeShot) showFilmTree(shot);
+          if (walk?.active) filmTree.giveBack();
         }
         // The shot's light mood.
         {
@@ -1543,6 +1651,7 @@ const GROUND_WAIT_S = 6;
         const post = rendering.postprocessPipeline;
         // Phones and laptops keep every shot sharp: no lens blur (the owner's pick of 2026-10-28,
         // "Grain only"; the lean path's since 2026-10-27).
+        post.setTextShade?.(filmActive && cinematicApplied ? cinematic.shot?.shade : null);
         post.setLens?.(
           cinematicApplied && !liteGround ? cinematic.shot?.lens : null,
           camera,

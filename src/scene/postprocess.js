@@ -374,7 +374,10 @@ export const LENS_NEAR = 1.5;
 // coming back from `star` [none, whole] of its radii out. The film water keeps its own white water in
 // shade behind the words (film-froth.js frothText()), so there the knee ends sooner still (`water`)
 // and leaves the froth's own light and dark some room (`waterCap`).
+// A shot over pale sand sets its own (directed-shots.js `shade`): `gain` first dims the frame behind the words
+// evenly, light and shade alike, so the ground keeps its relief instead of flattening against `cap`.
 export const TEXT_KNEE = Object.freeze({
+  gain: 1,
   knee: 0.12,
   cap: 0.132,
   near: 0.14,
@@ -616,6 +619,9 @@ const VIGNETTE_GRAIN_SHADER = {
     uPrevScale: { value: 1 },
     uPrevOrigin: { value: new Vector2(0.5, 0.5) },
     uCssTexel: { value: new Vector2(1, 1) },
+    // The text's knee, live and kept (setTextShade()): gain, knee, cap.
+    uTextShade: { value: new Vector3(TEXT_KNEE.gain, TEXT_KNEE.knee, TEXT_KNEE.cap) },
+    uTextShadePrev: { value: new Vector3(TEXT_KNEE.gain, TEXT_KNEE.knee, TEXT_KNEE.cap) },
     uBlur: { value: 0 },
     uBlurPrev: { value: 0 },
     // How far the ground nearer the lens than the focus softens, at most, in
@@ -664,6 +670,8 @@ uniform vec2 uCodeTexel;
 uniform float uPrevScale;
 uniform vec2 uPrevOrigin;
 uniform vec2 uCssTexel;
+uniform vec3 uTextShade;
+uniform vec3 uTextShadePrev;
 uniform float uBlur;
 uniform float uBlurPrev;
 uniform float uBlurNear;
@@ -938,8 +946,9 @@ void main() {
       }
       behind = max(behind * off * (1.0 - uTextNear), lensBehind(slateText, vUv, mix(${lensNumber(TEXT_KNEE.near)}, ${lensNumber(TEXT_KNEE.water)}, uTextNear)));
       float L = dot(pow(max(color, 0.0), vec3(2.2)), vec3(.2126, .7152, .0722));
-      float k = ${lensNumber(TEXT_KNEE.knee)}, span = mix(${lensNumber(TEXT_KNEE.cap - TEXT_KNEE.knee)}, ${lensNumber(TEXT_KNEE.waterCap - TEXT_KNEE.knee)}, uTextNear);
-      float T = L < k ? L : k + span * (1.0 - exp(-(L - k) / span));
+      vec3 shade = mix(uTextShadePrev, uTextShade, uProgress);
+      float k = shade.y, span = mix(shade.z, ${lensNumber(TEXT_KNEE.waterCap)}, uTextNear) - k, G = L * shade.x;
+      float T = G < k ? G : k + span * (1.0 - exp(-(G - k) / span));
       color *= mix(1.0, pow(T / max(L, 1e-5), 1.0 / 2.2), behind);
     }
   }
@@ -1560,6 +1569,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
           finalUniforms.uBlurPrev.value = finalUniforms.uBlur.value;
           finalUniforms.uBlurNearPrev.value = finalUniforms.uBlurNear.value;
           finalUniforms.uGroundPrev.value.copy(finalUniforms.uGround.value);
+          finalUniforms.uTextShadePrev.value.copy(finalUniforms.uTextShade.value);
         }
       } else if (progress >= 1 || phase === ARMED) {
         phase = IDLE;
@@ -1570,6 +1580,11 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       finalUniforms.uPrevScale.value = 1 / (1 + zoom * progress);
       syncProtection();
       if (wasIdle !== (phase === IDLE)) applyProfile(currentProfile);
+    },
+    // The shot's own shade behind the name and intro (TEXT_KNEE without one), set on its cut.
+    setTextShade(shade = null) {
+      const { gain, knee, cap } = { ...TEXT_KNEE, ...(shade ?? {}) };
+      finalUniforms.uTextShade.value.set(gain, knee, cap);
     },
     // The shot's lens: background blur in CSS px, set with the shot (on a cut), and
     // its focus on the camera's subject at `focus`: the plain (a level plane at

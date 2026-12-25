@@ -136,7 +136,18 @@ balanced uses 256px albedo and normals with a 128px mask. The 22 source tiles,
 the scripts, reports and QA renders are in the private
 `Assets/Architecture/mountains-v2` and are not published.
 
+## The wet plain
+
+The film's ground, `images/materials/plain-*`: its form, ripples, light, stones,
+grass and reflections were modelled and baked by this project in Blender and
+NumPy. No other maker's photograph, scan or model is in them but the site's own
+tree and lantern, whose reflections and shadows they hold. The tools are in
+`Assets/Film standard 20261222/ground/source`; none are published.
+
 ## Slate ground
+
+No shot shows the slate now (the wet plain took its place); its maps stay in the
+repository.
 
 The ground maps `images/materials/slate-{color,normal}-{1024,512}.webp` and
 `slate-detail-512.webp` were baked locally from the Meshy "Cracked Desert

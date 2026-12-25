@@ -247,7 +247,7 @@ export function advanceTreeBreeze({
   );
   return breezeClock;
 }
-const SWAY_VERTEX = `if (babelBreeze.z > 0.0) {
+export const SWAY_VERTEX = `if (babelBreeze.z > 0.0) {
   float babelBend = smoothstep(${TREE_SWAY.from.toFixed(1)}, ${TREE_SWAY.full.toFixed(1)}, position.y)*(.4+.6*smoothstep(${TREE_SWAY.reach.map((v) => v.toFixed(1)).join(", ")}, length(position.xz)));
   transformed.xz += vec2(.85, .53)*(babelBend*babelBreeze.z*sin(babelBreeze.x+dot(position.xz, vec2(.16, .11))));
   transformed += vec3(.5, .6, -.6)*(babelBend*babelBreeze.w*sin(babelBreeze.y+dot(position, vec3(.9, .7, .8))));
@@ -801,6 +801,10 @@ gl_FragColor=vec4(vec3(1.,.66,.34)*line*uStrength,1.);
       root,
       light,
       fillLight,
+      // The flame's level now, for the film tree's own picture of it (film-tree.js).
+      get lanternFlicker() {
+        return lanternFlicker;
+      },
       // Per-frame flicker changes only the existing practical. Reapplying the
       // whole tree treatment here would upload its normals every frame.
       // Reapplies the lantern's mood (film-light.js LANTERN_MOOD) at the

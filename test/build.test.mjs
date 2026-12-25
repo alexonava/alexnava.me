@@ -469,6 +469,14 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
     ]) {
       await writeFile(path.join(fixture, "images", "materials", `slate-${map}.webp`), binary);
     }
+    for (const map of ["broad", "near", "tile", "light-broad", "light-near", "mirror"])
+      for (const tier of ["", "-balanced"])
+        await writeFile(
+          path.join(fixture, "images", "materials", `plain-${map}${tier}.webp`),
+          binary,
+        );
+    for (const part of ["lift", "props", "props-balanced"])
+      await writeFile(path.join(fixture, "images", "materials", `plain-${part}.bin`), binary);
     await writeFile(path.join(fixture, "images", "materials", "coast-detail-256.webp"), binary);
     await writeFile(path.join(fixture, "images", "materials", "coast-albedo-512.webp"), binary);
     for (const tier of ["high", "balanced"])
@@ -477,6 +485,13 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
           path.join(fixture, "images", "materials", `coast-rock-${tier}${file}`),
           binary,
         );
+    for (const file of [
+      ...["flow", "flow-balanced", "foot", "foam", "sand", "ground", "lay", "grit"].map(
+        (part) => `${part}.webp`,
+      ),
+      "beach.bin",
+    ])
+      await writeFile(path.join(fixture, "images", "materials", `coast-water-${file}`), binary);
     for (const key of ["watch", "moon", "broken-coast", "close-up", "root-and-lantern"])
       for (const suffix of ["", "-balanced"])
         await writeFile(

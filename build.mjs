@@ -69,9 +69,10 @@ export function isFingerprintedSource(file) {
   return (
     /^fonts\/[^/]+\.woff2$/.test(path) ||
     /^images\/architecture\/[^/]+\.glb$/.test(path) ||
-    /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-rock-[\w-]+)\.(?:webp|bin)$/.test(
+    /^images\/materials\/(?:slate-[^/]+|plain-(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.(?:webp|bin)$/.test(
       path,
     ) ||
+    /^images\/materials\/plain-(?:lift|props(?:-balanced)?)\.bin$/.test(path) ||
     /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path) ||
     /^images\/film\/[^/]+\.(?:bin|webp)$/.test(path)
   );
@@ -171,17 +172,22 @@ async function fontAssetManifest() {
   return { urls, files };
 }
 
-// The film's own models and maps (images/film/*), wanted only behind ?film= (film-switch.js).
+// The film's own models and maps (images/film/*), wanted only behind ?film= (film-switch.js):
+// each part's lazy chunk alone names its files (film-rock.js the rock-*, film-water.js the water-*,
+// film-tree.js the rest).
 async function filmAssetManifest() {
-  const urls = {},
+  const rock = {},
+    water = {},
+    tree = {},
     files = [];
   for (const name of (await readdir(join(__dirname, "images", "film")).catch(() => [])).sort()) {
     const bytes = await readFile(join(__dirname, "images", "film", name)),
       hashedName = name.replace(/\.(\w+)$/, `.${sha8(bytes)}.$1`);
-    urls[name] = `/images/film/${hashedName}`;
+    (name.startsWith("rock-") ? rock : name.startsWith("water-") ? water : tree)[name] =
+      `/images/film/${hashedName}`;
     files.push({ hashedName, bytes });
   }
-  return { urls, files };
+  return { rock, water, tree, files };
 }
 
 // The sky's plates, by key (src/scene/cloud-plate.js CLOUD_PLATES restates them).
@@ -207,6 +213,18 @@ async function materialAssetManifest() {
     const hashedName = name.replace(".webp", `.${sha8(bytes)}.webp`);
     urls[name] = `/images/materials/${hashedName}`;
     files.push({ hashedName, bytes });
+  }
+  // The wet plain's pictures, its lift, stones and grass (src/scene/plain-ground.js, plain-shape.js).
+  const plainUrls = {},
+    plainShapeUrls = {},
+    plainNames = ["plain-lift.bin", "plain-props.bin", "plain-props-balanced.bin"];
+  for (const map of ["broad", "near", "tile", "light-broad", "light-near", "mirror"])
+    for (const tier of ["", "-balanced"]) plainNames.push(`plain-${map}${tier}.webp`);
+  for (const name of plainNames) {
+    const bytes = await readFile(join(__dirname, "images", "materials", name)),
+      hashedName = name.replace(/\.(\w+)$/, `.${sha8(bytes)}.$1`);
+    files.push({ hashedName, bytes });
+    (name.endsWith(".bin") ? plainShapeUrls : plainUrls)[name] = `/images/materials/${hashedName}`;
   }
   // The coast's optional maps belong only to their lazy owner, not
   // the entry's slate manifest; revising it never grows that manifest.
@@ -248,7 +266,33 @@ async function materialAssetManifest() {
       coastRockUrls[tier][key] = `/images/materials/${hashedName}`;
     }
   }
-  return { urls, files, ...coast, cloudPlateUrls, coastRockUrls };
+  // The coast's water and beach (src/scene/coast-water.js): one set for both tiers but the falls' picture.
+  const coastWaterUrls = { high: {}, balanced: {} };
+  for (const [key, name, tiers] of [
+    ["flow", "coast-water-flow.webp", ["high"]],
+    ["flow", "coast-water-flow-balanced.webp", ["balanced"]],
+    ...["foot", "foam", "sand", "ground", "lay", "grit"].map((part) => [
+      part,
+      `coast-water-${part}.webp`,
+      ["high", "balanced"],
+    ]),
+    ["beach", "coast-water-beach.bin", ["high", "balanced"]],
+  ]) {
+    const bytes = await readFile(join(__dirname, "images", "materials", name)),
+      hashedName = name.replace(/\.(?=\w+$)/, `.${sha8(bytes)}.`);
+    files.push({ hashedName, bytes });
+    for (const tier of tiers) coastWaterUrls[tier][key] = `/images/materials/${hashedName}`;
+  }
+  return {
+    urls,
+    files,
+    plainUrls,
+    plainShapeUrls,
+    ...coast,
+    cloudPlateUrls,
+    coastRockUrls,
+    coastWaterUrls,
+  };
 }
 
 // The opening's paper (images/paper/paper-*.webp, a CC0 scan's detail and height) is
@@ -368,10 +412,15 @@ async function buildScriptBundle(
       ? {
           __BABEL_ARCHITECTURE_URLS__: JSON.stringify(JSON.stringify(urls)),
           __BABEL_MATERIAL_URLS__: JSON.stringify(JSON.stringify(materials.urls)),
+          __BABEL_PLAIN_URLS__: JSON.stringify(JSON.stringify(materials.plainUrls)),
+          __BABEL_PLAIN_SHAPE_URLS__: JSON.stringify(JSON.stringify(materials.plainShapeUrls)),
           __BABEL_COAST_MATERIAL_URL__: JSON.stringify(materials.coastUrl),
           __BABEL_COAST_ROCK_URLS__: JSON.stringify(JSON.stringify(materials.coastRockUrls)),
+          __BABEL_COAST_WATER_URLS__: JSON.stringify(JSON.stringify(materials.coastWaterUrls)),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
-          __BABEL_FILM_URLS__: JSON.stringify(JSON.stringify(film.urls)),
+          __BABEL_FILM_ROCK_URLS__: JSON.stringify(JSON.stringify(film.rock)),
+          __BABEL_FILM_WATER_URLS__: JSON.stringify(JSON.stringify(film.water)),
+          __BABEL_FILM_TREE_URLS__: JSON.stringify(JSON.stringify(film.tree)),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
         }
       : {

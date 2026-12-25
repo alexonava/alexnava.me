@@ -40,7 +40,7 @@ const distDir = path.join(bundleScratch, "dist");
 
 const scriptsDir = path.join(distDir, "scripts");
 
-// Every model the live scene loads, and the slate maps each tier requests.
+// Every model the live scene loads, and the ground's files each tier requests.
 const ROLES = [
   "tree",
   "lantern",
@@ -51,8 +51,7 @@ const ROLES = [
   "mountain-summit",
 ];
 
-// The slate maps each tier requests: the close soil's grit, relief and roughness on high
-// alone (phones and laptops take the lite ground, which has no close soil).
+// The slate preset's maps: published and named by the entry, though no shot asks for them.
 const slateMaps = (tier) =>
   tier === "high"
     ? [
@@ -64,6 +63,15 @@ const slateMaps = (tier) =>
         "slate-soil-roughness-512.webp",
       ]
     : ["slate-color-512.webp", "slate-normal-512.webp", "slate-detail-512.webp"];
+
+// The wet plain's pictures and files each tier requests.
+const plainFiles = (tier) => [
+  ...["broad", "near", "tile", "light-broad", "light-near", "mirror"].map(
+    (map) => `plain-${map}${tier === "high" ? "" : "-balanced"}.webp`,
+  ),
+  "plain-lift.bin",
+  `plain-props${tier === "high" ? "" : "-balanced"}.bin`,
+];
 
 after(async () => {
   assert.equal(path.dirname(path.resolve(bundleScratch)), scratchRoot);
@@ -187,11 +195,12 @@ test("scene bundle stays under the deferred-payload budget", async () => {
   );
 });
 
-test("model and task preparation, optional effects, the lite ground's noise, October's lightning and the walk are the only lazy chunks, and Three.js ships once", async () => {
+test("model and task preparation, optional effects, the lite ground's noise, October's lightning, the walk and the film level's tree are the only lazy chunks, and Three.js ships once", async () => {
   const { entry, loaded, lazy } = await sceneScripts();
   assert.deepEqual(lazy.map((name) => name.replace(/\.[a-f0-9]{8}\.js$/, "")).sort(), [
     "scene.architecture-prepare",
     "scene.cloud-plate",
+    "scene.film-tree",
     "scene.lantern-flame",
     "scene.lightning",
     "scene.mountain-build",
@@ -303,6 +312,19 @@ test("the walk is a lazy chunk under 16 kB that imports nothing, fetched only on
   assert.ok(kb < 16, `the walk is ${kb.toFixed(1)} kB; budget is 16 kB`);
 });
 
+test("the film level's tree is a small lazy chunk that imports only Three.js", async () => {
+  const { lazy } = await sceneScripts();
+  const filmName = lazy.find((name) => name.startsWith("scene.film-tree."));
+  assert.ok(filmName, "the film tree has its own hashed lazy chunk");
+  const film = await readFile(path.join(scriptsDir, filmName), "utf8");
+  // The breeze and the tone arrive as arguments (film-tree.js createFilmTree()).
+  const { static: imports, dynamic } = chunkImports(film);
+  assert.ok(imports.length <= 1 && imports.every((name) => name.includes("scene.shared.")));
+  assert.deepEqual(dynamic, []);
+  const kb = (await stat(path.join(scriptsDir, filmName))).size / 1024;
+  assert.ok(kb < 12, `the film tree's chunk is ${kb.toFixed(1)} kB; budget is 12 kB`);
+});
+
 test("the film mountains' generator is a lazy chunk that imports only Three.js", async () => {
   const { entry, loaded, lazy } = await sceneScripts();
   const mountainName = lazy.find((name) => name.startsWith("scene.mountain-build."));
@@ -405,7 +427,11 @@ test("Three.js does not leak into the UI bundle", async () => {
   assert.doesNotMatch(text, /gl_Position/, "app bundle contains Three.js GLSL");
 });
 
-test("the scene requests only slate maps and the optional maps in their lazy owners", async () => {
+// The plain's six pictures (plain-ground.js) and its shape files (plain-shape.js).
+const PLAIN_FILE =
+  /^plain-(?:(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?\.webp|(?:lift|props(?:-balanced)?)\.bin)$/;
+
+test("the scene requests only the plain's pictures, the slate maps and the optional maps in their lazy owners", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const scene = await readSceneStatic();
   // The UI requests one map early: the sky plate each tier opens under.
@@ -414,21 +440,27 @@ test("the scene requests only slate maps and the optional maps in their lazy own
     "images/materials/cloud-watch",
     "images/materials/cloud-watch-balanced",
   ]);
-  assert.match(scene, /images\/materials\/slate-/);
+  for (const map of ["broad", "near", "tile", "light-broad", "light-near", "mirror"])
+    for (const tier of ["", "-balanced"])
+      assert.match(scene, new RegExp(`images/materials/plain-${map}${tier}\\.[a-f0-9]{8}\\.webp`));
   const materials = await readdir(path.join(projectRoot, "images", "materials"));
   assert.ok(
     materials.every(
       (name) =>
         name.startsWith("slate-") ||
+        PLAIN_FILE.test(name) ||
         /^(?:coast-(?:detail-256|albedo-512)|cloud-[\w-]+)\.webp$/.test(name) ||
-        /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name),
+        /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name) ||
+        /^coast-water-(?:(?:flow(?:-balanced)?|foot|foam|sand|ground|lay|grit)\.webp|beach\.bin)$/.test(
+          name,
+        ),
     ),
     materials.join(", "),
   );
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:slate-[\w-]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-rock-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
+      /^(?:slate-[\w-]+|plain-[\w-]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
         name,
       ),
     ),
@@ -445,6 +477,14 @@ for (const [file, budget, owner] of [
     [`coast-rock-${tier}-day-hue.webp`, 48 * 1024, "scene.terrain-build."],
   ]),
   ["coast-albedo-512.webp", 96 * 1024, "scene.terrain-build."],
+  ["coast-water-flow.webp", 132 * 1024, "scene.terrain-build."],
+  ["coast-water-flow-balanced.webp", 44 * 1024, "scene.terrain-build."],
+  ["coast-water-foot.webp", 36 * 1024, "scene.terrain-build."],
+  ["coast-water-foam.webp", 32 * 1024, "scene.terrain-build."],
+  ["coast-water-sand.webp", 10 * 1024, "scene.terrain-build."],
+  ["coast-water-ground.webp", 28 * 1024, "scene.terrain-build."],
+  ["coast-water-lay.webp", 8 * 1024, "scene.terrain-build."],
+  ["coast-water-grit.webp", 44 * 1024, "scene.terrain-build."],
   ...["watch", "moon", "broken-coast", "close-up", "root-and-lantern"].flatMap((key) => [
     [`cloud-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
     [`cloud-${key}-balanced.webp`, 224 * 1024, "scene.cloud-plate."],
@@ -473,19 +513,28 @@ for (const [file, budget, owner] of [
     assert.equal(app.includes(opening ? url : file.slice(0, -5)), opening);
   });
 
-test("the film's files are named only in their own lazy chunks, behind the switch", async () => {
-  // The terrain's chunk imports them, one step past what the entry itself imports.
-  const names = await readdir(scriptsDir),
-    owners = names.filter((name) => /^scene\.film-(?:rock|water)\./.test(name)),
-    texts = await Promise.all(owners.map((name) => readFile(path.join(scriptsDir, name), "utf8")));
-  assert.equal(owners.length, 2);
-  for (const text of texts) assert.deepEqual(chunkImports(text).dynamic, []);
-  for (const name of await readdir(path.join(distDir, "images", "film")))
-    assert.ok(
-      texts.some((text) => text.includes(`/images/film/${name}`)),
-      name,
+test("the film's files are named only in their own part's lazy chunk, behind the switch", async () => {
+  const scripts = await readdir(scriptsDir),
+    published = await readdir(path.join(distDir, "images", "film")),
+    owners = [];
+  for (const part of ["rock", "water", "tree"]) {
+    // The terrain's chunk imports the rock's and the water's, one step past what the entry itself imports.
+    const owner = scripts.filter((name) => name.startsWith(`scene.film-${part}.`)),
+      own = published.filter((name) => (/^(?:rock|water)(?=-)/.exec(name)?.[0] ?? "tree") === part);
+    assert.equal(owner.length, 1, part);
+    owners.push(...owner);
+    const text = await readFile(path.join(scriptsDir, owner[0]), "utf8");
+    assert.deepEqual(chunkImports(text).dynamic, []);
+    assert.ok(own.length > 0, part);
+    assert.deepEqual(
+      [...new Set(text.match(/(?<=\/images\/film\/)[\w.-]+/g))]
+        .filter((name) => /\.[a-f0-9]{8}\./.test(name))
+        .sort(),
+      own.sort(),
+      part,
     );
-  for (const name of names.filter((name) => !owners.includes(name)))
+  }
+  for (const name of scripts.filter((name) => !owners.includes(name)))
     assert.doesNotMatch(await readFile(path.join(scriptsDir, name), "utf8"), /images\/film/, name);
 });
 
@@ -779,9 +828,10 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
   // validation stay in the scene bundle.
   assert.doesNotMatch(app, /Invalid architecture GLB header/);
   assert.match(scene, /Invalid architecture GLB header/);
+  const terrain = await readFile(await findHashedScript("scene.terrain-build"), "utf8");
   const hashed = (bytes, name) =>
     name.replace(
-      /\.(glb|webp)$/,
+      /\.(glb|webp|bin)$/,
       `.${createHash("sha256").update(bytes).digest("hex").slice(0, 8)}.$1`,
     );
   for (const tier of ["high", "balanced"]) {
@@ -800,15 +850,19 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
         `the UI names ${published} only to request it early`,
       );
     }
-    for (const file of slateMaps(tier)) {
+    for (const file of [...slateMaps(tier), ...plainFiles(tier)]) {
       const source = await readFile(path.join(projectRoot, "images", "materials", file));
-      assert.equal(source.toString("ascii", 8, 12), "WEBP");
+      // The pictures come with the entry; the shape's gzipped files with the terrain's lazy chunk.
+      const shape = file.endsWith(".bin");
+      if (shape) assert.equal(source.readUInt16BE(0), 0x1f8b, file);
+      else assert.equal(source.toString("ascii", 8, 12), "WEBP");
       const published = hashed(source, file);
       assert.deepEqual(
         await readFile(path.join(distDir, "images", "materials", published)),
         source,
       );
-      assert.ok(loaded.get(entry).includes(`/images/materials/${published}`), published);
+      const owner = shape ? terrain : loaded.get(entry);
+      assert.ok(owner.includes(`/images/materials/${published}`), published);
     }
   }
   // No tier draws a 512 close soil, so the entry names none.
@@ -817,7 +871,7 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
 
 test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
   // A live scene downloads the tree, lantern, both rocks, the three
-  // massifs, the slate maps its tier requests, both optional coastal maps, the coast's stone and five sky plates.
+  // massifs, the wet plain's files,  both optional coastal maps, the coast's stone and five sky plates.
   // Photographic materials have an explicit aggregate allowance; deferring
   // their requests never removes them from this full-scene accounting.
   for (const [tier, budget] of [
@@ -836,13 +890,18 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
       total += size;
     }
     for (const file of [
-      ...slateMaps(tier),
+      ...plainFiles(tier),
       "coast-detail-256.webp",
       `coast-rock-${tier}.bin`,
       ...["coast", "coast-hue", "day", "day-hue"].map(
         (light) => `coast-rock-${tier}-${light}.webp`,
       ),
       "coast-albedo-512.webp",
+      `coast-water-flow${tier === "balanced" ? "-balanced" : ""}.webp`,
+      ...["foot", "foam", "sand", "ground", "lay", "grit"].map(
+        (part) => `coast-water-${part}.webp`,
+      ),
+      "coast-water-beach.bin",
       ...["watch", "moon", "close-up", "root-and-lantern", "broken-coast"].map(
         (key) => `cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
       ),

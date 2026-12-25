@@ -245,9 +245,10 @@ export function fallsGeometryFilm(rise = 0, shape = FALLS_FILM) {
 
 // Rows of the river's own skin that follow the water over the lip, and fade into the falling sheet.
 const PAST = 7;
-// The river's last feet, from the page's own first row over the shelf (body: its points, by rows
-// of `ring`) to the slanted lip and a little past it, in the river's own frame (film-plain.js).
-export function wideLip({ body, across }, { lip, riverAt }, rise = 0, shape = FALLS_FILM) {
+// The river's last feet, from the ground's own last row on the shelf (`start(w)`: x, y, z at w, -1
+// to 1 across the river) to the slanted lip and a little past it, in the river's own frame
+// (film-plain.js).
+export function wideLip(start, { lip, riverAt }, rise = 0, shape = FALLS_FILM) {
   const [columns, rows] = shape.lip,
     end = riverAt(...lip),
     side = riverAt(lip[0] - end.dz * 0.5, lip[1] + end.dx * 0.5).side,
@@ -255,13 +256,15 @@ export function wideLip({ body, across }, { lip, riverAt }, rise = 0, shape = FA
     aRiver = [],
     aFlow = [],
     index = [],
-    over = [];
+    over = [],
+    // The river's own across runs the other way to the lip's where its bank does.
+    [left, right] = [start(-1), start(1)],
+    flip =
+      (right[0] - left[0]) * FORM.across[0] + (right[2] - left[2]) * FORM.across[1] < 0 ? -1 : 1;
   for (let i = 0; i <= columns; i++) {
     const u = i / columns,
       b = mix(FORM.lo, FORM.hi, u),
-      c = u * (across - 1),
-      k = Math.min(Math.floor(c), across - 2),
-      start = [0, 1, 2].map((axis) => mix(body[k * 3 + axis], body[(k + 1) * 3 + axis], c - k)),
+      from = start((2 * u - 1) * flip),
       brink = flight(b, 0),
       depth = table(FORM.depth, b);
     brink[1] += rise;
@@ -270,13 +273,13 @@ export function wideLip({ body, across }, { lip, riverAt }, rise = 0, shape = FA
         past = j > rows ? ((j - rows) / PAST) * 0.24 : 0,
         p = past
           ? flight(b, past).map((v, n) => v + (n === 1 ? rise : 0))
-          : [0, 1, 2].map((n) => mix(start[n], brink[n], n === 1 ? a * a : a)),
+          : [0, 1, 2].map((n) => mix(from[n], brink[n], n === 1 ? a * a : a)),
         off = [p[0] - lip[0], p[2] - lip[1]];
       position.push(...p);
       // Its streams swing round toward the slanted lip: each keeps the place across the river it came from.
       aRiver.push(
         end.s + off[0] * end.dx + off[1] * end.dz,
-        ((start[2] - lip[1]) * end.dx - (start[0] - lip[0]) * end.dz) * side,
+        ((from[2] - lip[1]) * end.dx - (from[0] - lip[0]) * end.dz) * side,
         end.w * 1.25,
         past / 0.24,
       );

@@ -19,8 +19,8 @@ import { packLight, packsBlocks } from "./film-pack.js";
 const NAMES = ["rock-hero", "rock-side"],
   LIGHTS = ["coast", "day"],
   urls =
-    typeof __BABEL_FILM_URLS__ !== "undefined"
-      ? JSON.parse(__BABEL_FILM_URLS__)
+    typeof __BABEL_FILM_ROCK_URLS__ !== "undefined"
+      ? JSON.parse(__BABEL_FILM_ROCK_URLS__)
       : new Proxy({}, { get: (_, file) => `/images/film/${String(file)}` });
 export const FILM_ROCK = Object.freeze({
   timeoutMs: 30000,
@@ -54,6 +54,9 @@ export const FILM_ROCK = Object.freeze({
   // The low blocks at the hero's foot (x, z, radius), how much of that band they are spared, and how
   // much more light their shaded sides take.
   blocks: Object.freeze([113.2, 116.2, 2.6, 0.5, 2.6]),
+  // The smaller of them, before the other (x, z, radius), spared nothing: it stands in shade by this
+  // much, wet to its top, under the thin line of sun its upper edge catches.
+  second: Object.freeze([112.2, 114.9, 1.3, 0.25]),
   // The maps are read a little sharper than their footprint on the face, and a little
   // softer where it turns edge-on, so the sunlit crests never sparkle.
   sharpen: Object.freeze([0.4, -0.5]),
@@ -147,7 +150,7 @@ const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(+va
   vec2 = ([x, z]) => `vec2(${glsl(x)},${glsl(z)})`,
   vec = (values) => `vec3(${values.map(glsl).join(",")})`;
 
-// pars: the page's text guard, mist, noise, coast, swell and spray GLSL (ocean.js lends
+// pars: the page's text guard, mist, noise, coast and swell GLSL (ocean.js lends
 // them, so this chunk restates none); weather: the bay shots' mist at a point.
 export function filmRockFragment({ pars, weather, limit = "" }) {
   const { knee, contrast, exposure, low, air, airColour, airSun, airFoot, band, sharpen } =
@@ -175,6 +178,8 @@ float hs=vW.y-vSeaY;filmTide=filmTideAt(vW.xz);float tidal=step(0.,filmTide.y),s
 // The low blocks at the hero's foot dry off between crests: only their feet stand dark, and the
 // sky's light off the water keeps their sides pale.
 vec2 low=(vW.xz-${vec2(FILM_ROCK.blocks)})*${glsl(1 / FILM_ROCK.blocks[2])};float block=1.-${glsl(FILM_ROCK.blocks[3])}*(1.-smoothstep(.55,1.15,dot(low,low)));
+low=(vW.xz-${vec2(FILM_ROCK.second)})*${glsl(1 / FILM_ROCK.second[2])};float second=1.-smoothstep(.75,1.,dot(low,low));block=mix(block,1.,second);
+c*=1.-${glsl(FILM_ROCK.second[3])}*second*(1.-smoothstep(.06,.3,dot(c,vec3(.2126,.7152,.0722))));
 c*=1.+${glsl(FILM_ROCK.blocks[4])}*(1.-block)*(1.-smoothstep(.06,.3,dot(c,vec3(.2126,.7152,.0722))))*smoothstep(.36,.62,hs);
 if(hs<4.){vec2 sg=seaSurge(vW.xz);float run=mix(.55+1.5*max(sg.x,0.)*smoothstep(0.,.5,sg.y)*exp(-max(sg.y-.6,0.)/2.6),stood+.3,tidal);
 float line=run+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);
@@ -235,7 +240,6 @@ const closeAll = (images) => images.forEach((image) => image?.close?.());
 // loadImage: the coast's bounded picture loader (coast-detail.js), lent by the owner: a
 // lazy chunk that imported it would split it from the terrain's. blocks, wait: see packLight().
 export async function loadFilmRock({
-  tier = "high",
   signal,
   fetcher,
   loadImage,
@@ -244,7 +248,6 @@ export async function loadFilmRock({
   pack = packLight,
 } = {}) {
   const { maxBytes } = FILM_ROCK,
-    end = tier === "high" ? "" : "-1024",
     options = { signal, ...(fetcher ? { fetcher } : {}) },
     picture = (name, limit) =>
       loadImage(urls[name], { ...options, maxBytes: limit, orientation: "from-image" });
@@ -264,8 +267,8 @@ export async function loadFilmRock({
             ),
           ),
           ...LIGHTS.flatMap((light) => [
-            late(images, picture(`${name}-${light}${end}.webp`, maxBytes.light)),
-            late(images, picture(`${name}-${light}-hue${end}.webp`, maxBytes.hue)),
+            late(images, picture(`${name}-${light}.webp`, maxBytes.light)),
+            late(images, picture(`${name}-${light}-hue.webp`, maxBytes.hue)),
           ]),
         ]),
       ),
@@ -305,7 +308,6 @@ async function settled(promises) {
 // stone as well (pageStone: maps() they stand on, swap() to the packed ones), which its cliff
 // still needs: they change over on a cut, and the first ones leave the card.
 export function createFilmRock({
-  tier = "high",
   uniforms,
   glsl: lent,
   layer,
@@ -320,6 +322,7 @@ export function createFilmRock({
   pageStone = null,
   load = loadFilmRock,
   pack = packLight,
+  turn = (job) => job(),
   frame = globalThis.requestAnimationFrame,
 } = {}) {
   let active = false,
@@ -414,12 +417,16 @@ vSlateClip=gl_Position;
     tries++;
     status = "loading";
     const abort = new AbortController(),
-      timer = setTimeout(() => abort.abort(), FILM_ROCK.timeoutMs),
-      current = (pending = { abort }),
+      current = (pending = { abort });
+    // The stacks wait their turn among the film's parts (film-switch.js filmTurn).
+    void turn(() => (pending === current && !disposed ? fetchStones(abort, current) : null));
+  }
+  function fetchStones(abort, current) {
+    const timer = setTimeout(() => abort.abort(), FILM_ROCK.timeoutMs),
       wanted = spare(() => pending === current && !disposed),
       // The time limit is the network's: a page in the background may pack for minutes.
       wait = () => (clearTimeout(timer), wanted());
-    load({ tier, signal: abort.signal, loadImage, blocks, wait })
+    return load({ signal: abort.signal, loadImage, blocks, wait })
       .then(async (rock) => {
         try {
           await send([...rock.stones.flatMap(({ maps }) => Object.values(maps)), rock.shore], wait);
@@ -451,16 +458,17 @@ vSlateClip=gl_Position;
     packing = true;
     const wait = spare(() => !disposed),
       images = Object.fromEntries(Object.entries(from).map(([name, map]) => [name, map.image]));
-    pack(images, { blocks, wait })
-      .then(async (maps) => {
-        try {
-          await send(Object.values(maps), wait);
-          pageMaps = maps;
-        } catch {
-          for (const map of Object.values(maps)) map.dispose();
-        }
-      })
-      .catch(() => {});
+    void turn(() => (disposed ? null : pack(images, { blocks, wait }).then(sendPage))).catch(
+      () => {},
+    );
+    async function sendPage(maps) {
+      try {
+        await send(Object.values(maps), wait);
+        pageMaps = maps;
+      } catch {
+        for (const map of Object.values(maps)) map.dispose();
+      }
+    }
   }
   start();
   return {
