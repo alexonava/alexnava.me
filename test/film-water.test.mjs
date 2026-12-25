@@ -36,17 +36,21 @@ import {
 import { DRAIN, SHEET } from "../src/scene/film-splash-sheet.js";
 import { BEACH, beachFloor, beachGeometry, fromBeach, readBeach } from "../src/scene/film-beach.js";
 import {
+  BLOCKS,
   discharge,
   fallsGeometryFilm,
   flight,
   footGeometry,
   landingLeap,
+  lipBlocks,
+  setBackStone,
   wideLip,
 } from "../src/scene/film-falls.js";
 import { FORM } from "../src/scene/film-falls-form.js";
 import { createMirror, FILM_PLAIN, plainSteps } from "../src/scene/film-plain.js";
+import { unpackFilmRock } from "../src/scene/film-rock.js";
 import { filmPart } from "../src/scene/film-switch.js";
-import { createFalls, createSea, FALLS, filmSeaParts, SEA } from "../src/scene/ocean.js";
+import { createFalls, createSea, FALLS, FILM_TIDE, filmSeaParts, SEA } from "../src/scene/ocean.js";
 import { RIVER_LINE, riverAt } from "../src/scene/terrain-build.js";
 
 const lib = {
@@ -84,7 +88,7 @@ test("the water's maps are the ones its loader asks for, inside its limits", asy
     assert.ok(size <= FILM_WATER.maxBytes, `${name} is ${size} bytes`);
     total += size;
   }
-  // (With its script the water stays inside 2.2 million bytes.)
+  // (With its script, about 130,000 bytes, it stays far inside the 2.6 million allowed.)
   assert.ok(total <= 2_080_000, `the water downloads ${total} bytes`);
 });
 
@@ -268,6 +272,83 @@ test("the falls leave the whole slanted lip and land in the pool the sand holds"
   }
   const foot = footGeometry();
   assert.ok(foot.index.array.every((i) => i < foot.attributes.position.count));
+});
+
+const inFlow = (x, z) =>
+  [FORM.across, FORM.along].map(([dx, dz]) => (x - FORM.lip[0]) * dx + (z - FORM.lip[1]) * dz);
+test("broken stone stands at the lip and the pool's far wall, clear of the falling water", async () => {
+  const file = await readFile(path.join(folder, "rock-side.bin")),
+    rock = await unpackFilmRock(file.buffer.slice(file.byteOffset, file.byteOffset + file.length)),
+    stones = lipBlocks(rock, SEA.level),
+    { position, normal, uv } = stones.attributes;
+  assert.equal(position.count % BLOCKS.stones.length, 0);
+  assert.ok(position.count <= 65535 && stones.index.array.every((i) => i < position.count));
+  for (let i = 0; i < position.count; i++) {
+    const [a, t] = inFlow(position.getX(i), position.getZ(i));
+    assert.ok(a > -11 && a < 5 && t > -8 && t < 4, `a stone at ${a}, ${t}`);
+    assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-4);
+  }
+  assert.equal(uv.normalized, rock.attributes.uv.normalized);
+  // Water of any depth falls clear of them; only its last drops wet the block's side.
+  for (let b = FORM.wet[0]; b < FORM.wet[1]; b += 0.25) {
+    if (discharge(b) < 0.08) continue;
+    for (let age = 0.05; age < FORM.fall; age += 0.1) {
+      const [x, y, z] = flight(b, age),
+        h = y - FORM.sea + SEA.level;
+      let near = Infinity;
+      for (let i = 0; i < position.count; i++)
+        near = Math.min(
+          near,
+          Math.hypot(position.getX(i) - x, position.getY(i) - h, position.getZ(i) - z),
+        );
+      assert.ok(near > 0.4, `the water at ${b} passes ${near} from a stone`);
+    }
+  }
+});
+
+test("the cliff clears the falls for as long as they stand, and gets every point back", () => {
+  const points = [];
+  for (let a = -9; a <= 9; a += 0.5)
+    for (let t = -9; t <= 9; t += 0.5)
+      for (let h = -4; h <= 16; h += 1)
+        points.push(
+          FORM.lip[0] + FORM.across[0] * a + FORM.along[0] * t,
+          SEA.level + h,
+          FORM.lip[1] + FORM.across[1] * a + FORM.along[1] * t,
+        );
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(points), 3));
+  const { array } = geometry.attributes.position,
+    before = array.slice(),
+    undo = setBackStone(geometry, SEA.level);
+  assert.ok(undo.moved > 0);
+  for (let i = 0; i < array.length; i += 3) {
+    const [a, t] = inFlow(before[i], before[i + 2]),
+      [, now] = inFlow(array[i], array[i + 2]),
+      moved = Math.hypot(array[i] - before[i], array[i + 2] - before[i + 2]);
+    assert.equal(array[i + 1], before[i + 1]);
+    if (moved) assert.ok(a > -7.01 && a < 6.01 && t > -7.01 && t < 6.01, `${a}, ${t} moved`);
+    // What comes forward is the foot of the wall alone, under the falling water.
+    if (now > t + 0.01) assert.ok(before[i + 1] - SEA.level < 3.7, "only the wall's foot");
+  }
+  undo();
+  assert.deepEqual(array, before);
+});
+
+test("the stone reads the water's level from the bay's own square", () => {
+  assert.deepEqual([...FILM_TIDE.box], [...BAY.box]);
+  assert.equal(
+    FILM_TIDE.uniforms.filmBayOn.value,
+    0,
+    "the page's own swell until the water stands",
+  );
+});
+
+test("the beach's mirror stays low and its sand keeps its slopes", () => {
+  // (Steeper slopes than the map holds would cut its ripples flat: sand-r2's reach 168.)
+  assert.ok(BEACH.sloped["beach-ground"][0] >= 168);
+  assert.ok(BEACH.gleam.every((share) => share > 0 && share <= 0.35));
+  assert.ok(BEACH.shine <= 0.2);
 });
 
 test("the shore's skin keeps the ground's own points and knows the river on each", () => {
