@@ -300,7 +300,7 @@ vec4 cz=texture2D(wSlopeC,(q+seaKey.xz*D*.6)/4.1+vec2(seaTime*.011,0.));float ne
 vec3 absorb=exp(-(D+.05)*(1.+run*run*.6)*vec3(.46,.37,.66));
 float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,P,sky,lampOn);down=mix(k,vec3(dot(k,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75*coastStudy)*net;}
 // (Under a low eye the bed is lost, and the sand at its edge is dark with water.)
-vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,mix(.30,.9,day),coastStudy*(1.-smoothstep(.2,.6,E.y)))+mix(vec3(.030,.035,.021),vec3(.019,.012,.019),low_)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
+vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,mix(.30,1.25,day),coastStudy*(1.-smoothstep(.2,.6,E.y)))+mix(vec3(.030,.035,.021),vec3(.019,.012,.019),low_)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
 // (Beside the falls its bed is the brown of the rock it runs over.)
 body*=mix(vec3(1.),vec3(1.26,.92,.88)*mix(1.,.55,smoothstep(.12,.8,D)),low_*day);
 vec3 refl=mirrored(normalize(R),.10+1.1*s);
@@ -311,8 +311,8 @@ vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722
 // crests that lean to it under the low sun, slate under the higher one, and near black behind them.)
 vec3 seen=refl*F*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy);
 if(low_>0.){float rY=dot(refl,vec3(.2126,.7152,.0722))*F,patch_=mix(.35,1.2,smoothstep(.28,.68,seaNoise(vec2(along*.35-seaTime*.6,over_*.9))));
-vec3 crest=mix(vec3(1.66,.91,.62)*2.8,vec3(1.05,.99,.98)*.95,day)*patch_,dim=mix(vec3(.135,.10,.135),vec3(.36,.335,.385),day);
-vec3 q_=rY*mix(crest,dim,smoothstep(mix(.10,-.02,day),mix(.46,.40,day),R.y));float qY=dot(q_,vec3(.2126,.7152,.0722)),qk=mix(.15,.30,day);q_*=qk*(1.-exp(-qY/qk))/max(qY,1e-5);seen=mix(seen,q_,low_);
+vec3 crest=mix(vec3(1.66,.91,.62)*2.8,vec3(1.10,.99,.92)*1.5,day)*patch_,dim=mix(vec3(.135,.10,.135),vec3(.70,.62,.66),day);
+vec3 q_=rY*mix(crest,dim,smoothstep(mix(.10,-.02,day),mix(.46,.40,day),R.y));float qY=dot(q_,vec3(.2126,.7152,.0722)),qk=mix(.15,.42,day);q_*=qk*(1.-exp(-qY/qk))/max(qY,1e-5);seen=mix(seen,q_,low_);
 glit*=1.-low_;}
 c=body*(1.-F)+(seen+glit)*(1.-.35*b);
 // Foam: threads the current draws out, gathered in its slack lines, by the stones and in the rapid.
