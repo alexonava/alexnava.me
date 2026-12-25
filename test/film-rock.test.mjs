@@ -173,7 +173,7 @@ test("the stacks' script and files both wait for the opening's end", async () =>
   assert.equal(source.split('import("./film-rock.js")').length, 2);
   assert.match(source, /const fetchFilm = \(\) => void import\("\.\/film-rock\.js"\)/);
   assert.match(source, /const filmed = filmPart\("rock"\);/);
-  assert.match(source, /filmed \? afterOpening\(fetchFilm, \(\) => openingOver\(/);
+  assert.match(source, /filmed \? afterOpening\( ?fetchFilm, \(\) => rock\.ready && openingOver\(/);
   assert.equal(source.split("fetchFilm").length, 3, "nothing else fetches them");
 });
 
@@ -226,6 +226,40 @@ test("on a coast shot a cut or a jump of the eye lets the stacks land", async ()
     assert.equal(r.owner.take({ eye: [0, 0, 0], ...move }), true);
     r.owner.dispose();
   }
+});
+
+test("the stacks wait for their program to link before they can land", async () => {
+  let done;
+  const targets = [],
+    r = rig({
+      rendering: {
+        camera: "camera",
+        homeScene: "scene",
+        composer: { readBuffer: "buffer" },
+        compilePrograms: (renderer, batch, camera, scene, valid) => {
+          assert.deepEqual(
+            [batch.children.length, camera, scene, valid()],
+            [2, "camera", "scene", true],
+          );
+          return new Promise((resolve) => (done = resolve));
+        },
+        renderer: {
+          extensions: { has: () => true },
+          getRenderTarget: () => null,
+          setRenderTarget: (target) => targets.push(target),
+          initTexture() {},
+        },
+      },
+    });
+  r.owner.setActive(true);
+  await settle();
+  assert.deepEqual([r.owner.status, targets], ["loading", ["buffer", null]]);
+  assert.equal(r.owner.take({ cut: true }), false);
+  done(true);
+  await settle();
+  assert.equal(r.owner.take({ cut: true }), true);
+  assert.equal(r.parent.children.length, 2);
+  r.owner.dispose();
 });
 
 test("a load that fails is tried once more, then the page's stacks stand for good", async () => {

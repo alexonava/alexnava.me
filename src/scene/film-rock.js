@@ -1,6 +1,7 @@
 import {
   BufferAttribute,
   BufferGeometry,
+  Group,
   LinearFilter,
   Mesh,
   NoColorSpace,
@@ -23,6 +24,7 @@ const NAMES = ["rock-hero", "rock-side"],
       : new Proxy({}, { get: (_, file) => `/images/film/${String(file)}` });
 export const FILM_ROCK = Object.freeze({
   timeoutMs: 30000,
+  linkMs: 60000,
   maxBytes: Object.freeze({
     mesh: 560 * 1024,
     light: 1900 * 1024,
@@ -317,6 +319,7 @@ export function createFilmRock({
     owned = null,
     status = "waiting",
     last = null,
+    stones = [],
     pageMaps = null,
     packing = false,
     swapped = false;
@@ -377,6 +380,23 @@ vSlateClip=gl_Position;
     });
     return mesh;
   }
+  // Its program links beside the page's frames, never in the draw of the cut that shows it.
+  async function link(built, valid) {
+    const { renderer, compilePrograms, camera, homeScene, composer } = rendering ?? {};
+    if (!compilePrograms || !renderer.extensions?.has?.("KHR_parallel_shader_compile")) return;
+    const batch = new Group().add(...built),
+      previous = renderer.getRenderTarget();
+    let linked = null;
+    try {
+      // Against the composer's target, whose program keys the scene's own pass uses.
+      renderer.setRenderTarget(composer?.readBuffer ?? null);
+      linked = compilePrograms(renderer, batch, camera, homeScene, valid, FILM_ROCK.linkMs);
+    } finally {
+      renderer.setRenderTarget(previous);
+      batch.remove(...built);
+    }
+    await linked;
+  }
   function start() {
     if (disposed || withdrawn || pending || owned || tries >= 2) return;
     tries++;
@@ -395,6 +415,13 @@ vSlateClip=gl_Position;
           release(rock);
           throw error;
         }
+        const built = rock.stones.map(stoneMesh);
+        await link(built, () => pending === current && !disposed);
+        if (pending !== current || disposed) {
+          for (const { material } of built) material.dispose();
+          return release(rock);
+        }
+        stones = built;
         owned = rock;
         status = "ready";
       })
@@ -451,7 +478,7 @@ vSlateClip=gl_Position;
       packPage();
       const unseen = !(mood.value > 0.5) || cut || jumped;
       if (landed || disposed || !active || !owned || !unseen) return false;
-      owned.stones.forEach((stone, k) => meshes.push(stoneMesh(stone, k)));
+      meshes.push(...stones.splice(0));
       parent.add(...meshes);
       landed = true;
       status = "landed";
@@ -463,7 +490,7 @@ vSlateClip=gl_Position;
       disposed = true;
       pending?.abort.abort();
       pending = null;
-      for (const mesh of meshes.splice(0)) {
+      for (const mesh of [...stones.splice(0), ...meshes.splice(0)]) {
         mesh.removeFromParent();
         mesh.material.dispose();
       }

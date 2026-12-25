@@ -1493,7 +1493,8 @@ vSlateClip=gl_Position;
     },
   });
   // The film's own stacks, behind the page's switch: their module, meshes and maps are
-  // fetched only with it on and once the opening is over, whatever shot is on (the shore may
+  // fetched only with it on, once the opening is over and the page's own stone is here (on a slow
+  // line they would hold it up, and the tour its coast), whatever shot is on (the shore may
   // not be drawn for another twenty seconds), and stand in the coast's shots (film-rock.js).
   let film = null,
     filmActive = false,
@@ -1547,7 +1548,10 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
       })
       .catch(() => {});
   const callOff = filmed
-    ? afterOpening(fetchFilm, () => openingOver(rendering?.renderer?.domElement?.parentNode))
+    ? afterOpening(
+        fetchFilm,
+        () => rock.ready && openingOver(rendering?.renderer?.domElement?.parentNode),
+      )
     : null;
   return {
     mesh,
