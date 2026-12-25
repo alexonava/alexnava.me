@@ -111,6 +111,9 @@ test("the plain owns the ground's light in both programs, and leaves the coast i
       // What stands on the plain is mirrored about the plain's height on this screen, which its shape moves.
       "h.y+plainRise",
       "-plainRise",
+      // Its far edge keeps its own tone, and no face turned from the lens mirrors more than level water does.
+      "earthHorizon *= (1.-plainW)*smoothstep(",
+      "max(dot(plW,plV),plV.y)",
       "smoothstep(.015,.12,plPm)",
     ])
       assert.ok(code.includes(term), term);

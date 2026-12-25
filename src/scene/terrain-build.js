@@ -5,7 +5,6 @@ import {
   SEA,
   coastDistance,
   coastLand,
-  coastPlane,
   COAST,
   COAST_PACE,
   COAST_SHOTS,
@@ -4717,8 +4716,8 @@ export function settleRoots(
   };
   // The sea, the cliffs and the falls (ocean.js) meet the terrain's fault: their
   // programs link with the slate's shading (link()) and they land with it
-  // (commit(), unseen), the ranges past the fault sinking then
-  // (hill-silhouette.js SEA_SINK); all of it goes with the terrain.
+  // (commit(), unseen), the far plain stopping at the fault then
+  // (hill-silhouette.js OPEN_SEA); all of it goes with the terrain.
   const seaClock = dripClock(SEA_TIME, motionHeld(), pace),
     drop = riverFalls(RIVER_LINE),
     seaside = lib && rendering?.homeScene && ground.parent;
@@ -4796,8 +4795,7 @@ export function settleRoots(
       part.setActive?.(true);
     }
     landShots();
-    const sink = lib.SEA_SINK?.value;
-    if (sink) [sink.x, sink.y, sink.z, sink.w] = [...coastPlane(), 1];
+    if (lib.OPEN_SEA) lib.OPEN_SEA.value = 1;
     if (globalThis.BabelSite?.sceneDebug) globalThis.BabelSite.sceneDebug.sea = "ready";
   };
   height.setActive = (next) => {
@@ -4814,7 +4812,7 @@ export function settleRoots(
     }
     for (const shot of coastShots)
       if (shotList.includes(shot)) shotList.splice(shotList.indexOf(shot), 1);
-    if (lib?.SEA_SINK) lib.SEA_SINK.value.w = 0;
+    if (lib?.OPEN_SEA) lib.OPEN_SEA.value = 0;
     if (globalThis.BabelSite?.sceneDebug) delete globalThis.BabelSite.sceneDebug.sea;
     if (material.userData.slateRoot === shadeGround) {
       delete material.userData.slateRoot;

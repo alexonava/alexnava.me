@@ -69,7 +69,7 @@ export function isFingerprintedSource(file) {
   return (
     /^fonts\/[^/]+\.woff2$/.test(path) ||
     /^images\/architecture\/[^/]+\.glb$/.test(path) ||
-    /^images\/materials\/(?:slate-[^/]+|plain-(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.(?:webp|bin)$/.test(
+    /^images\/materials\/(?:slate-[^/]+|plain-(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?|coast-detail-256|coast-albedo-512|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.(?:webp|bin)$/.test(
       path,
     ) ||
     /^images\/materials\/plain-(?:lift|props(?:-balanced)?)\.bin$/.test(path) ||
@@ -135,15 +135,7 @@ async function architectureAssetManifest() {
   for (const tier of ["high", "balanced"]) {
     urls[tier] = {};
     sizes[tier] = {};
-    for (const role of [
-      "tree",
-      "lantern",
-      "lichen-rock",
-      "weathered-stone",
-      "mountain-ridge",
-      "mountain-spine",
-      "mountain-summit",
-    ]) {
+    for (const role of ["tree", "lantern", "lichen-rock", "weathered-stone"]) {
       const name = role + "-" + tier + ".glb";
       const bytes = await readFile(join(__dirname, "images", "architecture", name));
       const hashedName = name.replace(".glb", "." + sha8(bytes) + ".glb");
@@ -219,15 +211,19 @@ async function materialAssetManifest() {
     files.push({ hashedName, bytes });
     coast[key] = `/images/materials/${hashedName}`;
   }
-  const cloudPlateUrls = {};
+  // The sky's plates and the mountain ranges' strip (src/scene/hill-silhouette.js), by tier.
+  const cloudPlateUrls = {},
+    rangeUrls = {};
   for (const tier of ["high", "balanced"]) {
     cloudPlateUrls[tier] = {};
-    for (const key of CLOUD_PLATE_KEYS) {
-      const name = `cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
+    for (const key of [...CLOUD_PLATE_KEYS, "ranges"]) {
+      const name = `${key === "ranges" ? key : `cloud-${key}`}${tier === "balanced" ? "-balanced" : ""}.webp`,
         bytes = await readFile(join(__dirname, "images", "materials", name)),
-        hashedName = name.replace(".webp", `.${sha8(bytes)}.webp`);
+        hashedName = name.replace(".webp", `.${sha8(bytes)}.webp`),
+        url = `/images/materials/${hashedName}`;
       files.push({ hashedName, bytes });
-      cloudPlateUrls[tier][key] = `/images/materials/${hashedName}`;
+      if (key === "ranges") rangeUrls[tier] = url;
+      else cloudPlateUrls[tier][key] = url;
     }
   }
   // The coast's stone (src/scene/coast-rock.js): each tier's mesh and its two lights.
@@ -273,6 +269,8 @@ async function materialAssetManifest() {
     plainShapeUrls,
     ...coast,
     cloudPlateUrls,
+    cloudPlateUrls,
+    rangeUrls,
     coastRockUrls,
     coastWaterUrls,
   };
@@ -327,6 +325,12 @@ function fingerprintChunks({ basename, entry: source }, { metafile, outputFiles 
     for (const { path: dependency, kind, external } of meta.imports) {
       if (external) throw new Error(`${key} imports external ${dependency}`);
       const chunk = visit(dependency);
+      // esbuild lists a chunk once for each module that imports it; one pass renames them all.
+      const known = imports.find((other) => other.chunk === chunk);
+      if (known) {
+        known.lazy &&= kind === "dynamic-import";
+        continue;
+      }
       const from = dependency.split("/").pop();
       let replaced = 0;
       for (const quote of ['"', "'", "`"]) {
@@ -402,6 +406,7 @@ async function buildScriptBundle(
           __BABEL_COAST_WATER_URLS__: JSON.stringify(JSON.stringify(materials.coastWaterUrls)),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
+          __BABEL_RANGE_URLS__: JSON.stringify(JSON.stringify(materials.rangeUrls)),
         }
       : {
           __BABEL_ARCHITECTURE_PREFETCH_URLS__: JSON.stringify(

@@ -285,14 +285,14 @@ test("the first frame and reveal wait for the complete opening and linked shader
   assert.match(index, /warmGround = \(\) => canvasShown \|\| warmShaders\("ground"\);/);
 });
 
-test("the hidden canvas idles until the reveal, which marks it and lets the rocks load", () => {
+test("the hidden canvas idles until the reveal, which marks it and lets the ranges and rocks load", () => {
   assert.match(
     index,
     /container\?\.classList\.toggle\("is-ready", sceneShown\);[^]*?frameScheduler\?\.setStill\(!sceneShown && !presentingOpening,?\);/,
   );
   assert.match(
     index,
-    /if \(sceneShown && !canvasShown\) \{ markScene\("reveal"\); revealTime = elapsedTime; cameraTour\?\.reset\(\); stopOpeningPreparation\(\); rockScatter\.setRevealed\(\); atmosphereSystem\.setRevealed\(\); groundTextures\.update\?\.\(\{ revealed: true \}\); openingBackgroundStarted = true;[^]*?deferredWarmups\.clear\(\); \}/,
+    /if \(sceneShown && !canvasShown\) \{ markScene\("reveal"\); revealTime = elapsedTime; cameraTour\?\.reset\(\); stopOpeningPreparation\(\); hillSilhouette\.setRevealed\(\); rockScatter\.setRevealed\(\); atmosphereSystem\.setRevealed\(\); groundTextures\.update\?\.\(\{ revealed: true \}\); openingBackgroundStarted = true;[^]*?deferredWarmups\.clear\(\); \}/,
   );
 });
 
@@ -455,7 +455,6 @@ test("the walk holds the tour, drives the camera between its cuts, and lands con
     index,
     /const liveView = \{ get running\(\) \{ return walk\?\.holdsTour === true \|\| cameraTour\?\.running === true; \}, get transition\(\) \{ return walk\?\.transition \?\? cameraTour\?\.transition \?\? TOUR_IDLE; \}, get waiting\(\) \{ return walk\?\.holdsTour !== true && cameraTour\?\.waiting === true; \} \};/,
   );
-  assert.match(index, /createHillSilhouette\(\{[^}]*tour: liveView,/);
   assert.match(index, /held: walk\?\.holdsTour === true, cutReady:/);
   assert.match(
     index,

@@ -292,6 +292,7 @@ test("the byte tables in Assets match the files they list", () => {
       "## Coast stone",
       "## Coast water",
       "## The sky's plates",
+      "## The mountain ranges",
     ].flatMap((heading) => {
       const [table] = tables(section(markdown, heading)),
         tierColumn = table.header.indexOf("Tier");

@@ -29,19 +29,11 @@ import {
 } from "three";
 import { measureScene, sceneNow } from "./perf-marks.js";
 
-// The tree and optional lantern, the film's scattered rocks (rock-scatter.js)
-// and its massifs (hill-silhouette.js) load through one manifest. The watch,
+// The tree and optional lantern and the film's scattered rocks (rock-scatter.js)
+// load through one manifest. The watch,
 // the sky over the terrace, loads no model: its channel waits on the scene's
 // stage (`stage`) and commits as a model's does.
-const ROLES = [
-  "tree",
-  "lantern",
-  "lichen-rock",
-  "weathered-stone",
-  "mountain-ridge",
-  "mountain-spine",
-  "mountain-summit",
-];
+const ROLES = ["tree", "lantern", "lichen-rock", "weathered-stone"];
 export const ARCHITECTURE_ASSET_BUDGETS = Object.freeze({
   high: 6 * 1024 * 1024,
   balanced: 3 * 1024 * 1024,

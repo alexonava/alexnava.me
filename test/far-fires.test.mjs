@@ -25,7 +25,6 @@ import {
   kelvinColor,
 } from "../src/scene/far-fires.js";
 import { RANGE_MIST, RANGE_MIST_SHAPE, TERRAIN_EDGE } from "../src/scene/hill-silhouette.js";
-import { RANGE_LAYERS, MOUNTAINS } from "../src/scene/mountain-build.js";
 import { foothillHeight } from "../src/scene/terrain-build.js";
 import { createSlateContacts, TERRAIN_BASE } from "../src/scene/mud-ground.js";
 import { MIST_KEEP, MIST_PARS, MIST_UNIFORMS, mistOn } from "../src/scene/drifting-mist.js";
@@ -142,16 +141,10 @@ test("far fires draw in front of the ranges and behind every nearer surface", ()
   const world = source("src/scene/world.js"),
     near = Number(world.match(/CAMERA_NEAR: ([\d.]+)/)[1]),
     far = Number(world.match(/CAMERA_FAR: ([\d.]+)/)[1]);
-  // Perspective NDC depth, and the ranges' compressed depth (hill-silhouette.js:
-  // gl_Position.z mixed .8 toward w).
+  // Perspective NDC depth; the ranges stand on the far plane, at 1 (hill-silhouette.js).
   const ndc = (d) => (far + near) / (far - near) - (2 * far * near) / ((far - near) * d);
-  const ranges = (d) => 0.2 * ndc(d) + 0.8;
-  assert.match(
-    flat(source("src/scene/hill-silhouette.js")),
-    /gl_Position\.z=mix\(gl_Position\.z,gl_Position\.w,\.8\);/,
-  );
-  const nearest = Math.min(RANGE_LAYERS[0][0], ...MOUNTAINS.radii.map((r) => r * 0.85));
-  assert.ok(ndc(FAR_FIRES.haze.draw) < ranges(nearest), "in front of the nearest range");
+  assert.match(flat(source("src/scene/hill-silhouette.js")), /gl_Position\.z=gl_Position\.w;/);
+  assert.ok(ndc(FAR_FIRES.haze.draw) < 1, "in front of the ranges");
   assert.ok(FAR_FIRES.haze.draw < far);
   // Beyond the terrain's edge every fire is at least the draw distance away from
   // a lens inside the estate's reach, so terrain nearer than it still hides it.
@@ -209,17 +202,17 @@ test("the fires' cores stay under the bloom's threshold, and the air reddens and
     source("src/scene/postprocess.js"),
     /BLOOM_LIGHTS = Object\.freeze\(\{ threshold: 0\.9,[\s\S]+new UnrealBloomPass\(size, 0\.18, 0\.45, BLOOM_LIGHTS\.threshold\)/,
   );
-  const { peak, edge, air } = FAR_FIRES.light;
+  const { peak, edge, air, land } = FAR_FIRES.light;
   // Core and halo at the flicker's crest reach at most `peak`, and with the air
   // behind them at most `edge`, under the threshold: over the measured air the
   // ceiling is `peak` itself (edge - peak is that air), and where a lit bank of
-  // the drifting mist lifts the air further (mistOver over the plain's own air),
-  // the ceiling drops with it.
+  // the drifting mist lifts the air further (mistOver over the plain's own air), or the
+  // ranges' feet stand behind it (`land`, from eye level up), the ceiling drops with it.
   assert.ok(peak + MEASURED_AIR < 0.9 && edge < 0.9);
-  assert.ok(edge - peak >= MEASURED_AIR - 1e-9 && air < MEASURED_AIR);
+  assert.ok(edge - peak >= MEASURED_AIR - 1e-9 && air < MEASURED_AIR && land > MEASURED_AIR);
   assert.match(
     vertexShader,
-    /float peak=dot\(vCore\+vHalo,vec3\(\.2126,\.7152,\.0722\)\)\*1\.22;\s*float room=min\(0\.55,0\.85-dot\(mistOver\(vec3\(0\.2\),cameraPosition\+e\),vec3\(\.2126,\.7152,\.0722\)\)\);\s*float cap=min\(1\.,max\(room,0\.\)\/max\(peak,1e-4\)\)\*f\*veil;\s*vCore\*=cap;\s*vHalo\*=cap;/,
+    /float peak=dot\(vCore\+vHalo,vec3\(\.2126,\.7152,\.0722\)\)\*1\.22;\s*vec3 behind=vec3\(mix\(0\.2,0\.45,smoothstep\(-\.01,0\.,slope\)\)\);\s*float room=min\(0\.55,0\.85-dot\(mistOver\(behind,cameraPosition\+e\),vec3\(\.2126,\.7152,\.0722\)\)\);\s*float cap=min\(1\.,max\(room,0\.\)\/max\(peak,1e-4\)\)\*f\*veil;\s*vCore\*=cap;\s*vHalo\*=cap;/,
   );
   // The owner's brighter pick (2026-10-09): bigger, hotter cores and halos.
   assert.deepEqual([FAR_FIRES.light.core, FAR_FIRES.light.halo, peak], [3.8, 0.6, 0.55]);

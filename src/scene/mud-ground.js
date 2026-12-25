@@ -1770,7 +1770,7 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
         )
         // In place of the scene fog the slate's far edge (and the plain past 230
         // units of view depth) darkens toward the far plain's air, the shared
-        // slate lifted by HORIZON_AIR.ground, where the ranges' body below eye
+        // slate lifted by HORIZON_AIR.ground, where the far plain below eye
         // level meets it. It never lightens: slate already darker keeps its tone,
         // so the edge cannot rise through the grade's cel step into a pale rim.
         .replace(

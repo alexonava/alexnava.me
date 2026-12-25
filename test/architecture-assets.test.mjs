@@ -926,15 +926,7 @@ test("the loading line counts the loader's own request once and never re-wraps a
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // Every model the live scene loads, and the slate maps each tier requests.
-const ROLES = [
-  "tree",
-  "lantern",
-  "lichen-rock",
-  "weathered-stone",
-  "mountain-ridge",
-  "mountain-spine",
-  "mountain-summit",
-];
+const ROLES = ["tree", "lantern", "lichen-rock", "weathered-stone"];
 
 test("every delivered model is one self-contained, static, triangle mesh", async () => {
   const delivered = await readdir(path.join(projectRoot, "images", "architecture"));
@@ -959,11 +951,7 @@ test("every delivered model is one self-contained, static, triangle mesh", async
       assert.equal(gltf.animations?.length || 0, 0);
       const primitive = gltf.meshes[0].primitives[0];
       assert.equal(primitive.mode ?? 4, 4, "triangle topology required");
-      // The massifs shade from their object-space normal maps alone.
-      const semantics = role.startsWith("mountain-")
-        ? ["POSITION", "TEXCOORD_0"]
-        : ["POSITION", "NORMAL", "TEXCOORD_0"];
-      for (const semantic of semantics)
+      for (const semantic of ["POSITION", "NORMAL", "TEXCOORD_0"])
         assert.ok(Number.isInteger(primitive.attributes[semantic]), `${name} ${semantic}`);
     }
   }

@@ -17,10 +17,6 @@ export const FILM_LIGHT = Object.freeze({
   sky: Object.freeze([0.42, 0.48, 0.72]),
   ground: Object.freeze([0.42, 0.3, 0.2]),
   haze: Object.freeze([0.4, 0.34, 0.36]),
-  // The ranges keep the night's brightness of key (2.4 of the moon's, 2.2 of this warmer light) and sky light (0.55) in the low sun's
-  // colour, so their haze still orders them by distance below the sky (hill-silhouette.js).
-  rangeKey: 2.2,
-  rangeSky: 0.55,
   candle: Object.freeze([1, 0.58, 0.24]),
 });
 

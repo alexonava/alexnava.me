@@ -112,8 +112,8 @@ has a separate occlusion map. Scripts, reports and QA renders are in
 
 ## Real mountains (elevation data)
 
-The film's mountains in `images/architecture/{mountain-ridge,mountain-spine,mountain-summit}-{high,balanced}.glb`
-are three real Alpine massifs, the owner's choice of 2026-10-19 ("real terrain")
+The film's mountains, `images/materials/ranges.webp` and `ranges-balanced.webp`,
+show three real Alpine massifs, the owner's choice of 2026-10-19 ("real terrain")
 to replace the supplied Meshy models: the Grandes Jorasses' north face (the
 ridge), the Dents du Midi from the north (the spine) and the Weisshorn's east
 face (the summit). Their heights come from Terrain Tiles on the AWS Open Data
@@ -123,18 +123,14 @@ information funded by the European Union (EU-DEM layers), and **SRTM**, data
 available from the U.S. Geological Survey. The full attribution list is
 https://github.com/tilezen/joerd/blob/master/docs/attribution.md.
 
-Each window was resampled in the eye's frame and set on its plain, given ribs
-and couloirs down its fall line below the data's resolution, and given relative
-rock tones and snow by slope, altitude and curvature. Each was scaled
-vertically to its role's height for its width (between 0.91 and 1.3; recorded
-in the GLB's `extras.mountain.terrain`). Then, as before, each was culled in
-Blender to the faces an eye in its viewing envelope can see, collapse-decimated
-to about 3,800 triangles with its skyline weighted, and unwrapped. Its
-object-space normal, albedo, ambient occlusion and snow were baked by Cycles.
-High uses 512px albedo and object normals with a 256px lossless AO/snow mask;
-balanced uses 256px albedo and normals with a 128px mask. The 22 source tiles,
-the scripts, reports and QA renders are in the private
-`Assets/Architecture/mountains-v2` and are not published.
+The massifs stand round the lens as separate bodies of land, several from more than
+one side, some mirrored, each scaled to the skyline the film already had. Their feet
+run down to the shore, and a water-erosion pass cut ribs and couloirs below the
+data's resolution. Blender Cycles path-traced them as the lens sees them, the sun
+and the sky's light apart; the haze and the clouds' display curve were laid on
+after, and the sectors joined into one strip a tier. The 22 source tiles are in the
+private `Assets/Architecture/mountains-v2`; the scripts, records and previews are in
+`Assets/Film standard 20261222/ranges`. Neither is published.
 
 ## The wet plain
 
@@ -223,9 +219,8 @@ source; there is no runtime fetch.
 
 The ring belongs only to the baseline, the scene as it stands before the film
 (both terms are in the [Glossary](GLOSSARY.md)). The film, which starts when
-the watch commits, takes the ring's place at once: it shows an empty stand-in
-until its own ranges (the lazy `src/scene/mountain-build.js` chunk, with the
-massifs) are built, and keeps the stand-in if that chunk fails. The scene is revealed
+the watch commits, takes the ring's place at once: it shows the far plain's air, and the ranges'
+strip over it once that has loaded. The scene is revealed
 only after the watch commits, so visitors never see the ring.
 
 ## Close soil roughness

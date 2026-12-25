@@ -49,7 +49,7 @@ import { SEA_WAVES, waveMotion } from "./sea-waves.js";
 // The owner's pick of 2026-10-17: "as if the earth violently broke open giving
 // way to endless ocean". North-east of the estate the land ends at a fault, a
 // broken line of tall cliffs above an open sea that runs to the horizon (the
-// ranges that stood there sink into it, hill-silhouette.js SEA_SINK). The fault
+// far plain stops there, hill-silhouette.js OPEN_SEA). The fault
 // is one analytic signed distance, positive inland and about one unit per unit
 // across it (coastDistance(), and seaCoast() in GLSL, written from the same
 // terms): the terrain falls away past it (coastLand()), the cliff follows it
@@ -129,9 +129,6 @@ export function coastGlsl() {
   });
   return `float seaCoast(vec2 p){float s=dot(p,${glslVec(TX, TZ)}),${breaks.join(",")},w=${w},dw=${dw};return (${glsl(COAST.offset)}-dot(p,${glslVec(NX, NZ)})+w)/sqrt(1.+dw*dw);}`;
 }
-// The fault as a plane for the ranges (hill-silhouette.js SEA_SINK): the
-// sea's direction and its mean offset.
-export const coastPlane = () => [NX, NZ, COAST.offset];
 
 // The land at the fault. Inland of `drop` the plain is as it was; past it the
 // ground falls straight to `deep` (under the sea, out of sight behind the
@@ -151,8 +148,7 @@ export const landFactor = (d) => smooth(SHORE.shelf, SHORE.shelf + SHORE.hills, 
 
 // The sea. level: its height in the estate's frame (the plain stands at 1.25,
 // so the cliffs rise about 13 above it). radius: the disc's rim about the lens
-// (in front of the ranges' rows, whose depth is pushed to the back, out to
-// about 348; the camera's far plane is 450); rings and segments: its mesh,
+// (the ranges draw behind it, at the camera's far plane, 450); rings and segments: its mesh,
 // spaced geometrically from `first`. swell: [wavelength, amount, heading
 // (degrees)] of the long waves that heave the mesh. chop: the wind's waves, on the normals only,
 // from the wave map (sea-waves.js) laid down several times over ([feet across, slope, heading];
@@ -1140,10 +1136,12 @@ sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));}`;
 
 // A shot's low mist, at a point vW of the cliffs, their stacks or the falls: it lies on the
 // land alone, gone 10 units past the fault, where the coast's own air (coastAir()) takes over.
+// Off the coast's own shots it takes the horizon's light, as the sea behind it and the wet plain before it
+// do (hill-silhouette.js HORIZON_AIR): the mist's own colour drew the shelf as a blue step along the far rim.
 // Needs seaCoast() (coastGlsl()) and the mist's uniforms.
 const landMist = () =>
   `{float ml=length(vW-cameraPosition);
-if(uMist.w>0.)c=mix(c,uMist.rgb,uMist.w*(1.-smoothstep(-2.,10.,-seaCoast(vW.xz)))*smoothstep(55.,190.,ml));}`;
+if(uMist.w>0.)c=mix(c,mix(mix(vec3(dot(seaAir,vec3(.2126,.7152,.0722))),seaAir,${glsl(SEA.air.warmth)}),uMist.rgb,coastStudy),uMist.w*mix(.75,1.,coastStudy)*(1.-smoothstep(-2.,10.,-seaCoast(vW.xz)))*smoothstep(55.,190.,ml));}`;
 
 // Rock under the low evening sun of The falls and Over the fault turns gold, a little darker: the
 // shelf's tops, and the bedrock inland of them (terrain-build.js shadeCoastBedrock()).

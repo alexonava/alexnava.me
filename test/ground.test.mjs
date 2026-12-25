@@ -42,8 +42,6 @@ import {
 import {
   createHillSilhouette,
   HORIZON_AIR,
-  HORIZON_HAZE,
-  HORIZON_SKIRT,
   RANGE_MIST,
   TERRAIN_EDGE,
   TERRAIN_HORIZON,
@@ -1052,18 +1050,20 @@ test("the far plain keeps its own structure: swathes and the slate's far tile af
   material.dispose();
 });
 
-test("the far plain reads as dark air: the slate lifted toward the terrain's edge, above the ground's cel step", () => {
+test("the far plain runs from the horizon's own air to a duller share of it at the terrain's edge, and slate stays above the ground's cel step", () => {
   const slate = TERRAIN_HORIZON.match(/[\d.]+/g)
     .slice(1)
     .map(Number);
   const luma = (gain) => (0.2126 * slate[0] + 0.7152 * slate[1] + 0.0722 * slate[2]) * gain;
-  const { horizon, edge, ground } = HORIZON_AIR;
-  // Past the terrain the bare slate (about 11/255 on screen) would lie darker
-  // than the mountain feet and the lit ground. The air lifts it 1.5 to 2
-  // times, lighter toward the terrain's edge and the lit ground, and stays a
-  // dark slate, far below the night sky at the horizon (luma about .2).
-  assert.ok(1.5 <= horizon && horizon < edge && edge <= 2, JSON.stringify(HORIZON_AIR));
-  assert.ok(luma(edge) < 0.13, `edge air luma ${luma(edge)}`);
+  const { edge, mist, warmth, ground } = HORIZON_AIR;
+  // The wet plain mirrors the evening, so where the terrain ends the far plain is the same air,
+  // duller and greyer, never a slate darker than the sand before it. Bare slate is lifted up to 2 times.
+  assert.ok(0.4 <= edge && edge < 0.8 && 0.3 < warmth && warmth < 1, JSON.stringify(HORIZON_AIR));
+  assert.ok(
+    edge < mist && mist < 1,
+    "the low mist there is a paler share of it, below the horizon's own",
+  );
+  assert.ok(1.5 <= ground && ground <= 2, JSON.stringify(HORIZON_AIR));
   // The slate's far edge only darkens toward its air, which the grade keeps
   // above the cel step: a plain lit above the step never drops through it.
   const graded = (luma(ground) - 0.5) * FILM_CONTRAST + 0.5;
@@ -1072,52 +1072,17 @@ test("the far plain reads as dark air: the slate lifted toward the terrain's edg
 
   const hill = createHillSilhouette({ groundHeight: flat });
   hill.setFilmTreatment(true);
-  const shader = hill.mesh.material.fragmentShader;
+  const { fragmentShader: shader, uniforms } = hill.mesh.material;
   hill.dispose();
-  // The air runs from eye level (0) to where the view meets the terrain's
-  // square edge at the datum (1); the body below eye level eases into it through
-  // a rocky skirt (HORIZON_SKIRT), and the feet haze to it as before.
+  // From eye level (0), in the air the land's feet stand in, to where the view meets the
+  // terrain's square edge at the datum (1).
+  assert.equal(uniforms.uAir, HORIZON_AIR_UNIFORM);
   assert.ok(
     shader.includes(
       `vec2 hz=vL.xz/r, ah=max(abs(hz),1e-4), eq=(${TERRAIN_EDGE}.0-hz/ah*o.xz)/ah;\n` +
-        `vec3 pa=${TERRAIN_HORIZON}*mix(${horizon},${edge},clamp(vL.y/r*min(eq.x,eq.y)/(vL.y-vH),0.,1.));`,
+        `vec3 c=mix(uAir,mix(vec3(dot(uAir,vec3(.2126,.7152,.0722))),uAir,${warmth})*${edge},smoothstep(0.,1.,-slope*min(eq.x,eq.y)/max(vH,.01)));`,
     ),
   );
-  const g = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v)),
-    { waves, lift, tone, fade } = HORIZON_SKIRT,
-    skirtWaves = waves
-      .map(
-        ([frequency, weight, phase, bend, depth]) =>
-          `${g(weight)}*sin(skA*${g(frequency)}${bend ? `+${g(depth)}*sin(skA*${g(bend)})` : ""}${phase ? `+${g(phase)}` : ""})`,
-      )
-      .join("+");
-  assert.ok(
-    shader.includes(
-      `float fh=max(smoothstep(fogNear,fogFar,vD),smoothstep(${HORIZON_HAZE.near}.,${HORIZON_HAZE.far}.,vD));\n` +
-        `{float skE=vL.y/r,skA=atan(vL.z,vL.x),skN=.5+${skirtWaves};c=mix(c,pa*(${g(tone[0])}+${g(tone[1])}*skN),fh*(1.-smoothstep(${g(fade[0])},${g(fade[1])},skE-${g(lift)}*(skN-.5))));}\n` +
-        "c=mix(c,pa,fh*(1.-smoothstep(0.,3.0,vH)*smoothstep(-.05,-.008,vL.y/r)));",
-    ),
-  );
-  // The skirt's waves keep its share within 0..1 along the ring; it rises at
-  // most about a degree and a half above eye level, and well below it the air is whole;
-  // its waves are whole about the ring, so it has no seam.
-  assert.ok(Math.abs(waves.reduce((sum, [, weight]) => sum + weight, 0) - 0.5) < 1e-9);
-  assert.ok(
-    waves.every(
-      ([frequency, , , bend = 0]) => Number.isInteger(frequency) && Number.isInteger(bend),
-    ),
-  );
-  assert.ok(
-    lift / 2 + fade[1] < 0.03,
-    "the skirt stays within about a degree and a half above eye level",
-  );
-  for (const share of [0, 0.5, 1]) {
-    const line = (slope) => 1 - smooth(fade[0], fade[1], slope - lift * (share - 0.5));
-    assert.equal(line(lift / 2 + fade[1] + 0.001), 0);
-    assert.equal(line(fade[0] - lift / 2 - 0.001), 1);
-  }
-  // Its tone stays a dark slate, under the edge air's luma limit at its lightest.
-  assert.ok(luma(edge) * (tone[0] + tone[1]) < 0.17 && tone[0] > 0.5);
 
   // The shader's reach, restated: for cameras about the estate and every
   // azimuth, the slope where it reads 1 is the one that meets the square's
@@ -1130,7 +1095,7 @@ test("the far plain reads as dark air: the slate lifted toward the terrain's edg
       az = Math.max(Math.abs(hz), 1e-4);
     const ex = (TERRAIN_EDGE - (hx / ax) * ox) / ax,
       ez = (TERRAIN_EDGE - (hz / az) * oz) / az;
-    // vL.y - vH is minus the camera's height above the datum (oy here).
+    // vH is the camera's height above the datum (oy here).
     return Math.min(1, Math.max(0, ((y / r) * Math.min(ex, ez)) / -oy));
   };
   for (const camera of [
@@ -1820,7 +1785,7 @@ test("the drifting mist lies below its ceiling on every film material, after its
     ),
   );
   const hills = source("src/scene/hill-silhouette.js");
-  assert.equal(hills.match(/\$\{MOUNTAIN_MIST\}\$\{RANGE_MIST_GLSL\}/g).length, 2);
+  assert.equal(hills.match(/\$\{MIST_RANGES\}if\(uMist/g).length, 1);
   // The drift runs on drawn, unpaused frames (at most 0.1 s a step), along a bounded
   // circle, so its offset stays small however long the page stays open.
   const held = advanceMist({ deltaSeconds: 5, reducedMotion: true }),

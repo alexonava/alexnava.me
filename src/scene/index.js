@@ -713,24 +713,17 @@ const GROUND_WAIT_S = 6;
       environmentRoot.add(groundMesh);
       groundSurface = groundMesh;
       subsystemRegistry.register(groundTextures);
-      // The film ranges are a lazy chunk (mountain-build.js), requested once the film is
-      // on at high or balanced with the massifs' GLBs at the startup tier; they
-      // build in slices and land only while unseen (before the reveal, under its fade,
-      // on a cut).
+      // The film's mountains: one picture strip for the startup tier, requested after the
+      // reveal; it lands on a cut or fades in.
       const hillSilhouette = createHillSilhouette({
         groundHeight,
         skyRadius: WORLD.SKY_DOME_RADIUS,
-        shellOpacity: skyConfig.shellOpacity,
-        sunPosition: WORLD.SUN_POSITION,
-        rendering,
-        tour: liveView,
         tier: assetTier,
         invalidate: invalidateContent,
+        // Its program draws the plain's air from the film's first frame, so the strip that
+        // arrives later needs no warm-up of its own.
         onStatus: (status) => {
           if (qualityDebug) qualityDebug.mountains = status;
-          // Models can arrive after every earlier warm-up has finished.
-          if (!runtimeDisposed && (status === "ready" || status === "fallback"))
-            warmShaders("mountains", hillSilhouette.mesh);
         },
       });
       environmentRoot.add(hillSilhouette.mesh);
@@ -1854,6 +1847,7 @@ const GROUND_WAIT_S = 6;
           stopOpeningPreparation();
           // Close openings already settled their rocks and material maps. Other
           // openings retain the deferred path; later data publishes at cuts.
+          hillSilhouette.setRevealed();
           rockScatter.setRevealed();
           atmosphereSystem.setRevealed();
           // A visitor already holding the scene may receive no following frame.

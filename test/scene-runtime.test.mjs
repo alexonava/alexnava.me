@@ -1452,8 +1452,6 @@ test("the film's golden hour: a low warm sun key many times the sky's light, the
     sky: [0.42, 0.48, 0.72],
     ground: [0.42, 0.3, 0.2],
     haze: [0.4, 0.34, 0.36],
-    rangeKey: 2.2,
-    rangeSky: 0.55,
     candle: [1, 0.58, 0.24],
   });
   assert.ok(

@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import {
   BoxGeometry,
-  BufferGeometry,
   CanvasTexture,
   Group,
   Mesh,
@@ -1092,7 +1091,7 @@ test("shader warm-ups compile in their own task, hide waiting subjects and alway
   assert.equal(subject.visible, true);
 });
 
-async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {}) {
+async function warmupHarness({ shown = true, storm = null, outcome = "ready" } = {}) {
   const index = await source("scene/index.js");
   // Execute the real integration callbacks with the real hill and warm-up
   // owners; no WebGL context or whole-scene fixture is needed for this race.
@@ -1111,7 +1110,7 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
   let integration, finish;
   const context = {
     storm,
-    WORLD: { SKY_DOME_RADIUS: 130, SUN_POSITION: [0, 0, -1] },
+    WORLD: { SKY_DOME_RADIUS: 130 },
     assetTier: null,
     canvasShown: shown,
     openingPrepared: true,
@@ -1123,11 +1122,8 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
         ...options,
         load: () =>
           outcome === "ready"
-            ? Promise.resolve({
-                buildMountains: () =>
-                  new Promise((resolve) => {
-                    finish = () => resolve(new BufferGeometry());
-                  }),
+            ? new Promise((resolve) => {
+                finish = () => resolve({ dispose() {} });
               })
             : new Promise((_, reject) => {
                 finish = () => reject(new Error("offline"));
@@ -1137,7 +1133,6 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
       createShaderWarmup({ ...options, schedule: (task) => tasks.push(task) }),
     groundHeight: () => 0,
     invalidateContent: () => invalidated.push(integration.hillSilhouette.mesh.visible),
-    liveView: null,
     measureScene() {},
     qualityDebug: {},
     rendering: {
@@ -1156,7 +1151,6 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
     },
     runtimeDisposed: false,
     sceneNow: () => 0,
-    skyConfig: { shellOpacity: 0.5 },
     state: { profile: { tier: "balanced" } },
   };
   vm.createContext(context);
@@ -1183,7 +1177,7 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
 }
 
 test("opening preparation warms the sky first and releases queued subjects only after reveal", async () => {
-  const h = await mountainWarmupHarness("ready", { shown: false });
+  const h = await warmupHarness({ shown: false });
   h.context.openingPrepared = false;
   const subject = { visible: true };
   assert.equal(await h.warmShaders("tree", subject), false);
@@ -1209,7 +1203,7 @@ test("opening preparation warms the sky first and releases queued subjects only 
 });
 
 test("a tree opening's own warm-up, before the reveal, covers the whole scene", async () => {
-  const h = await mountainWarmupHarness("ready", { shown: false });
+  const h = await warmupHarness({ shown: false });
   const opening = h.warmShaders("opening");
   h.tasks.shift()();
   assert.equal(h.compiles.length, 1);
@@ -1224,7 +1218,7 @@ test("a tree opening's own warm-up, before the reveal, covers the whole scene", 
 test("until it strikes, the lightning's bolt links after the reveal for sky and ground lights", async () => {
   const bolt = {},
     storm = { unstruck: bolt };
-  const h = await mountainWarmupHarness("ready", { storm });
+  const h = await warmupHarness({ storm });
   const warm = h.warmShaders("lightning");
   h.tasks.shift()();
   assert.deepEqual(
@@ -1278,53 +1272,27 @@ test("a compiled part of the scene does not count its own lights twice", async (
   material.dispose();
 });
 
-test("a mountain commit after initial warm-ups stays hidden until its own programs settle", async () => {
+test("the ranges' strip arrives without a warm-up or a hidden frame of its own", async () => {
   for (const outcome of ["ready", "fallback"]) {
-    const h = await mountainWarmupHarness(outcome);
+    const h = await warmupHarness({ outcome });
+    h.hillSilhouette.setFilmTreatment(true);
+    // The film's own warm-up links the program that already draws the plain's air.
+    const program = h.hillSilhouette.mesh.material;
     h.warmShaders("scene");
     h.tasks.shift()();
     h.compiles[0].finish(true);
     await flush();
-    assert.equal(h.shaderWarmup.pending, 0, "all earlier preparation has already finished");
-    h.hillSilhouette.setFilmTreatment(true);
+    h.hillSilhouette.setRevealed();
     await flush();
     assert.equal(h.context.qualityDebug.mountains, "loading");
-    assert.equal(h.shaderWarmup.pending, 0, "loading alone cannot start an empty warm-up");
     h.finish();
     await h.hillSilhouette.ready;
     assert.equal(h.context.qualityDebug.mountains, outcome);
-    assert.equal(
-      h.shaderWarmup.pending,
-      1,
-      "the late committed subject gets its own readiness gate",
-    );
-    assert.equal(h.hillSilhouette.mesh.visible, false, "no first draw with unlinked materials");
-    h.tasks.shift()();
-    assert.equal(h.compiles[1].shown, true, "the new subject is shown for synchronous compilation");
-    assert.equal(h.hillSilhouette.mesh.visible, false, "and hidden again while programs link");
-    assert.equal(h.shaderWarmup.pending, 1);
-    h.compiles[1].finish(true);
-    await flush();
+    assert.equal(h.hillSilhouette.mesh.material, program);
+    assert.equal(h.hillSilhouette.mesh.visible, true, "the plain never leaves the picture");
     assert.equal(h.shaderWarmup.pending, 0);
-    assert.equal(h.hillSilhouette.mesh.visible, true, "settling shows the ranges");
-    assert.equal(h.invalidated.at(-1), true, "shown before the redraw request");
-    assert.equal(h.context.qualityDebug.shaders.mountains, "ready");
+    assert.equal(h.compiles.length, 1);
     h.hillSilhouette.dispose();
-  }
-});
-
-test("a late mountain result after teardown cannot start another warm-up", async () => {
-  for (const outcome of ["ready", "fallback"]) {
-    const h = await mountainWarmupHarness(outcome);
-    h.hillSilhouette.setFilmTreatment(true);
-    await flush();
-    h.context.runtimeDisposed = true;
-    h.hillSilhouette.dispose();
-    h.finish();
-    await h.hillSilhouette.ready;
-    assert.equal(h.shaderWarmup.pending, 0);
-    assert.equal(h.tasks.length, 0);
-    assert.equal(h.compiles.length, 0);
   }
 });
 

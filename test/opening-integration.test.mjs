@@ -222,6 +222,7 @@ function harness({
     },
     groundTextures: { prepareOpening: () => maps.promise, ensureProcedural() {}, update() {} },
     rockScatter: { committed: true, prepareOpening: () => rocks.promise, setRevealed() {} },
+    hillSilhouette: { setRevealed() {} },
     groundContacts: { slateRockContact: { value: 0 } },
     lanternMount: { committed: true },
     shaderWarmup: { pending: 0 },

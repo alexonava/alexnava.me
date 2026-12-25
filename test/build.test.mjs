@@ -442,15 +442,7 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
       await writeFile(path.join(fixture, file), '<link rel="stylesheet" href="/styles.css">');
     }
     for (const tier of ["high", "balanced"]) {
-      for (const role of [
-        "tree",
-        "lantern",
-        "lichen-rock",
-        "weathered-stone",
-        "mountain-ridge",
-        "mountain-spine",
-        "mountain-summit",
-      ]) {
+      for (const role of ["tree", "lantern", "lichen-rock", "weathered-stone"]) {
         await writeFile(
           path.join(fixture, "images", "architecture", `${role}-${tier}.glb`),
           binary,
@@ -507,6 +499,8 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
           path.join(fixture, "images", "materials", `cloud-${key}${suffix}.webp`),
           binary,
         );
+    for (const suffix of ["", "-balanced"])
+      await writeFile(path.join(fixture, "images", "materials", `ranges${suffix}.webp`), binary);
     for (const map of ["detail", "height"]) {
       await writeFile(path.join(fixture, "images", "paper", `paper-${map}.webp`), binary);
     }

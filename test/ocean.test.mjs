@@ -28,7 +28,6 @@ import {
   coastShot,
   coastGlsl,
   coastLand,
-  coastPlane,
   createCliff,
   createFalls,
   createSea,
@@ -50,7 +49,7 @@ import { TOUR_ORDER } from "../src/scene/camera-tour.js";
 import { MIST_PARS, MIST_UNIFORMS, mistOn } from "../src/scene/drifting-mist.js";
 import { FLASH_GROUND } from "../src/scene/film-light.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
-import { RANGE_MIST, SEA_SINK } from "../src/scene/hill-silhouette.js";
+import { OPEN_SEA, RANGE_MIST, RANGES } from "../src/scene/hill-silhouette.js";
 import {
   configureGroundShading,
   createSlateContacts,
@@ -84,7 +83,7 @@ const lib = {
   MIST_UNIFORMS,
   FLASH_GROUND,
   RANGE_MIST,
-  SEA_SINK,
+  OPEN_SEA,
 };
 const rendering = () => ({ homeScene: new Scene(), lights: {}, tier: "high" });
 
@@ -112,11 +111,6 @@ test("the fault's distance is one table, in JavaScript and GLSL, about a unit a 
         `${x},${z}`,
       );
     }
-  // The fault's mean line, for the ranges that sink past it.
-  const [nx, nz, offset] = coastPlane();
-  assert.ok(Math.abs(nx - Math.cos((COAST.bearing * Math.PI) / 180)) < 1e-12);
-  assert.ok(Math.abs(nz - Math.sin((COAST.bearing * Math.PI) / 180)) < 1e-12);
-  assert.equal(offset, COAST.offset);
   // Near the line it measures distance (the drop, the walk's edge and the sea's own edge read it
   // there); and nowhere near it does it jump, not even through a fracture's cusp.
   const slope = (x, z, e = 0.005) =>
@@ -433,6 +427,11 @@ test("the moon's shadow on the coast: the rock casts it, and the cliffs, the sta
   assert.equal(falls.mesh.castShadow, false);
   // The stone's own light and shadow are baked (coast-rock.js): only the water reads the map.
   assert.ok(!cliff.material.fragmentShader.includes("seaSun=seaShadow("));
+  // Off the coast's own shots the low mist on its land is the horizon's light, never the mist's own blue.
+  assert.match(
+    cliff.material.fragmentShader,
+    /uMist\.rgb,coastStudy\),uMist\.w\*mix\(\.75,1\.,coastStudy\)/,
+  );
   // Seen along the plain, from the tree's shots, its thinning edge is whole or gone: half there it drew black dashes.
   assert.match(cliff.material.fragmentShader, /E\.y<\.18\)cover=step\(\.5,cover\);/);
   for (const { mesh, material } of [sea, falls]) {
@@ -538,10 +537,7 @@ test("the sea, the cliffs and the falls land with the film terrain, sink the ran
     coastNames = COAST_SHOTS.map((shot) => shot.name),
     landNames = treeShots().filter((name) => !coastNames.includes(name));
   assert.deepEqual(treeShots(), landNames);
-  assert.deepEqual(
-    [SEA_SINK.value.x, SEA_SINK.value.y, SEA_SINK.value.z, SEA_SINK.value.w],
-    [...coastPlane(), 1],
-  );
+  assert.equal(OPEN_SEA.value, 1, "the far plain gives way to the sea");
   const meshes = root.children.filter((child) => child.name.startsWith("estate-"));
   film.setActive(false);
   assert.equal(ground.geometry.type, "BoxGeometry", "restore the borrowed surface");
@@ -549,7 +545,7 @@ test("the sea, the cliffs and the falls land with the film terrain, sink the ran
     meshes.every((mesh) => !mesh.parent),
     "withdraw the entire shore",
   );
-  assert.equal(SEA_SINK.value.w, 0);
+  assert.equal(OPEN_SEA.value, 0);
   assert.equal(height(100, 40), 0, "the live sampler follows the borrowed ground");
   assert.equal(height.shore(80, 80), Infinity, "the inactive coast cannot constrain the walk");
   film.setActive(true);
@@ -558,11 +554,11 @@ test("the sea, the cliffs and the falls land with the film terrain, sink the ran
     meshes.every((mesh) => mesh.parent === root),
     "reuse the shore on reactivation",
   );
-  assert.equal(SEA_SINK.value.w, 1);
+  assert.equal(OPEN_SEA.value, 1);
   film.dispose();
   for (const name of ["estate-sea", "estate-cliff", "estate-falls"])
     assert.ok(!root.children.some((child) => child.name === name), `${name} stays`);
-  assert.equal(SEA_SINK.value.w, 0, "the ranges stand again");
+  assert.equal(OPEN_SEA.value, 0, "the plain runs all the way round again");
   assert.deepEqual(treeShots(), landNames);
   ground.material.dispose();
 });
@@ -634,16 +630,11 @@ test("the fault's shots look over the broken coast from the land, inside the sky
   }
 });
 
-test("the ranges sink past the fault in both mountain programs, off until the sea lands", () => {
-  const silhouette = flat(source("src/scene/hill-silhouette.js"));
-  assert.equal(SEA_SINK.value.w, 0);
-  assert.ok(
-    silhouette.includes(
-      "w.y-=uSea.w*smoothstep(0.,60.,dot(w.xz,uSea.xy)-uSea.z)*(w.y-modelMatrix[3].y+40.);",
-    ),
-  );
-  assert.equal(silhouette.match(/uSea: SEA_SINK|uniforms\.uSea = SEA_SINK/g)?.length, 2);
-  assert.equal(silhouette.match(/\$\{SINK_GLSL\}/g)?.length, 2);
+test("the far plain gives way to the sea over the fault's own bearing, off until the sea lands", () => {
+  assert.equal(OPEN_SEA.value, 0);
+  // The arc the ranges leave open (hill-silhouette.js RANGES) looks out along the fault's bearing.
+  const [from, to] = RANGES.azimuth;
+  assert.ok(Math.abs((from + to) / 2 - 180 - COAST.bearing) < 2);
   // The sea's module is the terrain chunk's own (terrain-build.js imports it), and imports
   // only its optional texture and stone owners: nothing first-party enters from the
   // entry, and what it shares with that entry is restated or lent.
@@ -748,7 +739,7 @@ test("the sea, the cliffs and the falls link with the slate's root shading and l
       assert.ok(batches[0].includes(name), `${name} in ${batches[0]}`);
     await step(3);
     assert.deepEqual(landed(), [], "linked, but nothing lands mid-shot");
-    assert.equal(SEA_SINK.value.w, 0, "the ranges stand");
+    assert.equal(OPEN_SEA.value, 0, "the ranges stand");
     assert.equal(material.userData.slateRoot, undefined);
     tour.transition.cut = true;
     await step(2);
@@ -758,10 +749,10 @@ test("the sea, the cliffs and the falls link with the slate's root shading and l
       "on the cut, with the slate",
     );
     assert.equal(typeof material.userData.slateRoot, "function");
-    assert.equal(SEA_SINK.value.w, 1);
+    assert.equal(OPEN_SEA.value, 1);
     terrain.dispose();
     assert.deepEqual(landed(), []);
-    assert.equal(SEA_SINK.value.w, 0);
+    assert.equal(OPEN_SEA.value, 0);
     material.dispose();
   } finally {
     if (previous) globalThis.requestAnimationFrame = previous;
@@ -876,7 +867,7 @@ test("the reveal keeps borrowed terrain until coastal geometry, shore, sink and 
     assert.equal(r.batches.length, 1);
     assert.equal(r.ground.geometry, r.original, "a pending driver cannot expose the cut seabed");
     assert.deepEqual(r.shore(), []);
-    assert.equal(SEA_SINK.value.w, 0);
+    assert.equal(OPEN_SEA.value, 0);
     r.batches[0].finish(true);
     await r.step(2);
     assert.equal(r.ground.geometry, r.original, "linked work still waits for its cut");
@@ -886,7 +877,7 @@ test("the reveal keeps borrowed terrain until coastal geometry, shore, sink and 
     assert.equal(await r.film.ready, r.sampler);
     assert.equal(r.ground.geometry, r.terrain);
     assert.equal(r.shore().length, 3);
-    assert.equal(SEA_SINK.value.w, 1);
+    assert.equal(OPEN_SEA.value, 1);
     assert.ok(Math.abs(r.sampler(100, 40) - filmHeight(() => 0, true)(100, 40)) < 1e-10);
     assert.equal(r.sampler.shore(80, 80), coastDistance(80, 80) - SHORE.shelf);
   } finally {
@@ -911,7 +902,7 @@ test("film deactivation during a coastal build or link prevents late landing and
       await r.step(3);
       assert.equal(r.ground.geometry, r.original, phase);
       assert.equal(r.shore().length, 0);
-      assert.equal(SEA_SINK.value.w, 0);
+      assert.equal(OPEN_SEA.value, 0);
       assert.equal(r.sampler(100, 40), 0);
       assert.equal(r.sampler.shore(80, 80), Infinity);
       assert.ok(
@@ -935,7 +926,7 @@ test("film deactivation during a coastal build or link prevents late landing and
       r.film.setActive(false);
       assert.equal(r.ground.geometry, r.original);
       assert.ok(meshes.every((mesh) => !mesh.parent));
-      assert.equal(SEA_SINK.value.w, 0);
+      assert.equal(OPEN_SEA.value, 0);
       assert.equal(r.sampler(100, 40), 0, "the cached sampler follows withdrawal too");
     } finally {
       await r.dispose();
@@ -1163,7 +1154,7 @@ test("disposing a film with pending coastal programs settles ready and releases 
     assert.equal(await r.sampler.ready, false, "coastal readiness retires on disposal");
     assert.equal(batch.valid(), false);
     assert.equal(r.ground.geometry, r.original);
-    assert.equal(SEA_SINK.value.w, 0);
+    assert.equal(OPEN_SEA.value, 0);
     assert.equal(originalFreed, 0, "borrowed geometry survives");
     assert.equal(materialFreed, 0, "borrowed shelf material survives");
     assert.ok(

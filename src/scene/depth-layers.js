@@ -1,6 +1,8 @@
 // Film depth layers for the tour's staggered dissolve (postprocess.js): evenly
 // spaced codes in the scene target's alpha, so the final pass decodes layer =
-// 3 * code. Unstamped opaque surfaces keep 1: the subject.
+// 3 * code. Unstamped opaque surfaces keep 1: the subject. The mountain ranges are drawn as
+// shown, over the sky and on its layer (hill-silhouette.js), so no surface stamps `mountains`
+// now; the pass still times that code's window.
 export const DEPTH_LAYER = Object.freeze({ sky: "0.0", mountains: "0.3333", ground: "0.6667" });
 
 // High averages four samples a pixel (postprocess.js), and the grade tones the surfaces in an edge

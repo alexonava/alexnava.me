@@ -41,15 +41,7 @@ const distDir = path.join(bundleScratch, "dist");
 const scriptsDir = path.join(distDir, "scripts");
 
 // Every model the live scene loads, and the ground's files each tier requests.
-const ROLES = [
-  "tree",
-  "lantern",
-  "lichen-rock",
-  "weathered-stone",
-  "mountain-ridge",
-  "mountain-spine",
-  "mountain-summit",
-];
+const ROLES = ["tree", "lantern", "lichen-rock", "weathered-stone"];
 
 // The slate preset's maps: published and named by the entry, though no shot asks for them.
 const slateMaps = (tier) =>
@@ -202,7 +194,6 @@ test("model and task preparation, optional effects, the lite ground's noise, Oct
     "scene.cloud-plate",
     "scene.lantern-flame",
     "scene.lightning",
-    "scene.mountain-build",
     "scene.noise-map",
     "scene.preparation-tasks",
     "scene.rock-build",
@@ -311,45 +302,6 @@ test("the walk is a lazy chunk under 16 kB that imports nothing, fetched only on
   assert.ok(kb < 16, `the walk is ${kb.toFixed(1)} kB; budget is 16 kB`);
 });
 
-test("the film mountains' generator is a lazy chunk that imports only Three.js", async () => {
-  const { entry, loaded, lazy } = await sceneScripts();
-  const mountainName = lazy.find((name) => name.startsWith("scene.mountain-build."));
-  assert.ok(mountainName, "the film ranges have their own hashed lazy chunk");
-  const mountains = await readFile(path.join(scriptsDir, mountainName), "utf8");
-  const statics = [...loaded.values()].join("\n");
-  const app = await readFile(await findHashedScript("app"), "utf8");
-  // Markers that survive minification: the generator's hash constant (0x9e3779b1,
-  // shared by no other scene module) and its ring and row constants.
-  for (const marker of [/2654435761|0x9e3779b1|-1640531535/, /15485863/, /104729/]) {
-    assert.match(mountains, marker);
-    assert.doesNotMatch(statics, marker, `${marker} leaked into the visitor scene payload`);
-    assert.doesNotMatch(app, marker, `${marker} leaked into the UI payload`);
-  }
-  // The entry keeps the ranges' material and requests the chunk on demand;
-  // nothing preloads it.
-  assert.match(statics, /EstateMountains/);
-  assert.match(
-    loaded.get(entry),
-    new RegExp(`import\\(\\s*"\\./${mountainName.replaceAll(".", "\\.")}"\\s*\\)`),
-  );
-  assert.ok(!app.includes(mountainName), "the UI must not preload the mountains");
-  // It reuses the visitor's Three.js through the shared chunk and carries no
-  // first-party scene module or further chunk.
-  assert.ok(
-    !mountains.includes("Multiple instances of Three.js being imported"),
-    "Three.js is duplicated in the mountain chunk",
-  );
-  assert.deepEqual(chunkImports(mountains).dynamic, []);
-  const statically = chunkImports(mountains).static;
-  assert.ok(statically.length >= 1);
-  for (const dependency of statically)
-    assert.ok(
-      loaded.has(dependency) && dependency.startsWith("scene.shared."),
-      `the mountains import ${dependency}`,
-    );
-  assert.doesNotMatch(mountains, /BabelSite|initHomeScene|EstateMountains/);
-});
-
 test("the UI names exactly the scene entry's static chunks and every opening's lazy ones for modulepreload", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const { entry, loaded, lazy } = await sceneScripts();
@@ -435,7 +387,9 @@ test("the scene requests only the plain's pictures, the slate maps and the optio
       (name) =>
         name.startsWith("slate-") ||
         PLAIN_FILE.test(name) ||
-        /^(?:coast-(?:detail-256|albedo-512)|cloud-[\w-]+)\.webp$/.test(name) ||
+        /^(?:coast-(?:detail-256|albedo-512)|ranges(?:-balanced)?|cloud-[\w-]+)\.webp$/.test(
+          name,
+        ) ||
         /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name) ||
         /^coast-water-(?:(?:(?:flow|burst)(?:-balanced)?|foot|foam|sand|ground|lay|grit)\.webp|beach\.bin)$/.test(
           name,
@@ -446,7 +400,7 @@ test("the scene requests only the plain's pictures, the slate maps and the optio
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:slate-[\w-]+|plain-[\w-]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
+      /^(?:slate-[\w-]+|plain-[\w-]+|coast-detail-256|coast-albedo-512|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
         name,
       ),
     ),
@@ -813,7 +767,12 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
         `the UI names ${published} only to request it early`,
       );
     }
-    for (const file of [...slateMaps(tier), ...plainFiles(tier)]) {
+    // The ranges' strip too: the scene asks for it after the reveal, the UI never.
+    for (const file of [
+      ...slateMaps(tier),
+      ...plainFiles(tier),
+      `ranges${tier === "balanced" ? "-balanced" : ""}.webp`,
+    ]) {
       const source = await readFile(path.join(projectRoot, "images", "materials", file));
       // The pictures come with the entry; the shape's gzipped files with the terrain's lazy chunk.
       const shape = file.endsWith(".bin");
@@ -826,6 +785,7 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
       );
       const owner = shape ? terrain : loaded.get(entry);
       assert.ok(owner.includes(`/images/materials/${published}`), published);
+      assert.ok(!app.includes(published), published);
     }
   }
   // No tier draws a 512 close soil, so the entry names none.
@@ -833,8 +793,7 @@ test("models and slate maps are deferred: the scene entry names all copies, the 
 });
 
 test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
-  // A live scene downloads the tree, lantern, both rocks, the three
-  // massifs, the wet plain's files,  both optional coastal maps, the coast's stone and five sky plates.
+  // A live scene downloads the tree, lantern, both rocks, the the wet plain's files, both optional coastal maps, the coast's stone and water, the five sky plates and the ranges' strip.
   // Photographic materials have an explicit aggregate allowance; deferring
   // their requests never removes them from this full-scene accounting.
   for (const [tier, budget] of [
@@ -860,15 +819,21 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
         (light) => `coast-rock-${tier}-${light}.webp`,
       ),
       "coast-albedo-512.webp",
+
       `coast-water-flow${tier === "balanced" ? "-balanced" : ""}.webp`,
       `coast-water-burst${tier === "balanced" ? "-balanced" : ""}.webp`,
       ...["foot", "foam", "sand", "ground", "lay", "grit"].map(
         (part) => `coast-water-${part}.webp`,
       ),
       "coast-water-beach.bin",
-      ...["watch", "moon", "close-up", "root-and-lantern", "broken-coast"].map(
-        (key) => `cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
-      ),
+      ...[
+        "cloud-watch",
+        "cloud-moon",
+        "cloud-close-up",
+        "cloud-root-and-lantern",
+        "cloud-broken-coast",
+        "ranges",
+      ].map((key) => `${key}${tier === "balanced" ? "-balanced" : ""}.webp`),
     ])
       total += (await stat(path.join(projectRoot, "images", "materials", file))).size;
     assert.ok(total <= budget, `${tier} complete scene is ${total} bytes; budget ${budget}`);

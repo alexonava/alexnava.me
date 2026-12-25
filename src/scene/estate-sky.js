@@ -14,7 +14,7 @@ export const GOLDEN_SKY = Object.freeze({
   shell: 0.52,
 });
 const goldenVec = (v) => `vec3(${v.map((c) => (c / GOLDEN_SKY.shell).toFixed(4)).join(",")})`;
-// The film gradient by shell altitude, shared with the mountains, which haze toward the sky
+// The film gradient by shell altitude, shared with the mountains, whose haze follows the sky
 // behind them (hill-silhouette.js). At golden hour the glow is the sky's own: no horizon band
 // or glow cap lifts it.
 export const FILM_SKY_GLSL = `

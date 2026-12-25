@@ -45,8 +45,9 @@ import { MIST_KEEP, MIST_PARS, MIST_UNIFORMS, mistOn } from "./drifting-mist.js"
 // light: the core's, halo's and pool's gains; the most the core and halo
 // together reach (`peak`, luma); and the most they reach with the air behind
 // them (`edge`, under the bloom's 0.9 threshold), that air reckoned as the
-// drifting mist's own light over the plain's air (`air`, luma), so where a lit
-// bank drifts behind a fire its ceiling drops.
+// drifting mist's own light over the plain's air (`air`, luma), or over the
+// ranges' brighter feet (`land`) from eye level up, so where a lit bank or the
+// land stands behind a fire its ceiling drops.
 // colour: the fires' temperatures (K), the tint a guttering fire sinks
 // toward, and the hot tint and share of a core.
 // flicker: the slow breath and the faster flutter (shares of the light), how
@@ -94,7 +95,15 @@ export const FAR_FIRES = Object.freeze({
     halo: 9.5,
     pool: Object.freeze([3.2, 0.8, 1.4]),
   }),
-  light: Object.freeze({ core: 3.8, halo: 0.6, pool: 0.1, peak: 0.55, edge: 0.85, air: 0.2 }),
+  light: Object.freeze({
+    core: 3.8,
+    halo: 0.6,
+    pool: 0.1,
+    peak: 0.55,
+    edge: 0.85,
+    air: 0.2,
+    land: 0.45,
+  }),
   colour: Object.freeze({
     kelvin: Object.freeze([2000, 2500]),
     gutter: Object.freeze([1, 0.72, 0.5]),
@@ -295,10 +304,11 @@ vHalo=col*scatter*aFire.x*${glsl(config.light.halo)}*keep;
 // with the air behind them, under light.edge (the bloom's threshold is 0.9), so the
 // halo is the fire's only glow on every tier and nothing blooms elsewhere: where the
 // drifting mist's own light (drifting-mist.js mistOver, over the plain's air
-// light.air) lifts the air, the fire's ceiling drops with it. The brightest fires
-// still breathe.
+// light.air, or the ranges' feet, light.land) lifts the air, the fire's ceiling drops
+// with it. The brightest fires still breathe.
 float peak=dot(vCore+vHalo,vec3(.2126,.7152,.0722))*${glsl(+(1 + config.flicker.breath + config.flicker.flutter).toFixed(4))};
-float room=min(${glsl(config.light.peak)},${glsl(config.light.edge)}-dot(${mistOn ? `mistOver(vec3(${glsl(config.light.air)}),cameraPosition+e)` : `vec3(${glsl(config.light.air)})`},vec3(.2126,.7152,.0722)));
+vec3 behind=vec3(mix(${glsl(config.light.air)},${glsl(config.light.land)},smoothstep(-.01,0.,slope)));
+float room=min(${glsl(config.light.peak)},${glsl(config.light.edge)}-dot(${mistOn ? "mistOver(behind,cameraPosition+e)" : "behind"},vec3(.2126,.7152,.0722)));
 float cap=min(1.,max(room,0.)/max(peak,1e-4))*f*veil;
 vCore*=cap;
 vHalo*=cap;

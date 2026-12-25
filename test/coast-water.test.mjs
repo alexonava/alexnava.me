@@ -19,7 +19,7 @@ import {
 } from "../src/scene/ocean.js";
 import { MIST_PARS, MIST_UNIFORMS } from "../src/scene/drifting-mist.js";
 import { FLASH_GROUND } from "../src/scene/film-light.js";
-import { RANGE_MIST, SEA_SINK } from "../src/scene/hill-silhouette.js";
+import { OPEN_SEA, RANGE_MIST } from "../src/scene/hill-silhouette.js";
 import { SLATE_TEXT_GUARD } from "../src/scene/mud-ground.js";
 import {
   dripClock,
@@ -37,7 +37,7 @@ const lib = {
   MIST_UNIFORMS,
   FLASH_GROUND,
   RANGE_MIST,
-  SEA_SINK,
+  OPEN_SEA,
 };
 const rendering = () => ({ homeScene: new Scene(), lights: {}, tier: "high" });
 

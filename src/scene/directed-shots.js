@@ -60,12 +60,8 @@ const PORTRAIT_UPRIGHT = Object.freeze({
 // height, the base's 0.12 elsewhere) over the root at the lantern, so its glass and flame stand
 // clear of the root through the whole push, the root's edge 2 CSS px or more below the flame
 // (from 0.12 the root hid the foot and the lower glass all push and the flame lay on its edge
-// at the start). No snow meets a side edge (orbiting on to -40.25 a far cap did at the end;
-// further round a snowy horn meets the left edge, and from about -48 it rises behind the crown).
-// The far range's small snowy tips (the backdrop rings' near 137 degrees) pass behind the trunk
-// and the lower crown through the push: holding them off it would carry the lantern behind the
-// root or the horn onto the edge. (An orbit of exactly 2 would also turn on the phone text
-// band, which index.js gives arc-2 shots.)
+// at the start). (An orbit of exactly 2 would also turn on the phone text band, which index.js
+// gives arc-2 shots.)
 const PORTRAIT_PHONE = Object.freeze({
   ...PORTRAIT_UPRIGHT,
   anchor: Object.freeze([0.39, 0.66]),
@@ -75,13 +71,9 @@ const PORTRAIT_PHONE = Object.freeze({
   azimuth: -41.75,
 });
 // Its wider frames (tablets, portrait monitors, squat windows) reach further round either side
-// of the tree, so they turn to -43.5 and orbit a degree, the tree right of centre: the snowy
-// horn on the left stands whole inside the frame, its foot clear of the edge, and no other
-// snow meets an edge through the push (from -40 their edges cut the horn or a summit on the
-// right), the horn never reaches behind the crown (from about -44.5 it does), and the lantern
-// stays clear; they keep the base's height and the upright fit. Squat windows stand half a
-// degree nearer (-43) and a little left (0.58), so a far ring's snowy cap stays inside their
-// right edge at the start (at -43.5 the edge cut it).
+// of the tree, so they turn to -43.5 and orbit a degree, the tree right of centre, the lantern
+// clear; they keep the base's height and the upright fit. Squat windows stand half a degree
+// nearer (-43) and a little left (0.58).
 const PORTRAIT_WIDE = Object.freeze({
   azimuth: -43.5,
   arc: 1,
@@ -156,8 +148,7 @@ export const DIRECTED_SHOTS = {
       // clearing with its texture, the near plain in shade; a low mist over the
       // far plain and the ranges' feet; the plain after rain catching the sky
       // away from the text; the crown's shadow softening far out on the plain.
-      // The crown stands against the clouds over bare near ranges: no snowy
-      // massif rises behind it (mountain-build.js RANGE_PLACEMENTS).
+      // The crown stands against the clouds, clear of the ranges' summits.
       region: [0, 1],
       fov: 36,
       azimuth: -72,
@@ -291,8 +282,7 @@ export const DIRECTED_SHOTS = {
       margin: 0.8,
       anchor: [0.58, 0.45],
       // Phones push in: a sideways truck this close takes the lens into the
-      // trunk. Their aim sits a little high, which lifts the far range's snow
-      // clear above the name on portrait monitors.
+      // trunk. Their aim sits a little high.
       portrait: {
         focus: { width: 0.26, depth: [-0.15, 0.2] },
         anchor: [0.5, 0.4],

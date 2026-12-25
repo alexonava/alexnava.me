@@ -1,5 +1,5 @@
 // Directed shots framed around the delivered models (and The watch around the lookout's
-// stored outline): detail compositions, the camera-centred mountain ranges and the fixed sun.
+// stored outline): detail compositions, the camera-centred ranges and the fixed sun.
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -44,10 +44,8 @@ const coastalTourOrder = TOUR_ORDER.flatMap((name) => [
 ]);
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
-import { MASSIF_SNOW, MASSIFS, SNOW, snowReach } from "../src/scene/hill-silhouette.js";
 import { SOLAR_GLOW_RADIUS } from "../src/scene/solar-body.js";
-import { MOUNTAINS, RANGE_BACKDROP, RANGE_SKY } from "../src/scene/mountain-build.js";
-import { createMountainGeometry, createRangeGeometry, mountainCrests } from "./support/steps.mjs";
+import { rangeSkyline } from "./support/ranges.mjs";
 
 // The live scene's level plain and terraces.
 const ground = sceneGround;
@@ -645,12 +643,11 @@ const PHASES = [0, 0.5, 1];
 // 2026-10-12).
 const GIANTS = Object.freeze(["The watch"]);
 
-// The film mountains follow the camera, so their framing depends only on where each
-// directed shot puts it: fit The watch's stored outline and the real tree, then project the
-// crest line.
-// These are the five procedural rings, which land when a Meshy massif cannot load;
-// the massifs' own framing follows.
-test("the camera-centred ranges frame every tour shot: sun, tree shots, phones and the name", async () => {
+// The ranges ride the camera, so their framing depends only on where each directed shot puts it:
+// fit The watch's stored outline and the real tree, then project the strips' recorded skyline
+// (support/ranges.mjs). Portrait always shows land, under a band of open sky a third of the frame
+// tall; the lantern shots, The falls and Over the fault never do. (The watch hides the estate.)
+test("the ranges frame every tour shot: land under open sky, or none, and clear of the sun", async () => {
   const window = { BabelSite: {} };
   vm.runInNewContext(await readFile(new URL("../src/scene/world.js", import.meta.url), "utf8"), {
     window,
@@ -673,207 +670,12 @@ test("the camera-centred ranges frame every tour shot: sun, tree shots, phones a
   tree.applyQuality({ tier: "high" });
   // The lantern stands by the tree as live: the lantern shots fit it alone.
   const lantern = await lanternFor(tree);
-  const mountains = createMountainGeometry(),
-    position = mountains.attributes.position,
-    terrain = mountains.attributes.aTerrain,
-    { columns, rows } = MOUNTAINS,
-    perRange = rows.length * columns;
-  const elevationOf = (v) =>
-    (Math.atan2(position.getY(v), Math.hypot(position.getX(v), position.getZ(v))) * 180) / Math.PI;
+  const skyline = [...rangeSkyline("high"), ...rangeSkyline("balanced")];
   try {
     for (const layout of LAYOUTS) {
       const { width, height, hero, nav } = layout,
         desktop = width >= 1000,
-        portrait = height > width,
-        // What the bars cover is hidden.
-        bar = letterboxShare(width, height) * height;
-      for (const name of coastalTourOrder) {
-        const kind = kindOf(name),
-          angle = DIRECTED_SHOTS[kind].findIndex((shot) => shot.name === name);
-        const camera = new PerspectiveCamera(38, width / height, 0.1, CAMERA_FAR);
-        const controller = createCinematicCamera({
-          camera,
-          selected: kind,
-          angle,
-          getSafeArea: () => cinematicSafeArea(width, height, hero, nav),
-          getGroundY: ground,
-          measure: watch.measure,
-        });
-        for (const [subject, object] of [
-          ["watch", watch],
-          ["tree", tree],
-        ]) {
-          controller.setSubject(subject, object.root);
-          controller.setStatus({ kind: subject, status: "ready" });
-        }
-        for (const tourPhase of PHASES) {
-          controller.apply({ width, height, tourPhase });
-          camera.updateMatrixWorld(true);
-          const label = `${name} ${width}x${height} phase ${tourPhase}`;
-          const screen = (point) => {
-            const depth = -point.clone().applyMatrix4(camera.matrixWorldInverse).z,
-              p = point.clone().project(camera);
-            return { x: ((p.x + 1) * width) / 2, y: ((1 - p.y) * height) / 2, depth };
-          };
-          const vertex = (v) => new Vector3().fromBufferAttribute(position, v).add(camera.position);
-          // The visible crest: every range's crest vertices, densified along each ridge.
-          const crest = [];
-          for (let range = 0; range < MOUNTAINS.radii.length; range++)
-            for (let j = 0; j < columns; j++) {
-              const a = vertex(range * perRange + j),
-                b = vertex(range * perRange + ((j + 1) % columns));
-              for (let s = 0; s < 4; s++) {
-                const point = screen(a.clone().lerp(b, s / 4));
-                if (point.depth > 0 && point.x >= -2 && point.x <= width + 2) crest.push(point);
-              }
-            }
-          assert.ok(crest.length > 0, label + " shows no mountains");
-          // Landscape phones keep the opening shot's snow out from behind the intro too.
-          // snowReach mirrors the shader's snowline: the vertex's elevation against
-          // its massif (aTerrain.w), with the jitter and gully tongue at their most generous.
-          if (
-            (desktop || (name === "The watch" && height < 500)) &&
-            (!layout.giant || GIANTS.includes(name))
-          )
-            for (let v = 0; v < terrain.count; v++) {
-              if (!snowReach(elevationOf(v), terrain.getW(v))) continue;
-              const p = screen(vertex(v));
-              assert.ok(
-                p.depth <= 0 ||
-                  p.x < hero.left ||
-                  p.x > hero.right ||
-                  p.y < Math.max(hero.top, bar) ||
-                  p.y > Math.min(hero.bottom, height - bar),
-                label + " puts snow behind the name",
-              );
-            }
-          // Under the milky sky: on landscape desktops the giant looks up from the terrace, the
-          // horizon below the name. (A portrait monitor sets the name under it.)
-          if (desktop && !portrait && GIANTS.includes(name)) {
-            const forward = camera.getWorldDirection(new Vector3()).setY(0).normalize();
-            const level = screen(forward.multiplyScalar(1000).add(camera.position));
-            assert.ok(
-              level.depth > 0 && level.y > hero.bottom,
-              `${label} horizon at ${level.y.toFixed(0)} px, above the name's foot (${hero.bottom})`,
-            );
-          }
-          if (name === "The watch") {
-            // The star's glow (SOLAR_GLOW_RADIUS, its furthest reach) stays clear of every crest.
-            const s = screen(sun),
-              radius =
-                (((SOLAR_GLOW_RADIUS * camera.projectionMatrix.elements[5]) / s.depth) * height) /
-                2;
-            const nearest = Math.min(...crest.map((p) => Math.hypot(p.x - s.x, p.y - s.y)));
-            assert.ok(
-              nearest >= radius + 12,
-              `${label} crest ${(nearest - radius).toFixed(1)} px from the corona`,
-            );
-          }
-          if (name === "Lantern study" || name === "Root and lantern") {
-            // Sky stays open above the ranges: never a wall behind the tree.
-            const highest = Math.min(...crest.map((p) => p.y));
-            assert.ok(highest > 0.12 * height, `${label} crest at ${highest.toFixed(1)} px`);
-          }
-        }
-        controller.dispose();
-      }
-    }
-  } finally {
-    mountains.dispose();
-    lantern.dispose();
-    scale.dispose();
-    tree.dispose();
-    for (const item of Object.values(assets))
-      item.scene.traverse((mesh) => {
-        mesh.geometry?.dispose();
-        mesh.material?.dispose();
-      });
-  }
-});
-
-// The Meshy massifs with their backdrop rings, through the same cameras: the
-// crest is the composed skyline (every copy's own, finest bins, and the
-// backdrop's), the snow every massif vertex snowReach() lets carry it. The tree
-// shots may rise higher than the rings did (owner, 2026-10-03), under a band of
-// open sky 8% of the frame tall; and in no frame does the same model show twice
-// from the same side, in any layers.
-test("the Meshy massifs frame every tour shot: sun, open sky over the tree, phones and the name", async () => {
-  const window = { BabelSite: {} };
-  vm.runInNewContext(await readFile(new URL("../src/scene/world.js", import.meta.url), "utf8"), {
-    window,
-  });
-  const { SUN_POSITION, CAMERA_FAR } = window.BabelSite.scene.WORLD,
-    sun = new Vector3(...SUN_POSITION);
-  const assets = { tree: await asset("tree") };
-  const watch = watchFor();
-  const tree = createTreeArchitecture({
-    asset: assets.tree,
-    groundHeight: ground,
-    anchor: [55.1, 36.1],
-  });
-  const groundRoot = new Group();
-  groundRoot.add(tree.root);
-  const scale = createPropScale({ groundRoot, groundHeight: ground });
-  scale.setTree(tree);
-  scale.setActive(true);
-  tree.setFilmTreatment(true);
-  tree.applyQuality({ tier: "high" });
-  // The lantern stands by the tree as live: the lantern shots fit it alone.
-  const lantern = await lanternFor(tree);
-  const treePoints = [];
-  tree.root.traverse((o) => {
-    if (!o.isMesh) return;
-    const p = o.geometry.attributes.position;
-    for (let i = 0; i < p.count; i++)
-      treePoints.push(new Vector3().fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld));
-  });
-  // The composed ranges.
-  const models = {};
-  for (const role of MASSIFS.roles) {
-    const mesh = (await asset(role)).scene.children[0];
-    models[role] = {
-      position: mesh.geometry.attributes.position,
-      uv: mesh.geometry.attributes.uv,
-      index: mesh.geometry.index,
-      height: mesh.userData.height,
-    };
-  }
-  const composed = createRangeGeometry(models),
-    backdrop = mountainCrests(RANGE_BACKDROP),
-    rad = Math.PI / 180,
-    direction = (azimuth, elevation) =>
-      new Vector3(
-        Math.cos(azimuth * rad),
-        Math.tan(elevation * rad),
-        Math.sin(azimuth * rad),
-      ).multiplyScalar(300);
-  const skyline = [];
-  for (const { sky } of composed.placed)
-    sky.values.forEach((e, j) => {
-      if (e > -90) skyline.push(direction(sky.from + (j + 0.5) * RANGE_SKY.bin, e));
-    });
-  for (const range of RANGE_BACKDROP.ranges)
-    backdrop[range].forEach((e, j) => skyline.push(direction((j / MOUNTAINS.columns) * 360, e)));
-  // Every massif vertex that can carry snow, and each copy's azimuth span.
-  const snowy = [];
-  for (const geometry of Object.values(composed.geometries)) {
-    const p = geometry.attributes.position,
-      terrain = geometry.attributes.aTerrain;
-    for (let v = 0; v < p.count; v++) {
-      const line = terrain.getZ(v);
-      if (!line) continue;
-      const elevation = Math.atan2(p.getY(v), Math.hypot(p.getX(v), p.getZ(v))) / rad;
-      if (snowReach(elevation, terrain.getW(v), { ...MASSIF_SNOW, line }))
-        snowy.push(new Vector3(p.getX(v), p.getY(v), p.getZ(v)));
-    }
-  }
-  try {
-    for (const layout of LAYOUTS) {
-      const { width, height, hero, nav } = layout,
-        desktop = width >= 1000,
-        portrait = height > width,
-        // What the bars cover is hidden.
-        bar = letterboxShare(width, height) * height;
+        portrait = height > width;
       for (const name of coastalTourOrder) {
         const kind = kindOf(name),
           angle = DIRECTED_SHOTS[kind].findIndex((shot) => shot.name === name);
@@ -905,22 +707,14 @@ test("the Meshy massifs frame every tour shot: sun, open sky over the tree, phon
           const crest = skyline
             .map((d) => screen(d.clone().add(camera.position)))
             .filter((p) => p.depth > 0 && p.x >= -2 && p.x <= width + 2);
-          assert.ok(crest.length > 0, label + " shows no mountains");
-          if (
-            (desktop || (name === "The watch" && height < 500)) &&
-            (!layout.giant || GIANTS.includes(name))
-          )
-            for (const point of snowy) {
-              const p = screen(point.clone().add(camera.position));
-              assert.ok(
-                p.depth <= 0 ||
-                  p.x < hero.left ||
-                  p.x > hero.right ||
-                  p.y < Math.max(hero.top, bar) ||
-                  p.y > Math.min(hero.bottom, height - bar),
-                label + " puts snow behind the name",
-              );
-            }
+          const shown = crest.filter((p) => p.y >= 0 && p.y <= height);
+          if (name === "Portrait") {
+            assert.ok(shown.length > 0, label + " shows no mountains");
+            const highest = Math.min(...crest.map((p) => p.y));
+            assert.ok(highest > height / 3, `${label} crest at ${highest.toFixed(1)} px`);
+          }
+          if (["Lantern study", "Root and lantern", "The falls", "Over the fault"].includes(name))
+            assert.equal(shown.length, 0, label + " shows land");
           // Under the milky sky: on landscape desktops the giant looks up from the terrace, the
           // horizon below the name. (A portrait monitor sets the name under it.)
           if (desktop && !portrait && GIANTS.includes(name)) {
@@ -943,69 +737,11 @@ test("the Meshy massifs frame every tour shot: sun, open sky over the tree, phon
               `${label} crest ${(nearest - radius).toFixed(1)} px from the corona`,
             );
           }
-          if (name === "Lantern study" || name === "Root and lantern") {
-            const highest = Math.min(...crest.map((p) => p.y));
-            assert.ok(highest > 0.08 * height, `${label} crest at ${highest.toFixed(1)} px`);
-          }
-          // No model twice from one side within a frame, in any layers.
-          const seen = new Map();
-          for (const { placement, sky } of composed.placed) {
-            const span = [sky.from, sky.from + sky.values.length * RANGE_SKY.bin];
-            const shown = [0.1, 0.3, 0.5, 0.7, 0.9].some((f) => {
-              const p = screen(
-                direction(span[0] + f * (span[1] - span[0]), 0.5).add(camera.position),
-              );
-              return p.depth > 0 && p.x >= 0 && p.x <= width;
-            });
-            if (!shown) continue;
-            const key = `${placement.role} ${placement.mirror}`;
-            for (const yaw of seen.get(key) ?? [])
-              assert.ok(
-                Math.abs(yaw - placement.yaw) >= 15,
-                `${label} shows ${placement.role} twice from one side`,
-              );
-            seen.set(key, [...(seen.get(key) ?? []), placement.yaw]);
-          }
-          // No silhouette merges with the snow behind it (the owner's composition
-          // pass of 2026-10-08): a coarse screen grid of a model's vertices, a cell
-          // either way of slack.
-          const cell = 6,
-            columns = Math.ceil(width / cell),
-            rows = Math.ceil(height / cell),
-            cellOf = (p) =>
-              p.depth > 0 && p.x >= 0 && p.x < width && p.y >= 0 && p.y < height
-                ? Math.floor(p.y / cell) * columns + Math.floor(p.x / cell)
-                : -1,
-            cover = (points, slack = 0) => {
-              const cells = new Set();
-              for (const point of points) {
-                const p = screen(point);
-                if (p.depth <= 0 || p.x < 0 || p.x >= width || p.y < 0 || p.y >= height) continue;
-                const cx = Math.floor(p.x / cell),
-                  cy = Math.floor(p.y / cell);
-                for (let y = Math.max(0, cy - slack); y <= Math.min(rows - 1, cy + slack); y++)
-                  for (let x = Math.max(0, cx - slack); x <= Math.min(columns - 1, cx + slack); x++)
-                    cells.add(y * columns + x);
-              }
-              return cells;
-            };
-          if (name === "Portrait") {
-            // The crown meets open cloud: no massif's snow behind the tree (the
-            // procedural backdrop rings behind them are hazed, and not counted).
-            const crown = cover(treePoints, 1);
-            assert.ok(crown.size > 0, `${label} shows the tree`);
-            let behind = 0;
-            for (const point of snowy) {
-              if (crown.has(cellOf(screen(point.clone().add(camera.position))))) behind++;
-            }
-            assert.equal(behind, 0, `${label} shows snow behind the crown`);
-          }
         }
         controller.dispose();
       }
     }
   } finally {
-    Object.values(composed.geometries).forEach((geometry) => geometry.dispose());
     lantern.dispose();
     scale.dispose();
     tree.dispose();
@@ -1405,12 +1141,10 @@ const inLantern = (object) => {
 
 // Portrait on upright and squat screens (its portrait, tablet, tall and squat variants; the
 // reviews of 2026-10-14 and 2026-10-15), through its whole push in 24 steps: the root never
-// hides the lantern's flame, and no snow (a Meshy massif's or the backdrop rings', at its mean
-// snowline and above the nearer layers' skyline) meets a side edge, where the frame would cut
-// a snowy summit. On phones (the owner's rule: the lantern first) the root hides none of the
+// hides the lantern's flame. On phones (the owner's rule: the lantern first) the root hides none of the
 // lantern's glass, and no part of the tree, in front or behind, comes within 2 CSS px of the
 // flame, where its edge would run through it.
-test("Portrait on upright and squat screens keeps the lantern and the snowy summits clear through its push", async () => {
+test("Portrait on upright and squat screens keeps the lantern clear through its push", async () => {
   const world = { BabelSite: {} };
   vm.runInNewContext(await readFile(new URL("../src/scene/world.js", import.meta.url), "utf8"), {
     window: world,
@@ -1457,63 +1191,6 @@ test("Portrait on upright and squat screens keeps the lantern and the snowy summ
     for (let i = 0; i < p.count; i += 7)
       lanternPoints.push(new Vector3().fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld));
   });
-  // The massifs' snow that can show: each vertex over its mean snowline (the shader's noise
-  // and gully tongues average out about it) and above every nearer layer's skyline.
-  const models = {};
-  for (const role of MASSIFS.roles) {
-    const mesh = (await asset(role)).scene.children[0];
-    models[role] = {
-      position: mesh.geometry.attributes.position,
-      uv: mesh.geometry.attributes.uv,
-      index: mesh.geometry.index,
-      height: mesh.userData.height,
-    };
-  }
-  const composed = createRangeGeometry(models),
-    rad = Math.PI / 180;
-  const nearer = (layer, azimuth) => {
-    let top = -90;
-    for (const { placement, sky } of composed.placed) {
-      if (placement.layer >= layer) continue;
-      const bin = Math.floor(((((azimuth - sky.from) % 360) + 360) % 360) / RANGE_SKY.bin);
-      if (bin < sky.values.length) top = Math.max(top, sky.values[bin]);
-    }
-    return top;
-  };
-  const snow = [];
-  for (const geometry of Object.values(composed.geometries)) {
-    const p = geometry.attributes.position,
-      terrain = geometry.attributes.aTerrain;
-    for (let v = 0; v < p.count; v++) {
-      const line = terrain.getZ(v),
-        massif = terrain.getW(v);
-      if (!line) continue;
-      const elevation = Math.atan2(p.getY(v), Math.hypot(p.getX(v), p.getZ(v))) / rad,
-        cap = Math.min(MASSIF_SNOW.max, Math.max(0, (massif - line) * MASSIF_SNOW.depth));
-      if (cap <= 0.001 || elevation <= massif - cap) continue;
-      if (elevation > nearer(terrain.getY(v), Math.atan2(p.getZ(v), p.getX(v)) / rad))
-        snow.push(new Vector3(p.getX(v), p.getY(v), p.getZ(v)));
-    }
-  }
-  assert.ok(snow.length > 500, "the massifs carry snow");
-  // The backdrop rings' snow (the rings' own rule), where it stands above every massif.
-  const rings = createMountainGeometry({ backdrop: RANGE_BACKDROP, nearer: composed.nearer });
-  {
-    const p = rings.attributes.position,
-      terrain = rings.attributes.aTerrain;
-    let count = 0;
-    for (let v = 0; v < p.count; v++) {
-      const massif = terrain.getW(v),
-        elevation = Math.atan2(p.getY(v), Math.hypot(p.getX(v), p.getZ(v))) / rad,
-        cap = Math.min(SNOW.max, Math.max(0, (massif - SNOW.line) * SNOW.depth));
-      if (cap <= 0.001 || elevation <= massif - cap) continue;
-      if (elevation > nearer(Infinity, Math.atan2(p.getZ(v), p.getX(v)) / rad)) {
-        snow.push(new Vector3(p.getX(v), p.getY(v), p.getZ(v)));
-        count++;
-      }
-    }
-    assert.ok(count > 30, "the backdrop rings carry snow");
-  }
   const upright = LAYOUTS.filter(({ width, height }) =>
     ["390x844", "450x800", "820x1180", "1080x1920", "700x480"].includes(`${width}x${height}`),
   );
@@ -1547,8 +1224,7 @@ test("Portrait on upright and squat screens keeps the lantern and the snowy summ
       nav: { top: 376 },
     },
   ];
-  const caster = new Raycaster(),
-    edge = 6;
+  const caster = new Raycaster();
   try {
     for (const { width, height, hero, nav } of layouts) {
       const camera = new PerspectiveCamera(38, width / height, 0.1, CAMERA_FAR);
@@ -1631,23 +1307,10 @@ test("Portrait on upright and squat screens keeps the lantern and the snowy summ
             }
           }
         }
-        for (const point of snow) {
-          const p = point.clone().add(camera.position);
-          if (p.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) continue;
-          p.project(camera);
-          const x = ((p.x + 1) * width) / 2,
-            y = ((1 - p.y) * height) / 2;
-          assert.ok(
-            y < 0 || y > height || (Math.abs(x) > edge && Math.abs(x - width) > edge),
-            `${label}: a side edge cuts a summit's snow at ${x.toFixed(0)},${y.toFixed(0)}`,
-          );
-        }
       }
       controller.dispose();
     }
   } finally {
-    rings.dispose();
-    Object.values(composed.geometries).forEach((geometry) => geometry.dispose());
     lantern.dispose();
     scale.dispose();
     tree.dispose();
@@ -1757,8 +1420,7 @@ test("the crown keeps the name clear on portrait monitors", async () => {
 
 // The text on a portrait monitor (the review of 2026-10-15): through each tour move in 24
 // steps, Close-up's tree keeps 24 CSS px or more off the whole text block, the name's two lines
-// and the intro, and no crest of the ranges (each massif's where it rises over the nearer layers,
-// and the skyline with the backdrop rings) runs through a letter.
+// and the intro, and the ranges' skyline runs through no letter.
 // The letters' ink as measured on 1080x1920 (relative to the hero's box): per letter or run of
 // letters [left, right, top, bottom], the tops their real glyph tops.
 const MONITOR_LETTERS = [
@@ -1805,55 +1467,7 @@ test("Close-up keeps the tree and the crests off the text on portrait monitors",
   const subjects = {
     "Close-up": meshes(tree.root, (mesh) => !inLantern(mesh)),
   };
-  // The crests: every massif copy's where it stands over the nearer layers, and the skyline
-  // (the highest of them all and of the backdrop rings) per bin of azimuth.
-  const models = {};
-  for (const role of MASSIFS.roles) {
-    const mesh = (await asset(role)).scene.children[0];
-    models[role] = {
-      position: mesh.geometry.attributes.position,
-      uv: mesh.geometry.attributes.uv,
-      index: mesh.geometry.index,
-      height: mesh.userData.height,
-    };
-  }
-  const composed = createRangeGeometry(models),
-    backdrop = mountainCrests(RANGE_BACKDROP),
-    rad = Math.PI / 180,
-    direction = (azimuth, elevation) =>
-      new Vector3(
-        Math.cos(azimuth * rad),
-        Math.tan(elevation * rad),
-        Math.sin(azimuth * rad),
-      ).multiplyScalar(300);
-  const nearer = (layer, azimuth) => {
-    let top = -90;
-    for (const { placement, sky } of composed.placed) {
-      if (placement.layer >= layer) continue;
-      const bin = Math.floor(((((azimuth - sky.from) % 360) + 360) % 360) / RANGE_SKY.bin);
-      if (bin < sky.values.length) top = Math.max(top, sky.values[bin]);
-    }
-    return top;
-  };
-  const bins = Math.round(360 / RANGE_SKY.bin),
-    highest = new Float32Array(bins).fill(-90),
-    crests = [];
-  for (const { placement, sky } of composed.placed)
-    sky.values.forEach((e, j) => {
-      if (e <= -90) return;
-      const azimuth = sky.from + (j + 0.5) * RANGE_SKY.bin,
-        bin = Math.floor((((azimuth % 360) + 360) % 360) / RANGE_SKY.bin) % bins;
-      highest[bin] = Math.max(highest[bin], e);
-      if (e > nearer(placement.layer, azimuth)) crests.push(direction(azimuth, e));
-    });
-  for (const range of RANGE_BACKDROP.ranges)
-    backdrop[range].forEach((e, j) => {
-      const from = (j / MOUNTAINS.columns) * 360,
-        to = ((j + 1) / MOUNTAINS.columns) * 360;
-      for (let bin = Math.floor(from / RANGE_SKY.bin); bin * RANGE_SKY.bin < to; bin++)
-        highest[bin % bins] = Math.max(highest[bin % bins], e);
-    });
-  highest.forEach((e, bin) => crests.push(direction((bin + 0.5) * RANGE_SKY.bin, e)));
+  const crests = rangeSkyline("high");
   const layout = LAYOUTS.find((l) => l.width === 1080 && l.height === 1920),
     { width, height, hero, nav } = layout,
     letters = MONITOR_LETTERS.map(([left, right, top, bottom]) => ({
@@ -1919,7 +1533,6 @@ test("Close-up keeps the tree and the crests off the text on portrait monitors",
       controller.dispose();
     }
   } finally {
-    Object.values(composed.geometries).forEach((geometry) => geometry.dispose());
     lantern.dispose();
     scale.dispose();
     tree.dispose();

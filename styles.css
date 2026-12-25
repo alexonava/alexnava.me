@@ -200,7 +200,7 @@ main:focus {
 }
 
 /* The live scene fades in over the title card at its reveal. Keep this single
-   480ms opacity transition: terrain-build.js and mountain-build.js read its
+   480ms opacity transition: terrain-build.js reads its
    transitionDuration to time work under the fade, and the loading line
    (.scene-loader.is-done) finishes within it. */
 .scene-canvas {

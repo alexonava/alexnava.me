@@ -299,8 +299,9 @@ if(plainW>0.){
   float plNV=max(dot(plN,plV),.02), plA=plain.rough; vec2 plE=DFGApprox(plN,plV,mix(.92,plainGloss.x,plain.damp));
   float plG=mix(.02,plainGloss.y,plain.damp)*plE.x+plE.y*clamp((plainGloss.y-.028)*100.,0.,1.);
   #ifndef SLATE_LITE
-  // its lobe is half under the ground at this height, so what it gives back comes from well over the horizon
-  vec3 plD=reflect(-plV,plN); plD.y=abs(plD.y)+.055+plainGloss.x*plainGloss.x; plD=normalize(plD);
+  // its lobe is half under the ground at this height, so what it gives back comes from well over the horizon,
+  // and never the deep blue overhead, which a steep little bank showed as a speck
+  vec3 plD=reflect(-plV,plN); plD.y=min(abs(plD.y)+.055+plainGloss.x*plainGloss.x,max(.22,plV.y+.08)); plD=normalize(plD);
   plC+=PLAIN_GLOSS*plainHeaven(textureCubeUV(envMap,plD,plainGloss.x).rgb,plD.y)*envMapIntensity*plainShare.y*plG*(1.-plCover)*plain.sky;
   { vec3 plH=normalize(plV+babelKeyDir); float a2=pow2(pow2(mix(.92,plainGloss.x,plain.damp))),nh=max(dot(plN,plH),0.),nl=max(dot(plN,babelKeyDir),0.),dd=nh*nh*(a2-1.)+1.;
   plC+=plSun*plainGloss.z*nl*a2/(dd*dd)*.25/max(.1,nl*plNV+.05)*mix(.02,plainGloss.y,plain.damp)*(1.-plCover)*(1.-slateBehind); }
@@ -319,7 +320,8 @@ if(plainW>0.){
     plR.y=abs(plR.y); plR.y+=.055*exp(-8.*plR.y)+plLost;
     // A steep little face would show the deep blue overhead, a speck in the evening's gold: it stops short of that.
     float plTop=max(.16,plV.y+.05); plR.y=min(plR.y,plTop+.08*(1.-exp(min(plTop-plR.y,0.)/.08))); plR=normalize(plR); plT.y=max(abs(plT.y),.004);
-    float plF=.02+.98*pow(1.-clamp(dot(plW,plV)+.5*plLost,0.,1.),5.);
+    // A face turned from the lens is hidden by the one before it: it mirrors no more than level water, never whole.
+    float plF=.02+.98*pow(1.-clamp(max(dot(plW,plV),plV.y)+.5*plLost,0.,1.),5.);
     vec3 plM=plainHeaven(textureCubeUV(envMap,plR,clamp(sqrt(1.4*plLost+.5*plainWet.y),.05,.5)).rgb,plR.y)*envMapIntensity*plainShare.y;
     if(plainShare.w>0.){ float still=max(plain.water,.4*plain.lies)*(1.-.45*plainRun); vec4 t=plainStand(vMudWorld,plT,plainPlane,plainWindow,plainSheet,2.,3.4*(1.-still)); plM=mix(plM,t.rgb,t.a*mix(.5,1.,still)); }
     { vec2 to=normalize(cameraPosition.xz-plainFoot.xy); vec4 t=plainStand(vMudWorld,plT,vec4(plainFoot.xy,to),PLAIN_LAMP_WINDOW,PLAIN_LAMP_SHEET,8.*plainShare.z,0.); plM=mix(plM,t.rgb,t.a*max(plainZenith.w,plTall)); }
@@ -346,6 +348,7 @@ const loose = (text) =>
   );
 export const PLAIN_ANCHORS = Object.freeze({
   mist: loose("0.,1.)*slateMist.w);"),
+  edge: loose("earthHorizon *= smoothstep("),
   limit: loose("mix(babelLimit.x,1.4*babelLimit.y,"),
   clearing: loose("if(slateClearShade.w>0.){"),
 });
@@ -411,12 +414,14 @@ ${before}`,
         `if(plainW>0.)normal=normalize(mix(normal,normalize((viewMatrix*vec4(plainNormal(plain.slope+plain.grain*(1.-.2*plain.damp)),0.)).xyz),plainW));
 ${after}`,
       )
-      // The shot's low blue mist was laid for dark rock: over wet sand it hides the sky's own colour, so it
+      // The shot's low mist was laid for dark rock: over wet sand it hides the sky's own colour, so it
       // comes in only far out, toward the horizon's.
       .replace(
         PLAIN_ANCHORS.mist,
         "0., 1.)*slateMist.w*(1.-plainW*mix(.95,.5,smoothstep(120.,180.,length(vViewPosition)))));",
       )
+      // Its far edge meets the far plain's air in its own tone, never the slate's dark one.
+      .replace(PLAIN_ANCHORS.edge, "earthHorizon *= (1.-plainW)*smoothstep(")
       // The slate's lights and its mirror are done: the plain's own take their place.
       .replace("#include <aomap_fragment>", `#include <aomap_fragment>\n${light}`)
       // The highlight limit of water, whose mirror stands over any lit sand; and none of the slate's clearing.

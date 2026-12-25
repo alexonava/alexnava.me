@@ -8,7 +8,7 @@ import {
   HIGHLIGHT_UNIFORM,
   HORIZON_AIR_UNIFORM,
 } from "./film-light.js";
-import { RANGE_MIST, SEA_SINK } from "./hill-silhouette.js";
+import { OPEN_SEA, RANGE_MIST } from "./hill-silhouette.js";
 import { SLATE_TEXT_GUARD } from "./mud-ground.js";
 import { createCinematicCamera, cinematicSafeArea } from "./cinematic.js";
 import { grassMaterial, GROWTH } from "./estate-ground-detail.js";
@@ -118,7 +118,7 @@ export function createFilmScene({
               HIGHLIGHT_GLSL,
               HIGHLIGHT_UNIFORM,
               RANGE_MIST,
-              SEA_SINK,
+              OPEN_SEA,
               DIRECTED_SHOTS,
               createCinematicCamera,
               cinematicSafeArea,

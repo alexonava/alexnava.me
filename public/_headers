@@ -156,6 +156,14 @@
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 
+# The mountain ranges' strip, one a tier, fingerprinted the same way.
+/images/materials/ranges.:hash.webp
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/images/materials/ranges-balanced.:hash.webp
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
 # The opening's paper (its detail and height maps), fingerprinted the same way.
 /images/paper/paper-:map.:hash.webp
   ! Cache-Control
