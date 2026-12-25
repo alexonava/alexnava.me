@@ -5,7 +5,13 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { BufferAttribute, BufferGeometry, Object3D, Texture } from "three";
 import { packBlocks, packLight } from "../src/scene/film-pack.js";
-import { createFilmRock, FILM_ROCK, loadFilmRock, unpackFilmRock } from "../src/scene/film-rock.js";
+import {
+  createFilmRock,
+  FILM_ROCK,
+  filmRockFragment,
+  loadFilmRock,
+  unpackFilmRock,
+} from "../src/scene/film-rock.js";
 import {
   afterOpening,
   FILM_WAIT,
@@ -518,6 +524,10 @@ test("without the switch the sea's shader names nothing of the film's", () => {
     assert.match(lap, /reach=mix\([^\n]*\n?[^;]*wash\)/);
     assert.match(lap, /q=at-slosh\+/);
     assert.doesNotMatch(lap, /fract|seaWash|seaSurge/);
+    // Stone the film's water bares under its level stands wet: foam painted there by its place
+    // alone would hang down the wall in bars. The page's own swell keeps its lap.
+    const foot = filmRockFragment({ pars: "", weather: "" });
+    assert.match(foot, /filmLap\(c,vW\.xz,-4\.\*max\(hs,0\.\)\+3\.5\*tidal\*max\(-hs,0\.\),/);
     // Each stack's hit yields inside the page's own outline.
     assert.equal(
       film.material.fragmentShader.split("+filmOutside);if(sc>bs)").length - 1,

@@ -198,9 +198,10 @@ ${weather}
 // Where the water stands against it now, the stone goes under its film: the same dark lap and
 // the same torn foam as the sea draws there (filmLap()), in the shade of the water before it,
 // so no edge shows between the two.
+// Between the wind's own crests the film's water bares stone under that level: wet, never a bar of foam.
 hs-=filmHeave(vW.xz);
 float fp=l*length(fwidth(v))/max(-v.y,.01);
-if(hs<.4){seaSun=seaShadow(vec3(vW.x-1.2*v.x,vSeaY,vW.z-1.2*v.z),vec3(0.,1.,0.));c=filmLap(c,vW.xz,-4.*max(hs,0.),normalize(v.xz+1e-6)*fp,fp*max(-v.y,.01),b);}
+if(hs<.4){seaSun=seaShadow(vec3(vW.x-1.2*v.x,vSeaY,vW.z-1.2*v.z),vec3(0.,1.,0.));c=filmLap(c,vW.xz,-4.*max(hs,0.)+3.5*tidal*max(-hs,0.),normalize(v.xz+1e-6)*fp,fp*max(-v.y,.01),b);}
 ${limit}
 gl_FragColor=vec4(c,LAYER);
 }`;
