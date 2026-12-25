@@ -673,6 +673,7 @@ test("the ranges sink past the fault in both mountain programs, off until the se
   assert.deepEqual(imports("src/scene/film-pack.js"), ["three"]);
   assert.deepEqual(imports("src/scene/film-water.js"), [
     "three",
+    "./film-bake.js",
     "./film-river.js",
     "./film-plain.js",
     "./film-beach.js",
@@ -681,6 +682,7 @@ test("the ranges sink past the fault in both mountain programs, off until the se
     "./film-drops.js",
     "./film-falls.js",
   ]);
+  assert.deepEqual(imports("src/scene/film-bake.js"), ["three"]);
   assert.deepEqual(imports("src/scene/film-drops.js"), ["three", "./film-plain.js"]);
   assert.deepEqual(imports("src/scene/film-splash.js"), [
     "three",

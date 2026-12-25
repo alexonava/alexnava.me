@@ -5,18 +5,14 @@ import {
   FloatType,
   NearestFilter,
   CustomBlending,
-  GLSL3,
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
   NoColorSpace,
   OneFactor,
   OneMinusSrcAlphaFactor,
-  OrthographicCamera,
   RGBAFormat,
-  RawShaderMaterial,
   RedFormat,
-  Scene,
   ShaderMaterial,
   UnsignedByteType,
   Vector4,
@@ -271,8 +267,8 @@ function createShed({ own, now, maps, glsl: lent, light, ready }) {
 
 // The sheet as it comes is one grey picture: opacity above, and under it, side by side at a
 // quarter of the size, motion right and up, sunlight and skylight. The card keeps one map of
-// opacity and one small map of the rest.
-export function splashMaps(renderer, sheet, drain) {
+// opacity and one small map of the rest. `draws`: how each is made (film-bake.js createBake()).
+export function splashMaps(sheet, drain) {
   const target = (width, height, format, mips = format === RedFormat) => {
       const made = new WebGLRenderTarget(width, height, {
         type: UnsignedByteType,
@@ -285,52 +281,26 @@ export function splashMaps(renderer, sheet, drain) {
       made.texture.colorSpace = NoColorSpace;
       return made;
     },
-    before = renderer.getRenderTarget(),
-    { autoClear } = renderer,
-    triangle = new BufferGeometry(),
-    scene = new Scene(),
-    lens = new OrthographicCamera(-1, 1, 1, -1, 0, 1),
-    draw = (into, body, from = sheet) => {
-      const material = new RawShaderMaterial({
-          glslVersion: GLSL3,
-          uniforms: { wTile: { value: from } },
-          vertexShader: "in vec3 position;void main(){gl_Position=vec4(position.xy,0.,1.);}",
-          fragmentShader: `precision highp float;precision highp sampler2D;uniform sampler2D wTile;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy);${body}}`,
-          depthTest: false,
-          depthWrite: false,
-        }),
-        mesh = new Mesh(triangle, material);
-      mesh.frustumCulled = false;
-      scene.add(mesh);
-      renderer.setRenderTarget(into);
-      renderer.render(scene, lens);
-      scene.remove(mesh);
-      material.dispose();
-    },
     [w, h] = [WIDE / 4, HIGH / 4],
+    { width, height } = DRAIN,
     cover = target(WIDE, HIGH, RedFormat),
     goes = target(w, h, RGBAFormat),
-    stone = target(DRAIN.width, DRAIN.height, RGBAFormat, true),
-    part = (i) => `texelFetch(wTile,p+ivec2(${w * i},${HIGH}),0).r`;
-  triangle.setAttribute(
-    "position",
-    new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3),
-  );
-  renderer.autoClear = false;
-  draw(cover, "o=vec4(texelFetch(wTile,p,0).r);");
-  draw(goes, `o=vec4(${[0, 1, 2, 3].map(part).join(",")});`);
-  {
-    const { width, height } = DRAIN,
-      at = (x, y) => `texelFetch(wTile,p+ivec2(${x * width},${y * height}),0).r`;
-    draw(stone, `o=vec4(${at(0, 0)},${at(1, 0)},${at(0, 1)},${at(1, 1)});`, drain);
-  }
-  renderer.setRenderTarget(before);
-  renderer.autoClear = autoClear;
-  triangle.dispose();
+    stone = target(width, height, RGBAFormat, true),
+    read = (x, y) => `texelFetch(wTile,p+ivec2(${x},${y}),0).r`,
+    draw = (into, from, value) => ({
+      into,
+      fragment: `precision highp float;precision highp sampler2D;uniform sampler2D wTile;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy);o=vec4(${value});}`,
+      uniforms: { wTile: { value: from } },
+    });
   return {
     cover: cover.texture,
     goes: goes.texture,
     stone: stone.texture,
+    draws: [
+      draw(cover, sheet, read(0, 0)),
+      draw(goes, sheet, [0, 1, 2, 3].map((k) => read(w * k, HIGH)).join()),
+      draw(stone, drain, [read(0, 0), read(width, 0), read(0, height), read(width, height)].join()),
+    ],
     dispose() {
       cover.dispose();
       goes.dispose();
@@ -417,8 +387,9 @@ export const RUNOFF = Object.freeze({
   white: 0.62,
 });
 // The part of a rock (its mesh's geometry and world matrix) the map can reach, as its own small
-// mesh in the scene group's frame (`home`, its world matrix: the sea joins it only after this), or null. Copied, so that neither can take the other's points away.
-export function drainGeometry({ geometry, matrixWorld }, home, sea, stone) {
+// mesh in the scene group's frame (`home`, its world matrix: the sea joins it only after this), or
+// null. Copied, so that neither can take the other's points away. In steps (film-water.js paced()).
+export function* drainSteps({ geometry, matrixWorld }, home, sea, stone) {
   const { position, normal } = geometry.attributes,
     { index } = geometry,
     m = home.clone().invert().multiply(matrixWorld).elements,
@@ -433,6 +404,7 @@ export function drainGeometry({ geometry, matrixWorld }, home, sea, stone) {
       [0, 1, 2].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12] * w);
   if (!normal) return null;
   for (let i = 0; i < position.count; i++) {
+    if (i % 1000 === 999) yield;
     const [x, y, z] = turn(position.getX(i), position.getY(i), position.getZ(i), 1),
       [u, v, , w] = [0, 1, 2, 3].map(
         (r) => l[r] * x + l[r + 4] * (y - sea) + l[r + 8] * z + l[r + 12],
@@ -452,6 +424,7 @@ export function drainGeometry({ geometry, matrixWorld }, home, sea, stone) {
       return keep[i];
     };
   for (let i = 0; i < count; i += 3) {
+    if (i % 3000 === 0) yield;
     const f = [at(i), at(i + 1), at(i + 2)];
     if (f.some((v) => seen[v])) faces.push(...f.map(own));
   }

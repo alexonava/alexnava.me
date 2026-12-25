@@ -167,6 +167,19 @@ function pairTexture(mipmaps, blocks, anisotropy) {
   return map;
 }
 
+// Runs a job made of short steps (a generator) to its end, a slice at a time. `wait` ends when the
+// page can spare the next slice, and throws once nobody wants the job.
+export async function inSlices(work, { wait, now = () => performance.now(), sliceMs }) {
+  for (let until = 0; ;) {
+    if (now() >= until) {
+      await wait();
+      until = now() + sliceMs;
+    }
+    const { done, value } = work.next();
+    if (done) return value;
+  }
+}
+
 const grey = (image) => ({ image, take: (p, i) => p[i] }),
   overRed = (image, channel) => ({
     image,
@@ -174,9 +187,8 @@ const grey = (image) => ({ image, take: (p, i) => p[i] }),
   });
 
 // {coast, coastHue, day, dayHue} pictures to {light, coastHue, dayHue} maps: `light` holds the
-// low sun's grey in red and the higher sun's in green. `wait` ends when the page can spare the
-// next slice, and throws once nobody wants the maps.
-export async function packLight(images, { blocks, wait, read, now = () => performance.now() }) {
+// low sun's grey in red and the higher sun's in green. wait, now: inSlices().
+export async function packLight(images, { blocks, wait, read, now }) {
   const made = [];
   try {
     for (const [planes, anisotropy] of [
@@ -184,17 +196,9 @@ export async function packLight(images, { blocks, wait, read, now = () => perfor
       [[overRed(images.coastHue, 1), overRed(images.coastHue, 2)], 2],
       [[overRed(images.dayHue, 1), overRed(images.dayHue, 2)], 2],
     ]) {
-      const work = pack(planes, blocks, read);
-      for (let until = 0; ;) {
-        if (now() >= until) {
-          await wait();
-          until = now() + FILM_PACK.sliceMs;
-        }
-        const { done, value } = work.next();
-        if (!done) continue;
-        made.push(pairTexture(value, blocks, anisotropy));
-        break;
-      }
+      const { sliceMs } = FILM_PACK,
+        mipmaps = await inSlices(pack(planes, blocks, read), { wait, now, sliceMs });
+      made.push(pairTexture(mipmaps, blocks, anisotropy));
     }
   } catch (error) {
     for (const map of made) map.dispose();

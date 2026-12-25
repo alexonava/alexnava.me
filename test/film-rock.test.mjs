@@ -118,13 +118,19 @@ for (const [name, faces] of [
   ["rock-side.bin", 45716],
 ])
   test(`${name} unpacks to whole triangles standing in the sea`, async () => {
+    let slices = 0,
+      clock = 0;
     const file = await readFile(path.join(folder, name)),
       buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
-      geometry = await unpackFilmRock(buffer),
+      { sliceMs } = FILM_ROCK,
+      // Unpacked over frames: here each reading of the clock takes a slice's half.
+      wait = async () => void slices++,
+      geometry = await unpackFilmRock(buffer, { wait, now: () => (clock += sliceMs / 2) }),
       { position, uv } = geometry.attributes,
       index = geometry.index.array;
     assert.equal(index.length, faces * 3);
     assert.equal(uv.count, position.count);
+    assert.ok(sliceMs <= 4 && slices > (faces * 3) / 4000, `${slices} slices`);
     assert.ok(index.every((i) => i < position.count));
     geometry.computeBoundingBox();
     assert.ok(geometry.boundingBox.min.y < -13 && geometry.boundingBox.min.y > -14);
