@@ -691,6 +691,51 @@ test("shader warm-up uploads visible, loaded, non-target maps, once each", async
   rendering.dispose();
 });
 
+test("once the page shows, new maps go up one a frame, before the warm-up settles", async () => {
+  const uploaded = [],
+    queue = [],
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const step = async () => {
+    for (const task of queue.splice(0)) task(0);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const { rendering } = createRendering({
+    initTexture: (texture) => uploaded.push(texture.name),
+    compile: (scene) => materialsOf(scene),
+  });
+  const geometry = new BoxGeometry(),
+    maps = ["a", "b", "c"].map((name) => Object.assign(new Texture({}), { name })),
+    root = new Group();
+  for (const map of maps) root.add(new Mesh(geometry, new MeshBasicMaterial({ map })));
+  rendering.homeScene.add(root);
+  try {
+    let settled = false;
+    const warm = rendering.compileShaders(2000, root, null, true);
+    warm.then(() => (settled = true));
+    assert.deepEqual(uploaded, [], "nothing in the task that links");
+    await step();
+    assert.deepEqual(uploaded, ["a"]);
+    // A map let go meanwhile is not brought back.
+    maps[1].dispose();
+    await step();
+    await step();
+    assert.deepEqual(uploaded, ["a", "c"]);
+    assert.equal(await warm, true);
+    assert.ok(settled);
+    // A disposed renderer uploads nothing more, and the wait still ends.
+    const late = rendering.compileShaders(2000, root, null, true);
+    rendering.dispose();
+    await step();
+    await step();
+    await late;
+    assert.deepEqual(uploaded, ["a", "c"]);
+  } finally {
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
 test("shader completion rejects an unsuccessful native link even with diagnostics disabled", async () => {
   for (const linked of [false, true]) {
     const handle = {},

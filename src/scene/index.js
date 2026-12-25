@@ -737,7 +737,7 @@ const GROUND_WAIT_S = 6;
         terrain: () => filmScene.ready,
         tier: assetTier,
         anisotropy: chooseAnisotropy(6),
-        compile: (objects) => rendering.compileShaders(2000, objects, objects),
+        compile: (objects) => rendering.compileShaders(2000, objects, objects, canvasShown),
         contacts: groundContacts.slateContacts.value,
         textGuard: groundContacts,
         onStatus: (status) => {
@@ -955,12 +955,12 @@ const GROUND_WAIT_S = 6;
           const links = [];
           try {
             environmentRoot.visible = false;
-            if (bolt) links.push(rendering.compileShaders(2000, bolt));
+            if (bolt) links.push(rendering.compileShaders(2000, bolt, null, canvasShown));
             environmentRoot.visible = true;
-            if (bolt) links.push(rendering.compileShaders(2000, bolt));
+            if (bolt) links.push(rendering.compileShaders(2000, bolt, null, canvasShown));
             links.push(
               revealed
-                ? rendering.compileShaders(2000, environmentRoot, environmentRoot)
+                ? rendering.compileShaders(2000, environmentRoot, environmentRoot, canvasShown)
                 : rendering.compileShaders(),
             );
           } finally {

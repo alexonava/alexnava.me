@@ -216,15 +216,16 @@ export function createSceneRendering({
   let disposeResult = null;
 
   // Uploads the scope's visible maps before a shot first shows its subject, so a
-  // cut never uploads mid-crossfade; uploaded maps only rebind.
-  function uploadTextures(objects = homeScene) {
-    if (typeof renderer.initTexture !== "function") return;
-    const materials = new Set();
+  // cut never uploads mid-crossfade; uploaded maps only rebind. While the page shows
+  // (`spread`) each new map takes a frame of its own, for one large picture holds a slow
+  // processor for most of a frame: then a promise of the last, else all at once.
+  function uploadTextures(objects = homeScene, spread = false, valid = () => true) {
+    if (typeof renderer.initTexture !== "function") return true;
+    const materials = new Set(),
+      maps = new Set();
     const upload = (value) => {
       const image = value?.isTexture && !value.isRenderTargetTexture ? value.image : null;
-      if (image && image.complete !== false) {
-        renderer.initTexture(value);
-      }
+      if (image && image.complete !== false) maps.add(value);
     };
     objects.traverseVisible((object) => {
       for (const material of [object.material].flat()) {
@@ -233,6 +234,32 @@ export function createSceneRendering({
         Object.values(material).forEach(upload);
         Object.values(material.uniforms ?? {}).forEach((uniform) => upload(uniform?.value));
       }
+    });
+    if (!spread) {
+      maps.forEach((map) => renderer.initTexture(map));
+      return true;
+    }
+    for (const map of maps)
+      if (renderer.properties?.get(map).__version === map.version) maps.delete(map);
+    // A map let go while it waits is never uploaded again.
+    const drop = ({ target }) => maps.delete(target);
+    maps.forEach((map) => map.addEventListener("dispose", drop));
+    return new Promise((resolve) => {
+      const nextFrame = globalThis.requestAnimationFrame ?? ((task) => setTimeout(task, 16));
+      (function step() {
+        const [map] = valid() ? maps : [];
+        if (!map) {
+          maps.forEach((rest) => rest.removeEventListener("dispose", drop));
+          return resolve(true);
+        }
+        nextFrame(() => {
+          if (maps.delete(map) && valid()) {
+            map.removeEventListener("dispose", drop);
+            renderer.initTexture(map);
+          }
+          step();
+        });
+      })();
     });
   }
 
@@ -463,21 +490,25 @@ export function createSceneRendering({
     // maps are prepared either way. Always settles: true once linked, false if
     // skipped, rejected or still pending after timeoutMs. Shadow depths are prepared for
     // shadowRoot's casters: the scene's for a whole-scene link, none for a scoped one
-    // unless named (the rocks name their own).
+    // unless named (the rocks name their own). `spread`: the page shows, so the maps go up
+    // one a frame, and the result waits for them too.
     compileShaders(
       timeoutMs = 2000,
       objects = homeScene,
       shadowRoot = objects === homeScene ? homeScene : null,
+      spread = false,
     ) {
       if (disposed || renderer.getContext?.()?.isContextLost?.()) return Promise.resolve(false);
       const postprocessReady = postprocessPipeline.compile?.();
-      uploadTextures(objects);
-      if (typeof renderer.compile !== "function") return Promise.resolve(false);
-      if (renderer.extensions?.has?.("KHR_parallel_shader_compile") !== true)
-        return Promise.resolve(false);
-      const previousTarget = renderer.getRenderTarget?.() ?? null;
       const generation = compileGeneration;
       const valid = () => !disposed && generation === compileGeneration;
+      const uploaded = uploadTextures(objects, spread, valid);
+      if (
+        typeof renderer.compile !== "function" ||
+        renderer.extensions?.has?.("KHR_parallel_shader_compile") !== true
+      )
+        return Promise.resolve(uploaded).then(() => false);
+      const previousTarget = renderer.getRenderTarget?.() ?? null;
       let pending;
       let shadows;
       try {
@@ -491,7 +522,7 @@ export function createSceneRendering({
       }
       return new Promise((resolve) => {
         const timer = setTimeout(() => resolve(false), timeoutMs);
-        Promise.all([pending, postprocessReady, shadows])
+        Promise.all([pending, postprocessReady, shadows, uploaded])
           .then(
             (results) => results.every((ready) => ready !== false),
             () => false,
