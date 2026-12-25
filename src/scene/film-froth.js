@@ -101,12 +101,15 @@ a=mix(a,b,mixed);return vec2(a.x*a.x*6.3,a.y*1.47);}
 export const rollerGlsl = `
 float frothLump(vec2 p){vec2 i=floor(p),f=p-i;f*=f*(3.-2.*f);vec4 h=fract(sin(vec4(dot(i,vec2(127.1,311.7)),dot(i+vec2(1.,0.),vec2(127.1,311.7)),dot(i+vec2(0.,1.),vec2(127.1,311.7)),dot(i+1.,vec2(127.1,311.7))))*43758.547);return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y)-.5;}
 vec2 rollWay=vec2(0.);
-float heapShape(float d,float S){return ${glsl(FROTH.heap)}*smoothstep(-.10,1.25,d)*(.34+.66*exp(-max(d-1.4,0.)/3.2))*(1.-smoothstep(9.,22.,d))*smoothstep(.02,.55,S);}
+// The mesh takes the roller without its finest fingers, and a softer toe: its points stand too far apart for them, and
+// between two of them each would stand up as a tooth.
+float rollFine=1.;
+float heapShape(float d,float S){return ${glsl(FROTH.heap)}*smoothstep(mix(-.9,-.10,rollFine),mix(2.1,1.25,rollFine),d)*(.34+.66*exp(-max(d-1.4,0.)/3.2))*(1.-smoothstep(9.,22.,d))*smoothstep(.02,.55,S);}
 vec4 rollerAt(vec2 sn,vec2 c,out vec2 come){come=vec2(0.);vec4 pa,pb,sa,sb;frontsAt(c,wClock,pa,pb,sa,sb);
 vec4 any=max(sa,sb);if(max(max(any.x,any.y),max(any.z,any.w))<.004)return vec4(-1.,0.,9.,0.);
 const vec4 va=${speed(plane(0))},vb=${speed(plane(4))};
 // Its toe runs in lobes and fingers that travel with it, never as a drawn line.
-float bent=1.9*frothLump(vec2(sn.x/4.3,wClock*.45+sn.y/9.))+1.1*frothLump(vec2(sn.x/1.7+7.,wClock*.9+sn.y/4.))+.55*frothLump(sn/.62+vec2(3.,wClock*1.3));
+float bent=1.9*frothLump(vec2(sn.x/4.3,wClock*.45+sn.y/9.))+mix(.12,1.1,rollFine)*frothLump(vec2(sn.x/1.7+7.,wClock*.9+sn.y/4.))+.55*rollFine*frothLump(sn/.62+vec2(3.,wClock*1.3));
 vec4 da=pa*min(va,9.)+bent,db=pb*min(vb,9.)+bent,wa=sa*exp(-max(pa,0.)*.9)*step(-.4,da)*step(da,vec4(60.)),wb=sb*exp(-max(pb,0.)*.9)*step(-.4,db)*step(db,vec4(60.));
 int k=0;float best=0.;for(int i=0;i<4;i++){if(wa[i]>best){best=wa[i];k=i;}if(wb[i]>best){best=wb[i];k=i+4;}}
 if(best<.004)return vec4(-1.,0.,9.,0.);int m=k&3;bool one=k<4;float d=one?da[m]:db[m],S=one?sa[m]:sb[m],p=max(one?pa[m]:pb[m],0.),v=min(one?va[m]:vb[m],9.);
@@ -122,7 +125,7 @@ export const frothLitGlsl = `
 // drawn well down, its lumps' own light and dark kept (grain: the finest of it, 1 in the mean), and its brightest just under the frame's own knee (postprocess.js
 // TEXT_KNEE), which would leave one flat tone of all that passes it.
 vec3 frothText(vec3 c,vec3 broad,float grain){float b=slateBehind(slateText,vSlateClip.xy/vSlateClip.w*.5+.5,.17);if(b<=0.)return c;
-const vec3 W=vec3(.2126,.7152,.0722);float Y=max(dot(c,W),1e-4),M=max(dot(broad,W),1e-4),T=.40*pow(M,.42)*pow(Y/M,.85)*pow(grain,.5);T/=sqrt(1.+pow(T/1.2,2.));return mix(c/Y,vec3(.945,.985,1.13),.72*b)*Y*pow(min(T/Y,1.),b);}
+const vec3 W=vec3(.2126,.7152,.0722);float Y=max(dot(c,W),1e-4),M=max(dot(broad,W),1e-4),T=.37*pow(M,.42)*pow(Y/M,.85)*pow(grain,.5);T/=sqrt(1.+pow(T/1.2,2.));return mix(c/Y,vec3(.945,.985,1.13),.72*b)*Y*pow(min(T/Y,1.),b);}
 vec3 frothLit(vec4 f,vec3 Nm,vec3 sunTo,vec3 sun,vec3 sky){
 float Y=dot(sun,vec3(.2126,.7152,.0722)),low=max(sunTo.y,.14),turn=max(dot(Nm,sunTo)*.82+.045,0.)/low;
 vec3 key=mix(vec3(Y),sun,.42)*low*.60,shade=mix(vec3(dot(sky,vec3(.2126,.7152,.0722))),sky,.13)*vec3(1.025,.985,.965);

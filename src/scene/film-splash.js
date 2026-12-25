@@ -69,9 +69,9 @@ export const SPLASH = Object.freeze({
 const small = (time, s, n, height, way = 0) => [time, s, n, height, "C", way];
 export const STRIKES = Object.freeze(
   [
-    [1.95, -40.5, 159.5, 6.4, "B", 1],
+    [1.95, -40.5, 159.5, 7, "A", -1],
     [8.0, -40.5, 159.5, 9.4, "A", 1],
-    [14.0, -40.5, 159.5, 8.4, "B", 1],
+    [14.0, -40.5, 159.5, 8.6, "A", -1],
     [19.2, -40.5, 159.5, 5, "A", 1],
     small(8.4, -55, 150.5, 5.4, -1),
     small(13.9, -55, 150.5, 4.6, -1),
@@ -228,7 +228,7 @@ bool gone=t<=0.||t>life||r3>edge;
 float a0=6.2831853*r1,out_=sqrt(-2.*log(1.-.995*r2));vec3 own=vec3(cos(a0),sin(a0),next()*2.-1.)*out_*vec3(1.1,1.3,1.6);
 go=go*(1.+.16*(r4-.3))+own.xy;
 vec2 right=normalize(vec2(viewMatrix[0].x,viewMatrix[2].x)),deep=vec2(-right.y,right.x);
-vec3 q[2];for(int j=0;j<2;j++){float s=max(t+float(j)*${glsl(DROPS.shutter)},0.),d=(1.-exp(-.55*s))/.55;
+vec3 q[2];for(int j=0;j<2;j++){float s=max(t+float(j)*${glsl(DROPS.shutter * 0.45)},0.),d=(1.-exp(-.55*s))/.55;
 vec2 f=(f0+vec2(go.x*d,go.y*d-.5*${glsl(DROPS.gravity)}*s*s))*at.z;vec2 w=at.xy+right*f.x*at.w+deep*own.z*d*at.z;q[j]=vec3(w.x,modelMatrix[3].y+${glsl(level)}+f.y+.15,w.y);}
 // A few are large. They tumble, and each flashes as it turns.
 float size=.023*exp(1.25*(u1*7.-floor(u1*7.)+r4-1.))*(at.z<.8?1.15:1.),flash=.35+1.9*pow(.5+.5*sin(t*(26.+30.*r4)+a0),5.);

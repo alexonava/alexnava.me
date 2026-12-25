@@ -242,6 +242,9 @@ export function fallsGeometryFilm(rise = 0, shape = FALLS_FILM) {
 
 // Rows of the river's own skin that follow the water over the lip, and fade into the falling sheet.
 const PAST = 7;
+// How far each stream bulges over the slanted lip, in feet.
+const brow = (x) =>
+  0.5 + 0.3 * Math.sin(x * 1.9 + 0.7) + 0.22 * Math.sin(x * 4.3 + 2.1) + 0.1 * Math.sin(x * 9.1);
 // The river's last feet, from the ground's own last row on the shelf (`start(w)`: x, y, z at w, -1
 // to 1 across the river) to the slanted lip and a little past it, in the river's own frame
 // (film-plain.js).
@@ -263,7 +266,8 @@ export function wideLip(start, { lip, riverAt }, rise = 0, shape = FALLS_FILM) {
       b = mix(FORM.lo, FORM.hi, u),
       from = start((2 * u - 1) * flip),
       brink = flight(b, 0),
-      depth = table(FORM.depth, b);
+      depth = table(FORM.depth, b),
+      swell = brow(u * 8.4);
     brink[1] += rise;
     for (let j = 0; j <= rows + PAST; j++) {
       const a = Math.min(j / rows, 1),
@@ -271,7 +275,12 @@ export function wideLip(start, { lip, riverAt }, rise = 0, shape = FALLS_FILM) {
         p = past
           ? flight(b, past).map((v, n) => v + (n === 1 ? rise : 0))
           : [0, 1, 2].map((n) => mix(from[n], brink[n], n === 1 ? a * a : a)),
-        off = [p[0] - lip[0], p[2] - lip[1]];
+        out = swell * a ** 3 * (1 - past / 0.24);
+      // (Its streams bulge over the edge each by its own measure, so from above it is no ruled line.)
+      p[0] -= end.dx * out;
+      p[1] -= 0.3 * out;
+      p[2] -= end.dz * out;
+      const off = [p[0] - lip[0], p[2] - lip[1]];
       position.push(...p);
       // Its streams swing round toward the slanted lip: each keeps the place across the river it came from.
       aRiver.push(
@@ -471,7 +480,8 @@ a+=.35*sin(a*2.3+y*.9)*sin(y*1.7+a)+.2*sin(y*4.1+a*5.);
 float back=dot(d,${vec(FORM.along)})-.85*a0,wet=(1.-smoothstep(-.4,2.6,back+.9*(seaNoise(vec2(a0*1.1,y*.7))-.5)))*smoothstep(-5.2-1.5*l,-3.9-1.3*l,a)*(1.-smoothstep(3.6+.8*l,4.6+1.2*l,a))*(1.-smoothstep(.35,.75,y));
 // The river keeps its own rock banks wet too: dark at the water, drying up and away from it along no even line.
 float shore_=abs(a0+.05*min(t0+4.,0.))-3.7+1.5*(seaNoise(vSeaW.xz*.8)-.5)+.8*(seaNoise(vSeaW.xz*2.7+5.)-.5),banks=(1.-smoothstep(-.2,2.1,shore_))*(1.-smoothstep(.5,1.9,y+.5*(seaNoise(vSeaW.xz*1.6+3.)-.5)))*smoothstep(-.6,.1,y)*(1.-smoothstep(-1.5,.5,t0));wet=max(wet,banks);
-float A=.58*wet,b=slateBehindText();if(A<.004&&y>-9.)discard;
+// (Behind the thin strands it runs with water: darkest in streaks down its face.)
+float A=wet*mix(.70+.18*smoothstep(.30,.65,seaNoise(vec2(a0*2.7+.4*seaNoise(vSeaW.xz*2.),y*.33+7.))),.58,smoothstep(0.,.3,banks)),b=slateBehindText();if(A<.004&&y>-9.)discard;
 vec3 E=normalize(cameraPosition-vSeaW),n=normalize(cross(dFdx(vSeaW),dFdy(vSeaW)));if(dot(n,E)<0.)n=-n;
 seaSun=seaShadow(vSeaW,n);vec3 R=reflect(-E,n);R.y=max(R.y,.05);
 vec3 skin=seaEnv(normalize(R),.35)*(.03+.5*pow(1.-max(dot(n,E),0.),5.))*wet+min(seaGGX(n,E,.3,.02),vec3(.5))*wet*.4;
