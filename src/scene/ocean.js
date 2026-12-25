@@ -812,6 +812,7 @@ ${NOISE_GLSL}`,
   const water = createCoastWater({
     tier: rendering?.assetTier ?? rendering?.tier ?? "high",
     renderer: rendering?.renderer,
+    compile: rendering?.compilePrograms,
     apply({ maps, beach: heights }) {
       for (const [name, map] of Object.entries(maps)) WATER_MAPS[name].value = map;
       beach.lay(heights);

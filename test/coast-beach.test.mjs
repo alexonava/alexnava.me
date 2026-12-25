@@ -13,6 +13,7 @@ import {
 import {
   COAST_WATER,
   createCoastWater,
+  createPlanePress,
   layPlanes,
   loadCoastWater,
 } from "../src/scene/coast-water.js";
@@ -232,25 +233,122 @@ test("one load fetches every part at low priority, within its limits, and frees 
   assert.ok(slabs <= 44 * 1024);
 });
 
-test("drawing the grey planes hands the renderer back as it was, even when it fails", () => {
-  const before = { target: "the page's" };
-  let target = before.target;
-  const renderer = {
-      autoClear: true,
-      shadowMap: { autoUpdate: true },
-      info: { autoReset: true },
-      getRenderTarget: () => target,
-      setRenderTarget: (next) => (target = next),
-      render() {
-        throw new Error("lost");
-      },
+// A renderer that only keeps its state and counts what is drawn.
+function planeRenderer(render = () => {}) {
+  const before = { page: "target" };
+  let target = before;
+  return {
+    before,
+    drawn: [],
+    autoClear: true,
+    shadowMap: { autoUpdate: true },
+    info: { autoReset: true },
+    getRenderTarget: () => target,
+    setRenderTarget: (next) => (target = next),
+    render(scene, lens) {
+      this.drawn.push(target);
+      render(scene, lens);
     },
-    image = { width: 8, height: 8 };
-  assert.throws(
-    () =>
-      layPlanes(renderer, { flow: image, foot: image, foam: image, grit: image, ground: image }),
+    restored() {
+      return (
+        target === before &&
+        this.autoClear &&
+        this.shadowMap.autoUpdate &&
+        this.info.autoReset === true
+      );
+    },
+  };
+}
+const planeImages = () =>
+  Object.fromEntries(
+    ["flow", "foot", "foam", "grit", "ground", "river"].map((name) => [
+      name,
+      { width: 8, height: 16 },
+    ]),
+  );
+
+test("the grey planes' program links before the first is drawn, and each is drawn on its own", async () => {
+  let finish;
+  const renderer = planeRenderer(),
+    linkedInto = [],
+    press = createPlanePress(renderer, () => {
+      linkedInto.push(renderer.getRenderTarget());
+      return new Promise((resolve) => (finish = resolve));
+    });
+  assert.equal(linkedInto.length, 0, "never inside the draw that starts the load");
+  await Promise.resolve();
+  assert.equal(linkedInto.length, 1, "but right after it, before a picture is here");
+  assert.ok(linkedInto[0].isWebGLRenderTarget, "against a target, whose program the draws use");
+  assert.ok(renderer.restored());
+  const laid = layPlanes(renderer, planeImages(), press);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(renderer.drawn.length, 0, "no draw waits for the link");
+  finish(true);
+  await press.linked;
+  // One in each idle moment: other work comes between them.
+  let between = 0,
+    last = 0;
+  while (renderer.drawn.length < 7) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(renderer.drawn.length - last <= 1, "one plane a step");
+    if (renderer.drawn.length > last) between++;
+    last = renderer.drawn.length;
+    assert.ok(renderer.restored());
+  }
+  assert.equal(between, 7);
+  assert.deepEqual(Object.keys(await laid), [
+    "flow",
+    "foot",
+    "foam",
+    "grit",
+    "ground",
+    "river",
+    "riverRun",
+  ]);
+});
+
+test("a link that fails, throws or cannot start still lays every plane", async () => {
+  for (const compile of [
+    null,
+    async () => false,
+    () => Promise.reject(new Error("driver")),
+    () => {
+      throw new Error("no compile");
+    },
+  ]) {
+    const renderer = planeRenderer(),
+      made = await layPlanes(renderer, planeImages(), createPlanePress(renderer, compile));
+    assert.equal(Object.keys(made).length, 7);
+    assert.ok(renderer.restored());
+  }
+});
+
+test("drawing the grey planes hands the renderer back as it was, even when it fails", async () => {
+  let draws = 0;
+  const freed = [],
+    renderer = planeRenderer(() => {
+      renderer.drawn.at(-1).addEventListener("dispose", () => freed.push(draws));
+      if (++draws === 3) throw new Error("lost");
+    });
+  await assert.rejects(
+    layPlanes(
+      renderer,
+      planeImages(),
+      createPlanePress(renderer, async () => true),
+    ),
     /lost/,
   );
-  assert.equal(target, before.target);
-  assert.ok(renderer.autoClear && renderer.shadowMap.autoUpdate && renderer.info.autoReset);
+  assert.ok(renderer.restored());
+  assert.equal(freed.length, 3, "the maps already made are freed");
+});
+
+test("planes still waiting when the water is let go are never drawn", async () => {
+  const stop = new AbortController(),
+    renderer = planeRenderer(() => stop.abort());
+  await assert.rejects(
+    layPlanes(renderer, planeImages(), createPlanePress(renderer), stop.signal),
+    /Coast water stopped/,
+  );
+  assert.equal(renderer.drawn.length, 1);
+  assert.ok(renderer.restored());
 });
