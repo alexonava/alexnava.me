@@ -359,7 +359,9 @@ float white=max(m.x-.07,0.)/.93*vF.w*smoothstep(.02+.10*d.x,.24+.10*d.x,age),lig
 float wide=smoothstep(${glsl(FORM.wet[0])},${glsl(FORM.wet[0] + 1.6)},vF.x)*(1.-smoothstep(${glsl(FORM.wet[1] - 0.9)},${glsl(FORM.wet[1])},vF.x));
 float glass=wide*smoothstep(.06,.17,age)*(1.-smoothstep(.14,.38,age))*step(.99,vF.w);
 vec3 E=normalize(cameraPosition-vSeaW),N=normalize(vN);if(dot(N,E)<0.)N=-N;white*=flowRim(N,E,white,vF.x,left);
-float A=max(white,glass*.85);A*=smoothstep(vSeaY-.05,vSeaY+.7,vSeaW.y);if(A<.004)discard;
+// Between its strands hangs what they shed: a thin, moving veil, so the wall behind is seen as through rain.
+float veil_=wide*smoothstep(.16,.34,age)*step(.99,vF.w)*(.34+.34*seaNoise(vec2(vF.x*3.1,left*2.3))+.16*seaNoise(vec2(vF.x*11.,left*5.)));
+float A=max(max(white,glass*.85),veil_);A*=smoothstep(vSeaY-.05,vSeaY+.7,vSeaW.y);if(A<.004)discard;
 seaSun=seaShadow(vSeaW,N);float on=seaSun;vec3 sun=seaKeyColor*on*.80/SEA_PI;
 seaSun=0.;vec3 sky=.80*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));seaSun=on;
 // Lit on its face, and through it toward an eye that looks into the sun: thin edges glow.
@@ -369,6 +371,7 @@ vec3 c=sun*l*(.58+.22*h*(1.-.5*white))+sky*(.3+.7*l)*.85;
 // The clear skin at the lip: dark water with the sky and the low sun on it.
 vec3 R=reflect(-E,normalize(N+vec3((m.x-.5)*.6,0.,(d.x-.5)*.6)));R.y=max(R.y,.35);float F=.02+.5*pow(1.-max(dot(N,E),0.),5.);
 vec3 clear=vec3(.036,.035,.032)*seaLight(vec3(0.,1.,0.),0.)*1.3+seaEnv(normalize(R),.25)*F*mix(vec3(1.),vec3(.40,.39,.48),coastStudy)+sun*.05*min(h,2.);
+clear=mix(clear,sun*.10*(.6+h)+sky*.17,veil_/max(max(veil_,glass*.85),.01));
 c=mix(clear,c,clamp(white/max(A,.01),0.,1.));
 float cY=dot(c,vec3(.2126,.7152,.0722));c*=2.2*(1.-exp(-cY/2.2))/max(cY,1e-4);
 gl_FragColor=vec4(c,A*(1.-.9*b));}`;
@@ -486,10 +489,11 @@ vec3 E=normalize(cameraPosition-vSeaW),n=normalize(cross(dFdx(vSeaW),dFdy(vSeaW)
 seaSun=seaShadow(vSeaW,n);vec3 R=reflect(-E,n);R.y=max(R.y,.05);
 vec3 skin=seaEnv(normalize(R),.35)*(.03+.5*pow(1.-max(dot(n,E),0.),5.))*wet+min(seaGGX(n,E,.3,.02),vec3(.5))*wet*.4;
 // (Along the river it is seen from low down: there its broad faces would shine like glass, so only damp grain does.)
-skin*=mix(1.,.10+.30*seaNoise(vSeaW.xz*5.3+y*4.)*seaNoise(vSeaW.xz*13.),smoothstep(0.,.3,banks));
+// (On the wall too it lies in runs and on grain: evenly laid, each flat of the cliff's mesh would show as a pane.)
+{vec2 g=vec2(a0+.7*t0,y);float grain=seaNoise(vec2(g.x*2.3+.6*seaNoise(g*1.3),g.y*.55))*(.25+1.1*seaNoise(g*vec2(17.,9.)));skin=mix(skin,vec3(dot(skin,vec3(.2126,.7152,.0722)))*vec3(1.12,1.,.86),.5);skin*=mix(.12+.75*grain*grain,.10+.30*seaNoise(vSeaW.xz*5.3+y*4.)*seaNoise(vSeaW.xz*13.),smoothstep(0.,.3,banks));}
 vec3 c=skin/max(A,.05);
 // Where the pool beats against it the froth climbs a little and drains again, never in one line.
 float up=vSeaW.y-vSeaY-poolAt(vSeaW.xz+${vec(FORM.along)}*1.6),lick=seaNoise(vec2(a0*1.3+4.,seaTime*.45))*.6+seaNoise(vec2(a0*4.1,y*2.+seaTime*.7))*.4;
 float froth=(1.-smoothstep(.05,.12+.85*lick*lick,up))*smoothstep(.42,.70,seaNoise(vec2(a0*3.1,y*4.-seaTime*.3))*.45+seaNoise(vec2(a0*9.,y*11.))*.3+seaNoise(vec2(a0*23.,y*27.))*.25)*smoothstep(-5.8,-4.6,a0)*(1.-smoothstep(4.6,6.,a0));
-if(froth>0.){vec3 light=seaLight(normalize(n+vec3(0.,1.,0.)),babelFlash.x*(1.-b))*vec3(.62,.585,.53);froth*=.6;c=mix(c*A/max(A+froth*(1.-A),1e-3),light,froth/max(A+froth*(1.-A),1e-3));A+=froth*(1.-A);}
+if(froth>0.){vec3 light=seaLight(normalize(n+vec3(0.,1.,0.)),babelFlash.x*(1.-b))*vec3(.40,.38,.35);froth*=.5*(1.-smoothstep(.1,.9,up));c=mix(c*A/max(A+froth*(1.-A),1e-3),light,froth/max(A+froth*(1.-A),1e-3));A+=froth*(1.-A);}
 gl_FragColor=vec4(c,A*(1.-.9*b));}`;
