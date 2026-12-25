@@ -7,10 +7,12 @@ import test from "node:test";
 import {
   BoxGeometry,
   BufferGeometry,
+  ClampToEdgeWrapping,
   Color,
   Group,
   Mesh,
   MeshStandardMaterial,
+  NoColorSpace,
   RepeatWrapping,
   SRGBColorSpace,
   Vector3,
@@ -107,12 +109,66 @@ test("hidden opening preparation waits for the terrain sampler and delegates the
 
 const canvas = () => ({ width: 0, height: 0, getContext: () => ({ drawImage() {} }) });
 
-test("the default film slate binds its seamless maps and shared detail map at the classic tile after the film gate", async () => {
+test("the film's plain fetches its six pictures after the film gate, and publishes them whole", async () => {
+  const pending = [],
+    published = [];
+  const plain = createEarthDetail({
+    profile: { tier: "high" },
+    anisotropy: 16,
+    createCanvas: canvas,
+    publish: (maps) => published.push(maps),
+    restore: () => {},
+    loadImage: (url, { signal }) =>
+      new Promise((resolve) => pending.push({ url, signal, resolve })),
+  });
+  const kinds = ["broad", "near", "tile", "light-broad", "light-near", "mirror"],
+    files = (tail) => kinds.map((kind) => `/images/materials/plain-${kind}${tail}.webp`);
+  assert.equal(pending.length, 0, "no download before the film activates");
+  plain.setActive(true);
+  assert.deepEqual(
+    pending.map(({ url }) => url),
+    files(""),
+  );
+  // Balanced has smaller pictures of all six; its tile is smaller still.
+  plain.applyQuality({ tier: "balanced" });
+  assert.ok(pending.slice(0, 6).every(({ signal }) => signal.aborted));
+  assert.deepEqual(
+    pending.slice(6).map(({ url }) => url),
+    files("-balanced"),
+  );
+  pending.forEach(({ url, resolve }) => {
+    const size = !url.includes("-balanced") ? 1024 : url.includes("tile") ? 384 : 512;
+    resolve({ width: size, height: size, close() {} });
+  });
+  await tick();
+  await tick();
+  assert.equal(published.length, 1, "the retired tier publishes nothing");
+  const [{ plainMaps, ...rest }] = published;
+  assert.deepEqual(rest, { colorMap: null, normalMap: null, bumpMap: null, normalScale: 1 });
+  assert.deepEqual(Object.keys(plainMaps), kinds);
+  for (const kind of kinds) {
+    const map = plainMaps[kind];
+    // Numbers, not pictures: no colour space, row 0 the smallest z. The tile alone repeats.
+    assert.equal(map.colorSpace, NoColorSpace, kind);
+    assert.equal(map.flipY, false, kind);
+    assert.equal(map.premultiplyAlpha, false, kind);
+    assert.equal(map.wrapS, kind === "tile" ? RepeatWrapping : ClampToEdgeWrapping, kind);
+    assert.equal(map.wrapT, map.wrapS, kind);
+    assert.equal(map.anisotropy, 4, kind);
+  }
+  let freed = 0;
+  for (const kind of kinds) plainMaps[kind].addEventListener("dispose", () => freed++);
+  plain.dispose();
+  assert.equal(freed, 6);
+});
+
+test("the slate preset binds its seamless maps and shared detail map at the classic tile after the film gate", async () => {
   const pending = [],
     published = [],
     closed = [];
   let bound = null;
   const slate = createEarthDetail({
+    preset: "slate",
     profile: { tier: "high" },
     anisotropy: 4,
     createCanvas: canvas,
@@ -189,7 +245,7 @@ test("the default film slate binds its seamless maps and shared detail map at th
   assert.equal(slate.dispose(), false);
 });
 
-test("a failed slate map reports a fallback, and the slate is the only preset", async () => {
+test("a failed slate map reports a fallback, and the slate and the plain are the only presets", async () => {
   const statuses = [];
   let published = 0,
     closed = 0;
@@ -214,7 +270,7 @@ test("a failed slate map reports a fallback, and the slate is the only preset", 
   assert.equal(closed, 4, "the color, detail, grit and relief maps that did load are closed");
   assert.deepEqual(statuses.slice(-1), ["fallback"]);
   slate.dispose();
-  assert.deepEqual(Object.keys(FILM_GROUND_PRESETS), ["slate"]);
+  assert.deepEqual(Object.keys(FILM_GROUND_PRESETS), ["slate", "plain"]);
   for (const preset of ["earth", "mud"])
     assert.throws(
       () => createEarthDetail({ preset, publish() {}, restore() {} }),
@@ -222,12 +278,16 @@ test("a failed slate map reports a fallback, and the slate is the only preset", 
     );
 });
 
-test("the slate keeps its loaded maps through adaptive profile changes with a pinned asset tier", async () => {
-  for (const [create, kinds] of [[createEarthDetail, 5]]) {
+test("the film's ground keeps its loaded maps through adaptive profile changes with a pinned asset tier", async () => {
+  for (const [preset, kinds] of [
+    ["plain", 6],
+    ["slate", 5],
+  ]) {
     const pending = [];
     let published = 0,
       restored = 0;
-    const layer = create({
+    const layer = createEarthDetail({
+      preset,
       profile: { tier: "high" },
       anisotropy: 4,
       createCanvas: canvas,
@@ -261,7 +321,11 @@ test("the slate keeps its loaded maps through adaptive profile changes with a pi
     assert.ok(
       pending
         .slice(kinds)
-        .every(({ url }) => url.endsWith("-1024.webp") || url.endsWith("detail-512.webp")),
+        .every(({ url }) =>
+          preset === "plain"
+            ? !url.includes("-balanced")
+            : url.endsWith("-1024.webp") || url.endsWith("detail-512.webp"),
+        ),
     );
     layer.dispose();
   }

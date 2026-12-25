@@ -3,6 +3,7 @@ import { modelBytes, parseGlb, readAccessor } from "./support/glb.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -66,6 +67,7 @@ import {
   riverChannel,
   channelCarve,
   driftLeaves,
+  liftPlain,
   plantReeds,
   STREAM_REEDS,
   streamBedAt,
@@ -150,6 +152,7 @@ import { farFireLayout } from "../src/scene/far-fires.js";
 import { LANTERN_AUTHORING_HEIGHT } from "../src/scene/lantern.js";
 import { createEstateGroundDetail } from "../src/scene/estate-ground-detail.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
+import { plainLift, readPlainProps } from "../src/scene/plain-shape.js";
 import { plainDunes } from "./support/terrain.mjs";
 import { plantRushes, poolField, scatterBanks, scatterLitter } from "./support/steps.mjs";
 import { coastStone } from "./support/coast-stone.mjs";
@@ -1456,6 +1459,15 @@ test("the ground shading also finds its anchors in the published, compacted chun
 // A slate ground with the real bounded compiler and controllable driver polls.
 // Each finish() readies its captured program; poll() and advance() expose pending
 // loss/restore and timeout cases without relying on wall-clock timer races.
+const PLAIN_MESHES = ["estate-plain-stones", "estate-plain-grass"];
+const plainProps = (tier = "") =>
+  readPlainProps(
+    new Uint8Array(
+      gunzipSync(
+        readFileSync(new URL(`../images/materials/plain-props${tier}.bin`, import.meta.url)),
+      ),
+    ).buffer,
+  );
 function linkRig({ revealed = false, parallel = true } = {}) {
   const base = groundBase(),
     terrain = createEarthGeometry(base),
@@ -1628,49 +1640,59 @@ function idleTasks() {
   };
 }
 
-for (const failedBuilder of ["roots", "banks"])
-  test(`hidden opening rejects an explicit ${failedBuilder} detail build failure`, async () => {
-    const r = linkRig({ parallel: false }),
-      clock = frames(),
-      previousIdle = globalThis.requestIdleCallback,
-      idle = [];
-    let scheduled = 0,
-      result;
-    globalThis.requestIdleCallback = (task) => {
-      if (++scheduled === (failedBuilder === "roots" ? 1 : 2))
-        throw new Error("Unavailable detail scheduler");
-      idle.push(task);
-    };
-    try {
-      const height = settleRoots(r.terrain, r.ground, r.rendering, r.base);
-      const ready = height.prepareOpening().then((value) => (result = value));
-      const deadline = performance.now() + 10000;
-      while (result === undefined && performance.now() < deadline) {
-        await clock.step();
-        for (const task of idle.splice(0)) task({ didTimeout: true, timeRemaining: () => 0 });
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      assert.equal(
-        result,
-        false,
-        "a caught required detail failure cannot report a finished opener",
-      );
-      assert.equal(await ready, false);
-      assert.equal(height.openingState.terrain, true);
-      assert.equal(height.openingState.details, false);
-      assert.equal(height.openingState.failed, true);
-      assert.equal(height.openingState.foreground, false);
-      assert.equal(r.root.getObjectByName("estate-foreground-field"), undefined);
-    } finally {
-      r.terrain.dispose();
-      await clock.step(3);
-      r.tufts.dispose();
-      r.material.dispose();
-      if (previousIdle) globalThis.requestIdleCallback = previousIdle;
-      else delete globalThis.requestIdleCallback;
-      clock.restore();
-    }
-  });
+test("hidden opening rejects an explicit failure of the plain's stones and grass", async () => {
+  const r = linkRig({ parallel: false }),
+    clock = frames();
+  let result;
+  // Not a file: the meshes cannot be built from it.
+  r.terrain.userData.plainShape = { props: Promise.resolve({ stones: null, grass: null }) };
+  try {
+    const height = settleRoots(r.terrain, r.ground, r.rendering, r.base);
+    const ready = height.prepareOpening().then((value) => (result = value));
+    const deadline = performance.now() + 10000;
+    while (result === undefined && performance.now() < deadline) await clock.step();
+    assert.equal(result, false, "a caught required detail failure cannot report a finished opener");
+    assert.equal(await ready, false);
+    assert.deepEqual(height.openingState, {
+      terrain: true,
+      details: false,
+      foreground: false,
+      failed: true,
+    });
+  } finally {
+    r.terrain.dispose();
+    await clock.step(3);
+    r.tufts.dispose();
+    r.material.dispose();
+    clock.restore();
+  }
+});
+
+test("without its file the plain stands bare, and the opening is whole", async () => {
+  const r = linkRig({ parallel: false }),
+    clock = frames();
+  r.terrain.userData.plainShape = { props: Promise.resolve(null) };
+  try {
+    const height = settleRoots(r.terrain, r.ground, r.rendering, r.base);
+    let result;
+    const ready = height.prepareOpening().then((value) => (result = value));
+    for (let n = 0; n < 10 && result === undefined; n++) await clock.step();
+    assert.equal(await ready, true);
+    assert.deepEqual(height.openingState, {
+      terrain: true,
+      details: true,
+      foreground: true,
+      failed: false,
+    });
+    for (const name of PLAIN_MESHES) assert.equal(r.root.getObjectByName(name), undefined);
+    assert.equal(r.tufts.mesh.geometry.drawRange.count, 0, "none of the growth's own blades");
+  } finally {
+    r.terrain.dispose();
+    r.tufts.dispose();
+    r.material.dispose();
+    clock.restore();
+  }
+});
 
 test("hidden opening preserves the established no-growth detail fallback", async () => {
   const r = linkRig({ parallel: false }),
@@ -1696,6 +1718,7 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
   const r = linkRig(),
     clock = frames(),
     idle = idleTasks();
+  r.terrain.userData.plainShape = { props: Promise.resolve(plainProps()) };
   try {
     const { base, terrain, material, ground, tufts, links, rendering } = r,
       lift = terrainLift(terrain);
@@ -1759,19 +1782,27 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
       `${culled} blades collapse under the roots and in the cavity`,
     );
     assert.ok(shaded > 10, `${shaded} blades darken in the tree's shade`);
-    // Optional detail builds later; the tufts and rocks' height never wait.
-    assert.equal(tufts.mesh.getObjectByName("estate-root-litter"), undefined);
+    // The plain's stones and grass come later; the tufts and rocks' height never wait.
+    const plain = () => PLAIN_MESHES.map((name) => r.root.getObjectByName(name));
+    assert.deepEqual(plain(), [undefined, undefined]);
     await idle.flush();
-    // The litter lands while the canvas is still hidden: one draw with the
-    // tufts' material, receiving shadows.
-    const litter = tufts.mesh.getObjectByName("estate-root-litter");
-    assert.equal(litter.parent, tufts.mesh);
-    assert.equal(litter.material, tufts.mesh.material);
-    assert.deepEqual(
-      [litter.receiveShadow, litter.castShadow, litter.matrixAutoUpdate],
-      [true, false, false],
+    await clock.step();
+    // They land while the canvas is still hidden, beside the ground (never under the growth, which
+    // most shots hide): with the tufts' material, receiving shadows.
+    const [stones, sedge] = plain();
+    for (const mesh of [stones, sedge]) {
+      assert.equal(mesh.parent, ground.parent);
+      assert.equal(mesh.material, tufts.mesh.material);
+      assert.deepEqual(
+        [mesh.receiveShadow, mesh.castShadow, mesh.matrixAutoUpdate],
+        [true, false, false],
+      );
+    }
+    assert.ok(
+      stones.geometry.attributes.aGrass.array.every((v) => v === 0),
+      "a stone never sways",
     );
-    assert.equal(litter.geometry.userData.litter.length, LITTER.count);
+    assert.ok(sedge.geometry.attributes.aGrass.array.some((v) => v > 0));
     // Nothing links while the canvas is hidden: the reveal's warm-ups never wait on it.
     await clock.step(3);
     assert.equal(links.length, 0);
@@ -1839,15 +1870,15 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
     assert.equal(ground.onAfterRender, Mesh.prototype.onAfterRender);
     await clock.step();
     assert.equal(freed, 1);
-    // Disposing the terrain withdraws the shading, the clock and the litter.
-    let litterFreed = 0;
-    litter.geometry.addEventListener("dispose", () => litterFreed++);
+    // Disposing the terrain withdraws the shading, the clock, the stones and the grass.
+    let freedMeshes = 0;
+    for (const mesh of [stones, sedge])
+      mesh.geometry.addEventListener("dispose", () => freedMeshes++);
     terrain.dispose();
     assert.equal(material.customProgramCacheKey(), "moonlit-slate-v3");
     assert.equal(ground.onBeforeRender, Mesh.prototype.onBeforeRender);
     assert.equal(ground.userData.slateDrips, undefined);
-    assert.equal(litter.parent, null);
-    assert.equal(litterFreed, 1);
+    assert.deepEqual([stones.parent, sedge.parent, freedMeshes], [null, null, 2]);
     assert.equal(tufts.mesh.material.version >= 0, true, "the shared material stays");
     tufts.dispose();
     material.dispose();
@@ -1857,107 +1888,125 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
   }
 });
 
-test("root litter and rushes build in bounded idle slices and land together only on a cut", async () => {
+test("the plain's stones and grass land together, and only on a cut", async () => {
   const r = linkRig({ revealed: true }),
     clock = frames(),
-    idle = idleTasks(),
     tour = { running: true, transition: { cut: false } };
   let invalidations = 0;
+  r.terrain.userData.plainShape = { props: Promise.resolve(plainProps("-balanced")) };
   try {
-    const height = settleRoots(
-      r.terrain,
-      r.ground,
-      r.rendering,
-      r.base,
-      () => invalidations++,
-      tour,
-    );
-    assert.equal(typeof height, "function");
-    const litter = () => r.tufts.mesh.getObjectByName("estate-root-litter");
-    assert.equal(litter(), undefined);
-    await idle.flush();
-    await clock.step(2);
-    assert.equal(litter(), undefined, "completed optional detail never appears mid-shot");
+    settleRoots(r.terrain, r.ground, r.rendering, r.base, () => invalidations++, tour);
+    const shown = () => PLAIN_MESHES.filter((name) => r.root.getObjectByName(name)).length;
+    await clock.step(4);
+    assert.equal(shown(), 0, "never mid-shot");
     assert.equal(invalidations, 0);
-    assert.ok(idle.slices.length > 2, `${idle.slices.length} cooperative slices`);
-    assert.ok(
-      Math.max(...idle.slices) < 50,
-      `no long task (${Math.max(...idle.slices).toFixed(1)} ms)`,
-    );
     tour.transition.cut = true;
-    await clock.step(2);
-    const built = [litter(), r.tufts.mesh.getObjectByName("estate-river-rushes")],
-      direct = [
-        scatterLitter(terrainHeight(r.terrain), r.material.color),
-        plantRushes(terrainHeight(r.terrain)),
-      ];
-    assert.equal(invalidations, 1, "the complete detail requests one still frame");
-    for (let i = 0; i < built.length; i++) {
-      assert.ok(built[i]);
-      const geometry = built[i].geometry;
-      for (const name of ["position", "color", "normal", "aGrass"])
-        assert.deepEqual(geometry.attributes[name].array, direct[i].attributes[name].array, name);
-      assert.deepEqual(geometry.index?.array, direct[i].index?.array);
-      assert.deepEqual(geometry.boundingSphere, direct[i].boundingSphere);
-      assert.deepEqual(geometry.userData, direct[i].userData);
-      direct[i].dispose();
+    await clock.step();
+    assert.equal(shown(), 2, "both in one step");
+    assert.equal(invalidations, 1, "one still frame for both");
+    for (const name of PLAIN_MESHES) {
+      const { position, normal, color, aGrass } = r.root.getObjectByName(name).geometry.attributes;
+      assert.ok(position.count > 0);
+      for (const attribute of [normal, color, aGrass])
+        assert.equal(attribute.count, position.count);
+      assert.ok(position.array.every(Number.isFinite) && normal.array.every(Number.isFinite));
     }
   } finally {
     r.terrain.dispose();
-    await idle.flush();
-    await clock.step(2);
     r.tufts.dispose();
     r.material.dispose();
     clock.restore();
-    idle.restore();
   }
 });
 
-test("disposing terrain cancels partial root detail or frees completed detail waiting for a cut", async () => {
-  for (const phase of ["partial", "waiting"]) {
+test("disposing the terrain cancels stones and grass still to come, or frees the ones that wait for a cut", async () => {
+  for (const phase of ["loading", "waiting"]) {
     const r = linkRig({ revealed: true }),
       clock = frames(),
-      idle = idleTasks(),
-      tour = { running: true, transition: { cut: false } },
-      original = BufferGeometry.prototype.setAttribute,
-      tracked = [];
+      tour = { running: true, transition: { cut: false } };
     let invalidations = 0,
-      sharedFreed = 0;
+      sharedFreed = 0,
+      deliver;
+    const made = [],
+      original = BufferGeometry.prototype.computeVertexNormals;
     r.tufts.mesh.material.addEventListener("dispose", () => sharedFreed++);
-    BufferGeometry.prototype.setAttribute = function (name, attribute) {
-      if (name === "position" && attribute.count > 200000) {
-        const record = { geometry: this, freed: 0 };
-        tracked.push(record);
-        this.addEventListener("dispose", () => record.freed++);
-      }
-      return original.call(this, name, attribute);
+    r.terrain.userData.plainShape = { props: new Promise((resolve) => (deliver = resolve)) };
+    const props = plainProps("-balanced");
+    BufferGeometry.prototype.computeVertexNormals = function () {
+      const record = { freed: 0 };
+      made.push(record);
+      this.addEventListener("dispose", () => record.freed++);
+      return original.call(this);
     };
     try {
       settleRoots(r.terrain, r.ground, r.rendering, r.base, () => invalidations++, tour);
-      await idle.ready();
-      if (phase === "waiting") await idle.flush();
-      else while (!tracked.length && idle.pending) await idle.step();
-      assert.equal(tracked.length, 1, "the detached litter geometry exists");
-      assert.equal(r.tufts.mesh.getObjectByName("estate-root-litter"), undefined);
-      if (phase === "partial") assert.equal(tracked[0].geometry.userData.fine, undefined);
+      if (phase === "waiting") {
+        deliver(props);
+        await clock.step(2);
+        assert.equal(made.length, 2, "both are built and wait");
+      }
       r.terrain.dispose();
-      await idle.flush();
+      deliver(props);
       tour.transition.cut = true;
       await clock.step(3);
-      assert.equal(tracked[0].freed, 1, `${phase}: detached geometry released once`);
-      assert.equal(r.tufts.mesh.getObjectByName("estate-root-litter"), undefined);
-      assert.equal(r.tufts.mesh.getObjectByName("estate-river-rushes"), undefined);
+      assert.deepEqual(
+        made.map(({ freed }) => freed),
+        phase === "waiting" ? [1, 1] : [],
+        phase,
+      );
+      for (const name of PLAIN_MESHES) assert.equal(r.root.getObjectByName(name), undefined);
       assert.equal(invalidations, 0);
       assert.equal(sharedFreed, 0, "borrowed growth material remains available");
     } finally {
-      BufferGeometry.prototype.setAttribute = original;
+      BufferGeometry.prototype.computeVertexNormals = original;
       r.terrain.dispose();
       r.tufts.dispose();
       r.material.dispose();
       clock.restore();
-      idle.restore();
     }
   }
+});
+
+test("the plain's new form moves the bed alone: the water keeps its height, and every reader of the surface follows", () => {
+  const base = groundBase(),
+    terrain = createEarthGeometry(base),
+    before = Float32Array.from(terrain.attributes.position.array),
+    index = terrain.index.array,
+    beds = terrain.userData.riverBedIndexCount,
+    surface = terrainHeight(terrain),
+    lifts = terrainLift(terrain),
+    lift = plainLift(
+      new Uint8Array(
+        gunzipSync(readFileSync(new URL("../images/materials/plain-lift.bin", import.meta.url))),
+      ).buffer,
+    );
+  assert.ok(beds > 0 && beds < index.length, "the terrain carries its water's cap");
+  liftPlain(terrain, lift);
+  const bed = new Set(index.subarray(0, beds)),
+    p = terrain.attributes.position.array;
+  let moved = 0;
+  for (let v = 0; v < p.length / 3; v++) {
+    const [x, y, z] = [before[v * 3], before[v * 3 + 1], before[v * 3 + 2]],
+      dy = bed.has(v) ? lift(x, -y) : 0;
+    assert.ok(Math.abs(p[v * 3 + 2] - z - dy) < 1e-5, `vertex ${v}`);
+    if (Math.abs(dy) > 0.02) moved++;
+  }
+  assert.ok(moved > 1000, `${moved} vertices take the new form`);
+  for (const [x, z] of [
+    [LANTERN_FOOT.x, LANTERN_FOOT.z],
+    [40, 20],
+    [74, -19],
+  ]) {
+    assert.ok(Math.abs(terrainHeight(terrain)(x, z) - surface(x, z) - lift(x, z)) < 1e-9);
+    assert.ok(Math.abs(terrainLift(terrain)(x, z) - lifts(x, z) - lift(x, z)) < 1e-9);
+  }
+  // Past its square the plain stands as it was built, and a missing file moves nothing.
+  assert.equal(lift(400, 400), 0);
+  const held = Float32Array.from(p);
+  liftPlain(terrain, null);
+  assert.deepEqual(Float32Array.from(p), held);
+  assert.throws(() => plainLift(new ArrayBuffer(12)), /wrong length/);
+  terrain.dispose();
 });
 
 test("the shaded ground switches early in the canvas's fade-in, on a still frame, or links again after a change", async () => {
@@ -4128,46 +4177,6 @@ test("the drifting leaves ride the stream on the drips' clock and hold when it h
     assert.ok(streamRadius(p.getX(i), p.getZ(i)) < 1.3, `a leaf off the stream at ${i}`);
   }
   leaves.dispose();
-});
-
-test("the water's banks join the scene after the shading's switch, in idle slices, where they cannot show mid-shot", async () => {
-  const clock = frames(),
-    r = linkRig({ revealed: true }),
-    idle = idleTasks(),
-    tour = { running: true, transition: { cut: false } };
-  try {
-    let invalidations = 0;
-    settleRoots(r.terrain, r.ground, r.rendering, r.base, () => invalidations++, tour);
-    const banks = () => r.tufts.mesh.getObjectByName("estate-water-banks");
-    // Neither optional build holds the shading's switch.
-    assert.equal(r.tufts.mesh.getObjectByName("estate-river-rushes"), undefined);
-    assert.equal(banks(), undefined);
-    r.links[0].finish();
-    tour.transition.cut = true;
-    await clock.step(2);
-    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3+root");
-    assert.equal(invalidations, 1);
-    // Built in slices after it, they wait for a cut.
-    tour.transition.cut = false;
-    await idle.flush();
-    await clock.step(2);
-    assert.equal(banks(), undefined, "never mid-shot");
-    tour.transition.cut = true;
-    await clock.step(2);
-    assert.ok(banks(), "on the cut");
-    for (const name of ["estate-stream-reeds", "estate-drift-leaves"])
-      assert.ok(r.tufts.mesh.getObjectByName(name), name);
-    assert.equal(
-      invalidations,
-      3,
-      "the root detail and banks each request their complete still frame",
-    );
-    r.terrain.dispose();
-    assert.equal(banks(), undefined, "withdrawn with the terrain");
-  } finally {
-    clock.restore();
-    idle.restore();
-  }
 });
 
 test("the river stands back from the lantern, preserves the coastal course and opens into the plain", () => {

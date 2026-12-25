@@ -145,6 +145,8 @@ export const DIRECTED_SHOTS = {
       // foot, leading into Lantern study.
       // Lit as the owner's Artistic set (2026-10-27, v3), toward Graphics.
       light: { key: 2.6, fill: 0.3, lantern: 1.2, bark: 0.3 },
+      // Behind the words the pale wet sand dims evenly (postprocess.js TEXT_KNEE), its relief kept.
+      shade: { gain: 0.62, knee: 0.085, cap: 0.118 },
       look: { tone: [1.6, 1.85, 0.3], ambient: 0.32, hemisphere: 0.5 },
       move: { truck: [-0.07, 0.07], crane: [0, 0.13], dolly: [1.05, 0.92], ease: 0.6 },
       // Low (0.12), so the plain ahead is foreshortened under the ranges, and
@@ -184,7 +186,6 @@ export const DIRECTED_SHOTS = {
         mist: { color: [0.23, 0.26, 0.335], amount: 0.8 },
         gloss: { film: 0.65, gain: 1, cool: 0 },
         soft: true,
-        shadow: [12, 30],
         // After the rain water stands on the plain in its low spots (the owner's ask of
         // 2026-10-23, "more reflection on the dirt", B Rain pools; mud-ground.js SLATE_LOOK.pools).
         pools: 0.85,
@@ -226,6 +227,7 @@ export const DIRECTED_SHOTS = {
       // The water nearer the lens than the lantern softens only a quarter as much, so the
       // river's ripples, the stream's froth and the lantern's glints read moving at the start
       // of the push-in (the owner's pick of 2026-10-23: "in the third shot it isnt flowing").
+      shade: { gain: 0.8, knee: 0.085, cap: 0.118 },
       lens: { blur: 8, near: 0.35 },
       // From the water up to the flame: the push-in lifts from the river (its image of the
       // lantern) to the flame (the owner's pick of 2026-10-12).
@@ -325,6 +327,7 @@ export const DIRECTED_SHOTS = {
       light: { key: 2.2, fill: 0.35, lantern: 1.4, grassInside: 1, glintText: 1 },
       // Its own sun (2026-10-27): setting over the river behind the trunk.
       sun: { at: [0.699, 0.085, 0.71], plate: "root-and-lantern" },
+      shade: { gain: 0.62, knee: 0.085, cap: 0.118 },
       look: { tone: [1.3, 1.7, 0.3], ambient: 0.38, hemisphere: 0.55, limit: [0.74, 0.94] },
       lens: { blur: 6, near: 0.35 },
       // Round from the -115° axis, so the trunk stands right of centre and

@@ -1,3 +1,4 @@
+import { shadePlain } from "./plain-ground.js";
 import { DEPTH_LAYER } from "./depth-layers.js";
 import {
   FLASH_GROUND,
@@ -1530,10 +1531,12 @@ export function filmGroundSurface({ film = false, surface }) {
 export function configureGroundShading(
   material,
   film = false,
-  { detail = null, grit = null, relief = null, contacts = null, lite = false } = {},
+  { detail = null, grit = null, relief = null, contacts = null, lite = false, plain = null } = {},
 ) {
   const useWet = Boolean(film);
-  const authored = Boolean(useWet && detail);
+  // The plain's own pictures (plain-ground.js) take the slate's place: none of its maps is read.
+  const plainly = Boolean(useWet && plain);
+  const authored = Boolean(useWet && detail && !plainly);
   // The close soil comes with the authored maps' grit and relief (SLATE_CLOSE).
   const close = Boolean(authored && grit && relief);
   // The lite ground (phones and laptops, the balanced startup tier; the owner's pick of
@@ -1555,6 +1558,7 @@ export function configureGroundShading(
     (useWet ? (authored ? "moonlit-slate-v3" : "moonlit-slate-v3-p") : "ground-baseline") +
     (close ? "+soil" : "") +
     (liteKey ? "+lite" : "") +
+    (plainly ? "+plain" : "") +
     (useWet && material.userData.slateRoot ? "+root" : "");
   material.onBeforeCompile = (shader) => {
     if (!useWet) return;
@@ -1616,6 +1620,11 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
       ${close ? CLOSE_PRE : ""}${FAR_MAP}
       diffuseColor *= sampledDiffuseColor;
       #endif`,
+      );
+    if (plainly)
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <map_fragment>",
+        `vec4 sampledDiffuseColor = vec4(${glslVec(SLATE_TILING.mean)}, 1.);\n      diffuseColor *= sampledDiffuseColor;`,
       );
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <roughnessmap_fragment>",
@@ -1780,6 +1789,8 @@ ${SLATE_TEXT_GLSL}${LOOK_GLSL}${mistOn ? `uniform mat4 projectionMatrix;\n${MIST
     `,
         );
     if (useWet) material.userData.slateRoot?.(shader);
+    // Last: the plain's form, water and light, over the slate's (never on a program that lacks its anchors).
+    if (plainly) shadePlain(shader, plain);
   };
   material.needsUpdate = true;
 }

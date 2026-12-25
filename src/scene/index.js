@@ -43,6 +43,7 @@ import {
   filmGroundSurface,
   slateCalmFor,
 } from "./mud-ground.js";
+import { plainUniforms, setPlainShot, setPlainMaps } from "./plain-ground.js";
 import { ESTATE, estateLantern } from "./estate-layout.js";
 import { isWalkKey, walkAllowed } from "./walk-key.js";
 import { createRockScatter, estateContacts } from "./rock-scatter.js";
@@ -472,13 +473,18 @@ const GROUND_WAIT_S = 6;
       const followSun = () =>
         atmosphereSystem.followSun(camera.getWorldPosition(plateEye), solarBody.root.position);
       let growthRoot = null;
+      // The plain's own form, water and light (plain-ground.js).
+      const plainGround = plainUniforms();
       const sunEye = new Vector3(),
         sunAt = new Vector3();
       let starShot = null,
         environmentDirty = false;
-      function commitShotSky(sun, bar, look) {
+      function commitShotSky(sun, bar, look, name) {
         const toned = applyShotTone(look);
         let changed = rendering.setShotSun(sun) || toned;
+        // Root and lantern's sun has its own share of the plain's baked light.
+        plainGround.plainState.value.x = sun?.plate === "root-and-lantern" ? 1 : 0;
+        setPlainShot(plainGround, name);
         if (sun?.at) {
           const { at, reach } = shotStar(sun, bar);
           camera.updateMatrixWorld();
@@ -640,15 +646,6 @@ const GROUND_WAIT_S = 6;
             if (status.status === "ready") qualityState.holdSampling();
             if (qualityDebug) qualityDebug.ground = status;
           },
-          // Only the close soil samples the soil roughness, and the lite ground has none, so
-          // phones and laptops never request it and their opening does not wait on it.
-          onSoilRoughnessChange: liteGround
-            ? undefined
-            : (texture) => {
-                groundContacts.slateSoilRoughness.value = texture;
-                groundContacts.slateSoilRoughnessOn.value = texture ? 1 : 0;
-                invalidateContent();
-              },
           onDetailChange({
             colorMap,
             normalMap,
@@ -659,6 +656,7 @@ const GROUND_WAIT_S = 6;
             gritMap = null,
             reliefMap = null,
             filmTiled = false,
+            plainMaps = null,
           }) {
             const material = groundSurface?.material;
             if (!material) return;
@@ -677,7 +675,9 @@ const GROUND_WAIT_S = 6;
               relief: liteGround ? null : reliefMap,
               contacts: groundContacts,
               lite: liteGround,
+              plain: plainGround,
             });
+            setPlainMaps(plainGround, plainMaps);
             warmGround?.();
             for (const texture of [colorMap, normalMap, roughnessMap, bumpMap].filter(Boolean)) {
               if (!groundRepeats.has(texture)) groundRepeats.set(texture, texture.repeat.clone());
@@ -1498,9 +1498,20 @@ const GROUND_WAIT_S = 6;
         // here, where it cannot show (hidden preparation and cuts), by commitShotSky().
         const shotSun = cinematicApplied ? (cinematic.shot?.sun ?? null) : null,
           look = shotLook(filmActive && cinematicApplied ? cinematic.shot : null);
-        if (!canvasShown) commitShotSky(shotSun, letterboxShare(width, height), look);
+        if (!canvasShown)
+          commitShotSky(
+            shotSun,
+            letterboxShare(width, height),
+            look,
+            cinematicApplied ? cinematic.shot?.name : null,
+          );
         if (cinematicApplied && cinematic.shot !== shownShot) {
-          commitShotSky(shotSun, letterboxShare(width, height), look);
+          commitShotSky(
+            shotSun,
+            letterboxShare(width, height),
+            look,
+            cinematicApplied ? cinematic.shot?.name : null,
+          );
           // Every shot but The watch shows the ground: its grass is whole by now, since the
           // film's ground lands on it, unless this cut stopped waiting for that ground
           // (GROUND_WAIT_S) or a script stepped here.
@@ -1543,6 +1554,7 @@ const GROUND_WAIT_S = 6;
         const post = rendering.postprocessPipeline;
         // Phones and laptops keep every shot sharp: no lens blur (the owner's pick of 2026-10-28,
         // "Grain only"; the lean path's since 2026-10-27).
+        post.setTextShade?.(filmActive && cinematicApplied ? cinematic.shot?.shade : null);
         post.setLens?.(
           cinematicApplied && !liteGround ? cinematic.shot?.lens : null,
           camera,

@@ -24,7 +24,8 @@ export const ROCK_TYPES = Object.freeze({
 
 // [id, anchor, world angle atan2(z, x) in degrees, distance, type, height].
 // A: by the watch's terrace (below The watch's frame, which looks up). G: a distant silhouette
-// in the fog. E: at the lantern's foot. The big rocks about the tree (C, D, F and N, 12 to 17
+// in the fog. The plain has stones of its own at the lantern (plain-shape.js), and those of the stream
+// that ran there went with it. The big rocks about the tree (C, D, F and N, 12 to 17
 // out) are gone, so the plain about it lies calm (the owner's ask of 2026-10-27).
 export const ROCK_CLUSTERS = Object.freeze(
   [
@@ -33,9 +34,6 @@ export const ROCK_CLUSTERS = Object.freeze(
     ["A3", "watch", -133.9, 21.9, "weathered", 0.55],
     ["A4", "watch", -153.4, 21.9, "lichen", 0.4],
     ["G1", "watch", -163.8, 64.6, "weathered", 5.0],
-    ["E1", "lantern", 125, 2.1, "weathered", 0.5],
-    ["E2", "lantern", 140, 2.7, "lichen", 0.32],
-    ["E3", "lantern", 150, 1.8, "weathered", 0.22],
   ].map(Object.freeze),
 );
 // Rocks at least this tall get one pebble each, 1.2-2.6 of their radius out.
@@ -91,7 +89,7 @@ export const ROCK_LIB = Object.freeze({
   ROCK_TYPES,
   ROCK_CLUSTERS,
   PEBBLE_UNDER,
-  STREAM_STONES: SLATE_STREAMS.stones,
+  STREAM_STONES: Object.freeze({ ...SLATE_STREAMS.stones, list: Object.freeze([]) }),
   streamWater,
   ESTATE,
   DIRECTED_SHOTS,
