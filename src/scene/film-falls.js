@@ -220,8 +220,7 @@ gl_FragColor=vec4(c,A*(1.-.9*b));}`;
 
 // Cards that stand on the pool along the landing line. aCentre; aCard: half-width, its beat (s),
 // its start, mirrored or mist (0).
-// ground: how high the water or the sand stands at (x, z).
-export function footGeometry(ground, shape = FALLS_FILM) {
+export function footGeometry(shape = FALLS_FILM) {
   const [splashes, mists] = shape.cards,
     position = [],
     centre = [],
@@ -242,7 +241,7 @@ export function footGeometry(ground, shape = FALLS_FILM) {
       out = mist ? 0.2 + random() * 0.9 : (random() - 0.35) * 0.9,
       px = x + FORM.along[0] * out,
       pz = z + FORM.along[1] * out,
-      at = [px, ground(px, pz), pz],
+      at = [px, 0, pz],
       own = [
         mist ? mix(1.7, 2.9, random()) * mix(0.75, 1, much) : mix(1.6, 3, random()) * much,
         mist ? mix(4.5, 7, random()) : mix(1.4, 1.9, random()),
@@ -258,13 +257,14 @@ export function footGeometry(ground, shape = FALLS_FILM) {
   }
   return made({ position: [position, 3], aCentre: [centre, 3], aCard: [card, 4] }, index);
 }
-export const footVertex = () => `uniform float seaTime;
+export const footVertex = ({ level }, pool) => `uniform float seaTime;
+${pool}
 attribute vec3 aCentre;attribute vec4 aCard;varying vec3 vSeaW,vAt;varying vec4 vSlateClip,vCard;varying float vSeaY;
 void main(){
 float mist=step(abs(aCard.w),.5),k=fract(seaTime/aCard.y+aCard.z),w=aCard.x*mix(1.,.65+.75*k,mist);
-vec3 r=normalize(vec3(viewMatrix[0].x,0.,viewMatrix[2].x)+1e-6),p=aCentre+r*position.x*w+vec3(0.,(position.y*2.-mist*.55)*w*mix(1.,.8,mist),0.);
+vec3 r=normalize(vec3(viewMatrix[0].x,0.,viewMatrix[2].x)+1e-6),at=vec3(aCentre.x,${glsl(level)}+poolAt(aCentre.xz),aCentre.z),p=at+r*position.x*w+vec3(0.,(position.y*2.-mist*.55)*w*mix(1.,.8,mist),0.);
 p+=mist*${vec([FORM.along[0], 0.35, FORM.along[1]])}*(k*2.1);
-vec4 q=modelMatrix*vec4(p,1.);vSeaW=q.xyz;vAt=vec3(position.xy,k);vCard=aCard;vSeaY=modelMatrix[3].y+aCentre.y;
+vec4 q=modelMatrix*vec4(p,1.);vSeaW=q.xyz;vAt=vec3(position.xy,k);vCard=aCard;vSeaY=modelMatrix[3].y+at.y;
 gl_Position=projectionMatrix*viewMatrix*q;vSlateClip=gl_Position;}`;
 export const footFragment = ({ pars }) => `${pars}
 uniform sampler2D wSplash;varying vec3 vAt;varying vec4 vCard;
@@ -277,7 +277,7 @@ m=vec2(smoothstep(1.,.1,r)*smoothstep(.34,.9,n)*sin(3.14159*v.z)*.34,.80);
 }else{float k=min(v.z*vCard.y*24.,31.999),j=floor(k),e=k-j;q=clamp(q,.01,.99);
 for(int i=0;i<2;i++){float c=min(j+float(i),31.);m+=textureGrad(wSplash,(vec2(mod(c,8.),floor(c/8.))+q)/vec2(8.,4.),dx,dy).rg*(i==0?1.-e:e);}
 m.x*=step(v.z*vCard.y,31./24.)*smoothstep(0.,.12,v.y-.07*seaNoise(vec2(v.x*4.,vCard.z*37.)));m.y=min(m.y*m.y*1.6,.72);}
-float A=m.x*smoothstep(-.15,.5,vSeaW.y-vSeaY),b=slateBehindText();if(A<.004)discard;
+float A=m.x*smoothstep(.02,.75,vSeaW.y-vSeaY),b=slateBehindText();if(A<.004)discard;
 vec3 E=normalize(cameraPosition-vSeaW);seaSun=seaShadow(vSeaW,vec3(0.,1.,0.));float on=seaSun,l=pow(m.y,1.7);
 seaSun=0.;vec3 sky=.8*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722))),.3);seaSun=on;
 float h=.75/pow(1.5625-1.25*dot(-seaKey,E),1.5);
@@ -290,19 +290,13 @@ const LAND = Array.from({ length: 9 }, (_, i) => {
   const b = mix(FORM.wet[0] + 0.1, FORM.wet[1] - 0.1, i / 8);
   return [...drift(b, FORM.fall), Math.max(discharge(b) ** 0.35, 0.7)];
 });
-// Where it lands, end to end, in the page's x and z: the pool in the sand is dug along it.
-export const landingLine = () =>
-  Array.from({ length: 13 }, (_, i) => {
-    const [x, , z] = flight(mix(FORM.wet[0], FORM.wet[1], i / 12), FORM.fall);
-    return [x, z];
-  });
-// The same line for the drops that leap from it: [x, z, how much water lands, how high the pool
-// stands (level: by the share of the line)], and the way it heads.
-export const landingLeap = (count, level = () => 0) => ({
+// The line it lands on, end to end, for the drops that leap from it: [x, z, how much water lands], and
+// the way it heads.
+export const landingLeap = (count) => ({
   line: Array.from({ length: count }, (_, i) => {
     const b = mix(FORM.wet[0] + 0.1, FORM.wet[1] - 0.1, i / (count - 1)),
       [x, , z] = flight(b, FORM.fall - 0.07);
-    return [x, z, Math.max(discharge(b) ** 0.35, 0.6), level(i / (count - 1))];
+    return [x, z, Math.max(discharge(b) ** 0.35, 0.6), 0];
   }),
   out: FORM.along,
 });
@@ -327,8 +321,8 @@ void main(){
 vec2 d=vSeaW.xz-${vec(FORM.lip)};float a0=dot(d,${vec(FORM.across)}),y=vSeaW.y+7.5,l=smoothstep(-.5,-12.,y),a=a0;
 if(abs(a0)>9.||abs(dot(d,${vec(FORM.along)}))>9.||y>.75)discard;
 a+=.35*sin(a*2.3+y*.9)*sin(y*1.7+a)+.2*sin(y*4.1+a*5.);
-float back=dot(d,${vec(FORM.along)})-.85*a0,wet=(1.-smoothstep(1.2,2.4,back))*smoothstep(-5.2-1.5*l,-3.9-1.3*l,a)*(1.-smoothstep(3.6+.8*l,4.6+1.2*l,a))*(1.-smoothstep(.35,.75,y));
-float A=.68*wet,b=slateBehindText();if(A<.004)discard;
+float back=dot(d,${vec(FORM.along)})-.85*a0,wet=(1.-smoothstep(-.4,2.6,back+.9*(seaNoise(vec2(a0*1.1,y*.7))-.5)))*smoothstep(-5.2-1.5*l,-3.9-1.3*l,a)*(1.-smoothstep(3.6+.8*l,4.6+1.2*l,a))*(1.-smoothstep(.35,.75,y));
+float A=.58*wet,b=slateBehindText();if(A<.004)discard;
 vec3 E=normalize(cameraPosition-vSeaW),n=normalize(cross(dFdx(vSeaW),dFdy(vSeaW)));if(dot(n,E)<0.)n=-n;
 seaSun=seaShadow(vSeaW,n);vec3 R=reflect(-E,n);R.y=max(R.y,.05);
 vec3 skin=seaEnv(normalize(R),.35)*(.03+.5*pow(1.-max(dot(n,E),0.),5.))*wet+min(seaGGX(n,E,.3,.02),vec3(.5))*wet*.4;

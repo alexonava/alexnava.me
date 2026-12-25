@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   BufferAttribute,
   BufferGeometry,
+  Matrix4,
   Mesh,
   Object3D,
   PerspectiveCamera,
@@ -25,28 +26,21 @@ import {
   windWaves,
 } from "../src/scene/film-water.js";
 import {
-  BURSTS,
+  drainGeometry,
+  drainsAt,
   RUNOFF,
-  runoffGeometry,
-  runsAt,
+  SPLASH,
+  STRIKES,
   strikesAt,
-  THROW,
-} from "../src/scene/film-burst.js";
-import {
-  BEACH,
-  beachFloor,
-  beachGeometry,
-  digPool,
-  fromBeach,
-  readBeach,
-} from "../src/scene/film-beach.js";
+} from "../src/scene/film-splash.js";
+import { DRAIN, SHEET } from "../src/scene/film-splash-sheet.js";
+import { BEACH, beachFloor, beachGeometry, fromBeach, readBeach } from "../src/scene/film-beach.js";
 import {
   discharge,
   fallsGeometryFilm,
   flight,
   footGeometry,
   landingLeap,
-  landingLine,
   wideLip,
 } from "../src/scene/film-falls.js";
 import { FORM } from "../src/scene/film-falls-form.js";
@@ -90,7 +84,8 @@ test("the water's maps are the ones its loader asks for, inside its limits", asy
     assert.ok(size <= FILM_WATER.maxBytes, `${name} is ${size} bytes`);
     total += size;
   }
-  assert.ok(total <= 2 * 1024 * 1024, `the water downloads ${total} bytes`);
+  // (With its script the water stays inside 2.2 million bytes.)
+  assert.ok(total <= 2_080_000, `the water downloads ${total} bytes`);
 });
 
 test("the sea shader lends whole parts, and the film's sea is built from them", () => {
@@ -140,58 +135,68 @@ test("the open sea keeps the bay's loop at its edge and never repeats as a whole
   assert.ok(Math.max(...heights) < 2.6 && Math.min(...heights) > -2.6);
 });
 
-test("the grid and the bursts are whole, and each burst strikes inside the bay's loop", () => {
+test("the grid and the splashes are whole, and each strikes inside the bay's loop", () => {
   const [columns, rows] = FILM_WATER.grid,
     grid = seaGrid();
   assert.equal(grid.index.count, columns * rows * 6);
   assert.ok(grid.index.array.every((i) => i < grid.attributes.position.count));
   const [s0, n0, along, out] = BAY.box;
-  for (const [time, s, n, s1, n1, height, kind] of BURSTS) {
-    assert.ok(time >= 0 && time < BAY.loop && height > 0 && height <= 12);
-    for (const [a, b] of [
-      [s, n],
-      [s1, n1],
-    ])
-      assert.ok(a > s0 && a < s0 + along && b > n0 && b < n0 + out);
-    assert.ok([0, 1].includes(kind));
+  for (const [time, s, n, height, run, way] of STRIKES) {
+    assert.ok(time >= 0 && time < BAY.loop && height > 0 && height <= 10);
+    assert.ok(s > s0 && s < s0 + along && n > n0 && n < n0 + out);
+    assert.ok(SHEET.runs[run] && [-1, 0, 1].includes(way));
+  }
+  // Every picture of every run lies inside the sheet, and their moments follow one another.
+  for (const { cells, times } of Object.values(SHEET.runs)) {
+    assert.equal(cells.length, times.length);
+    assert.ok(times.every((t, i) => !i || t > times[i - 1]));
+    for (const [x, y, w, h] of cells)
+      assert.ok(x >= 0 && y >= 0 && x + w <= SHEET.width && y + h <= SHEET.height);
   }
 });
 
-test("only the strikes in the air are drawn, never more than the card's mesh holds", () => {
-  const lines = Array.from({ length: THROW.most }, () => new Vector4()),
-    throws = Array.from({ length: THROW.most }, () => new Vector4());
+test("only the strikes in the air are drawn, never more than there is room for", () => {
+  const set = () => Array.from({ length: SPLASH.most }, () => new Vector4()),
+    now = { at: set(), now: set(), next: set(), from: set(), mix: set(), last: set() };
   let most = 0,
     quiet = 0;
   for (let time = 0; time < BAY.loop * 6; time += 0.1) {
-    const count = strikesAt(time, BAY.loop, lines, throws);
+    const count = strikesAt(time, BAY.loop, now);
     most = Math.max(most, count);
     quiet += count ? 0 : 1;
     for (let i = 0; i < count; i++) {
-      assert.ok(throws[i].x >= 0 && throws[i].x < THROW.life && throws[i].y > 0);
-      assert.ok([lines[i].x, lines[i].y, lines[i].z, lines[i].w].every(Number.isFinite));
+      for (const list of Object.values(now))
+        assert.ok([list[i].x, list[i].y, list[i].z, list[i].w].every(Number.isFinite));
+      assert.ok(now.at[i].z > 0 && now.at[i].z < 1.3, "about the size it was thrown at");
+      assert.ok(now.last[i].x >= 0 && now.last[i].x <= 1 && now.last[i].z >= 0);
     }
   }
-  assert.ok(most > THROW.blocks[1] && most <= THROW.most, `${most} blocks at once`);
+  assert.ok(most > 1 && most <= SPLASH.most, `${most} at once`);
   assert.ok(quiet > 0, "between the waves nothing is drawn");
   // The great stack's strikes come back every loop, each at its own height.
   const at = (time) => {
-    strikesAt(time, BAY.loop, lines, throws);
-    return throws[0].y;
+    strikesAt(time, BAY.loop, now);
+    return now.at[0].z;
   };
-  assert.ok(at(8.4) > 0 && at(8.4) !== at(8.4 + BAY.loop));
+  assert.ok(at(8.3) > 0 && at(8.3) !== at(8.3 + BAY.loop));
   // What they leave on the stone drains away, and starts again with the next.
   const runs = [new Vector4(), new Vector4()];
-  assert.ok(Math.abs(runsAt(9, BAY.loop, runs)[0].x - 1) < 1e-6 && runs[0].y > 0);
-  assert.ok(runsAt(8 - 0.1, BAY.loop, runs)[0].x < 0 || runs[0].x < RUNOFF.life);
+  assert.ok(Math.abs(drainsAt(9, BAY.loop, "hero", runs)[0].x - 1) < 1e-6 && runs[0].y > 0);
+  drainsAt(8 - 0.1, BAY.loop, "hero", runs);
+  assert.ok(runs[0].x > 1 && runs[0].x < RUNOFF.life, "the strike before is still draining");
 });
 
-test("the running water takes only the stone it can reach, facing as the stone does", () => {
-  const rock = new Mesh(new BufferGeometry()),
-    [x, z] = [-38 * -Math.sqrt(0.75) + 160 * 0.5, -38 * 0.5 + 160 * Math.sqrt(0.75)];
+test("the running water takes only the stone its picture shows", () => {
+  // A place on the great stack's foot that the picture's lens sees, and one far off.
+  const [s] = RUNOFF.stones.hero.near,
+    [x, y, z] = [s * -Math.sqrt(0.75) + 160 * 0.5, 4, s * 0.5 + 160 * Math.sqrt(0.75)],
+    rock = new Mesh(new BufferGeometry());
   rock.geometry.setAttribute(
     "position",
     new BufferAttribute(
-      new Float32Array([x, 1, z, x, 2, z, x + 1, 1, z, x, 40, z, x, 41, z, x + 1, 40, z]),
+      new Float32Array(
+        [0, 400].flatMap((far) => [x + far, y, z, x + far, y + 0.1, z, x + far + 0.1, y, z]),
+      ),
       3,
     ),
   );
@@ -199,18 +204,17 @@ test("the running water takes only the stone it can reach, facing as the stone d
     "normal",
     new BufferAttribute(new Float32Array(Array(6).fill([0, 0, 1]).flat()), 3),
   );
-  const own = runoffGeometry(rock, 0);
+  const own = drainGeometry(rock, new Matrix4(), 0, "hero");
   assert.deepEqual([own.attributes.position.count, own.index.count], [3, 3]);
   assert.deepEqual([...own.attributes.normal.array.slice(0, 3)], [0, 0, 1]);
-  assert.equal(runoffGeometry(rock, 100), null, "nothing in reach, nothing drawn");
+  const away = new Matrix4().makeTranslation(0, 500, 0);
+  rock.matrixWorld.copy(away);
+  assert.equal(drainGeometry(rock, new Matrix4(), 0, "hero"), null, "nothing in sight, no mesh");
 });
 
 const beach = async () => {
   const bytes = await readFile(path.join(folder, `water-${FILM_WATER.mesh}.bin`));
-  return digPool(
-    await readBeach(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)),
-    landingLine(),
-  );
+  return readBeach(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 };
 test("the beach lies in the bay's head, faces up and runs on under the sea", async () => {
   const shape = await beach(),
@@ -227,14 +231,6 @@ test("the beach lies in the bay's head, faces up and runs on under the sea", asy
   assert.ok(shape.n >= n - 1 && shape.n + shape.span <= n + width + 1);
   const floor = beachFloor(shape);
   assert.equal(floor.image.width, shape.size);
-  // The falls' pool is dug into it; away from the pool and its stream it is the beach as made.
-  let dug = 0;
-  shape.heights.forEach((h, i) => {
-    if (!Number.isFinite(h)) return;
-    assert.ok(h <= shape.before[i] + 1e-4, "sand is taken away, never heaped");
-    if (shape.before[i] - h > 0.1) dug++;
-  });
-  assert.ok(dug / known.length > 0.02 && dug / known.length < 0.2, `${dug / known.length} dug`);
   assert.ok(floor.image.data.every(Number.isFinite), "no hole reaches the card");
   await assert.rejects(readBeach(new ArrayBuffer(64)), /height file/);
 });
@@ -254,33 +250,23 @@ test("the falls leave the whole slanted lip and land in the pool the sand holds"
     assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-4);
   }
   assert.ok(discharge(0) > 0.9 && discharge(FORM.lo) === 0 && discharge(FORM.hi) === 0);
-  // The sand under its heart is the saucer the falls keep dug, under the pool it holds.
+  // Every strand lands over the hollow the sand keeps there, well under the still sea.
   const shape = await beach(),
-    step = shape.span / (shape.size - 1),
-    [x, , z] = flight(0, FORM.fall);
-  let near = [Infinity, 0];
-  for (let i = 0; i < shape.size; i++)
-    for (let j = 0; j < shape.size; j++) {
-      const [bx, bz] = fromBeach(shape.s + i * step, shape.n + j * step),
-        far = Math.hypot(bx - x, bz - z),
-        h = shape.heights[i * shape.size + j];
-      if (Number.isFinite(h) && far < near[0]) near = [far, h];
-    }
-  assert.ok(near[0] < 1 && near[1] < BEACH.pool, `the bed at the landing lies at ${near[1]}`);
-  // Every strand meets standing water, from end to end of the lip.
-  for (const [lx, lz] of landingLeap(9).line) {
+    step = shape.span / (shape.size - 1);
+  for (const [lx, lz] of [flight(0, FORM.fall), ...landingLeap(9).line].map((p) =>
+    p.length === 3 ? [p[0], p[2]] : p,
+  )) {
     let best = [Infinity, 0];
     for (let i = 0; i < shape.size; i++)
       for (let j = 0; j < shape.size; j++) {
         const [bx, bz] = fromBeach(shape.s + i * step, shape.n + j * step),
           far = Math.hypot(bx - lx, bz - lz),
-          k = i * shape.size + j;
-        if (Number.isFinite(shape.heights[k]) && far < best[0])
-          best = [far, shape.still[k] - shape.heights[k]];
+          h = shape.heights[i * shape.size + j];
+        if (Number.isFinite(h) && far < best[0]) best = [far, h];
       }
-    assert.ok(best[1] > 0.1, `${best[1]} feet of water where it lands`);
+    assert.ok(best[0] < 1 && best[1] < -0.3, `the bed at the landing lies at ${best[1]}`);
   }
-  const foot = footGeometry(() => SEA.level);
+  const foot = footGeometry();
   assert.ok(foot.index.array.every((i) => i < foot.attributes.position.count));
 });
 
@@ -402,7 +388,15 @@ function rig({ load, tier = "high" } = {}) {
     parent = new Object3D(),
     geometry = new BufferGeometry(),
     stand = new Mesh(),
-    rendering = { tier, renderer: { initTexture() {} } },
+    rendering = {
+      tier,
+      renderer: {
+        initTexture() {},
+        getRenderTarget: () => null,
+        setRenderTarget() {},
+        render() {},
+      },
+    },
     curtain = {
       mesh: new Mesh(geometry),
       sheet: [0, 0, 1, 0],

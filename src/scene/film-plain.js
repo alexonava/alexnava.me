@@ -27,6 +27,8 @@ import {
   ZeroFactor,
 } from "three";
 
+import { riverGlsl, riverMain } from "./film-river.js";
+
 // The film's fresh water and wet shore (part of ?film=water, built and landed by film-water.js):
 // one skin laid over the page's own ground, on its own points, so it stands exactly where the
 // ground does. It carries
@@ -349,11 +351,11 @@ export const plainFragment = ({ pars }, { tree, foot }, shape = FILM_PLAIN) => {
   const [share, fall, rank] = shape.pools,
     turned = (a) => `mat2(${[Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)].map(glsl)})`;
   return `${pars}
-uniform sampler2D pSand,pStone,pMirror,wFoam,wSlopeB,wSlopeC;
+uniform sampler2D pSand,pStone,pMirror,wSlopeB,wSlopeC;
 uniform mat4 pMirrorAt;uniform vec4 pLevel,pLamp,pLampColor,pLip;uniform vec3 pFogColor;uniform vec2 pFog;
 varying vec3 vN,vShade;varying vec4 vRiver,vFlow;
 const vec2 TREE=${vec([tree.x, tree.z])},FOOT=${vec([foot.x, foot.z])};
-// Slopes come back in the ground's own x and z whatever way a tile is turned.
+${riverGlsl}// Slopes come back in the ground's own x and z whatever way a tile is turned.
 vec4 sandAt(vec2 p,mat2 m,float size){vec4 s=texture2D(pSand,m*p/size);s.xy=((s.xy-.5)*${glsl(2 * STEEP[0])})*m;return s;}
 vec4 stoneAt(vec2 p,mat2 m,float size){vec4 s=texture2D(pStone,m*p/size);s.xy=((s.xy-.5)*${glsl(2 * STEEP[1])})*m;return s;}
 // The ground's own light: the page's strengths, without the coast's division by pi.
@@ -385,8 +387,10 @@ float lipOn=step(1.5,vFlow.w);
 seaSun=seaShadow(vFlow.w>.5?P+vec3(0.,.9*pLip.w*(1.-smoothstep(2.,9.,length(p-pLip.xy))),0.):P,n);
 float toLip=length(p-pLip.xy),rapid=pLip.w*(1.-smoothstep(3.,27.,toLip)),toTree=length(p-TREE);
 float half_=max(vRiver.z,.5),r=abs(vRiver.y)/half_;
-vec3 c;float T=0.;
-if(vFlow.w>.5){
+// (In the coast's shots the river's last run has its own picture, film-river.js: only beyond it is this one drawn.)
+vec2 rp=riverPlace();float pic=riverHas(rp)*step(abs(vRiver.y),7.)*step(.5,coastStudy);if(vFlow.w<.5&&pic>0.&&textureLod(rForm,riverUv(rp),3.).r*2.2-1.45>.66)pic=0.;
+vec3 c=vec3(0.);float T=1.;
+if(pic>=1.){}else if(vFlow.w>.5){
 // The river. Its water runs toward the falls: along (dn), across (ac).
 vec2 dn=-normalize(vFlow.xy+1e-6),ac=vec2(-dn.y,dn.x);float along=-vRiver.x,over_=vRiver.y;
 // Its edge: a thin sheet that runs out over the sand in tongues, never the ground's own bumps.
@@ -433,11 +437,11 @@ c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25)
 float line=seaFlowD(vec2(along*.05-seaTime*.03,over_*.75),seaTime*.05).x,lane=1.-smoothstep(.0,.20,abs(line));
 float cover=max(.30*lane*smoothstep(.45,.75,boil),.14*smoothstep(.72,.97,r)*(1.-smoothstep(.97,1.08,r)));
 cover=max(cover,rapid*(.05+.22*smoothstep(.45,.85,boil)+.20*lane))*smoothstep(.1,.8,rim);
-vec2 fs=vec2(.62,1.15);vec4 f=mix(texture2D(wFoam,a0*fs/7.),texture2D(wFoam,a1*fs/7.),w0),f2=mix(texture2D(wFoam,a0.yx*fs.yx/2.3),texture2D(wFoam,a1.yx*fs.yx/2.3),w0);
-float lace=clamp((mix(f.x,f2.x,.5)-.5)*1.5+.5,0.,1.),white=smoothstep(1.-cover-.26,1.-cover+.42,lace)*smoothstep(.01,.1,cover);
+vec2 fs=vec2(1.15,.62);vec2 f=mix(texture2D(rFoam,a0.yx*fs/7.).rg,texture2D(rFoam,a1.yx*fs/7.).rg,w0),f2=mix(texture2D(rFoam,a0*fs.yx/2.6).rg,texture2D(rFoam,a1*fs.yx/2.6).rg,w0);
+float lace=clamp(.5+.75*mix(f.x,f2.x,.5),0.,1.),white=smoothstep(1.-cover-.26,1.-cover+.42,lace)*smoothstep(.01,.1,cover);
 white=mix(white,cover*.55,smoothstep(.05,.3,fp));
-vec3 Nf=normalize(n+vec3(-(f2.y-.5),0.,-(f2.z-.5))*.8);
-c=mix(c,mix(landLight(Nf,P,sky,lampOn),vec3(dot(landLight(Nf,P,sky,lampOn),vec3(.2126,.7152,.0722)))*vec3(1.14,1.02,.90),.7)*.2*(.55+.6*f2.w)*(1.-.5*b),white*.82);
+vec3 Nf=n;
+c=mix(c,mix(landLight(Nf,P,sky,lampOn),vec3(dot(landLight(Nf,P,sky,lampOn),vec3(.2126,.7152,.0722)))*vec3(1.14,1.02,.90),.7)*.2*(.50+.75*mix(f.y,f2.y,.5))*(1.-.5*b),white*.82);
 // It thins out over its banks to a bare shine on the damp sand (the page's own river lies under it,
 // so it never lets the ground through).
 T=mix(0.,max(1.-smoothstep(.0,.30,vFlow.z),smoothstep(.35,1.,vRiver.w)),lipOn);c*=1.-T;
@@ -491,8 +495,9 @@ float zone=(1.-smoothstep(${glsl(shape.reach[0])},${glsl(shape.reach[1])},toTree
 // Off the wet shore only the river's banks are wet: they darken and shine.
 float bank=riverSide*riverSide*(1.-smoothstep(.05,.8,vRiver.w+relief+.5*(w2.w-.5)));
 T=(1.-zone)*(1.-.45*bank);c=shore*zone+gloss*bank*(1.-zone)*.05;
-if(T>.996)discard;
 }
+if(pic>0.)${riverMain}
+if(T>.996)discard;
 float keep=1.-T;
 {float f=smoothstep(pFog.x,pFog.y,L);c=mix(c,pFogColor*keep,f);}
 if(uMist.w>0.)c=mix(c,uMist.rgb*keep,uMist.w*.3*smoothstep(55.,190.,L));
