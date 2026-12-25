@@ -150,7 +150,7 @@ const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(+va
   vec2 = ([x, z]) => `vec2(${glsl(x)},${glsl(z)})`,
   vec = (values) => `vec3(${values.map(glsl).join(",")})`;
 
-// pars: the page's text guard, mist, noise, coast, swell and spray GLSL (ocean.js lends
+// pars: the page's text guard, mist, noise, coast and swell GLSL (ocean.js lends
 // them, so this chunk restates none); weather: the bay shots' mist at a point.
 export function filmRockFragment({ pars, weather, limit = "" }) {
   const { knee, contrast, exposure, low, air, airColour, airSun, airFoot, band, sharpen } =

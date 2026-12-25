@@ -31,9 +31,9 @@ const values = (uniforms) =>
       .filter(([, { value }]) => value?.toArray)
       .map(([name, { value }]) => [name, value.toArray()]),
   );
-const program = (lite) => {
+const program = (lite, landed = true) => {
   const material = new MeshStandardMaterial();
-  material.userData.slateRoot = (shader) => shadeSlateGround(shader);
+  if (landed) material.userData.slateRoot = (shader) => shadeSlateGround(shader);
   configureGroundShading(material, true, {
     contacts: createSlateContacts(),
     plain: plainUniforms(),
@@ -114,6 +114,13 @@ test("the plain owns the ground's light in both programs, and leaves the coast i
       assert.ok(code.includes(term), term);
     assert.doesNotMatch(code, /PLAIN_(SKY|FLAME|FLAME_Y|LAMP_WINDOW|LAMP_SHEET)\b/);
     assert.equal(/^#define SLATE_LITE/m.test(code), lite);
+  }
+  // Before the film's terrain lands the ground has no rock and no river's clock: the plain reads neither.
+  for (const lite of [false, true]) {
+    const { fragmentShader: code } = program(lite, false);
+    assert.doesNotMatch(code, /\bfloat slateBedrock\b/);
+    assert.match(code, /float plainW ?= ?1\.0;/);
+    assert.equal(code.match(/\b(?:const|uniform) float slateFlow\b/g)?.length, 1);
   }
   const untouched = { uniforms: {}, fragmentShader: "void main(){}" };
   assert.equal(shadePlain(untouched, plainUniforms()), false);

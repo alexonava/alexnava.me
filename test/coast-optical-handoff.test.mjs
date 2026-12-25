@@ -3,12 +3,12 @@ import test from "node:test";
 import { MeshStandardMaterial, Scene, ShaderLib, Vector3 } from "three";
 import {
   createFalls,
-  createSea,
-  FALLS,
   RAPIDS,
   RAPIDS_BODY,
+  RIVER_DUSK,
   rapidsWeight,
   riverFalls,
+  SEA,
 } from "../src/scene/ocean.js";
 import {
   RAPIDS_AT,
@@ -88,7 +88,7 @@ function coordinates(source, prefix) {
   assert.equal(vectors.length, 3);
   assert.equal(polynomial?.length, 3);
   const radius = source.match(
-    prefix === "slateRp" ? /abs\(slateRpWorld.y\)\/([\d.]+)/ : /rpR=abs\(rpU.y\)\/([\d.]+)/,
+    prefix === "slateRp" ? /abs\(slateRpWorld.y\)\/([\d.]+)/ : /r=mix\(abs\(u.y\)\/([\d.]+),/,
   )?.[1];
   assert.ok(Number(radius) > 0);
   return (x, z) => {
@@ -109,23 +109,20 @@ test("actual shared-head stations use one world frame, radius, slope basis and p
       body = o.falls.material.fragmentShader,
       groundAt = coordinates(ground, "slateRp"),
       bodyAt = coordinates(body, "fallsRp"),
-      p = o.falls.mesh.geometry.attributes.position,
-      { across, ring } = o.falls.mesh.geometry.userData.falls;
+      { position: p, aCourse } = o.falls.mesh.geometry.attributes;
     assert.match(
       ground,
       /if \(slateCoastStudy > \.5\) slateRpU = mix\(slateRpU, slateRpWorld, slateRpBlend\)/,
     );
     assert.match(ground, /slateRpDir = normalize\(mix\(slateRpDir, vec2\(/);
     assert.doesNotMatch(ground, /slateGC \*= 1\.0-\.55/);
-    assert.match(body, /if\(coastStudy>\.5\)n=normalize\(mix\(vec3\(0\.,1\.,0\.\),n,fall\)\)/);
-    assert.match(body, /raV=rpA;/);
-    assert.match(body, /if\(coastStudy>\.5\)runFoam=rp.z;/);
-    for (let row = 0; row <= 2; row++)
-      for (let column = 0; column < across; column++) {
-        const i = row * ring + column,
-          g = groundAt(p.getX(i), p.getZ(i)),
+    let stations = 0;
+    for (let i = 0; i < p.count; i++)
+      if (aCourse.getY(i) === 0) {
+        stations++;
+        const g = groundAt(p.getX(i), p.getZ(i)),
           f = bodyAt(p.getX(i), p.getZ(i));
-        assert.deepEqual(g, f, `same world input at actual station ${row}:${column}`);
+        assert.deepEqual(g, f, `same world input at actual station ${i}`);
         assert.ok(g.ra < 3, "every joining station uses the fully canonical frame");
         assert.ok(g.weight > 0.99, "the complete shared head is within full common support");
         for (const slope of [
@@ -142,8 +139,9 @@ test("actual shared-head stations use one world frame, radius, slope basis and p
           assert.ok(normal(g).distanceTo(normal(f)) < 1e-12);
         }
       }
+    assert.ok(stations > 20);
     assert.ok(
-      Math.abs(RAPIDS_AT.half - Number(body.match(/rpR=abs\(rpU.y\)\/([\d.]+)/)[1])) < 1e-5,
+      Math.abs(RAPIDS_AT.half - Number(body.match(/r=mix\(abs\(u.y\)\/([\d.]+),/)[1])) < 1e-5,
     );
   } finally {
     o.dispose();
@@ -194,133 +192,40 @@ test("the canonical join returns to the unchanged curved upstream frame before c
   }
 });
 
-test("the clear run and foam use the ground's existing albedo and legacy-light balance", () => {
+test("the river's clear water keeps the ground's albedo, light balance and mirror on its way over the lip", () => {
   const o = owners();
   try {
     const ground = o.shader.fragmentShader,
-      body = o.falls.material.fragmentShader,
-      albedo = `vec3(${RAPIDS_BODY.map((v) => String(v)).join(",")})`,
-      key = Number(body.match(/seaKey.y,0\.\)\*seaSun\*([\d.]+)/)?.[1]),
-      fill = Number(body.match(/seaFill.y,0\.\)\*([\d.]+)/)?.[1]);
-    assert.equal(key, SLATE_LIGHT.key);
-    assert.equal(fill, SLATE_LIGHT.fill);
-    assert.match(
-      body,
-      /runLight\+=\(\.3\*\(seaAmbient\+seaHemiSky\)\+1\.5\*runEnv\)\*vec3\(1\.14,1\.19,1\.25\)/,
-    );
+      albedo = `vec3(${RAPIDS_BODY.map((v) => String(v)).join(",")})`;
     assert.ok(ground.replaceAll(" ", "").includes(albedo));
-    assert.ok(body.includes(albedo));
-    assert.match(
-      body,
-      new RegExp(`lit=mix\\(runLight\\*${RAPIDS.albedo}\\*runDiffuse,lit,white\\)`),
-    );
-    assert.match(body, /if\(coastStudy<=\.5\)water\*=mix/);
-    assert.equal((body.match(/seaEnv\(/g) || []).length, 3, "reuse the existing pool-light lookup");
-  } finally {
-    o.dispose();
-  }
-});
-
-test("the coastal head matches cap reflection gain, horizon and mixed diffuse Fresnel", () => {
-  const o = owners();
-  try {
-    const body = o.falls.material.fragmentShader,
-      sky = body.match(/runSky=mix\(([\d.]+),runSky,white\)/)?.[1],
-      expression = body.match(/runDiffuse=([^;]+);/)?.[1],
-      attenuate = new Function("runF", "runCover", `return ${expression};`);
-    assert.equal(Number(sky), PUDDLE_MIRROR.sky);
-    assert.equal(PUDDLE_MIRROR.f0, 0.02);
-    assert.equal(PUDDLE_MIRROR.knee, 0.5);
-    assert.match(body, /R.y=mix\(R.y,max\(R.y,\.08\),white\)/);
-    for (const F of [0.02, 0.1, 0.5, 0.9, 1])
-      for (const foam of [0, 0.1, 0.5, 0.9, 1])
-        for (const albedo of RAPIDS_BODY) {
-          const cap = (albedo * (1 - foam) + RAPIDS.albedo * foam) * (1 - F * (1 - foam)),
-            sheet = (albedo * (1 - foam) + RAPIDS.albedo * foam) * attenuate(F, foam);
-          assert.equal(
-            sheet,
-            cap,
-            "both owners attenuate the already mixed diffuse, including foam",
-          );
-        }
-  } finally {
-    o.dispose();
-  }
-});
-
-test("the coast toe retains pool coverage and the airborne core shrinks toward the landing", () => {
-  const o = owners();
-  try {
-    const body = o.falls.material.fragmentShader;
-    // Both owners take one churn at one place in the pool, so they meet without a line.
-    const water = createSea({ lib: o.lib, clock: o.clock, plunge: o.falls.plunge }),
-      sea = water.material.fragmentShader;
-    assert.match(
-      body,
-      /if\(coastStudy>\.5&&toe>0\.\)foam=mix\(foam,\.8\*seaChurn\(\(vW\.xz-seaPlume\.xy\)\*[\d.]+\/seaPlume\.z\),toe\)/,
-    );
-    assert.match(
-      sea,
-      /if\(landing>0\.\)foam=mix\(foam,\.8\*seaChurn\(\(P\.xz-seaFalls\.xy\)\/seaFalls\.z\),landing\)/,
-    );
-    const churn = /float seaChurn\(vec2 pool\)\{[^}]+\}/;
-    assert.equal(sea.match(churn)?.[0], body.match(churn)?.[0]);
-    const uniforms = o.falls.material.uniforms;
-    assert.ok(
-      Math.abs(uniforms.seaPlume.value.z / FALLS.spray[1] - o.falls.plunge[2]) < 1e-9,
-      "the sheet measures the pool in the pool's own radii",
-    );
-    // The hem rides with the streams that land, never one height.
-    assert.match(body, /float hem=[^;]*bend\.x[^;]*r1[^;]*r2[^;]*;/);
-    assert.match(body, /vSeaY\+max\(1\.2\+hem,\.35\)/);
-    assert.match(body, /if\(coastStudy>\.5\)\{k.y=1\.1;plumeHeight\*=\.6;plumeSize\*=\.65;\}/);
-    const positions = o.falls.mesh.geometry.attributes.position,
-      { rows, ring } = o.falls.mesh.geometry.userData.falls;
-    for (let i = (rows - 1) * ring; i < rows * ring; i++) assert.equal(positions.getY(i), -13);
-  } finally {
-    o.dispose();
-  }
-});
-
-test("one existing toe shadow lookup converges to the pool datum and keeps profile zero exact", () => {
-  const o = owners();
-  try {
-    const body = o.falls.material.fragmentShader,
-      block = body.match(/if\(coastStudy>\.5\)\{(shadowPoint=[^}]+)\}/)?.[1];
-    assert.ok(block);
-    assert.equal((body.match(/seaSun=seaShadow\(/g) || []).length, 1);
-    const vec3 = (x, y, z) => ({ x, y, z }),
-      mix = (a, b, t) => vec3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t),
-      normalize = (n) => {
-        const length = Math.hypot(n.x, n.y, n.z);
-        return vec3(n.x / length, n.y / length, n.z / length);
-      },
-      evaluate = new Function(
-        "coastStudy",
-        "vW",
-        "n",
-        "vSeaY",
-        "toe",
-        "mix",
-        "normalize",
-        "vec3",
-        `let shadowPoint=vW,shadowNormal=n;if(coastStudy>.5){${block}}return{point:shadowPoint,normal:shadowNormal};`,
-      ),
-      n = normalize(vec3(0.7, 0.1, 0.7));
-    for (const y of [-13, -12, -11.5, -10]) {
-      const p = vec3(83, y, 85);
-      for (const toe of [0, 0.25, 0.5, 0.75, 1]) {
-        assert.deepEqual(evaluate(0, p, n, -12, toe, mix, normalize, vec3), {
-          point: p,
-          normal: n,
-        });
-        const result = evaluate(1, p, n, -12, toe, mix, normalize, vec3);
-        assert.ok(Object.values(result.point).every(Number.isFinite));
-        assert.ok(Math.abs(Math.hypot(...Object.values(result.normal)) - 1) < 1e-12);
-        if (toe === 1)
-          assert.deepEqual(result, { point: vec3(p.x, -12, p.z), normal: vec3(0, 1, 0) });
-      }
+    const dusk = `vec3(${RIVER_DUSK.map((v) => String(v)).join(",")})`;
+    assert.ok(ground.replaceAll(" ", "").includes(`if(slateCoastStudy>.5)slateSkyW*=${dusk};`));
+    // One water: on its run to the lip and in the clear skin of the sheet that leaves it.
+    for (const { material } of [o.falls.mesh, o.falls.curtain]) {
+      const body = material.fragmentShader;
+      assert.equal(Number(body.match(/seaKey.y,0\.\)\*on\*([\d.]+)/)?.[1]), SLATE_LIGHT.key);
+      assert.equal(Number(body.match(/seaFill.y,0\.\)\*([\d.]+)/)?.[1]), SLATE_LIGHT.fill);
+      assert.match(
+        body,
+        /\(\.3\*\(seaAmbient\+seaHemiSky\)\+1\.5\*env\)\*vec3\(1\.14,1\.19,1\.25\)/,
+      );
+      assert.ok(body.includes(`${albedo}*(1.-F)`), "what it mirrors it does not also scatter");
+      assert.ok(body.includes(`mix(vec3(1.),${dusk},coastStudy)`), "the same dusk in its mirror");
+      assert.match(body, /float F=\.02\+\.98\*pow\(/);
     }
+    assert.equal(PUDDLE_MIRROR.f0, 0.02);
+    assert.equal(PUDDLE_MIRROR.knee, SEA.knee);
+    const [plain, coast] = o.falls.material.fragmentShader
+      .match(/\*F\*mix\(([\d.]+),([\d.]+),coastStudy\)/)
+      .slice(1)
+      .map(Number);
+    assert.equal(coast, PUDDLE_MIRROR.sky);
+    assert.equal(plain, 2 * SEA.sky);
+    assert.ok(
+      o.falls.material.fragmentShader.includes(
+        `riverLight(babelFlash.x*(1.-b))*${RAPIDS.albedo},coastStudy)`,
+      ),
+    );
   } finally {
     o.dispose();
   }

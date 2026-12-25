@@ -564,6 +564,14 @@ test("without the switch the sea's shader names nothing of the film's", () => {
       film.material.fragmentShader.split("+filmOutside);if(sc>bs)").length - 1,
       STACKS.list.length,
     );
+    // Laid into the page's own sea text, each at its place: the mirror's stone, and the drifting
+    // foam, kept to the page's outlines past the film's field.
+    assert.match(film.material.fragmentShader, /ss=seaSun,filmBs=bs;/);
+    assert.match(film.material.fragmentShader, /\{bs=filmBs;rockHides=max\(rockHides,bs\);/);
+    assert.match(
+      film.material.fragmentShader,
+      /near=min\(\(filmShoreOn\*coastStudy>\.5\?filmFrom:se\)\//,
+    );
     assert.doesNotMatch(film.material.fragmentShader, /\$\{|undefined|NaN/);
     assert.equal(film.material.uniforms.filmShore, FILM_SHORE.uniforms.filmShore);
     // The sea and the stone change from the low sun to the bay's at one height.
