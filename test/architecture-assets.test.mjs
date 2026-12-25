@@ -1060,3 +1060,73 @@ test("the reader parses every delivered model into what three's GLTFLoader build
     }
   }
 });
+
+test("a model's pictures decode off the page's thread, in Safari from 17 on too, and a bitmap that fails leaves them to an element", async () => {
+  const keys = ["fetch", "navigator", "Image", "createImageBitmap"],
+    previous = keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+    source = await readFile(
+      path.join(projectRoot, "images", "architecture", "lantern-balanced.glb"),
+    ),
+    safari = (version) =>
+      `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${version} Safari/605.1.15`,
+    phone = (tail) =>
+      `Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${tail} Mobile/15E148 Safari/604.1`,
+    define = (key, value) =>
+      Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  let bitmaps = 0,
+    elements = 0,
+    fail = false,
+    broken = false;
+  const load = async (userAgent) => {
+    bitmaps = elements = 0;
+    define("navigator", { userAgent });
+    const { scene } = await loadArchitectureAsset("/lantern.glb", {
+      tier: "balanced",
+      role: "lantern",
+      signal: new AbortController().signal,
+    });
+    return scene.children[0].material.map.image.kind;
+  };
+  define("fetch", async () => new Response(source));
+  define("createImageBitmap", async () => {
+    bitmaps++;
+    if (fail) throw new Error("no bitmap");
+    return { kind: "bitmap", close() {} };
+  });
+  define(
+    "Image",
+    class {
+      kind = "element";
+      set src(_url) {
+        elements++;
+        queueMicrotask(() => (broken ? this.onerror(new Error("bad")) : this.onload()));
+      }
+    },
+  );
+  try {
+    const chrome = "Mozilla/5.0 (Windows NT 10.0) Chrome/140.0.0.0 Safari/537.36";
+    for (const agent of [chrome, safari("17.0"), safari("26.1"), phone("Version/18.5")]) {
+      assert.equal(await load(agent), "bitmap", agent);
+      assert.equal(elements, 0);
+    }
+    assert.equal(await load(phone("CriOS/140.0")), "bitmap", "every iPhone browser is Safari's");
+    for (const agent of [safari("16.6"), "Mozilla/5.0 Firefox/97.0"]) {
+      assert.equal(await load(agent), "element", agent);
+      assert.equal(bitmaps, 0);
+    }
+    fail = true;
+    assert.equal(await load(safari("18.0")), "element", "the picture still shows");
+    assert.equal(await load(chrome), "element");
+    assert.equal(elements, bitmaps);
+    broken = true;
+    await assert.rejects(load(chrome), /Architecture image decode failed/);
+    delete globalThis.createImageBitmap;
+    broken = false;
+    assert.equal(await load(chrome), "element", "without createImageBitmap");
+  } finally {
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+});
