@@ -692,9 +692,9 @@ const GROUND_WAIT_S = 6;
               plain: plainGround,
             });
             setPlainMaps(plainGround, plainMaps);
+            warmGround?.();
             plainMirror = plainMaps?.mirror ?? null;
             if (filmTree?.mirror) plainGround.plainMirror.value = filmTree.mirror;
-            warmGround?.();
             for (const texture of [colorMap, normalMap, roughnessMap, bumpMap].filter(Boolean)) {
               if (!groundRepeats.has(texture)) groundRepeats.set(texture, texture.repeat.clone());
               texture.repeat
