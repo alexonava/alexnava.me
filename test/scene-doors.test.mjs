@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { flat as flatCode } from "./support/code.mjs";
 import { flat, mediaBlock, rule, rules } from "./support/css.mjs";
-import { candle, EASE, OPENING, TEAR } from "../src/doors/paper-doors.js";
+import { candle, EASE, OPENING, TEAR, layWander, wanderSize } from "../src/doors/paper-doors.js";
 
 // The opening's doors (src/ui/scene-doors.js) run in a fake DOM with controllable time,
 // timers, animation frames, visibility and the paper drawing's script.
@@ -456,6 +456,74 @@ test("a lantern's light flickers through the paper as a candle does, gently and 
   );
   assert.match(paper, /if \(flickering\) cancel\(flickering\); pending = flickering = 0;/);
   assert.match(paper, /if \(flickering\) cancel\(flickering\); canvas\.removeEventListener/);
+});
+
+test("the fibres' wander is laid once a size, in maps of at most 4.5 MB that cover the sheet", async () => {
+  for (const size of [
+    [320, 480],
+    [390, 844],
+    [1440, 900],
+    [2560, 1440],
+    [3840, 2160],
+  ]) {
+    const [cols, rows, step] = wanderSize(size);
+    assert.ok(cols * rows * 16 <= 4.5 * 1024 * 1024, `${size}`);
+    assert.ok(step >= 4 && step < 7, `${size}: ${step} px a texel`);
+    // From 80px before the window to past the sheet's 72px margin.
+    assert.ok(cols * step - 80 >= size[0] + 72 && rows * step - 80 >= size[1] + 72, `${size}`);
+  }
+  const paper = flatCode(
+    await readFile(new URL("../src/doors/paper-doors.js", import.meta.url), "utf8"),
+  );
+  // The page's own noise is the shader's fbm() to the letter: the same hash, lattice, turn
+  // and weights, about a half and within it.
+  // (Its last fract() takes a product near 20,000, so single precision shows in it.)
+  const f = Math.fround,
+    fract = (v) => f(v - Math.floor(v)),
+    hash = (x, y) => {
+      const q = [x, y, x].map((v) => fract(f(v * f(0.1031)))),
+        turned = [q[1], q[2], q[0]],
+        d = q.reduce((sum, v, i) => f(sum + f(v * f(turned[i] + f(33.33)))), 0);
+      return fract(f(f(f(q[0] + d) + f(q[1] + d)) * f(q[2] + d)));
+    },
+    noise = (x, y) => {
+      const [i, j] = [Math.floor(x), Math.floor(y)],
+        [s, t] = [x - i, y - j].map((k) => k * k * (3 - 2 * k)),
+        mix = (a, b, k) => a + (b - a) * k;
+      return mix(mix(hash(i, j), hash(i + 1, j), s), mix(hash(i, j + 1), hash(i + 1, j + 1), s), t);
+    },
+    fbm = (x, y) => {
+      let v = 0;
+      for (let i = 0, a = 0.5; i < 4; i++, a /= 2) {
+        v += a * noise(x, y);
+        [x, y] = [1.6 * x - 1.2 * y + 17, 1.2 * x + 1.6 * y + 17];
+      }
+      return v / 0.9375;
+    };
+  const size = wanderSize([390, 844]),
+    [cols, rows, step] = size,
+    maps = layWander(size);
+  let worst = 0;
+  for (let i = 0; i < cols * rows; i += 97) {
+    const p = [i % cols, Math.floor(i / cols)].map((n) => (n + 0.5) * step - 80);
+    for (let part = 0; part < 8; part++) {
+      const offset = (part >> 1) * (part % 2 ? 5.7 : 3.1),
+        want = fbm(p[0] / 340 + offset, p[1] / 340 + offset) - 0.5;
+      worst = Math.max(worst, Math.abs(maps[part >> 2][i * 4 + (part % 4)] - want));
+    }
+  }
+  assert.ok(worst < 2e-3, `off by ${worst}`);
+  assert.match(
+    paper,
+    /p = mat2\(1\.6, 1\.2, -1\.2, 1\.6\) \* p \+ 17\.0; a \*= 0\.5; \} return v \/ 0\.9375;/,
+  );
+  assert.match(paper, /vec2 pw = p \+ 70\.0 \* bent\[k\];/);
+  // It is worked out beside the program's link, and again only for a new size.
+  assert.match(
+    paper,
+    /const prog = program\(gl\), wander = wanderMaps\(gl\); (?:[^;]* )?wander\(size\); linked\(gl, prog\);/,
+  );
+  assert.match(paper, /if \(laid !== String\(size\)\) \{/);
 });
 
 test("the doors are washi: no parchment's ageing, and the stylesheet's paper matched to it", async () => {
