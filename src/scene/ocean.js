@@ -1014,7 +1014,7 @@ return mix(${glsl(low)},1.,smoothstep(${glsl(sets[0])},${glsl(sets[1])},sg.x))*s
 // chop: how much steeper than its resolved slope a ripple turns the mirrored ray (the short, steep
 // chop a pixel cannot hold), under the low sun and the bay's; open: how far the steepest let the sky through the stone's image.
 // glint: the share of the sun's glints left where stone is mirrored, under the low sun and the
-// bay's; clear: how far out the low sun clears the stone's top again, from none to all of them; dim: the share of the water's own scattered light the stone takes there, likewise. lap: the
+// bay's; clear: how far out the low sun clears the stone's top again, from none to all of them; dim: the share of the water's own scattered light the stone takes there, likewise; calm: how bright the water before the stone may stand. lap: the
 // dark, glassy water against the stone (its colour, how far out, how much). foam: its cover and
 // warmth; its lace's cells (feet); how far out it lies where it is thin, where it gathers and in
 // `pockets` (x, z, radius), where the swell heaps it up: between the hero and its pillar, and at
@@ -1035,7 +1035,10 @@ export const FILM_SHORE = Object.freeze({
   open: 0.8,
   glint: Object.freeze([0.25, 0.12]),
   clear: Object.freeze([2.5, 7]),
-  dim: Object.freeze([0.6, 0.35]),
+  dim: Object.freeze([0.5, 0.35]),
+  // Before the stone, on the lens's side, the low sun's glints pass `least` softly and end at
+  // `most`; all of it within the first distance out, none past the second.
+  calm: Object.freeze({ least: 0.11, most: 0.5, out: Object.freeze([7, 14]) }),
   lap: Object.freeze({ colour: Object.freeze([0.034, 0.026, 0.026]), reach: 0.38, most: 0.45 }),
   foam: Object.freeze({
     cover: 0.8,
@@ -1091,7 +1094,7 @@ export function filmLapGlsl({ lap, foam, low, high } = FILM_SHORE, sea = SEA) {
           `pk=(p-${glslVec(x, z)})*${glsl(1 / radius)};pocket=max(pocket,exp(-dot(pk,pk)*1.6));`,
       )
       .join("\n");
-  return `float filmHides=0.;vec3 filmRay=vec3(0.,1.,0.);
+  return `float filmHides=0.,filmFrom=1e4;vec2 filmWay=vec2(1.,0.);vec3 filmRay=vec3(0.,1.,0.);
 float filmHigh(){return smoothstep(${glsl(low[0])},${glsl(low[1])},seaKey.y);}
 float filmHeave(vec2 p){return ${heave};}
 vec3 filmLap(vec3 c,vec2 p,float d,vec2 al,float px,float wash,float b){
@@ -1114,6 +1117,14 @@ return mix(c,${glsl(sea.surf.albedo)}*${glslVec(...foam.tint)}*mix(vec3(1.),${gl
 // sea mirrors under this sun.
 const FILM_STONE = `(${glslVec(...FILM_SHORE.mirror)}*mix(${glsl(FILM_SHORE.foot)},${glsl(FILM_SHORE.crown)},smoothstep(0.,${glsl(FILM_SHORE.rise)},by)))`,
   FILM_MIRROR = `mix(1.,${glsl(FILM_SHORE.high.mirror)},filmHigh())`;
+// Before the stone, on the lens's side, the low sun's glints ease off (FILM_SHORE.calm), out past
+// the shore's own field: by the page's outline (filmFrom, filmWay), a foot or so from this stone's.
+const FILM_CALM = (({ least, most, out }) =>
+  `
+{float calm=(1.-filmHigh())*(1.-smoothstep(${glsl(out[0])},${glsl(out[1])},filmFrom))*smoothstep(.1,.7,dot(normalize(filmWay+1e-5),-normalize(V.xz+1e-5))),cy=dot(c,vec3(.2126,.7152,.0722));
+if(cy>${glsl(least)}){c*=mix(1.,(${glsl(most)}-${glsl(most - least)}*exp((${glsl(least)}-cy)/${glsl(most - least)}))/cy,calm);c=mix(c,dot(c,vec3(.2126,.7152,.0722))*vec3(1.1,.97,.9),.4*calm*smoothstep(${glsl(least)},${glsl(least * 2)},cy));}}`)(
+  FILM_SHORE.calm,
+);
 // On the sea the page's own white water about the stacks gives way to it. Right at its foot the
 // water mirrors the stone too: the page's own outline, which the mirrored ray meets, is not quite
 // this stone's, and between the two a strip of bright sky would ring it. Only where the ripple's
@@ -1125,7 +1136,7 @@ c=filmLap(c,P.xz,max(se,0.),normalize(V.xz+1e-6)*fp,fp*max(-V.y,.01),seaWash(sea
 // The nearest stone's distance in `se`, its way out in `sq`; and a ripple whose ray meets stone
 // does not see the low sun behind it either.
 const filmShoreGlsl = ({ box, span, tide, dim, glint, clear } = FILM_SHORE) =>
-  `if(filmShoreOn*coastStudy>.5){vec2 fq=(P.xz-vec2(${glsl(box[0])},${glsl(box[1])}))/vec2(${glsl(box[2])},${glsl(box[3])});se=1e4;
+  `if(filmShoreOn*coastStudy>.5){filmFrom=se;filmWay=sq;vec2 fq=(P.xz-vec2(${glsl(box[0])},${glsl(box[1])}))/vec2(${glsl(box[2])},${glsl(box[3])});se=1e4;
 if(fq.x>0.&&fq.y>0.&&fq.x<1.&&fq.y<1.){float fy=clamp((P.y-vSeaY)*${glsl(1 / tide)},-1.,1.);vec3 fw=vec3(max(-fy,0.),1.-abs(fy),max(fy,0.));float ft=dot(texture2D(filmShore,fq).rgb,fw);
 if(ft<.995){se=${glsl(span[0])}+${glsl(span[1])}*ft;sq=vec2(dot(texture2D(filmShore,fq+vec2(.004,0.)).rgb,fw)-ft,dot(texture2D(filmShore,fq+vec2(0.,.0053)).rgb,fw)-ft);}}
 float cut=1.-mix(mix(${glsl(glint[0])},1.,smoothstep(${glsl(clear[0])},${glsl(clear[1])},se)),${glsl(glint[1])},filmHigh());c-=filmHides*(mix(${glsl(dim[0])},${glsl(dim[1])},filmHigh())*(c-refl-glit)+cut*glit);glit*=1.-cut*filmHides;}`;
@@ -1151,7 +1162,7 @@ export function stacksSurfGlsl(stacks = STACKS, sea = SEA, film = false) {
   return `float se=1e4;vec2 sq=vec2(1.,0.);
 ${near.join("\n")}${film ? `\n${filmShoreGlsl()}` : ""}
 if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-sd*max(se,0.));float e=se,facing=.5+.5*dot(sd,${glslVec(...seaward)}),breaks=seaWash(sg,0.),torn=.6*seaNoise(P.xz*1.3+seaTime*vec2(.05,-.04))+.4*seaNoise(P.zx*3.1-seaTime*vec2(.07,.05)),ragged=e+.34*(torn-.5),body=(1.-smoothstep(.02,.25+1.1*facing,ragged))*mix(.15,1.,facing)*(.3+.7*breaks),splash=max(.55*(1.-smoothstep(0.,${glsl(stacks.surf)}*(.35+.9*facing),e)),seaWash(sg,max(e,0.)*${glsl(sea.surf.reach / stacks.surf)}/(.35+.9*facing)))*facing,tail=(1.-smoothstep(.25,${glsl(stacks.surf)}*(.4+1.1*(1.-facing)),e))*smoothstep(.2,.85,breaks)*.32*(1.-facing);
-sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));${film ? FILM_CONTACT : ""}}`;
+sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));${film ? FILM_CONTACT : ""}}${film ? FILM_CALM : ""}`;
 }
 
 // The falls' spray, then a shot's low mist, at a point vW of the cliffs, their stacks or the

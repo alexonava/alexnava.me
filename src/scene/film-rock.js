@@ -45,6 +45,10 @@ export const FILM_ROCK = Object.freeze({
   airSun: Object.freeze([0.09, 0.038, 0.007]),
   // How much of it clears off the wet foot, and up to what height.
   airFoot: Object.freeze([0.7, 1.6]),
+  // The band the tide keeps wet: how high it stands over the mean water, how far its torn upper
+  // edge strays, and how much light it swallows, under the low sun and the bay's: less where it
+  // looks up or the sun itself strikes it, for a wet stone shines there.
+  band: Object.freeze([0.8, 0.5, 0.84, 0.55]),
   // The maps are read a little sharper than their footprint on the face, and a little
   // softer where it turns edge-on, so the sunlit crests never sparkle.
   sharpen: Object.freeze([0.4, -0.5]),
@@ -140,7 +144,8 @@ const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(+va
 // pars: the page's text guard, mist, noise, coast, swell and spray GLSL (ocean.js lends
 // them, so this chunk restates none); weather: the bay shots' mist at a point.
 export function filmRockFragment({ pars, weather, limit = "" }) {
-  const { knee, contrast, exposure, low, air, airColour, airSun, airFoot, sharpen } = FILM_ROCK;
+  const { knee, contrast, exposure, low, air, airColour, airSun, airFoot, band, sharpen } =
+    FILM_ROCK;
   return `#define SEA_PI 3.1415927
 uniform sampler2D filmLight, filmCoastHue, filmDayHue;
 uniform float seaTime;
@@ -158,12 +163,14 @@ float edge=1.-abs(dot(normalize(vN),v)),bias=mix(${glsl(sharpen[1])},${glsl(shar
 vec2 both=texture2D(filmLight,vRockUv,bias).rg;float s=day>.5?both.g:both.r;
 vec3 hue=vec3(1.,day>.5?texture2D(filmDayHue,vRockUv).rg:texture2D(filmCoastHue,vRockUv).rg);
 s*=s;hue*=hue;vec3 c=${glsl(knee)}*s/max(1.-s,.02)*hue/max(dot(hue,vec3(.2126,.7152,.0722)),.02);
-// The swell wets the foot as it rises and drains back between crests: the baked foot is
-// the tide's own damp, this the water's last reach.
+// The tide's own damp stands dark along the waterline, its upper edge torn by the stone's
+// grain; over it the swell wets the foot as it rises and drains back between crests.
 float hs=vW.y-vSeaY,wash=0.;
 if(hs<4.){vec2 sg=seaSurge(vW.xz);float run=.55+1.5*max(sg.x,0.)*smoothstep(0.,.5,sg.y)*exp(-max(sg.y-.6,0.)/2.6);
 float line=run+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);
-c*=1.-.34*(1.-smoothstep(line-.12,line+.16,hs));wash=seaWash(sg,0.);}
+c*=1.-.34*(1.-smoothstep(line-.12,line+.16,hs));
+float damp=${glsl(band[0])}+${glsl(band[1])}*(.5*seaNoise(vec2(vW.x*.7-vW.z*.6,vW.y*.4)+3.)+.32*seaNoise(vec2(vW.x*3.7+vW.z*2.9,vW.y*1.7))+.18*seaNoise(vec2(vW.x*15.-vW.z*11.,vW.y*5.))-.5);
+c*=1.-mix(${glsl(band[2])},${glsl(band[3])},day)*(1.-smoothstep(damp-.04,damp+.05,hs))*(1.-.55*max(smoothstep(.35,.9,normalize(vN).y),smoothstep(.25,.9,dot(c,vec3(.2126,.7152,.0722)))));wash=seaWash(sg,0.);}
 c*=1.+babelFlash.x*(1.-b)*2.5;
 if(day<.5){
 // The target's grade, then its air: both from the light the picture was made in.

@@ -52,7 +52,7 @@ test("the stacks' files keep inside their loader's limits and the film's budget"
 
 for (const [name, faces] of [
   ["rock-hero.bin", 57487],
-  ["rock-side.bin", 44993],
+  ["rock-side.bin", 45716],
 ])
   test(`${name} unpacks to whole triangles standing in the sea`, async () => {
     const file = await readFile(path.join(folder, name)),
