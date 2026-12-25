@@ -363,6 +363,8 @@ export function createFilmTree({
     // The page's own maps still to go back to the card, once its tree has left it.
     parted = [],
     abort = null,
+    // How often the mesh all four shots share failed to come.
+    meshFailed = 0,
     retired = false,
     disposed = false;
   const gone = () => retired || disposed;
@@ -426,12 +428,19 @@ export function createFilmTree({
     sets[shot] = { still, stillHue, stillGlow, light, hue, glow };
   }
   async function piece(shot) {
-    if (gone()) return;
+    if (gone() || (!mesh && meshFailed >= FILM_TREE.tries)) return;
     const stop = (abort = new AbortController()),
       timer = setTimeout(() => stop.abort(), FILM_TREE.timeoutMs);
     try {
       // The time limit is the network's: a page in the background may unpack for minutes.
-      if (!mesh) await takeMesh(stop.signal, nextFrame);
+      if (!mesh) {
+        try {
+          await takeMesh(stop.signal, nextFrame);
+        } catch (error) {
+          meshFailed++;
+          throw error;
+        }
+      }
       await takeSet(shot, stop.signal);
     } finally {
       clearTimeout(timer);
@@ -477,7 +486,8 @@ export function createFilmTree({
     near(shots) {
       for (const shot of shots) {
         if (gone() || !lib.shots.includes(shot) || sets[shot] || pending.has(shot)) continue;
-        if ((asked[shot] ?? 0) >= FILM_TREE.tries) continue;
+        if ((asked[shot] ?? 0) >= FILM_TREE.tries || (!mesh && meshFailed >= FILM_TREE.tries))
+          continue;
         asked[shot] = (asked[shot] ?? 0) + 1;
         pending.add(shot);
         Promise.resolve(turn(() => piece(shot), true))

@@ -246,6 +246,9 @@ test("without a file the film tree leaves the page's own tree drawn, and asks tw
     film.near(["Portrait"]);
     await settle();
   }
+  // The mesh is every shot's: no other shot asks for it again either.
+  film.near(["Close-up", "Lantern study", "Root and lantern", "Portrait"]);
+  await settle();
   assert.deepEqual(asked, ["tree.bin", "tree.bin"]);
   assert.equal(failures.length, 2);
   assert.equal(film.show("Portrait", tree), false);
