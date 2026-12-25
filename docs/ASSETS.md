@@ -118,21 +118,23 @@ They are made in the private archive, `Assets/Film standard 20261222/rock/coast/
 
 `images/materials/`, the falls, the beach and the coast's foam ([coast-water.js](../src/scene/coast-water.js)): own work, no scan or bought model in them. They load after reveal at low priority, each within its own limit (`COAST_WATER.maxBytes`), and land together on an unseen cut. The sea's wave map is raised in script ([sea-waves.js](../src/scene/sea-waves.js)) and downloads nothing.
 
-| File                              |   Bytes | Tier     | Holds                                                                             |
-| --------------------------------- | ------: | -------- | --------------------------------------------------------------------------------- |
-| `coast-water-flow.webp`           | 126,460 | high     | The falling water: six ages side by side, 5.12 s down; cover above, light below   |
-| `coast-water-flow-balanced.webp`  |  38,430 | balanced | The same at half the size                                                         |
-| `coast-water-foot.webp`           |  32,386 | both     | The splash: 32 moments, 8 by 4; cover above, light below                          |
-| `coast-water-burst.webp`          |  87,100 | high     | Waves thrown up by the stacks: three strikes; cover above, motion and light below |
-| `coast-water-burst-balanced.webp` |  37,572 | balanced | The same at five eighths of the size                                              |
-| `coast-water-foam.webp`           |  28,540 | both     | The coast's foam, 3.2 ft a tile: the order it opens in, then its height           |
-| `coast-water-sand.webp`           |   6,542 | both     | The beach's dry colour, sRGB                                                      |
-| `coast-water-ground.webp`         |  22,738 | both     | The beach's relief                                                                |
-| `coast-water-lay.webp`            |   5,762 | both     | How thick its stones lie                                                          |
-| `coast-water-grit.webp`           |  38,982 | both     | The stones, a tile: height, then which stone                                      |
-| `coast-water-beach.bin`           |   5,840 | both     | The beach's heights, 97 by 97, half a foot apart                                  |
+| File                              |   Bytes | Tier     | Holds                                                                                |
+| --------------------------------- | ------: | -------- | ------------------------------------------------------------------------------------ |
+| `coast-water-flow.webp`           | 126,460 | high     | The falling water: six ages side by side, 5.12 s down; cover above, light below      |
+| `coast-water-flow-balanced.webp`  |  38,430 | balanced | The same at half the size                                                            |
+| `coast-water-foot.webp`           |  32,386 | both     | The splash: 32 moments, 8 by 4; cover above, light below                             |
+| `coast-water-burst.webp`          |  63,916 | high     | Waves thrown up by the stacks: three strikes; cover above, motion and light below    |
+| `coast-water-burst-balanced.webp` |  29,954 | balanced | The same at five eighths of the size                                                 |
+| `coast-water-river.webp`          |  76,324 | high     | The river before the falls, 32 by 10 ft: bed, sun, height, foam; four of its current |
+| `coast-water-river-balanced.webp` |  38,566 | balanced | The same at five eighths of the size                                                 |
+| `coast-water-foam.webp`           |  28,540 | both     | The coast's foam, 3.2 ft a tile: the order it opens in, then its height              |
+| `coast-water-sand.webp`           |   6,542 | both     | The beach's dry colour, sRGB                                                         |
+| `coast-water-ground.webp`         |  22,738 | both     | The beach's relief                                                                   |
+| `coast-water-lay.webp`            |   5,762 | both     | How thick its stones lie                                                             |
+| `coast-water-grit.webp`           |  38,982 | both     | The stones, a tile: height, then which stone                                         |
+| `coast-water-beach.bin`           |   5,840 | both     | The beach's heights, 97 by 97, half a foot apart                                     |
 
-They are made in the private archive: the falls and the splash in `Assets/Film standard 20261222/film/falls-flow/source` from a simulated fall, the waves at the stacks in `film/water/elements/splash/site` (`pack-site.py`, then `gen.py`, which writes `SPLASH_SHEET` into [coast-splash.js](../src/scene/coast-splash.js)) from strikes simulated drop by drop, the beach and the foam in `Assets/Film standard 20261222/film/beach/source`. Greyscale pictures are data (`NoColorSpace`); where two planes stand one above the other the page draws them into one map. A new set keeps the names and sizes, and `FORM` (falls-flow.js) and `BEACH` (coast-beach.js) restate its layout.
+They are made in the private archive: the falls and the splash in `Assets/Film standard 20261222/film/falls-flow/source` from a simulated fall, the waves at the stacks in `film/water/elements/splash/site` (`pack-site.py`, then `gen.py`, which writes `SPLASH_SHEET` into [coast-splash.js](../src/scene/coast-splash.js)) from strikes simulated drop by drop, packed for the page by `water/splash-site/pack.py`, which draws each strike's late water out into falling veils, the river before the falls in `water/river-site` (`bed.py`, `light.py`, `flow.py`, `cover.py`, `pack.py`: a broken limestone bed, the shots' sun on it, the current solved over it and the foam it makes), the beach and the foam in `Assets/Film standard 20261222/film/beach/source`. Greyscale pictures are data (`NoColorSpace`); where two planes stand one above the other the page draws them into one map. A new set keeps the names and sizes, and `FORM` (falls-flow.js) and `BEACH` (coast-beach.js) restate its layout.
 
 ## The sky's plates
 
@@ -248,8 +250,8 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
 | Any one model, high                                                                                                                                             | 6 MiB (6,291,456)                                  | 2,243,148 (tree) | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
 | Any one model, balanced                                                                                                                                         | 3 MiB (3,145,728)                                  | 948,364 (tree)   | The same                                                                                  |
-| Complete scene, high: four models, the wet plain's pictures and files, two optional coast maps, the coast's stone and water, the five sky plates and the ranges | 7.25 MiB (7,602,176)                               | 5,465,277        | `bundle-output`: complete-scene budget, including all optional maps                       |
-| Complete scene, balanced                                                                                                                                        | 3.5 MiB (3,670,016)                                | 2,391,513        | The same                                                                                  |
+| Complete scene, high: four models, the wet plain's pictures and files, two optional coast maps, the coast's stone and water, the five sky plates and the ranges | 7.25 MiB (7,602,176)                               | 5,518,417        | `bundle-output`: complete-scene budget, including all optional maps                       |
+| Complete scene, balanced                                                                                                                                        | 3.5 MiB (3,670,016)                                | 2,422,461        | The same                                                                                  |
 | UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                                         | under 36 KiB                                       |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
 | Scene entry and the chunks it imports statically                                                                                                                | under 844 KiB, exactly two files                   |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
 | `public/og.png`                                                                                                                                                 | opaque, exactly 1200×630, at most 300 KB (300,000) | 299,419          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |

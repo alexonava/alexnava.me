@@ -415,8 +415,8 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
   }
   assert.equal(
     fingerprintable,
-    68,
-    "8 models, 7 slate maps, optional soil roughness, the plain's 12 pictures and 3 shape files, 2 optional coast maps, 10 files of the coast's stone, 11 of its water, 10 sky plates, 2 range strips and 2 paper maps",
+    70,
+    "8 models, 7 slate maps, optional soil roughness, the plain's 12 pictures and 3 shape files, 2 optional coast maps, 10 files of the coast's stone, 13 of its water, 10 sky plates, 2 range strips and 2 paper maps",
   );
 });
 

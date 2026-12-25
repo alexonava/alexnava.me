@@ -391,7 +391,7 @@ test("the scene requests only the plain's pictures, the slate maps and the optio
           name,
         ) ||
         /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name) ||
-        /^coast-water-(?:(?:(?:flow|burst)(?:-balanced)?|foot|foam|sand|ground|lay|grit)\.webp|beach\.bin)$/.test(
+        /^coast-water-(?:(?:(?:flow|burst|river)(?:-balanced)?|foot|foam|sand|ground|lay|grit)\.webp|beach\.bin)$/.test(
           name,
         ),
     ),
@@ -419,8 +419,10 @@ for (const [file, budget, owner] of [
   ["coast-albedo-512.webp", 96 * 1024, "scene.terrain-build."],
   ["coast-water-flow.webp", 132 * 1024, "scene.terrain-build."],
   ["coast-water-flow-balanced.webp", 44 * 1024, "scene.terrain-build."],
-  ["coast-water-burst.webp", 88 * 1024, "scene.terrain-build."],
-  ["coast-water-burst-balanced.webp", 40 * 1024, "scene.terrain-build."],
+  ["coast-water-burst.webp", 64 * 1024, "scene.terrain-build."],
+  ["coast-water-burst-balanced.webp", 32 * 1024, "scene.terrain-build."],
+  ["coast-water-river.webp", 78 * 1024, "scene.terrain-build."],
+  ["coast-water-river-balanced.webp", 40 * 1024, "scene.terrain-build."],
   ["coast-water-foot.webp", 36 * 1024, "scene.terrain-build."],
   ["coast-water-foam.webp", 32 * 1024, "scene.terrain-build."],
   ["coast-water-sand.webp", 10 * 1024, "scene.terrain-build."],
@@ -822,6 +824,7 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
 
       `coast-water-flow${tier === "balanced" ? "-balanced" : ""}.webp`,
       `coast-water-burst${tier === "balanced" ? "-balanced" : ""}.webp`,
+      `coast-water-river${tier === "balanced" ? "-balanced" : ""}.webp`,
       ...["foot", "foam", "sand", "ground", "lay", "grit"].map(
         (part) => `coast-water-${part}.webp`,
       ),

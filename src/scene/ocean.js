@@ -23,6 +23,12 @@ import {
 import { BEACH, beachFrameGlsl, beachGeometry, beachGroundGlsl, foamGlsl } from "./coast-beach.js";
 import { coastRockStub, createCoastRock } from "./coast-rock.js";
 import { createSplashes } from "./coast-splash.js";
+import {
+  coastRiverBox,
+  coastRiverFragment,
+  coastRiverGeometry,
+  coastRiverVertex,
+} from "./coast-river.js";
 import { createCoastWater } from "./coast-water.js";
 import {
   FORM,
@@ -339,10 +345,19 @@ const waveTerms = (list) =>
 // white water, no beach and no falling sheet (on: 1 once they are here).
 export const WATER_MAPS = Object.freeze(
   Object.fromEntries(
-    ["waves", "flow", "foot", "foam", "sand", "ground", "lay", "grit", "burst"].map((name) => [
-      name,
-      { value: null },
-    ]),
+    [
+      "waves",
+      "flow",
+      "foot",
+      "foam",
+      "sand",
+      "ground",
+      "lay",
+      "grit",
+      "burst",
+      "river",
+      "riverRun",
+    ].map((name) => [name, { value: null }]),
   ),
 );
 export const WATER_ON = { value: 0 };
@@ -2091,12 +2106,12 @@ ${flowShadeGlsl}
 // White water at w, facing the eye along E, under its own share of the sun.
 vec3 fallsLit(float white,float light,vec3 E,float flash){float on=seaSun;seaSun=0.;vec3 sky=${glsl(falls.sky)}*seaLight(vec3(0.,1.,0.),flash);seaSun=on;
 vec3 c=flowShade(white,light,seaKeyColor*on*${glsl(falls.sun)}/SEA_PI,sky,E);float y=dot(c,vec3(.2126,.7152,.0722));return c*${glsl(falls.knee)}*(1.-exp(-y/${glsl(falls.knee)}))/max(y,1e-4);}`;
+// What the evening gives level water and the stone under it, as the ground's own lights give it.
+const riverLightGlsl = `vec3 riverLight(float flash){float on=seaSun;seaSun=0.;vec3 env=seaEnv(vec3(0.,1.,0.),1.)*(1.+flash);seaSun=on;
+return seaKeyColor*max(seaKey.y,0.)*on*1.35+seaFillColor*max(seaFill.y,0.)*.35+(.3*(seaAmbient+seaHemiSky)+1.5*env)*vec3(1.14,1.19,1.25);}`;
 // The river's clear water at the lip, on its run and in the sheet's skin alike: its dark body, the sky and
 // the key in its ripples (n), blurred by \`rough\`. Under the coast's own light it meets the ground's river.
-const riverSkinGlsl = (
-  rapids = RAPIDS,
-) => `vec3 riverLight(float flash){float on=seaSun;seaSun=0.;vec3 env=seaEnv(vec3(0.,1.,0.),1.)*(1.+flash);seaSun=on;
-return seaKeyColor*max(seaKey.y,0.)*on*1.35+seaFillColor*max(seaFill.y,0.)*.35+(.3*(seaAmbient+seaHemiSky)+1.5*env)*vec3(1.14,1.19,1.25);}
+const riverSkinGlsl = (rapids = RAPIDS) => `${riverLightGlsl}
 vec3 riverSkin(vec3 n,vec3 E,float rough,float b){vec3 R=reflect(-E,n);R.y=mix(max(R.y,.08),R.y,coastStudy);float F=.02+.98*pow(1.-max(dot(n,E),0.),5.);
 vec3 w=seaEnv(normalize(R),.25+.5*rough)*mix(vec3(1.),${glslVec(...RIVER_DUSK)},coastStudy)*F*mix(${glsl(2 * SEA.sky)},1.,coastStudy);float y=dot(w,vec3(.2126,.7152,.0722));w*=${glsl(SEA.knee)}*(1.-exp(-y/${glsl(SEA.knee)}))/max(y,1e-5);
 w=mix((vec3(.004,.007,.009)+w)*vec3(1.25,1.25,1.5),w+riverLight(babelFlash.x*(1.-b))*${glslVec(...RAPIDS_BODY)}*(1.-F),coastStudy);
@@ -2156,6 +2171,7 @@ export function createFalls({
   height,
   falls = FALLS,
   flow = null,
+  river = null,
 } = {}) {
   const { start, plunge, sheet, outline } = fallsFrame(drop, height, falls),
     uniforms = sharedUniforms(lib, clock),
@@ -2251,7 +2267,47 @@ gl_FragColor=vec4(c*a,a);
   });
   splash.name = "estate-falls-splash";
   splash.frustumCulled = false;
+  // The river up from the lip in the coast's own shots (coast-river.js), over the ground's and the run's.
+  uniforms.riverFlow = uniforms.fallsFlow;
+  const layRiver = (terrain = null) =>
+      coastRiverGeometry(
+        terrain,
+        mesh.geometry,
+        river.riverAt,
+        coastRiverBox(river.riverPoint, river.from),
+      ),
+    skin =
+      river &&
+      part("EstateRiver", layRiver(), 0.62, {
+        transparent: true,
+        depthWrite: false,
+        // Its colour laid over the ground's; the depth layer the ground stamped stays.
+        blending: CustomBlending,
+        blendSrc: SrcAlphaFactor,
+        blendDst: OneMinusSrcAlphaFactor,
+        blendSrcAlpha: ZeroFactor,
+        blendDstAlpha: OneFactor,
+        polygonOffset: true,
+        polygonOffsetFactor: -1.5,
+        polygonOffsetUnits: -8,
+        vertexShader: coastRiverVertex(SEA.level),
+        fragmentShader: coastRiverFragment({
+          pars: `${fallsPars(lib, falls)}
+uniform vec4 uMist;
+varying float vSeaY;
+${coastGlsl()}
+${riverLightGlsl}`,
+          dusk: glslVec(...RIVER_DUSK),
+          air: `${landMist()}
+c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
+        }),
+        extensions: { derivatives: true },
+      });
   mesh.add(curtain, splash);
+  if (skin) {
+    skin.name = "estate-river";
+    mesh.add(skin);
+  }
   return {
     mesh,
     material: mesh.material,
@@ -2260,8 +2316,16 @@ gl_FragColor=vec4(c*a,a);
     outline,
     curtain,
     splash,
+    river: skin,
+    // Lays the river on the ground that has just landed (terrain-build.js landShore()).
+    layRiver(terrain) {
+      if (!skin || skin.userData.terrain === terrain) return;
+      skin.geometry.dispose();
+      skin.geometry = layRiver(terrain);
+      skin.userData.terrain = terrain;
+    },
     dispose() {
-      for (const object of [splash, curtain, mesh]) {
+      for (const object of [splash, curtain, ...(skin ? [skin] : []), mesh]) {
         object.removeFromParent();
         object.geometry.dispose();
         object.material.dispose();

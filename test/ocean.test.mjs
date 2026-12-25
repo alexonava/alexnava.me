@@ -647,6 +647,7 @@ test("the far plain gives way to the sea over the fault's own bearing, off until
     "./coast-beach.js",
     "./coast-rock.js",
     "./coast-splash.js",
+    "./coast-river.js",
     "./coast-water.js",
     "./falls-flow.js",
     "./sea-waves.js",
@@ -1141,8 +1142,8 @@ test("disposing a film with pending coastal programs settles ready and releases 
     }
     assert.equal(
       resources.size,
-      15,
-      "the sea, the beach, the cliffs and the falls' three parts, each with its own material, and the two splashes on one card",
+      17,
+      "the sea, the beach, the cliffs, the falls' three parts and the river before them, each with its own material, and the two splashes on one card",
     );
     const freed = new Map([...resources].map((resource) => [resource, 0]));
     for (const resource of resources)

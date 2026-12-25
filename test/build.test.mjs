@@ -489,6 +489,8 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
         "grit",
         "burst",
         "burst-balanced",
+        "river",
+        "river-balanced",
       ].map((part) => `${part}.webp`),
       "beach.bin",
     ])

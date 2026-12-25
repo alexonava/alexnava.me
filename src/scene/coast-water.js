@@ -36,6 +36,7 @@ const FILES = {
     lay: "coast-water-lay.webp",
     grit: "coast-water-grit.webp",
     burst: "coast-water-burst.webp",
+    river: "coast-water-river.webp",
     beach: "coast-water-beach.bin",
   },
   urls =
@@ -50,6 +51,7 @@ const FILES = {
                 ...(tier === "balanced" && {
                   flow: "coast-water-flow-balanced.webp",
                   burst: "coast-water-burst-balanced.webp",
+                  river: "coast-water-river-balanced.webp",
                 }),
               }).map(([key, name]) => [key, `/images/materials/${name}`]),
             ),
@@ -65,7 +67,8 @@ export const COAST_WATER = Object.freeze({
     ground: 28 * 1024,
     lay: 8 * 1024,
     grit: 44 * 1024,
-    burst: 88 * 1024,
+    burst: 64 * 1024,
+    river: 78 * 1024,
     beach: 8 * 1024,
   }),
 });
@@ -79,11 +82,17 @@ const PLANES = {
   foam: { planes: 2, slope: 2, full: TILT.foam },
   grit: { planes: 2, slope: 1, full: TILT.grit, square: true },
   ground: { planes: 1, slope: 1, full: TILT.ground, clamp: true },
+  // The river's bed (stone, sun, height, foam) and its current (slopes, clock, stream): four planes a map.
+  river: { planes: 8, four: 0, wrap: [ClampToEdgeWrapping, ClampToEdgeWrapping] },
+  riverRun: { from: "river", planes: 8, four: 4, wrap: [ClampToEdgeWrapping, ClampToEdgeWrapping] },
 };
 const BAKE = `precision highp float;precision highp int;uniform highp sampler2D tile;uniform ivec4 plan;uniform vec2 scale;out vec4 o;
 // plan: width, height, the second plane's first row (0: none), the sloped plane's. scale: full scale, 1 to square.
 float at(ivec2 p){p=scale.y>1.5?clamp(p,ivec2(0),plan.xy-1):(p+plan.xy)%plan.xy;float v=texelFetch(tile,p+ivec2(0,plan.w),0).r;return scale.y==1.?v*v:v;}
-void main(){ivec2 p=ivec2(gl_FragCoord.xy);o=vec4(texelFetch(tile,p,0).r,plan.z>0?texelFetch(tile,p+ivec2(0,plan.z),0).r:0.,0.,1.);
+void main(){ivec2 p=ivec2(gl_FragCoord.xy);
+// scale.x under 0: four whole planes, from the row in plan.z.
+if(scale.x<0.){ivec2 a=p+ivec2(0,plan.z),h=ivec2(0,plan.y);o=vec4(texelFetch(tile,a,0).r,texelFetch(tile,a+h,0).r,texelFetch(tile,a+2*h,0).r,texelFetch(tile,a+3*h,0).r);return;}
+o=vec4(texelFetch(tile,p,0).r,plan.z>0?texelFetch(tile,p+ivec2(0,plan.z),0).r:0.,0.,1.);
 if(scale.x>0.){vec2 d=vec2(at(p+ivec2(1,0))-at(p-ivec2(1,0)),at(p+ivec2(0,1))-at(p-ivec2(0,1)))*vec2(plan.xy)*.5;o.ba=clamp((128.+127.*d/scale.x)/255.,.004,1.);}}`;
 
 // Draws the grey planes into maps of their own; hands the renderer back as it was.
@@ -113,11 +122,11 @@ export function layPlanes(renderer, images) {
   renderer.shadowMap.autoUpdate = renderer.autoClear = renderer.info.autoReset = false;
   try {
     for (const [name, plane] of Object.entries(PLANES)) {
-      const image = images[name],
+      const image = images[plane.from ?? name],
         height = image.height / plane.planes,
         target = new WebGLRenderTarget(image.width, height, {
           type: UnsignedByteType,
-          format: plane.slope ? RGBAFormat : RGFormat,
+          format: plane.slope || plane.from || plane.four === 0 ? RGBAFormat : RGFormat,
           depthBuffer: false,
           generateMipmaps: true,
           minFilter: LinearMipmapLinearFilter,
@@ -132,10 +141,13 @@ export function layPlanes(renderer, images) {
       material.uniforms.plan.value = [
         image.width,
         height,
-        plane.planes > 1 ? height : 0,
+        plane.four !== undefined ? plane.four * height : plane.planes > 1 ? height : 0,
         plane.slope === 2 ? height : 0,
       ];
-      material.uniforms.scale.value = [plane.full ?? 0, plane.clamp ? 2 : plane.square ? 1 : 0];
+      material.uniforms.scale.value = [
+        plane.four !== undefined ? -1 : (plane.full ?? 0),
+        plane.clamp ? 2 : plane.square ? 1 : 0,
+      ];
       renderer.setRenderTarget(target);
       renderer.render(scene, lens);
       tile.dispose();
@@ -217,7 +229,7 @@ export async function loadCoastWater(
     };
   for (const [name, target] of Object.entries(targets)) {
     maps[name] = target.texture;
-    images[name].close?.();
+    images[name]?.close?.();
   }
   return {
     maps,

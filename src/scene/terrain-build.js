@@ -4731,6 +4731,7 @@ export function settleRoots(
           drop,
           height: coastHeight,
           flow: RIPPLE_TIME,
+          river: { riverAt, riverPoint, from: RAPIDS_AT.s },
         })
       : null;
   const shore = seaside
@@ -4790,6 +4791,7 @@ export function settleRoots(
     };
   const landShore = () => {
     if (!shore.length || shore[0].mesh.parent || !ground.parent) return;
+    falls?.layRiver(terrain);
     for (const part of shore) {
       ground.parent.add(part.mesh);
       part.setActive?.(true);

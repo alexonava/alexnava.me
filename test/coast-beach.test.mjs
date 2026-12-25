@@ -182,7 +182,9 @@ test("leaving the coast stops the load, and coming back starts it again", async 
 test("one load fetches every part at low priority, within its limits, and frees all it made", async () => {
   const urls = [],
     freed = [],
-    names = ["flow", "foot", "foam", "grit", "ground"],
+    drawn = ["flow", "foot", "foam", "grit", "ground", "river"],
+    // The river's one picture makes two maps.
+    names = [...drawn, "riverRun"],
     fetcher = async (url, { priority }) => {
       urls.push(String(url));
       assert.equal(priority, "low");
@@ -203,17 +205,17 @@ test("one load fetches every part at low priority, within its limits, and frees 
           ]),
         ),
     });
-  assert.equal(urls.length, 9);
-  for (const own of ["flow", "burst"])
+  assert.equal(urls.length, 10);
+  for (const own of ["flow", "burst", "river"])
     assert.ok(urls.some((url) => url.endsWith(`coast-water-${own}-balanced.webp`)));
   assert.deepEqual(
     Object.keys(water.maps).sort(),
     Object.keys(WATER_MAPS).sort(),
     "each map has its uniform",
   );
-  assert.equal(freed.filter((name) => name === "image").length, names.length, "drawn, then freed");
+  assert.equal(freed.filter((name) => name === "image").length, drawn.length, "drawn, then freed");
   water.dispose();
-  assert.equal(freed.filter((name) => name === "image").length, 8);
+  assert.equal(freed.filter((name) => name === "image").length, 9);
   for (const name of names) assert.ok(freed.includes(name));
   await assert.rejects(
     loadCoastWater("high", {
@@ -222,10 +224,11 @@ test("one load fetches every part at low priority, within its limits, and frees 
       renderer: {},
     }),
   );
-  // The thrown waves' picture (coast-splash.js) has its own limit beside the rest's.
-  const { burst, ...rest } = COAST_WATER.maxBytes;
+  // The thrown waves' picture (coast-splash.js) and the river's (coast-river.js) have their own limits.
+  const { burst, river, ...rest } = COAST_WATER.maxBytes;
   assert.ok(Object.values(rest).reduce((sum, n) => sum + n, 0) < 300 * 1024);
-  assert.ok(burst <= 88 * 1024);
+  assert.ok(burst <= 64 * 1024);
+  assert.ok(river <= 78 * 1024);
 });
 
 test("drawing the grey planes hands the renderer back as it was, even when it fails", () => {
