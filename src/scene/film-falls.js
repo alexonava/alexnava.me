@@ -49,7 +49,8 @@ export const FALLS_FILM = Object.freeze({
 // The coast's stone leaves the whole lip and the whole landing free: the block at the river's right
 // bank stood before the lip's right end, and a few stones stood in the falling sheet. While the
 // film's falls stand, those points of the cliff move back along the flow (1.6 ft at most), keeping
-// their own light; no other point moves. sea: the still sea's height in the mesh. Returns the way
+// their own light. And the foot of the wall behind the pool, which met the water in one straight line,
+// stands out in lumps. No other point moves. sea: the still sea's height in the mesh. Returns the way
 // to put them back.
 export function setBackStone(geometry, sea) {
   const { position } = geometry.attributes,
@@ -78,23 +79,117 @@ export function setBackStone(geometry, sea) {
       a = own(x, z, FORM.across),
       t = own(x, z, FORM.along),
       h = y - sea;
+    if (a > -6.6 && a < 6 && t > -7 && t < 4 && h > -2.5 && h < 3.6) {
+      const out =
+        3.2 *
+        Math.max(lumps(a * 0.42 + 3, h * 0.3) - 0.38 + 0.5 * (lumps(a * 1.3, h * 0.9) - 0.5), 0) *
+        ease(-6.6, -5.4, a) *
+        (1 - ease(4.8, 6, a)) *
+        (1 - ease(1.6, 3.6, h));
+      if (out > 0.01) {
+        was.push([i, x, z]);
+        array[i] += out * FORM.along[0];
+        array[i + 2] += out * FORM.along[1];
+      }
+    }
     if (a < -7 || a > 4.6 || t < -4 || t > 6 || h < 1 || h > 14) continue;
     // Clear of the sheet across the lip, and of the eye's way to its right end beside it.
     const clear =
         a > -3.7 ? water(a, h) - 0.45 : -3.05 - (3.7 + a) * 0.14 + 1.6 * (1 - ease(6.9, 8.2, h)),
       back = Math.max(t - clear, 0) * ease(-6.3, -5.7, a) * (1 - ease(4, 4.6, a)) * ease(1, 2, h);
     if (back < 0.01) continue;
-    was.push([i, x, z]);
+    was.push([i, array[i], array[i + 2]]);
     array[i] -= back * FORM.along[0];
     array[i + 2] -= back * FORM.along[1];
   }
   position.needsUpdate = true;
   const undo = () => {
-    for (const [i, x, z] of was) [array[i], array[i + 2]] = [x, z];
+    for (const [i, x, z] of was.reverse()) [array[i], array[i + 2]] = [x, z];
     position.needsUpdate = true;
   };
   undo.moved = was.length;
   return undo;
+}
+
+// A soft noise in two directions, 0 to 1, for shapes made once.
+function lumps(x, y) {
+  const at = (i, j) => {
+      const v = Math.sin(i * 127.1 + j * 311.7) * 43758.547;
+      return v - Math.floor(v);
+    },
+    [i, j] = [Math.floor(x), Math.floor(y)],
+    [u, v] = [x - i, y - j].map((k) => k * k * (3 - 2 * k));
+  return mix(mix(at(i, j), at(i + 1, j), u), mix(at(i, j + 1), at(i + 1, j + 1), u), v);
+}
+// The block right of the lip was one smooth post with ruled edges, and the wall behind the pool met
+// the water in one line. One of the film's own sea stacks, small, stands before that post, and smaller
+// ones lie along the wall's foot: broken stone in the same light, for no new download.
+export const BLOCKS = Object.freeze({
+  mesh: "film-rock-side",
+  // That stack's corner in its mesh, and its size.
+  from: Object.freeze([167, -14, 90.4]),
+  size: Object.freeze([15.7, 12.5, 13.2]),
+  // Each stone's place: a, t, its foot's height over the sea; its scale across and up; its turn.
+  stones: Object.freeze(
+    [
+      [-6.9, -4.2, 3.7, 0.46, 0.86, 0.9],
+      [-7, -3.6, -1.5, 0.5, 0.7, 2.4],
+      [-4.9, -4, -1.3, 0.24, 0.32, 2.3],
+      [-3, -2, -1.5, 0.3, 0.29, 0.4],
+      [0.9, 0.9, -1.4, 0.23, 0.31, 1.7],
+      [2.9, 2.2, -1.3, 0.15, 0.22, 5],
+    ].map((stone) => Object.freeze(stone)),
+  ),
+  // The stack stands in the open sun; these stand by the browner, wet cliff: their light's share.
+  dim: Object.freeze([0.56, 0.5, 0.44]),
+});
+export function lipBlocks(rock, sea) {
+  const { position, normal, uv } = rock.attributes,
+    index = rock.index.array,
+    { from: low, size, stones } = BLOCKS,
+    inside = (i) =>
+      [position.getX(i), position.getY(i), position.getZ(i)].every(
+        (v, k) => v > low[k] && v < low[k] + size[k],
+      ),
+    place = new Map(),
+    face = [];
+  for (let i = 0; i < index.length; i += 3) {
+    const corners = [index[i], index[i + 1], index[i + 2]];
+    if (!corners.every(inside)) continue;
+    for (const k of corners) {
+      if (!place.has(k)) place.set(k, place.size);
+      face.push(place.get(k));
+    }
+  }
+  const count = place.size;
+  if (!count || count * stones.length > 65535) return null;
+  const [cx, , cz] = low.map((v, k) => v + size[k] / 2),
+    points = new Float32Array(count * stones.length * 3),
+    normals = new Float32Array(points.length),
+    uvs = new uv.array.constructor(count * stones.length * 2),
+    faces = [];
+  stones.forEach(([a, t, foot, across, up, turn], n) => {
+    const [cos, sin] = [Math.cos(turn), Math.sin(turn)],
+      turned = (x, z) => [x * cos + z * sin, z * cos - x * sin],
+      [ox, , oz] = toWorld(a, t, 0);
+    for (const [from, own] of place) {
+      const to = own + n * count,
+        [x, z] = turned((position.getX(from) - cx) * across, (position.getZ(from) - cz) * across),
+        [nx, nz] = turned(normal.getX(from) / across, normal.getZ(from) / across),
+        ny = normal.getY(from) / up,
+        long = Math.hypot(nx, ny, nz) || 1;
+      points.set([ox + x, sea + foot + (position.getY(from) - low[1]) * up, oz + z], to * 3);
+      normals.set([nx / long, ny / long, nz / long], to * 3);
+      uvs.set([uv.array[from * 2], uv.array[from * 2 + 1]], to * 2);
+    }
+    for (const k of face) faces.push(k + n * count);
+  });
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(points, 3));
+  geometry.setAttribute("normal", new BufferAttribute(normals, 3));
+  geometry.setAttribute("uv", new BufferAttribute(uvs, 2, uv.normalized));
+  geometry.setIndex(new BufferAttribute(new Uint16Array(faces), 1));
+  return geometry;
 }
 
 const made = (attributes, index) => {
@@ -367,14 +462,20 @@ export const wetStoneVertex = ({
 }) => `varying vec3 vSeaW;varying vec4 vSlateClip;varying float vSeaY;
 void main(){vec4 w=modelMatrix*vec4(position,1.);vSeaW=w.xyz;vSeaY=modelMatrix[3].y+${glsl(level)};
 gl_Position=projectionMatrix*(modelViewMatrix*vec4(position,1.));vSlateClip=gl_Position;}`;
-export const wetStoneFragment = ({ pars }) => `${pars}
+export const wetStoneFragment = ({ pars }, pool) => `${pars}
+${pool}
 void main(){
 vec2 d=vSeaW.xz-${vec(FORM.lip)};float a0=dot(d,${vec(FORM.across)}),y=vSeaW.y+7.5,l=smoothstep(-.5,-12.,y),a=a0;
 if(abs(a0)>9.||abs(dot(d,${vec(FORM.along)}))>9.||y>.75)discard;
 a+=.35*sin(a*2.3+y*.9)*sin(y*1.7+a)+.2*sin(y*4.1+a*5.);
 float back=dot(d,${vec(FORM.along)})-.85*a0,wet=(1.-smoothstep(-.4,2.6,back+.9*(seaNoise(vec2(a0*1.1,y*.7))-.5)))*smoothstep(-5.2-1.5*l,-3.9-1.3*l,a)*(1.-smoothstep(3.6+.8*l,4.6+1.2*l,a))*(1.-smoothstep(.35,.75,y));
-float A=.58*wet,b=slateBehindText();if(A<.004)discard;
+float A=.58*wet,b=slateBehindText();if(A<.004&&y>-9.)discard;
 vec3 E=normalize(cameraPosition-vSeaW),n=normalize(cross(dFdx(vSeaW),dFdy(vSeaW)));if(dot(n,E)<0.)n=-n;
 seaSun=seaShadow(vSeaW,n);vec3 R=reflect(-E,n);R.y=max(R.y,.05);
 vec3 skin=seaEnv(normalize(R),.35)*(.03+.5*pow(1.-max(dot(n,E),0.),5.))*wet+min(seaGGX(n,E,.3,.02),vec3(.5))*wet*.4;
-gl_FragColor=vec4(skin/max(A,.05),A*(1.-.9*b));}`;
+vec3 c=skin/max(A,.05);
+// Where the pool beats against it the froth climbs a little and drains again, never in one line.
+float up=vSeaW.y-vSeaY-poolAt(vSeaW.xz+${vec(FORM.along)}*1.6),lick=seaNoise(vec2(a0*1.3+4.,seaTime*.45))*.6+seaNoise(vec2(a0*4.1,y*2.+seaTime*.7))*.4;
+float froth=(1.-smoothstep(.05,.12+.85*lick*lick,up))*smoothstep(.42,.70,seaNoise(vec2(a0*3.1,y*4.-seaTime*.3))*.45+seaNoise(vec2(a0*9.,y*11.))*.3+seaNoise(vec2(a0*23.,y*27.))*.25)*smoothstep(-5.8,-4.6,a0)*(1.-smoothstep(4.6,6.,a0));
+if(froth>0.){vec3 light=seaLight(normalize(n+vec3(0.,1.,0.)),babelFlash.x*(1.-b))*vec3(.62,.585,.53);froth*=.6;c=mix(c*A/max(A+froth*(1.-A),1e-3),light,froth/max(A+froth*(1.-A),1e-3));A+=froth*(1.-A);}
+gl_FragColor=vec4(c,A*(1.-.9*b));}`;

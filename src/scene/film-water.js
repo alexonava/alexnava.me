@@ -79,6 +79,8 @@ import {
   footVertex,
   landingGlsl,
   landingLeap,
+  BLOCKS,
+  lipBlocks,
   setBackStone,
   wetStoneFragment,
   wetStoneVertex,
@@ -473,7 +475,7 @@ vec3 P=vSeaW,E=-V;vec2 dx=dFdx(vP),dy=dFdy(vP),dUp=vec2(dFdx(vSeaW.y),dFdy(vSeaW
 float d=seaCoast(P.xz),z=-d,b=slateBehindText();
 if(z<70.)seaSun=seaShadow(P,vec3(0.,1.,0.));
 vec2 uv=bayAt(vP);float in_=bayShare(uv),own=0.,edgeFar=99.;
-vec4 A=vec4(0.,0.,0.,-30.),B=vec4(0.),C=vec4(0.),S=vec4(0.,0.,99.,-30.);vec2 bs=vec2(0.);
+vec4 A=vec4(0.,0.,0.,-30.),B=vec4(0.),C=vec4(0.),S=vec4(0.,0.,99.,-30.);vec2 bs=vec2(0.);vec3 sandAt=vec3(0.,1.,0.);
 if(in_>0.){A=texture2D(wBayA,uv);B=texture2D(wBayB,uv);C=texture2D(wBayC,uv);bs=C.xy*(1.+bayRear(B.z).x*${glsl(BREAK.bay)});}
 float eta=P.y-vSeaY,depth=mix(30.,max(A.x-A.w,0.),in_);
 // Over the beach the water is the run-up's own sheet, on the sand.
@@ -483,7 +485,8 @@ if(S.x<-.012&&own>.5)discard;
 if(own>0.){vec2 e=vec2(1.5/256.,0.);vec4 n1=texture2D(wShore,q+e.xy),n2=texture2D(wShore,q-e.xy),n3=texture2D(wShore,q+e.yx),n4=texture2D(wShore,q-e.yx);
 edgeFar=max(S.x,0.)/max(length(vec2(n1.x-n2.x,n3.x-n4.x))*${glsl(256 / 3 / 48)},.012);
 vec2 g=vec2(max(n1.x,-.05)+n1.w-max(n2.x,-.05)-n2.w,max(n3.x,-.05)+n3.w-max(n4.x,-.05)-n4.w)*${glsl(256 / 3 / 48)};
-bs=mix(bs,${vec([TX, TZ])}*g.x+${vec([NX, NZ])}*g.y,own);depth=mix(depth,max(S.x,0.),own);}}}
+bs=mix(bs,${vec([TX, TZ])}*g.x+${vec([NX, NZ])}*g.y,own);depth=mix(depth,max(S.x,0.),own);
+sandAt=normalize(vec3(0.,1.,0.)-${vec([TX, 0, TZ])}*(n1.w-n2.w)*${glsl(256 / 3 / 48)}-${vec([NX, 0, NZ])}*(n3.w-n4.w)*${glsl(256 / 3 / 48)});}}}
 // Slicks: the breeze lies on the water in broad, wandering patches.
 float slick=seaNoise(mat2(.8,.6,-.6,.8)*vP/118.+seaTime*vec2(.006,.004))*.6+seaNoise(mat2(.28,-.96,.96,.28)*vP/43.-seaTime*vec2(.009,.003))*.4;
 // (Cat's paws, smaller and quicker, so no two stretches of it are ruffled alike.)
@@ -537,6 +540,8 @@ float sunOn=seaSun;seaSun=1.;vec3 down=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-
 vec3 floor_=${vec(bed)};
 if(in_>0.&&depth<22.){vec3 T=refract(V,N,.75);vec2 q=vP+T.xz/max(-T.y,.3)*min(depth,8.);floor_=bayBed(vec2(dot(q,${vec([TX, TZ])}),dot(q,${vec([NX, NZ])})))*mix(vec3(1.),mix(vec3(.92,.90,.80),vec3(.62,.70,.56),smoothstep(.05,1.1,depth)),smoothstep(.1,.2,seaKey.y)*smoothstep(.0,.05,depth))*shoalNet(q,depth,seaTime);}
 vec3 thick=exp(-(${vec(absorb)}*2.4+vec3(.42,.32,.46)*smoothstep(.1,.2,seaKey.y))*depth)*in_,body=mix(${vec(deep)},floor_,thick)*down;
+// (Under a thin sheet the bed takes the light of the sand's own slope, as the bare sand beside it does.)
+if(own>0.){vec3 bed_=seaLight(sandAt,babelFlash.x*(1.-b));body=mix(body,floor_*thick*bed_+${vec(deep)}*(1.-thick)*down,own*(1.-smoothstep(.05,1.1,depth)));}
 // Sun through a rearing crest: the thinner the lip, the brighter and greener.
 float rear=max(vBig.w,0.)+max(eta-.9,0.)*.22,through=pow(clamp(dot(normalize(V.xz),normalize(seaKey.xz)),0.,1.),3.);
 float face=smoothstep(-.02,.3,dot(gw*.7+g*.6,normalize(V.xz)));
@@ -647,8 +652,8 @@ c=mix(c,down*vec3(.075,.092,.092)+refl*.7+glit*.4,clamp(1.1*lifeK*(.4+foamed),0.
 c=mix(c,white,foamed);
 }
 // The sheet's edge on the sand: a fine thread of bubbles, broken along its length, the sand dark and wet under it.
-if(own>.5){float run=edgeFar+.05*frothLump(sn/.33);c*=1.-.22*exp(-run/.16)*(1.-foamed);
-float t_=(1.-smoothstep(.015,.05+.07*S.y,run))*smoothstep(.02,.34,frothLump(sn/2.3)+.6*frothLump(sn/.42+5.)+.4*S.y);vec3 sk=seaLight(vec3(0.,1.,0.),0.);sk=vec3(dot(sk,vec3(.2126,.7152,.0722)))*vec3(.62,.59,.56);sk=frothText(sk,sk,1.);c=mix(c,sk,t_*.6*(1.-foamed));foamed=max(foamed,t_*.4);}
+if(own>.5){float run=edgeFar+.10*frothLump(sn/.33)+.05*frothLump(sn/.12);c*=1.-.16*exp(-run/.22)*(1.-foamed);
+float wide_=.03+.24*smoothstep(-.12,.30,frothLump(sn/3.1+9.))+.10*S.y,t_=(1.-smoothstep(.1*wide_,wide_,run))*smoothstep(.0,.42,frothLump(sn/2.3)+.7*frothLump(sn/.42+5.)+.5*frothLump(sn/.16)+.4*S.y);vec3 sk=seaLight(vec3(0.,1.,0.),0.);sk=vec3(dot(sk,vec3(.2126,.7152,.0722)))*vec3(.62,.59,.56);sk=frothText(sk,sk,1.);c=mix(c,sk,t_*.46*(1.-foamed));foamed=max(foamed,t_*.4);}
 ${
   // The standing mist (mistFragment()) takes the place of most of the page's own spray here.
   finish
@@ -1116,6 +1121,41 @@ export function createFilmWater({
     // What runs back down the stacks after a strike, on the film's own rock (it may land on a
     // later cut than the water).
     const drains = new Map();
+    // Small ones of the film's own stones stand at the lip's right end and along the pool's far wall.
+    let block = null;
+    const fitBlock = () => {
+      const rock = curtain && stand.parent?.getObjectByName(BLOCKS.mesh);
+      if (!rock?.geometry || block?.userData.rock === rock) return;
+      const geometry = lipBlocks(rock.geometry, lent.level);
+      if (!geometry) return;
+      block?.geometry.dispose();
+      block?.material.dispose();
+      block?.removeFromParent();
+      const { uniforms: maps, vertexShader, fragmentShader } = rock.material;
+      block = new Mesh(
+        geometry,
+        new ShaderMaterial({
+          name: "FilmLipBlock",
+          uniforms: { ...maps, wBayA: own.wBayA, wShore: own.wShore },
+          vertexShader,
+          // They stand in the pool's own water, and the dark foot the stack has in the sea is stone here.
+          fragmentShader: fragmentShader
+            .replace("void main(){", `${poolGlsl(BAY.box)}\n$&`)
+            .replace("filmTide=filmTideAt(vW.xz);", "filmTide=vec2(poolAt(vW.xz),.35);")
+            .replace(
+              "float hs=vW.y-vSeaY;",
+              `c*=vec3(${BLOCKS.dim.join()});c+=vec3(.075,.052,.036)*exp(-dot(c,vec3(.2126,.7152,.0722))/.05);$&`,
+            ),
+          extensions: { derivatives: true },
+        }),
+      );
+      block.name = "FilmLipBlock";
+      block.userData.rock = rock;
+      block.onBeforeRender = rock.onBeforeRender;
+      // The low sun's picture sees the cliff from behind, as the owner chose it.
+      swap(block, () => own.seaKey.value.y > 0.16);
+      mesh.add(block);
+    };
     fitStone = () => {
       for (const [name, stone] of Object.entries(RUNOFF.stones)) {
         const rock = stand.parent?.getObjectByName(stone.mesh),
@@ -1144,6 +1184,7 @@ export function createFilmWater({
         };
         drains.set(name, { rock, part });
       }
+      fitBlock();
     };
     fitStone();
     // The wet shore and the river, on the ground's own points (film-plain.js).
@@ -1225,7 +1266,7 @@ export function createFilmWater({
           cliff.geometry,
           {},
           wetStoneVertex(lent),
-          wetStoneFragment(lent),
+          wetStoneFragment(lent, poolGlsl(BAY.box)),
           0.61,
         );
         // The page's stone may land after the water, with points of its own.

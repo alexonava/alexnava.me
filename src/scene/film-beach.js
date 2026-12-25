@@ -52,11 +52,14 @@ export const BEACH = Object.freeze({
   // The film's own roughness, and twice the mean square of its waves' slopes, for a pixel that
   // cannot hold them.
   sheet: Object.freeze([0.11, 0.004]),
-  // How much of the mirror of film and soaked sand shows under the coast's low sun; 1 elsewhere.
-  gleam: 0.1,
+  // How much of the mirror of film and soaked sand shows, under the coast's low sun and under the
+  // bay's higher one (more, and the sand's tip in Over the fault burned pale).
+  gleam: Object.freeze([0.1, 0.35]),
   // The shreds behind a falling sheet mirror the sky for an eye beside the beach (The falls'), its
-  // place along the shore from [0] to [1]; for no other.
+  // place along the shore from [0] to [1]; for no other. shine: how much. (All of it lay under the
+  // page's orange sky as pink specks.)
   beside: Object.freeze([-44, -52]),
+  shine: 0.2,
   // Where there is no sand its floor lies this deep.
   deep: -8,
 });
@@ -292,8 +295,7 @@ vec3 V=vSeaW-cameraPosition;float L=length(V);V/=max(L,1e-4);float t=L;vec3 P=vS
 float b=slateBehindText(),d=seaCoast(P.xz),z=-d,h=P.y-vSeaY;
 vec2 p=vec2(dot(vP,${vec([TX, TZ])}),dot(vP,${vec([0.5, -TX])})),q=(p-${vec([s, n])})/${glsl(span)};vec4 now=texture2D(wShore,q),land=flowLanding(P.xz,seaTime);
 BeachGround g=beachGroundAt(p,h,sinceAt(now,texture2D(wDrying,q).xy),land.x);
-// The coast's sun stands low behind the beach: hardly any of the mirrors shows there.
-float gleam=mix(1.,${glsl(BEACH.gleam)},coastStudy),shine=(1.-coastStudy)*smoothstep(${BEACH.beside.map(glsl).join(",")},dot(cameraPosition.xz,${vec([TX, TZ])}));beachGleam(g,gleam);
+float high=smoothstep(.14,.18,seaKey.y),beside=smoothstep(${BEACH.beside.map(glsl).join(",")},dot(cameraPosition.xz,${vec([TX, TZ])})),gleam=mix(${glsl(BEACH.gleam[0])},${glsl(BEACH.gleam[1])},high),shine=${glsl(BEACH.shine)}*high*beside;beachGleam(g,gleam);
 vec2 slope=g.slope;vec3 N=beachNormal(n,slope);
 seaSun=seaShadow(P,n);
 vec3 c=g.colour*seaLight(N,babelFlash.x*(1.-b));
@@ -302,7 +304,8 @@ vec3 c=g.colour*seaLight(N,babelFlash.x*(1.-b));
 float bare=1.-smoothstep(.01,.10,now.x);vec4 fm=beachFilm(n,E,g.shine*shine,g.wave);
 c+=seaGGX(N,E,g.rough*g.rough,.028)*gleam*bare;
 float F=(fm.w+(1.-fm.w)*pow(1.-max(dot(fm.xyz,E),0.),5.))*g.film;vec3 R=reflect(V,fm.xyz);R.y=abs(R.y)+.02;
-c=mix(c,seaEnv(normalize(R),g.sheet)*(1.+babelFlash.y*(1.-b)),F)+seaGGX(fm.xyz,E,g.sheet*g.sheet,fm.w)*g.film*bare;
+vec3 over=seaEnv(normalize(R),g.sheet);over=mix(over,vec3(dot(over,vec3(.2126,.7152,.0722))),.6);
+c=mix(c,over*(1.+babelFlash.y*(1.-b)),F)+seaGGX(fm.xyz,E,g.sheet*g.sheet,fm.w)*g.film*bare;
 // (All of it is sand to the shot's highlight limit in the finish; only froth may stand brighter.)
 const vec3 glit=vec3(0.);
 // The froth a sheet leaves behind it as it slides back: the same lace, sunk onto the sand and breaking up.
