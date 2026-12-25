@@ -1038,7 +1038,7 @@ export const FILM_SHORE = Object.freeze({
   dim: Object.freeze([0.5, 0.35]),
   // Before the stone, on the lens's side, the low sun's glints pass `least` softly and end at
   // `most`; all of it within the first distance out, none past the second.
-  calm: Object.freeze({ least: 0.11, most: 0.5, out: Object.freeze([7, 14]) }),
+  calm: Object.freeze({ least: 0.11, most: 0.62, out: Object.freeze([4.5, 11]) }),
   lap: Object.freeze({ colour: Object.freeze([0.034, 0.026, 0.026]), reach: 0.38, most: 0.45 }),
   foam: Object.freeze({
     cover: 0.8,
@@ -1122,7 +1122,7 @@ const FILM_STONE = `(${glslVec(...FILM_SHORE.mirror)}*mix(${glsl(FILM_SHORE.foot
 const FILM_CALM = (({ least, most, out }) =>
   `
 {float calm=(1.-filmHigh())*(1.-smoothstep(${glsl(out[0])},${glsl(out[1])},filmFrom))*smoothstep(.1,.7,dot(normalize(filmWay+1e-5),-normalize(V.xz+1e-5))),cy=dot(c,vec3(.2126,.7152,.0722));
-if(cy>${glsl(least)}){c*=mix(1.,(${glsl(most)}-${glsl(most - least)}*exp((${glsl(least)}-cy)/${glsl(most - least)}))/cy,calm);c=mix(c,dot(c,vec3(.2126,.7152,.0722))*vec3(1.1,.97,.9),.4*calm*smoothstep(${glsl(least)},${glsl(least * 2)},cy));}}`)(
+if(cy>${glsl(least)}){c*=mix(1.,(${glsl(most)}-${glsl(most - least)}*exp((${glsl(least)}-cy)/${glsl(most - least)}))/cy,calm);c=mix(c,dot(c,vec3(.2126,.7152,.0722))*vec3(1.18,.97,.8),.35*calm*smoothstep(${glsl(least)},${glsl(least * 2)},cy));}}`)(
   FILM_SHORE.calm,
 );
 // On the sea the page's own white water about the stacks gives way to it. Right at its foot the
