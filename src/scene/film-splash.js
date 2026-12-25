@@ -45,12 +45,15 @@ export const SPLASH = Object.freeze({
   // How high each strike was thrown in its own run (feet).
   tall: Object.freeze({ A: 9.4, B: 9.4, C: 5.8 }),
   // How much of the sun's and the sky's light it returns, and where the brightest is eased off.
-  sun: 0.15,
+  sun: 0.13,
   sky: 1.12,
   top: 1.05,
+  // Of the sea's light behind it, how much its mist puts out; and how bright that mist is.
+  veil: 0.94,
+  gap: 0.42,
   // Its thick hearts keep their own shade, and hide what is behind them.
-  form: 1.5,
-  solid: 1.6,
+  form: 1.75,
+  solid: 1.35,
   // Seconds (of the run's own time) in which its last thin water goes.
   gone: 0.45,
   // Pictures are read this much sharper than their size on the screen asks for.
@@ -138,12 +141,6 @@ export function strikesAt(time, loop, { at, now, next, from, mix, last }) {
 
 const { width: WIDE, height: HIGH } = SHEET;
 const TEX = SHEET.runs.A.tex;
-// It climbs in plumes that part as they rise: tallest against the stone, low where it spills away
-// from it. side, up: a place in the run (feet); last: the strike's own; noise: which of the two shaders' own.
-const plumeGlsl = (noise) => `float plume(float side,float up,vec4 last){
-float own=last.w*.37,column=${noise}(vec2(side*.62+own,up*.06-last.z*.35))*.7+${noise}(vec2(side*1.5+own+5.,up*.13-last.z*.6))*.3;
-float tall=last.y<1.5?mix(2.4,9.5,smoothstep(-2.8,1.6,side))+3.*(column-.5):9.;
-return mix(1.,smoothstep(.30,.60,column),.85*smoothstep(1.,4.,up))*(1.-smoothstep(tall-1.3,tall+1.3,up));}`;
 const vertex = ({ level, bay }) => `in vec2 aCard;
 uniform vec4 pAt[${SPLASH.most}],pNow[${SPLASH.most}],pNext[${SPLASH.most}],pFrom[${SPLASH.most}],pMix[${SPLASH.most}];uniform sampler2D wBayA;
 varying vec3 vSeaW;varying vec4 vSlateClip;varying vec2 vCard;flat varying int vStrike;
@@ -170,13 +167,10 @@ const fragment = ({ pars }) => `${pars}
 uniform vec4 pAt[${SPLASH.most}],pNow[${SPLASH.most}],pNext[${SPLASH.most}],pFrom[${SPLASH.most}],pMix[${SPLASH.most}],pLast[${SPLASH.most}];
 uniform sampler2D pSheet,pGoes;varying vec2 vCard;flat varying int vStrike;
 const vec2 SIZE=${vec([WIDE, HIGH])};
-${plumeGlsl("seaNoise")}
 // A place on the card, in a picture's own cell of the sheet; outside it there is no water.
 vec2 spot(vec2 p,vec4 cell,vec2 from){return (cell.xy+clamp(p-from,vec2(2.),cell.zw-2.))/SIZE;}
 float inside(vec2 p,vec4 cell,vec2 from){vec2 q=p-from;return step(2.,min(min(q.x,q.y),min(cell.z-q.x,cell.w-q.y)));}
 vec2 pace(vec4 g){return (g.xy*2.-1.)*vec2(${glsl(SHEET.go)},-${glsl(SHEET.go)});}
-// Even its thick water is drops: they part it, some lit and some in each other's shade. p: a place in a picture.
-float beads(vec2 p){return smoothstep(.30,.72,.55*seaNoise(p*vec2(.62,.30))+.45*seaNoise(p*vec2(1.25,.66)+9.));}
 void main(){
 vec4 a=pNow[vStrike],b=pNext[vStrike],c=pFrom[vStrike],m=pMix[vStrike];float f=min(m.x,1.),grow=clamp(2.-m.x,0.,1.);
 // Back to where this water was in the picture before, on to where it will be in the next.
@@ -188,32 +182,29 @@ vec2 dx=dFdx(vCard)/SIZE,dy=dFdy(vCard)/SIZE;
 dx*=${glsl(SPLASH.crisp)};dy*=${glsl(SPLASH.crisp)};
 float A0=textureGrad(pSheet,spot(p0,a,c.xy),dx,dy).r*inside(p0,a,c.xy),A1=textureGrad(pSheet,spot(p1,b,c.zw),dx,dy).r*inside(p1,b,c.zw);
 float k=smoothstep(.2,.8,f),A=(1.-pow(1.-mix(A0,A1,k),${glsl(SPLASH.solid)}))*grow*pLast[vStrike].x;
-// (Read where the water was in each picture, so the drops ride along with it.)
-float bead=mix(beads(p0+c.xy*1.7),beads(p1+c.zw*1.7),k),fine=1.-smoothstep(.9,2.6,length(dFdx(vCard))),up=max(m.w-vCard.y/${glsl(TEX)},0.);
-bead=mix(.5,bead,fine);A*=mix(1.,.55+.80*bead,(.62+.38*smoothstep(1.,6.,up))*(1.-.45*smoothstep(.80,1.,A)*(1.-smoothstep(1.,5.,up))));A=min(A,.97)*mix(.35,1.,max(smoothstep(.02,.22,mix(g0.z,g1.z,k)),smoothstep(.55,.95,A)*smoothstep(3.5,1.,up)));
-A*=plume(m.z+vCard.x/${glsl(TEX)},up,pLast[vStrike]);
-// Its froth on the water thins toward the lens, so a crest that crosses it leaves no cut edge.
-A*=smoothstep(-.8,.12,m.w-vCard.y/${glsl(TEX)});if(A<.004)discard;
+// It meets the sea in torn froth, never along a line. (Read with the water, so the tears ride with it.)
+float low=m.w-vCard.y/${glsl(TEX)};A=min(A,.97)*smoothstep(-.75,.10,low+.9*(seaNoise(p0*.16+c.xy)-.5)*smoothstep(1.4,0.,low));
+// How much water stands about this place, drop or gap: the light of the sea behind is lost in it.
+float S0=textureLod(pSheet,spot(p0,a,c.xy),3.6).r*inside(p0,a,c.xy),S1=textureLod(pSheet,spot(p1,b,c.zw),3.6).r*inside(p1,b,c.zw),about=(1.-exp(-5.*mix(S0,S1,k)))*grow*pLast[vStrike].x*smoothstep(-.4,.5,low);
+if(max(A,about)<.004)discard;
 vec2 light=mix(g0.zw,g1.zw,k);light.x=pow(light.x*light.x*${glsl(SHEET.sun)},${glsl(SPLASH.form)});
 float shy=slateBehindText();vec3 E=normalize(cameraPosition-vSeaW);
 // It was lit with the sun low behind it: from elsewhere, or by a higher sun, less comes through.
 float through=clamp((.16+seaHG(dot(-seaKey,E),.6))/${glsl(0.16 + 0.64 / (4 * Math.PI * (1.36 - 1.2 * 0.967) ** 1.5))},.34,1.2);
 vec3 sun=seaKeyColor*(light.x*through*${glsl(SPLASH.sun)});
 float Y=dot(sun,vec3(.2126,.7152,.0722));sun*=${glsl(SPLASH.top)}*(1.-exp(-Y/${glsl(SPLASH.top)}))/max(Y,1e-4);
-seaSun=0.;vec3 sky=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-shy));sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*vec3(1.08,.95,1.06),.86)*(.82+.3*bead);
+seaSun=0.;vec3 sky=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-shy));sky=mix(sky,vec3(dot(sky,vec3(.2126,.7152,.0722)))*vec3(1.08,.95,1.06),.86);
 // The thin torn edge glows with the sun that comes through it; the thick heart has the sky's shade.
-float thin=(1.-A)*(1.-A);sun*=(.66+.62*bead)*(vec3(1.06,.93,.82)+thin*vec3(1.5,1.05,.62));
-// Spray scatters the glitter of the sea behind it: that light is put out more than the spray's own
-// cover would, and comes back spread evenly, so no bright streak shows through as a slat.
-float cover=1.-pow(1.-A,2.6);vec3 lit=sun+sky*max(light.y,.4)*mix(.7,1.,A)*${glsl(SPLASH.sky)};
-gl_FragColor=vec4(lit*mix(A,cover,.45),cover)*(1.-.9*shy);
+float thin=(1.-A)*(1.-A);sun*=(vec3(1.06,.93,.82)+thin*vec3(1.5,1.05,.62));
+// Between its drops is their own dim mist: so no bright streak of the sea shows through as a slat.
+float cover=max(A,${glsl(SPLASH.veil)}*about);sky*=max(light.y,.3)*${glsl(SPLASH.sky)};
+gl_FragColor=vec4((sun+sky*mix(.7,1.,A))*A+sky*${glsl(SPLASH.gap)}*(cover-A),cover)*(1.-.9*shy);
 }`;
 
 // The drops a strike sheds. Each is born on the thin water of one of the strike's own pictures, with
 // the motion that water has there, and flies on alone: so they leave the tops and torn edges, and
 // nothing else. pCells: a row a run, three texels a picture: its cell, its corner and moment.
 const shedVertex = ({ level }) => `${DROP}
-${plumeGlsl("value")}
 uniform vec4 pAt[${SPLASH.most}],pMix[${SPLASH.most}],pLast[${SPLASH.most}];uniform sampler2D pCells,pSheet,pGoes;
 void main(){
 int i=gl_VertexID/${SPLASH.drops};vec4 at=pAt[i],last=pLast[i],m=pMix[i];
@@ -227,8 +218,7 @@ float A=textureLod(pSheet,uv,1.).r;vec4 g=textureLod(pGoes,uv,0.);
 // Thin water, or the last of it before the air: what lies just above is thinner still.
 float over=textureLod(pSheet,uv-vec2(0.,7.)/${vec([WIDE, HIGH])}*step(9.,p.y),1.).r,edge=smoothstep(.03,.10,A)*(1.-smoothstep(.30,.75,max(A,.0)))+.55*smoothstep(.12,.5,A-over);
 vec2 go=(g.xy*2.-1.)*${glsl(SHEET.go)},f0=vec2(m.z+(from.x+p.x)/${glsl(TEX)},m.w-(from.y+p.y)/${glsl(TEX)});
-// (It leaves the plumes, and a few fly wide of them.)
-bool gone=t<=0.||t>life||r3>edge*(.10+.90*plume(f0.x,f0.y,vec4(last.xy,from.z,last.w)));
+bool gone=t<=0.||t>life||r3>edge;
 float a0=6.2831853*r1,out_=sqrt(-2.*log(1.-.995*r2));vec3 own=vec3(cos(a0),sin(a0),next()*2.-1.)*out_*vec3(1.1,1.3,1.6);
 go=go*(1.+.16*(r4-.3))+own.xy;
 vec2 right=normalize(vec2(viewMatrix[0].x,viewMatrix[2].x)),deep=vec2(-right.y,right.x);

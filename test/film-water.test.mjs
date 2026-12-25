@@ -383,7 +383,7 @@ test("the pools' mirror is one half-size picture, drawn only near the tree and o
   mirror.dispose();
 });
 
-function rig({ load, tier = "high" } = {}) {
+function rig({ load, tier = "high", uniforms = {} } = {}) {
   const freed = [],
     parent = new Object3D(),
     geometry = new BufferGeometry(),
@@ -409,7 +409,7 @@ function rig({ load, tier = "high" } = {}) {
   geometry.userData.falls = { across: 15, ring: 34, rows: 23, run: FALLS.run };
   let calls = 0;
   const owner = createFilmWater({
-    uniforms: {},
+    uniforms,
     glsl: {
       pars: "",
       mirror: "",
@@ -477,6 +477,36 @@ test("the water loads after the opening, lands on a cut, and gives way on lighte
   assert.equal(r.stand.visible, true);
   assert.equal(r.curtain.mesh.onBeforeRender, r.before);
   assert.deepEqual([...r.freed].sort(), [...FILM_WATER.files, "passes"].sort());
+});
+
+test("the words' long shade draws in by degrees where the film's sea stands, and comes back", async () => {
+  const uniforms = { coastStudy: { value: 1 }, textNear: { value: 0 } },
+    r = rig({ uniforms }),
+    clock = performance.now;
+  let now = 1e6;
+  performance.now = () => (now += 16);
+  try {
+    r.owner.setActive(true);
+    r.owner.take({ revealed: true });
+    await settle();
+    assert.equal(uniforms.textNear.value, 0, "not before it has landed");
+    r.owner.take({ cut: true });
+    r.owner.take();
+    assert.ok(uniforms.textNear.value > 0 && uniforms.textNear.value < 0.05, "never at the cut");
+    for (let i = 0; i < 120; i++) r.owner.take();
+    assert.equal(uniforms.textNear.value, 1);
+    uniforms.coastStudy.value = 0;
+    r.owner.take();
+    assert.ok(uniforms.textNear.value > 0.95);
+    for (let i = 0; i < 120; i++) r.owner.take();
+    assert.equal(uniforms.textNear.value, 0, "off the coast it is whole");
+    uniforms.coastStudy.value = 1;
+    for (let i = 0; i < 120; i++) r.owner.take();
+  } finally {
+    performance.now = clock;
+  }
+  r.owner.dispose();
+  assert.equal(uniforms.textNear.value, 0, "and whole again when it is gone");
 });
 
 test("a failed load is tried once more, then the page's own sea stands", async () => {

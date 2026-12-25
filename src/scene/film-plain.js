@@ -386,9 +386,11 @@ float sky=1.-vShade.x,lampOn=1.-vShade.z,near=1.-smoothstep(.02,.12,fp);
 float lipOn=step(1.5,vFlow.w);
 seaSun=seaShadow(vFlow.w>.5?P+vec3(0.,.9*pLip.w*(1.-smoothstep(2.,9.,length(p-pLip.xy))),0.):P,n);
 float toLip=length(p-pLip.xy),rapid=pLip.w*(1.-smoothstep(3.,27.,toLip)),toTree=length(p-TREE);
-float half_=max(vRiver.z,.5),r=abs(vRiver.y)/half_;
-// (In the coast's shots the river's last run has its own picture, film-river.js: only beyond it is this one drawn.)
-vec2 rp=riverPlace();float pic=riverHas(rp)*step(abs(vRiver.y),7.)*step(.5,coastStudy);if(vFlow.w<.5&&pic>0.&&textureLod(rForm,riverUv(rp),3.).r*2.2-1.45>.66)pic=0.;
+// How low the eye lies over it, in the coast's shots.
+float low_=coastStudy*(1.-smoothstep(.2,.55,E.y)),half_=max(vRiver.z,.5),r=abs(vRiver.y)/half_;
+// (In the coast's shots the river's last run has its own picture, film-river.js: only beyond it is this
+// one drawn, and where the eye is low. From there a river is dark, and shows the sky, not its bed.)
+vec2 rp=riverPlace();float pic=riverHas(rp)*step(abs(vRiver.y),7.)*step(.5,coastStudy)*smoothstep(.36,.46,E.y);if(vFlow.w<.5&&pic>0.&&textureLod(rForm,riverUv(rp),3.).r*2.2-1.45>.66)pic=0.;
 vec3 c=vec3(0.);float T=1.;
 if(pic>=1.){}else if(vFlow.w>.5){
 // The river. Its water runs toward the falls: along (dn), across (ac).
@@ -404,7 +406,7 @@ mat2 m1=mat2(.92,.39,-.39,.92),m2=mat2(.85,-.53,.53,.85);vec2 st=mix(vec2(.8,1.1
 vec4 s0=texture2D(wSlopeC,m1*(a0*st)/5.9),s1=texture2D(wSlopeC,m1*(a1*st)/5.9),t0=texture2D(wSlopeB,m2*(a0*st)/31.),t1=texture2D(wSlopeB,m2*(a1*st)/31.),u0=texture2D(wSlopeB,m1*(a0*st)/8.3+.3),u1=texture2D(wSlopeB,m1*(a1*st)/8.3+.3);
 vec4 sf=mix(s0,s1,w0),sg=mix(t0,t1,w0),sh=mix(u0,u1,w0);
 float shallow=1.-smoothstep(.15,.9,D),boil=.5+.5*seaFlowD(vec2(along*.16-seaTime*.12,over_*.4),seaTime*.15).x;
-float amp=mix(.30,1.,riffle)*mix(.7,1.15,boil)*mix(1.,.55,shallow)*mix(1.,1.3,rapid)*mix(1.,.45,smoothstep(.8,1.1,r))*mix(1.,1.9,coastStudy*(1.-smoothstep(.2,.55,E.y))),kf=.40*amp,kg=.42*amp*mix(.5,1.4,seaNoise(vec2(along*.21-seaTime*.2,over_*.6+9.))),kh=.50*amp*mix(.4,1.,riffle);
+float amp=mix(.30,1.,riffle)*mix(.7,1.15,boil)*mix(1.,.55,shallow)*mix(1.,1.3,rapid)*mix(1.,.45,smoothstep(.8,1.1,r))*mix(1.,2.5,low_),kf=.40*amp,kg=.42*amp*mix(.5,1.4,seaNoise(vec2(along*.21-seaTime*.2,over_*.6+9.))),kh=.50*amp*mix(.4,1.,riffle);
 vec2 g=(sf.xy*m1*kf+sg.xy*m2*kg+sh.xy*m1*kh)*st;
 float v=max(sf.z-dot(sf.xy,sf.xy),0.)*kf*kf+max(sg.z-dot(sg.xy,sg.xy),0.)*kg*kg+max(sh.z-dot(sh.xy,sh.xy),0.)*kh*kh+.0004;
 g=dn*g.x+ac*g.y;
@@ -429,17 +431,17 @@ float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,P,sky,lampOn);down=mix(k,vec3(
 // (Under a low eye the bed is lost, and the sand at its edge is dark with water.)
 vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,.40,coastStudy*(1.-smoothstep(.2,.6,E.y)))+vec3(.030,.035,.021)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
 vec3 refl=mirrored(P,normalize(R),.10+1.1*s);
-vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.2*(1.-exp(-gY/2.2))/max(gY,1e-5);
+vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.2*(1.-exp(-gY/2.2))/max(gY,1e-5)*mix(1.,1.7,low_);
 // The flame on the ripples.
 {vec3 l=pLamp.xyz-P;float d=length(l);l/=max(d,.01);float nh=max(dot(N,normalize(l+E)),0.),a2=v*2.+.0016;glit+=pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*exp(-(1.-nh)*2./a2)*(.05+F)*.5*lampOn;}
-c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy)*mix(1.,1.8,(1.-coastStudy)*smoothstep(40.,70.,toTree))+glit)*(1.-.35*b);
+c=body*(1.-F)+(refl*F*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84)*(1.+.6*low_),vec3(.24,.22,.25),smoothstep(.05+.04*low_,.27+.04*low_,R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy)*mix(1.,1.8,(1.-coastStudy)*smoothstep(40.,70.,toTree))+glit)*(1.-.35*b);
 // Foam: threads the current draws out, gathered in its slack lines, by the stones and in the rapid.
 float line=seaFlowD(vec2(along*.05-seaTime*.03,over_*.75),seaTime*.05).x,lane=1.-smoothstep(.0,.20,abs(line));
 float cover=max(.30*lane*smoothstep(.45,.75,boil),.14*smoothstep(.72,.97,r)*(1.-smoothstep(.97,1.08,r)));
 cover=max(cover,rapid*(.05+.22*smoothstep(.45,.85,boil)+.20*lane))*smoothstep(.1,.8,rim);
 vec2 fs=vec2(1.15,.62);vec2 f=mix(texture2D(rFoam,a0.yx*fs/7.).rg,texture2D(rFoam,a1.yx*fs/7.).rg,w0),f2=mix(texture2D(rFoam,a0*fs.yx/2.6).rg,texture2D(rFoam,a1*fs.yx/2.6).rg,w0);
 float lace=clamp(.5+.75*mix(f.x,f2.x,.5),0.,1.),white=smoothstep(1.-cover-.26,1.-cover+.42,lace)*smoothstep(.01,.1,cover);
-white=mix(white,cover*.55,smoothstep(.05,.3,fp));
+white=mix(white,cover*.55,smoothstep(.05,.3,fp))*mix(1.,.55,low_);
 vec3 Nf=n;
 c=mix(c,mix(landLight(Nf,P,sky,lampOn),vec3(dot(landLight(Nf,P,sky,lampOn),vec3(.2126,.7152,.0722)))*vec3(1.14,1.02,.90),.7)*.2*(.50+.75*mix(f.y,f2.y,.5))*(1.-.5*b),white*.82);
 // It thins out over its banks to a bare shine on the damp sand (the page's own river lies under it,

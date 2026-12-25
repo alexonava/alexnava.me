@@ -159,7 +159,7 @@ export const BREAK = Object.freeze({
 export const FILM_WATER = Object.freeze({
   timeoutMs: 30000,
   maxBytes: 640 * 1024,
-  grid: Object.freeze([420, 330]),
+  grid: Object.freeze([336, 264]),
   files: Object.freeze([
     "level",
     "inshore",
@@ -538,7 +538,7 @@ float crown_=mix(.22,1.,(1.-smoothstep(.1,.24,seaKey.y))*(1.-smoothstep(140.,230
 float veil_=smoothstep(.30,.85,streak)*rip*rip*2.;
 vec3 shine=seaKeyColor*(.35+.65*sunOn)*through*.09*lit_*(vec3(3.,1.9,1.05)*crown_*brim*smoothstep(.25,.9,rear)*(.35+.65*rip)+vec3(.46,.31,.33)*face*(.08+.92*veil_)*(1.-.7*brim));
 body+=shine;}
-refl=mix(refl,vec3(dot(refl,vec3(.2126,.7152,.0722)))*vec3(1.02,1.,.98),.7*in_*smoothstep(.1,.2,seaKey.y));refl*=1.+shoal.w*in_;
+refl=mix(refl,vec3(dot(refl,vec3(.2126,.7152,.0722)))*vec3(.95,.995,1.09),.7*in_*smoothstep(.1,.2,seaKey.y));refl*=1.+shoal.w*in_;
 vec3 c=body*(1.-F)+refl+glit;
 // White water: what rolls down a breaking front, the trail it leaves, what the bay still
 // carries, what a crest spills out at sea, and what gathers where stone and falls beat it.
@@ -570,19 +570,23 @@ vec4 front=in_>0.?rollerAt(sn,uv*${vec([BAY.box[3], BAY.box[2]])},come):vec4(-1.
 float wade=mix(1.,smoothstep(.0,.3,S.x),own);front.w*=wade;
 float fresh=smoothstep(-.06,.20,front.x)*smoothstep(.01,.10,front.y),lifeR=front.y>.0?clamp(front.y*1.5,0.,1.)*exp(-front.z/${glsl(FROTH.tau)}):0.;
 float ride=fresh*(1.-smoothstep(1.6,6.5,front.x+3.*frothLump(sn/2.7)));
-float lifeB=A.y*in_;lifeB=max(lifeB,own*S.y*.55);
+// (Behind the stacks no front ever breaks. The froth about such a lee drifts in and thins, so it has no edge.)
+float lifeB=A.y;if(in_>0.){vec2 r=uv+vec2(frothLump(sn/2.9+11.),frothLump(sn/2.9+43.))*4./${vec([BAY.box[3], BAY.box[2]])};float w0=textureLod(wBayA,r,3.2).y,w1=textureLod(wBayA,r,4.8).y;lifeB=max(min(lifeB,1.9*w0),max(.8*w0,.7*w1));}
+lifeB*=in_;lifeB=max(lifeB,own*S.y*.55);
 // Far from any front thin lace still lies in the bay, and at the stone.
 float life=max(lifeB,old);
 float px=max(length(ds_),length(dt_)),far=smoothstep(.05,.45,px),foamed=0.,k=max(life,ride*lifeR);
 if(k>.03){
 // Two fronts' froths lie in two frames, and where they meet the drift jumps. The four texels round a place are blended only with
 // those of the nearest one's own frame, so the pattern is never combed across the jump; the seam wanders, and froth is thin along it.
-vec2 carried=vec2(0.);float tear=0.;
+vec2 carried=vec2(0.);float tear=0.,lent=0.;
 if(in_>0.){vec2 e=vec2(textureSize(wBayA,0))-1.,t_=clamp((uv+vec2(frothLump(sn/1.3+31.),frothLump(sn/1.3+57.))*1.1/${vec([BAY.box[3], BAY.box[2]])})*(e+1.)-.5,vec2(0.),e),i=floor(t_),h=t_-i;ivec2 q=ivec2(i);
 vec3 s4[4];vec3 mid=vec3(0.),sum=vec3(0.);float most=-1.,n=0.;
 for(int k=0;k<4;k++){ivec2 d=ivec2(k&1,k>>1),at=min(q+d,ivec2(e));vec4 a4=texelFetch(wBayA,at,0);float w=(d.x==0?1.-h.x:h.x)*(d.y==0?1.-h.y:h.y);s4[k]=vec3(a4.z,texelFetch(wBayC,at,0).w,w*step(.012,a4.y));if(s4[k].z>most){most=s4[k].z;mid=s4[k];}}
 for(int k=0;k<4;k++){float w=s4[k].z*(1.-smoothstep(.5,.9,length(s4[k].xy-mid.xy)));sum+=vec3(s4[k].xy,1.)*w;}
-carried=sum.xy/max(sum.z,1e-4);tear=(1.-smoothstep(.5,1.,sum.z))*(1.-far);}
+for(int k=0;k<4;k++)n+=s4[k].z;carried=sum.xy/max(sum.z,1e-4);tear=(1.-smoothstep(.5,1.,sum.z/max(n,1e-4)))*step(.01,n)*(1.-far);
+// (Froth that has only drifted in has no frame of its own.)
+lent=1.-smoothstep(.35,.75,n);}
 float lifeF=max(life,fresh*lifeR*(1.-ride))*(1.-.6*tear),lifeK=mix(lifeF,lifeR,ride);
 // Behind the roller: sheets and lace, carried on the water they lie on.
 vec4 f=vec4(0.,1.,0.,0.);vec2 bumps=vec2(0.);float cover=${laceCover("lifeF")};
@@ -592,7 +596,7 @@ else{
 // Where the current has wound the water up or drawn it out, the froth's own frame would comb the lace into hairs: there it
 // is carried only a little way at a time, in two copies that take turns.
 vec2 e=vec2(3.,0.),q=vec2(1.)/vec2(textureSize(wBayA,0));vec4 g0=vec4(textureLod(wBayA,uv+e.xy*q,1.5).z-textureLod(wBayA,uv-e.xy*q,1.5).z,textureLod(wBayC,uv+e.xy*q,1.5).w-textureLod(wBayC,uv-e.xy*q,1.5).w,textureLod(wBayA,uv+e.yx*q,1.5).z-textureLod(wBayA,uv-e.yx*q,1.5).z,textureLod(wBayC,uv+e.yx*q,1.5).w-textureLod(wBayC,uv-e.yx*q,1.5).w)/3.;
-float wound=in_>0.?smoothstep(.42,.62,length(g0)):0.;
+float wound=in_>0.?max(smoothstep(.46,.58,length(g0)),lent):0.;
 if(wound<1.)f=laceAt(sn-carried,ds_,dt_,cover,bumps);
 if(wound>0.){vec4 f2=vec4(0.);vec2 b2=vec2(0.),go_=vec2(dot(B.xy,${vec([TX, TZ])}),dot(B.xy,${vec([NX, NZ])}));go_*=min(1.,4./max(length(go_),.01));for(int i=0;i<2;i++){float x=seaTime/2.4+.5*float(i),j=floor(x),h=x-j,m=1.-abs(2.*h-1.);vec2 g2;f2+=m*laceAt(sn-go_*(h-.5)*1.3+vec2(5.1,8.7)*(j+.5*float(i)),ds_,dt_,cover,g2);b2+=m*g2;}f=mix(f,f2,wound);bumps=mix(bumps,b2,wound);}}
 }
@@ -616,14 +620,14 @@ f.y=mix(f.y,1.15,far*ride);
 float keep=seaSun;seaSun=0.;vec3 skyOn=seaLight(normalize(Nm+vec3(0.,1.,0.)),babelFlash.x*(1.-b));seaSun=keep;
 vec3 white=frothLit(f,Nm,seaKey,seaKeyColor*seaSun/SEA_PI,skyOn);
 // Behind the text it stands in shade, not thinner, and keeps its own light and dark.
-white*=mix(1.,.86+.14*foamed,1.-ride);white=frothText(white);
+white*=mix(1.,.86+.14*foamed,1.-ride);white=frothText(white,frothLit(vec4(0.,.8,.05,0.),Nm,seaKey,seaKeyColor*seaSun/SEA_PI,skyOn));
 // Under and about it the water is pale with drowned bubbles.
 c=mix(c,down*vec3(.075,.092,.092)+refl*.7+glit*.4,clamp(1.1*lifeK*(.4+foamed),0.,.72)*(1.-foamed)*smoothstep(.05,.3,lifeK));
 c=mix(c,white,foamed);
 }
 // The sheet's edge on the sand: a fine thread of bubbles, broken along its length, the sand dark and wet under it.
 if(own>.5){float run=edgeFar+.05*frothLump(sn/.33);c*=1.-.22*exp(-run/.16)*(1.-foamed);
-float t_=(1.-smoothstep(.015,.05+.07*S.y,run))*smoothstep(.02,.34,frothLump(sn/2.3)+.6*frothLump(sn/.42+5.)+.4*S.y);vec3 sk=seaLight(vec3(0.,1.,0.),0.);sk=frothText(vec3(dot(sk,vec3(.2126,.7152,.0722)))*vec3(.62,.59,.56));c=mix(c,sk,t_*.6*(1.-foamed));foamed=max(foamed,t_*.4);}
+float t_=(1.-smoothstep(.015,.05+.07*S.y,run))*smoothstep(.02,.34,frothLump(sn/2.3)+.6*frothLump(sn/.42+5.)+.4*S.y);vec3 sk=seaLight(vec3(0.,1.,0.),0.);sk=vec3(dot(sk,vec3(.2126,.7152,.0722)))*vec3(.62,.59,.56);sk=frothText(sk,sk);c=mix(c,sk,t_*.6*(1.-foamed));foamed=max(foamed,t_*.4);}
 ${
   // The standing mist (mistFragment()) takes the place of most of the page's own spray here.
   finish
@@ -976,9 +980,11 @@ export function createFilmWater({
     owned = null,
     status = "waiting",
     last = null,
+    eased = 0,
     sea = null,
     fitStone = () => {};
-  const shown = () => landed && active && (rendering?.tier ?? "high") === "high",
+  const near = uniforms?.textNear,
+    shown = () => landed && active && (rendering?.tier ?? "high") === "high",
     kept = stand.visible,
     swap = (object, get) =>
       Object.defineProperty(object, "visible", {
@@ -1313,6 +1319,14 @@ export function createFilmWater({
     take({ revealed: open = false, running = true, cut = false, eye = null } = {}) {
       if (open) revealed = true;
       start();
+      // The words' shade draws in and lets out again over a second and a half, never at a cut.
+      const now = performance.now(),
+        step = Math.min((now - eased) / 1500, 0.05);
+      eased = now;
+      if (landed && near) {
+        const want = shown() ? uniforms.coastStudy.value : 0;
+        near.value += Math.max(-step, Math.min(step, want - near.value));
+      }
       // The Next button is no cut of the tour's, but its eye jumps.
       const jumped = Boolean(eye && last && Math.hypot(...eye.map((v, k) => v - last[k])) > 3);
       last = eye;
@@ -1338,6 +1352,7 @@ export function createFilmWater({
     },
     dispose() {
       disposed = true;
+      if (near) near.value = 0;
       if (curtain) {
         curtain.mesh.onBeforeRender = before;
         curtain.mesh.geometry.setDrawRange(0, Infinity);

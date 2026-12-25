@@ -1685,7 +1685,11 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   // smaller side from the text box keeps at least 250 of 255 (the shade's reach alone took it
   // under 240), while the shade is whole again a few radii out.
   assert.ok(shader.includes(`lensBehind(slateText, vUv, ${TEXT_KNEE.near})`));
-  assert.match(shader, /behind = max\(behind \* off, lensBehind\(slateText, vUv, 0\.14\)\);/);
+  // Beside the film's own white water the long shade may go; the near reach, which keeps the words, never does.
+  assert.match(
+    shader,
+    /behind = max\(behind \* off \* \(1\.0 - uTextNear\), lensBehind\(slateText, vUv, 0\.14\)\);/,
+  );
   assert.match(
     shader,
     /off = mix\(1\.0, off, turnNow\) \* mix\(offPrev, 1\.0, turnPrev\);/,

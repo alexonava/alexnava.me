@@ -111,9 +111,11 @@ return vec4(d,S,p,heapShape(d,S));}
 // water under it, by which the whole patch turns to the sun or away. Many bubbles deep, light keeps little of the sun's colour:
 // warm white in the sun, a cool violet grey out of it.
 export const frothLitGlsl = `
-// Behind the name and intro (as far out as the frame's own knee reaches, postprocess.js TEXT_KNEE) froth is drawn down whole:
-// its brightest shows just under what the text allows, and its light and dark stay apart. Past that knee it would be one flat tone.
-vec3 frothText(vec3 c){float b=slateBehind(slateText,vSlateClip.xy/vSlateClip.w*.5+.5,.30),Y=max(dot(c,vec3(.2126,.7152,.0722)),1e-4);return c*mix(1.,min(.70*pow(Y/(Y+.72),1.65)/Y,1.),b);}
+// Behind the name and intro (easing out well past the frame's own knee, postprocess.js TEXT_KNEE.near, so no edge shows) froth
+// is drawn down as a whole: its broad brightness to what the text allows, while its lumps keep their light and dark, a little firmer.
+// Past that knee it would be one flat tone. broad: the light on level froth here.
+vec3 frothText(vec3 c,vec3 broad){float b=slateBehind(slateText,vSlateClip.xy/vSlateClip.w*.5+.5,.26);if(b<=0.)return c;
+const vec3 W=vec3(.2126,.7152,.0722);float Y=max(dot(c,W),1e-4),M=max(dot(broad,W),1e-4),r=pow(Y/M,2.),T=.62*r/(r+1.2);return c*mix(1.,min(T/Y,1.),b);}
 vec3 frothLit(vec4 f,vec3 Nm,vec3 sunTo,vec3 sun,vec3 sky){
 float Y=dot(sun,vec3(.2126,.7152,.0722)),low=max(sunTo.y,.14),turn=max(dot(Nm,sunTo)*.82+.045,0.)/low;
 vec3 key=mix(vec3(Y),sun,.55)*low*.60,shade=mix(vec3(dot(sky,vec3(.2126,.7152,.0722))),sky,.13)*vec3(1.,.972,1.012);
@@ -127,11 +129,13 @@ return ${vec([0.84, 0.835, 0.82])}*(key*(3.*(1.-exp(-turn*f.y*(.36+.64*min(f.y,1
 // holes; full cover is froth. slope: its own relief's. Returns (how white, how open to the sky, its height, its cover here).
 export const laceGlsl = `uniform sampler2D wFoam;
 vec4 laceTile(vec2 p,vec2 dx,vec2 dy,float a,float size){float c=cos(a),s=sin(a);mat2 T=mat2(c,s,-s,c);vec4 t=textureGrad(wFoam,T*p/size+a,T*dx/size,T*dy/size);t.yz=(t.yz-.5)*T;return t;}
+// (The broad ones only say how much and how far aside, so a plain read serves them.)
+vec2 laceBroad(vec2 p,float lod,float a,float size){float c=cos(a),s=sin(a);return textureLod(wFoam,mat2(c,s,-s,c)*p/size+a,max(lod-log2(size),0.)).xw;}
 vec4 laceAt(vec2 p,vec2 dx,vec2 dy,float k,out vec2 slope){slope=vec2(0.);if(k<.012)return vec4(0.,1.,0.,0.);
-float px=max(length(dx),length(dy)),A=clamp(k+1.7*(laceTile(p,dx,dy,.9,17.3).x-.5)*k*(1.-k)*2.,0.,1.)*smoothstep(.012,.10,k),thin=smoothstep(.03,.36,A);
+float px=max(length(dx),length(dy)),lod=9.+.5*log2(max(length(dx)*length(dy),1e-9)),A=clamp(k+1.7*(laceBroad(p,lod,.9,17.3).x-.5)*k*(1.-k)*2.,0.,1.)*smoothstep(.012,.10,k),thin=smoothstep(.03,.36,A);
 // Under a third of cover the lace keeps its threads and fades whole: thinner threads would snap into flecks.
 A=max(A,.33*smoothstep(0.,.03,A));
-vec2 q=p+.72*(vec2(laceTile(p,dx,dy,.2,10.4).w,laceTile(p,dx,dy,1.7,8.1).w)-.5);const vec2 L=vec2(1.,.72);
+vec2 q=p+.72*(vec2(laceBroad(p,lod,.2,10.4).y,laceBroad(p,lod,1.7,8.1).y)-.5);const vec2 L=vec2(1.,.72);
 vec4 r=laceTile(q*L,dx*L,dy*L,.35,3.2),f=laceTile(q,dx,dy,1.45,.83);
 float near=1.-smoothstep(.006,.03,px);vec4 b=near>0.?laceTile(q,dx,dy,2.65,.27):vec4(.5,0.,0.,.5);float fine=f.x-.5,bead=(b.x-.5)*near,w=mix(.15+.08*A,.5,smoothstep(.02,.25,px));
 r.x=clamp(r.x+(.32*fine+.20*bead)*(.35+.65*A),0.,1.);

@@ -769,6 +769,7 @@ function sharedUniforms(lib, clock, plunge = null, falls = FALLS) {
     seaLace: { value: 1 },
     seaFine: { value: 1 },
     coastStudy: lib.COAST_MOOD ?? { value: 0 },
+    textNear: lib.TEXT_NEAR ?? { value: 0 },
     // The horizon's air (film-light.js), set with the shot's tone.
     seaAir: lib.HORIZON_AIR_UNIFORM ?? { value: new Vector3() },
     seaKey: { value: new Vector3(0.71, 0.62, 0.31) },

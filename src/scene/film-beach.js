@@ -212,7 +212,9 @@ float film=max(exp(-since/4.2)*(1.-smoothstep(19.,24.,since))*(1.-smoothstep(1.6
 wet=max(wet,.30*(1.-smoothstep(1.55,2.05,h+.5*g3)));
 // Where the falls strike it, it is always soaked, and their spray darkens it well past that.
 vec4 land=flowLanding(P.xz,seaTime);float struck=smoothstep(.02,.34,land.x+.10*g3);wet=max(wet,struck);film=max(film,smoothstep(.12,.5,land.x));
-relief+=(.013*g1.x+.006*g2.x+.036*g3)*(1.-.55*wet);slope+=cells*(1.-.55*wet)*(.008/2.4*unturned(g1.zw,.3)+.004/.83*unturned(g2.zw,1.9)+.036/8.7*unturned(g0.zw,1.1));lay=clamp(lay*(1.+1.2*g3),0.,1.)*1.12;
+relief+=(.013*g1.x+.006*g2.x+.036*g3)*(1.-.55*wet);// (Where the wind has combed it into ripples, coarse grains would cut their crests into beads.)
+float plain_=(1.-.55*wet)*.62*(1.-.85*smoothstep(.02,.12,length(slope)));
+slope+=cells*plain_*(.008/2.4*unturned(g1.zw,.3)+.004/.83*unturned(g2.zw,1.9)+.036/8.7*unturned(g0.zw,1.1));lay=clamp(lay*(1.+1.2*g3),0.,1.)*1.12;
 ${[
   [4, 0.5, 1],
   [2.3, 2.2, 0.62],
@@ -244,6 +246,6 @@ float sheen=film*smoothstep(.30,.75,.5+1.6*g3+.9*g1.x+.5*(film-.6));glit*=mix(.2
 float foamed=0.,left=.58*now.y*(1.-smoothstep(-.01,.03,now.x))*smoothstep(-.42,-.06,now.x);left=max(left,land.x*.9*smoothstep(.30,.62,land.x));
 if(left>.04){vec2 dx=dFdx(vP),dy=dFdy(vP),da=vec2(dot(dx,${vec([TX, TZ])}),dot(dx,${vec([0.5, -TX])})),db=vec2(dot(dy,${vec([TX, TZ])}),dot(dy,${vec([0.5, -TX])}));
 vec2 bumps;vec4 f=laceAt(p,da,db,left,bumps);foamed=f.x*.92;vec2 m=slope*.4+bumps*.5;vec3 Nf=normalize(n-vec3(m.x*${glsl(TX)}+m.y*.5,0.,m.x*${glsl(TZ)}+m.y*${glsl(-TX)}));
-float on=seaSun;seaSun=0.;vec3 sky=seaLight(n,babelFlash.x*(1.-b));seaSun=on;c=mix(c,frothText(frothLit(f,Nf,seaKey,seaKeyColor*on/SEA_PI,sky)),foamed);}
+float on=seaSun;seaSun=0.;vec3 sky=seaLight(n,babelFlash.x*(1.-b));seaSun=on;vec3 sun=seaKeyColor*on/SEA_PI;c=mix(c,frothText(frothLit(f,Nf,seaKey,sun,sky),frothLit(vec4(0.,.8,.05,0.),n,seaKey,sun,sky)),foamed);}
 ${finish.replace("seaSpray(P,vSeaY)", "seaSpray(P,vSeaY)*.35")}`;
 };

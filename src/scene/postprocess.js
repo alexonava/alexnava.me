@@ -15,7 +15,13 @@ import {
   WebGLRenderTarget,
   ZeroFactor,
 } from "three";
-import { FILM_TONE, FILM_TONE_GLSL, FILM_TONE_UNIFORM, filmExposure } from "./film-light.js";
+import {
+  FILM_TONE,
+  FILM_TONE_GLSL,
+  FILM_TONE_UNIFORM,
+  filmExposure,
+  TEXT_NEAR,
+} from "./film-light.js";
 import { SOLAR_AUREOLE_GLSL, SOLAR_LOOK } from "./solar-body.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
@@ -364,6 +370,7 @@ uniform vec4 uKeepPrev;
 uniform vec4 uLens;
 uniform float uLensTime;
 uniform vec4 slateText;
+uniform float uTextNear;
 uniform vec4 slateAbout;
 uniform float slateAspect;
 
@@ -530,6 +537,7 @@ const VIGNETTE_GRAIN_SHADER = {
     uLensTime: { value: 0 },
     // The text boxes the lens keeps off (index.js lends the ground's).
     slateText: { value: { x: 2, y: 2, z: -1, w: -1 } },
+    uTextNear: TEXT_NEAR,
     slateAbout: { value: { x: 2, y: 2, z: -1, w: -1 } },
     slateAspect: { value: 1 },
   },
@@ -823,7 +831,7 @@ void main() {
         float offPrev = uStarPrev.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((prevUv - uStarPrev.xy) * lensAspect()) / uStarPrev.z) : 1.0;
         off = mix(1.0, off, turnNow) * mix(offPrev, 1.0, turnPrev);
       }
-      behind = max(behind * off, lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.near)}));
+      behind = max(behind * off * (1.0 - uTextNear), lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.near)}));
       float L = dot(pow(max(color, 0.0), vec3(2.2)), vec3(.2126, .7152, .0722));
       float k = ${lensNumber(TEXT_KNEE.knee)}, span = ${lensNumber(TEXT_KNEE.cap - TEXT_KNEE.knee)};
       float T = L < k ? L : k + span * (1.0 - exp(-(L - k) / span));
