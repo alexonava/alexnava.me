@@ -502,6 +502,9 @@ test("without the switch the sea's shader names nothing of the film's", () => {
     // The stone's image is met by the ripples' own ray, so it breaks up with them, and every
     // number of the film's reached the shader.
     assert.match(film.material.fragmentShader, /vec3 Rt=filmRay;/);
+    // What a ripple opens in it is the sky: the page's own shaded rock must not fill it first.
+    assert.match(film.material.fragmentShader, /if\(bs>0\.&&filmOutside>0\.\)\{ha=mix/);
+    assert.match(film.material.fragmentShader, /filmRay\.xz\+=across\*/);
     // The foam's lace is averaged along the pixel's long footprint, by the sea and the stone's
     // foot with one function, and heaps up in every pocket.
     assert.match(film.material.fragmentShader, /for\(int i=0;i<4;i\+\+\)\{vec2 at=p\+al\*/);
