@@ -1,0 +1,292 @@
+import {
+  BufferAttribute,
+  BufferGeometry,
+  ClampToEdgeWrapping,
+  GLSL3,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  Mesh,
+  NoColorSpace,
+  OrthographicCamera,
+  RawShaderMaterial,
+  RedFormat,
+  RepeatWrapping,
+  RGBAFormat,
+  RGFormat,
+  Scene,
+  SRGBColorSpace,
+  Texture,
+  UnsignedByteType,
+  WebGLRenderTarget,
+} from "three";
+import { readBeach, TILT } from "./coast-beach.js";
+import { loadCoastImage } from "./coast-detail.js";
+import { raiseSeaWaves, seaWaveTexture } from "./sea-waves.js";
+
+// The coast's water: the picture of the falls and of the splash at their foot, the foam, the
+// beach's sand and shape, and the sea's own waves (raised in script). None of it is part of the
+// opening: it loads at low priority once the page is shown and lands whole on an unseen tour cut,
+// as the coast's stone does (coast-rock.js). Without it the sea lies calm and plain.
+const FILES = {
+    flow: "coast-water-flow.webp",
+    foot: "coast-water-foot.webp",
+    foam: "coast-water-foam.webp",
+    sand: "coast-water-sand.webp",
+    ground: "coast-water-ground.webp",
+    lay: "coast-water-lay.webp",
+    grit: "coast-water-grit.webp",
+    beach: "coast-water-beach.bin",
+  },
+  urls =
+    typeof __BABEL_COAST_WATER_URLS__ !== "undefined"
+      ? JSON.parse(__BABEL_COAST_WATER_URLS__)
+      : Object.fromEntries(
+          ["high", "balanced"].map((tier) => [
+            tier,
+            Object.fromEntries(
+              Object.entries({
+                ...FILES,
+                ...(tier === "balanced" && { flow: "coast-water-flow-balanced.webp" }),
+              }).map(([key, name]) => [key, `/images/materials/${name}`]),
+            ),
+          ]),
+        );
+export const COAST_WATER = Object.freeze({
+  timeoutMs: 20000,
+  maxBytes: Object.freeze({
+    flow: 132 * 1024,
+    foot: 36 * 1024,
+    foam: 32 * 1024,
+    sand: 10 * 1024,
+    ground: 28 * 1024,
+    lay: 8 * 1024,
+    grit: 44 * 1024,
+    beach: 8 * 1024,
+  }),
+});
+
+// The pictures that come as grey planes, one above the other, each made into one map the card
+// can shrink. slope: which plane is a height whose slopes the map keeps too (blue and alpha,
+// about .5), at what full scale; square: that height goes with the value's square.
+const PLANES = {
+  flow: { planes: 2, wrap: [ClampToEdgeWrapping, RepeatWrapping], anisotropy: 4 },
+  foot: { planes: 2, wrap: [ClampToEdgeWrapping, ClampToEdgeWrapping], anisotropy: 1 },
+  foam: { planes: 2, slope: 2, full: TILT.foam },
+  grit: { planes: 2, slope: 1, full: TILT.grit, square: true },
+  ground: { planes: 1, slope: 1, full: TILT.ground, clamp: true },
+};
+const BAKE = `precision highp float;precision highp int;uniform highp sampler2D tile;uniform ivec4 plan;uniform vec2 scale;out vec4 o;
+// plan: width, height, the second plane's first row (0: none), the sloped plane's. scale: full scale, 1 to square.
+float at(ivec2 p){p=scale.y>1.5?clamp(p,ivec2(0),plan.xy-1):(p+plan.xy)%plan.xy;float v=texelFetch(tile,p+ivec2(0,plan.w),0).r;return scale.y==1.?v*v:v;}
+void main(){ivec2 p=ivec2(gl_FragCoord.xy);o=vec4(texelFetch(tile,p,0).r,plan.z>0?texelFetch(tile,p+ivec2(0,plan.z),0).r:0.,0.,1.);
+if(scale.x>0.){vec2 d=vec2(at(p+ivec2(1,0))-at(p-ivec2(1,0)),at(p+ivec2(0,1))-at(p-ivec2(0,1)))*vec2(plan.xy)*.5;o.ba=clamp((128.+127.*d/scale.x)/255.,.004,1.);}}`;
+
+// Draws the grey planes into maps of their own; hands the renderer back as it was.
+export function layPlanes(renderer, images) {
+  const made = {},
+    triangle = new BufferGeometry(),
+    material = new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: "in vec3 position;void main(){gl_Position=vec4(position,1.);}",
+      fragmentShader: BAKE,
+      uniforms: { tile: { value: null }, plan: { value: [0, 0, 0, 0] }, scale: { value: [0, 0] } },
+      depthTest: false,
+      depthWrite: false,
+    }),
+    sheet = new Mesh(triangle, material),
+    scene = new Scene().add(sheet),
+    lens = new OrthographicCamera(-1, 1, 1, -1, 0, 1),
+    into = renderer.getRenderTarget(),
+    { autoClear } = renderer,
+    shadows = renderer.shadowMap.autoUpdate,
+    counts = renderer.info.autoReset;
+  triangle.setAttribute(
+    "position",
+    new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3),
+  );
+  sheet.frustumCulled = false;
+  renderer.shadowMap.autoUpdate = renderer.autoClear = renderer.info.autoReset = false;
+  try {
+    for (const [name, plane] of Object.entries(PLANES)) {
+      const image = images[name],
+        height = image.height / plane.planes,
+        target = new WebGLRenderTarget(image.width, height, {
+          type: UnsignedByteType,
+          format: plane.slope ? RGBAFormat : RGFormat,
+          depthBuffer: false,
+          generateMipmaps: true,
+          minFilter: LinearMipmapLinearFilter,
+          magFilter: LinearFilter,
+          colorSpace: NoColorSpace,
+          anisotropy: plane.anisotropy ?? 8,
+        }),
+        tile = picture(image, { format: RedFormat, mips: false });
+      [target.texture.wrapS, target.texture.wrapT] =
+        plane.wrap ?? Array(2).fill(plane.clamp ? ClampToEdgeWrapping : RepeatWrapping);
+      material.uniforms.tile.value = tile;
+      material.uniforms.plan.value = [
+        image.width,
+        height,
+        plane.planes > 1 ? height : 0,
+        plane.slope === 2 ? height : 0,
+      ];
+      material.uniforms.scale.value = [plane.full ?? 0, plane.clamp ? 2 : plane.square ? 1 : 0];
+      renderer.setRenderTarget(target);
+      renderer.render(scene, lens);
+      tile.dispose();
+      made[name] = target;
+    }
+  } finally {
+    renderer.setRenderTarget(into);
+    renderer.autoClear = autoClear;
+    renderer.shadowMap.autoUpdate = shadows;
+    renderer.info.autoReset = counts;
+    triangle.dispose();
+    material.dispose();
+  }
+  return made;
+}
+function picture(image, { format = RGBAFormat, colorSpace = NoColorSpace, mips = true } = {}) {
+  const map = new Texture(image);
+  map.format = format;
+  map.colorSpace = colorSpace;
+  map.minFilter = mips ? LinearMipmapLinearFilter : LinearFilter;
+  map.magFilter = LinearFilter;
+  map.generateMipmaps = mips;
+  map.flipY = false;
+  map.unpackAlignment = 1;
+  map.anisotropy = mips ? 8 : 1;
+  map.needsUpdate = true;
+  return map;
+}
+
+async function fetchBeach(url, { signal, fetcher }) {
+  const response = await fetcher(url, { signal });
+  if (!response.ok) throw new Error("Beach response");
+  const buffer = await response.arrayBuffer();
+  if (buffer.byteLength > COAST_WATER.maxBytes.beach) throw new Error("Beach too large");
+  return readBeach(buffer);
+}
+
+// Everything at once: { maps: name -> texture, beach: readBeach()'s, dispose() }.
+export async function loadCoastWater(
+  tier,
+  {
+    signal,
+    fetcher = globalThis.fetch,
+    renderer,
+    lay = layPlanes,
+    raise = raiseSeaWaves,
+    decode,
+  } = {},
+) {
+  const url = urls[tier] ?? urls.balanced,
+    later = (address, options) => fetcher(address, { ...options, priority: "low" }),
+    names = Object.keys(FILES).filter((name) => name !== "beach"),
+    [waves, beach, ...pictures] = await Promise.all([
+      new Promise((resolve, reject) => {
+        const stop = raise(resolve);
+        signal?.addEventListener("abort", () => {
+          stop?.();
+          reject(new Error("Coast water stopped"));
+        });
+      }),
+      fetchBeach(url.beach, { signal, fetcher: later }),
+      ...names.map((name) =>
+        loadCoastImage(url[name], {
+          signal,
+          maxBytes: COAST_WATER.maxBytes[name],
+          orientation: null,
+          fetcher: later,
+          ...(decode ? { decode } : {}),
+        }),
+      ),
+    ]),
+    images = Object.fromEntries(names.map((name, i) => [name, pictures[i]])),
+    targets = lay(renderer, images),
+    maps = {
+      waves: seaWaveTexture(waves),
+      sand: picture(images.sand, { colorSpace: SRGBColorSpace }),
+      lay: picture(images.lay, { format: RedFormat }),
+    };
+  for (const [name, target] of Object.entries(targets)) {
+    maps[name] = target.texture;
+    images[name].close?.();
+  }
+  return {
+    maps,
+    beach,
+    dispose() {
+      for (const map of Object.values(maps)) {
+        map.dispose();
+        map.image?.close?.();
+      }
+      for (const target of Object.values(targets)) target.dispose();
+    },
+  };
+}
+
+// The water's owner. A load that fails is tried once more; after that the coast keeps its plain
+// sea. ready: it is here (the next cut lands it) or never will be, so the fault's shots need
+// wait no longer (terrain-build.js landShots()).
+export function createCoastWater({ tier = "high", renderer, apply, load = loadCoastWater } = {}) {
+  let active = false,
+    revealed = false,
+    disposed = false,
+    landed = false,
+    tries = 0,
+    last = null,
+    pending = null,
+    owned = null;
+  function start() {
+    if (disposed || !active || !revealed || pending || owned || tries >= 2) return;
+    tries++;
+    const abort = new AbortController(),
+      timer = setTimeout(() => abort.abort(), COAST_WATER.timeoutMs),
+      current = (pending = { abort });
+    load(tier, { signal: abort.signal, renderer })
+      .then(
+        (water) => {
+          if (pending !== current || disposed) return water.dispose();
+          owned = water;
+        },
+        (error) => {
+          globalThis.BabelSite?.sceneDebug && console.warn("coast water", error);
+        },
+      )
+      .finally(() => {
+        clearTimeout(timer);
+        if (pending === current) pending = null;
+      });
+  }
+  return {
+    get ready() {
+      return Boolean(owned) || (tries >= 2 && !pending);
+    },
+    setActive(next) {
+      active = Boolean(next);
+      if (active || !pending) return;
+      pending.abort.abort();
+      pending = null;
+      tries--;
+    },
+    take({ revealed: shown = false, running = true, cut = false, eye = null } = {}) {
+      if (shown) revealed = true;
+      start();
+      if (landed) return false;
+      const jumped = Boolean(eye && last && Math.hypot(...eye.map((v, k) => v - last[k])) > 3);
+      last = eye;
+      if (disposed || !active || !owned || (running && !cut && !jumped)) return false;
+      apply(owned);
+      landed = true;
+      return true;
+    },
+    dispose() {
+      disposed = true;
+      pending?.abort.abort();
+      pending = null;
+      owned?.dispose();
+      owned = null;
+    },
+  };
+}

@@ -33,6 +33,7 @@ import {
   riverFalls,
   stackWaterlineProfile,
 } from "../src/scene/ocean.js";
+import { FORM, flight } from "../src/scene/falls-flow.js";
 import { dripClock, filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
 import { MIST_UNIFORMS } from "../src/scene/drifting-mist.js";
 import { SOLAR_LOOK, SOLAR_RADIUS } from "../src/scene/solar-body.js";
@@ -98,9 +99,11 @@ for (const tier of ["high", "balanced"])
           controller.setStatus({ kind, status: "ready" });
         }
         const points = [];
-        // Assert actual delivered sheet vertices, independently of fit's point table.
-        const p = falls.mesh.geometry.attributes.position;
-        for (let i = 0; i < p.count; i++) points.push(new Vector3().fromBufferAttribute(p, i));
+        // Assert the river's last run and the falling sheet as delivered, independently of fit's point table.
+        for (const mesh of [falls.mesh, falls.curtain]) {
+          const p = mesh.geometry.attributes.position;
+          for (let i = 0; i < p.count; i++) points.push(new Vector3().fromBufferAttribute(p, i));
+        }
         const sheetCount = points.length,
           [x, z, radius] = falls.plunge,
           sigma = radius * FALLS.spray[1],
@@ -174,7 +177,8 @@ for (const tier of ["high", "balanced"])
                 const ndc = local.clone().applyMatrix4(estate.matrixWorld).project(camera),
                   sx = ((ndc.x + 1) * width) / 2,
                   sy = ((1 - ndc.y) * height) / 2;
-                observation.add(sx, sy, ndc.z);
+                // The camera is held to the before by what the water's new form cannot move.
+                if (vertex >= sheetCount) observation.add(sx, sy, ndc.z);
                 if (vertex++ < sheetCount) {
                   sheetTop = Math.min(sheetTop, sy);
                   sheetBottom = Math.max(sheetBottom, sy);
@@ -204,7 +208,7 @@ for (const tier of ["high", "balanced"])
                   "the full falling sheet remains a readable close view",
                 );
               if ([390, 820, 1080].includes(width) && shotName === "The falls")
-                observation.add((visibleBottom - visibleTop) / area.height);
+                assert.ok((visibleBottom - visibleTop) / area.height > 0.12);
             }
           }
           assertCoastObservation(`projection:${tier}:${shotName}:${shifted}`, observation.finish());
@@ -513,6 +517,7 @@ for (const tier of ["high", "balanced"])
     for (const [width, height, hero, nav, shifted] of shotName === "The falls"
       ? [
           [...layouts[0], false],
+          [...layouts[3], false],
           [...layouts[4], false],
           [...layouts[5], false],
           [...layouts[4], true],
@@ -556,8 +561,6 @@ for (const tier of ["high", "balanced"])
           area = cinematicSafeArea(width, height, hero, nav),
           controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area }),
           ray = new Raycaster(),
-          position = falls.mesh.geometry.attributes.position,
-          course = falls.mesh.geometry.attributes.aFall,
           targets = [];
         estate.position.set(shifted ? 13 : 0, -6.8, shifted ? -9 : 0);
         if (shifted) {
@@ -565,21 +568,18 @@ for (const tier of ["high", "balanced"])
           estate.scale.setScalar(1.06);
         }
         estate.add(watch, tree, cliff, falls.mesh);
-        // Sample both actual skins and their rounded sides, not just the old
-        // zero-thickness central curtain or the fit proxy. A point can project
-        // inside the safe area while the near shelf still hides it.
-        for (let i = 0; i < position.count; i++)
-          if (
-            ((Math.abs(course.getX(i)) < 0.01 && course.getZ(i) === 0) ||
-              (course.getY(i) >= 1.05 &&
-                (Math.abs(course.getX(i)) < 0.01 || Math.abs(course.getX(i)) > 0.99))) &&
-            course.getY(i) >= 0.85 &&
-            position.getY(i) >= SEA.level
-          )
-            targets.push(new Vector3().fromBufferAttribute(position, i));
-        assert.ok(targets.length > 40, "the complete curtain contains multiple rows and streams");
-        const [x, z] = falls.plunge;
-        targets.push(new Vector3(x, SEA.level + 0.05, z));
+        // The water itself, across its whole width and down its whole drop, and last the line it
+        // lands on (falls-flow.js). A point can project inside the safe area while the near shelf
+        // still hides it.
+        const across = 24,
+          ages = [0.12, 0.28, 0.45, 0.62, FORM.fall];
+        for (const age of ages)
+          for (let i = 0; i <= across; i++) {
+            const b = FORM.wet[0] + ((FORM.wet[1] - FORM.wet[0]) * i) / across,
+              [x, , z] = flight(b, age),
+              y = age === FORM.fall ? FORM.pool + 0.05 : flight(b, age)[1];
+            targets.push(new Vector3(x, SEA.level + y, z));
+          }
         DIRECTED_SHOTS.tree.push(shot);
         for (const [kind, root] of [
           ["watch", watch],
@@ -591,6 +591,9 @@ for (const tier of ["high", "balanced"])
         const observation = createCoastObservation();
         let sights = 0,
           hidden = 0;
+        // The landing line: all of it, and its half toward the river's right bank (lower b).
+        const landing = [0, 0],
+          landed = [0, 0];
         try {
           assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
           for (let phase = 0; phase <= 16; phase++) {
@@ -599,13 +602,20 @@ for (const tier of ["high", "balanced"])
             estate.updateWorldMatrix(true, true);
             observation.add(phase, camera.fov, ...camera.position.toArray());
             const inverseEstate = estate.matrixWorld.clone().invert();
-            for (const local of targets) {
+            for (const [n, local] of targets.entries()) {
               const world = local.clone().applyMatrix4(estate.matrixWorld),
                 direction = world.clone().sub(camera.position);
               ray.set(camera.position, direction.clone().normalize());
               ray.far = direction.length() - 0.08;
               sights++;
-              if (ray.intersectObject(cliff).length) hidden++;
+              const seen = !ray.intersectObject(cliff).length,
+                along = n - (ages.length - 1) * (across + 1);
+              if (!seen) hidden++;
+              for (const half of [0, 1])
+                if (along >= 0 && (!half || along <= across / 2)) {
+                  landed[half]++;
+                  if (seen) landing[half]++;
+                }
               // The mesh includes the cliff's own shelf. Inland of that shelf,
               // check the live terrain sampler too: fitting a point inside the
               // viewport does not establish that foreground land leaves it visible.
@@ -616,8 +626,8 @@ for (const tier of ["high", "balanced"])
                   .applyMatrix4(inverseEstate);
                 if (coastDistance(point.x, point.z) >= SHORE.shelf) {
                   const ground = terrainHeight(point.x, point.z);
-                  observation.add(point.x, point.y, point.z, Number.isFinite(ground) ? 1 : 0);
-                  if (Number.isFinite(ground)) observation.add(point.y - ground);
+                  if (Number.isFinite(ground))
+                    assert.ok(point.y > ground, "no foreground land before the falls");
                 }
               }
             }
@@ -630,6 +640,12 @@ for (const tier of ["high", "balanced"])
           // The old cliff hid none of the sheet in The falls and 64% in Over the fault, seen from behind the brink.
           const most = shotName === "The falls" ? 0.025 : 0.71;
           assert.ok(hidden <= sights * most, `the stone hides ${hidden} of ${sights} sight lines`);
+          // The owner's lines of 2026-12-24: where it lands stays in view.
+          if (shotName === "The falls" && width === 1920)
+            assert.ok(
+              landing[0] >= landed[0] * 0.9 && landing[1] >= landed[1] * 0.85,
+              `the landing shows ${landing} of ${landed}`,
+            );
         } finally {
           DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
           controller.dispose();

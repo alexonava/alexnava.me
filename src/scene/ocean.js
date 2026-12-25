@@ -4,14 +4,13 @@ import {
   BufferGeometry,
   ConstantAlphaFactor,
   CustomBlending,
+  DoubleSide,
   Matrix4,
   Mesh,
   OneFactor,
   OneMinusSrcAlphaFactor,
-  Points,
   ShaderMaterial,
   SrcAlphaFactor,
-  Vector2,
   Vector3,
   ZeroFactor,
 } from "three";
@@ -21,7 +20,24 @@ import {
   createCoastAlbedo,
   createCoastDetail,
 } from "./coast-detail.js";
+import { BEACH, beachFrameGlsl, beachGeometry, beachGroundGlsl, foamGlsl } from "./coast-beach.js";
 import { coastRockStub, createCoastRock } from "./coast-rock.js";
+import { createCoastWater } from "./coast-water.js";
+import {
+  FORM,
+  fallsFlowGeometry,
+  fallsFootGeometry,
+  fallsRunGeometry,
+  flowGlsl,
+  flowShadeGlsl,
+  flowSkinGlsl,
+  flowVertexGlsl,
+  footGlsl,
+  footVertexGlsl,
+  landingGlsl,
+  wetStoneGlsl,
+} from "./falls-flow.js";
+import { SEA_WAVES, waveMotion } from "./sea-waves.js";
 
 // The sea beyond the fault. Only terrain-build.js imports this module, so it
 // ships in the terrain's lazy chunk and lands with the film terrain
@@ -137,30 +153,30 @@ export const landFactor = (d) => smooth(SHORE.shelf, SHORE.shelf + SHORE.hills, 
 // (in front of the ranges' rows, whose depth is pushed to the back, out to
 // about 348; the camera's far plane is 450); rings and segments: its mesh,
 // spaced geometrically from `first`. swell: [wavelength, amount, heading
-// (degrees)] of the long waves that heave the mesh. waves: [wavelength,
-// amount, heading] of the surface's slopes (normals only); ripple: the fine
-// ripples (smooth flow noise, seaFlowD): `octaves` of them from `length` down by
-// `ratio` each (`balanced` of them on that tier), the first's slope `slope`, each
-// finer one's falling by ratio^fall, so a fine ripple is never steeper than a
-// coarse one; they drift about the wind (`drift`, units a second at `length`),
-// turn in place (`turn`, finer faster) and ride the coarser ones' slopes
-// (`ride`). Each fades where it would fall under three pixels, its slope
-// turning to roughness (rough: a calm surface's own); the far water's
-// roughness is theirs together. mirror: how far the ripples' spread softens
-// the cliffs' image in the water. body: the deep water's albedo (the share of
+// (degrees)] of the long waves that heave the mesh. chop: the wind's waves, on the normals only,
+// from the wave map (sea-waves.js) laid down several times over ([feet across, slope, heading];
+// `fine`: the high tier's two more), each wave at its own true speed; each laying fades where its
+// waves fall under a pixel (`fades`, in the map's mips), its slope turning to roughness. swell: the
+// share of the long waves' own slope that shows (the map gives them groups and ends); broad: how
+// many of the layings bend the cliffs' image; calm: how much of the rest's slope sways it; lanes:
+// the chop's strength (its variance) in a slick and in a gust; edge: how far, in feet, the waves
+// bend a shadow's edge across them; coast: how much stronger (in variance) they stand in the coast's
+// own shots, whose sea lies near. rough: a calm surface's own roughness. mirror: how far the
+// waves' spread softens the cliffs' image in the water. body: the deep water's albedo (the share of
 // the light it takes that it scatters back up); turbid: the clouded water's by
 // the rock, out to turbidReach. sky, f0, knee: the river's mirror (terrain-build.js
 // PUDDLE_MIRROR, at half its gain: a whole open sea at the river's would
 // outshine the sky it mirrors); horizon: how far its sky is lifted where it is
 // read (the open sea's horizon has no ranges to mirror). mask: how far the
 // slopes a pixel holds lean toward the eye where it grazes (in their spread).
-// glitter: the moon's highlight: its gain, roughness floor and knee, and how
+// glitter: the key's highlight: its gain, roughness floor (alpha: a facet's own, so it glints in
+// broken points rather than a sheen), how much steeper its facets stand than the mirror's (facet: the waves' dark
+// backs then cut through its road) and knee, and how
 // far it widens where the surface's normal turns within a pixel (aa, at most
 // aaMax of variance), so the ripples glint as fine sparkle, never flat tiles; sun: a low
 // sun's own knee, taken as the key sinks between the two heights (its direction's y), so its
 // road lies bright on the water where the high key's glints stay quiet. graze: how far the
-// mirror blurs toward the horizon, where the ripples lie under a pixel and turn to sheen
-// (still: the coast shots' own share of that). air: the one air over the water and the rock
+// mirror blurs toward the horizon, where the ripples lie under a pixel and turn to sheen air: the one air over the water and the rock
 // (coastAir()), of the horizon's light (film-light.js HORIZON_AIR_UNIFORM): the most it covers,
 // the distance it gathers over, and low: the haze on the water, [its density there, the height
 // it thins by], gone 6 to 10 units up; rock: the haze more on the stacks in the shots that look
@@ -174,7 +190,8 @@ export const landFactor = (d) => smooth(SHORE.shelf, SHORE.shelf + SHORE.hills, 
 // strikes; `burst`, how far out it bursts; the backwash's speed carrying it out
 // (`back`, units a second) and the seconds it takes to thin (`fade`); how much
 // of the foot breaks at once (`cover`, in `cell`-unit patches), its albedo
-// (moonlit white water) and its far mean. rim: past `from` of the radius the
+// (moonlit white water) and its far mean; strewn: the foam earlier breakers left on the water in the
+// coast's shots, how far from a stack and from the cliffs' foot it drifts, and its cover. rim: past `from` of the radius the
 // rim rises so any eye sees the sea out to `slope` below eye level (the open
 // horizon), and the swell dies away with it, so the horizon is a straight line.
 // margin: how far inland the sea still draws. text: how much of
@@ -188,27 +205,31 @@ export const SEA = Object.freeze({
   segments: 160,
   first: 1.5,
   swell: Object.freeze([Object.freeze([64, 0.3, 230]), Object.freeze([41, 0.18, 205])]),
-  waves: Object.freeze([
-    Object.freeze([23, 0.11, 228]),
-    Object.freeze([13, 0.055, 252]),
-    Object.freeze([7.5, 0.03, 160]),
-  ]),
-  ripple: Object.freeze({
-    length: 3.2,
-    ratio: 0.5,
-    octaves: 5,
-    balanced: 3,
-    slope: 0.041,
-    fall: 0.1,
-    drift: 0.12,
-    turn: 0.5,
-    ride: 0.25,
+  chop: Object.freeze({
+    layers: Object.freeze([
+      Object.freeze([430, 0.03, 229]),
+      Object.freeze([97, 0.045, 217]),
+      Object.freeze([23, 0.05, 243]),
+    ]),
+    fine: Object.freeze([Object.freeze([5.3, 0.045, 222]), Object.freeze([51, 0.03, 266])]),
+    swell: 0.5,
+    broad: 2,
+    fades: Object.freeze([1.6, 6.1]),
+    lanes: Object.freeze([0.4, 1.45]),
+    calm: 0.5,
+    coast: 1.9,
+    edge: 4,
   }),
   mirror: 0.5,
-  rough: 0.05,
+  rough: 0.03,
   body: Object.freeze([0.008, 0.02, 0.045]),
-  turbid: Object.freeze([0.03, 0.045, 0.042]),
-  turbidReach: Object.freeze([2, 16]),
+  // The same in the coast's shots, and how far a wave's slope toward the sun lights it there.
+  violet: Object.freeze([0.03, 0.025, 0.05]),
+  swelling: 7,
+  turbid: Object.freeze([0.012, 0.021, 0.021]),
+  turbidReach: Object.freeze([1, 13]),
+  // The sky's share in the coast's shots, near the eye and far off.
+  dusk: Object.freeze([Object.freeze([0.2, 0.2, 0.37]), Object.freeze([0.3, 0.3, 0.54])]),
   shaded: 0.4,
   // How far out from a stack's waterline its foot stands in its own shadow, fading all the way.
   foot: Object.freeze([0, 1.6]),
@@ -218,10 +239,12 @@ export const SEA = Object.freeze({
   horizon: 0.08,
   mask: 0.8,
   glitter: Object.freeze({
-    gain: 3,
-    alpha: 0.14,
-    knee: 0.34,
+    gain: 0.6,
+    alpha: 0.05,
+    facet: 1.6,
+    knee: 2.1,
     sun: Object.freeze({
+      gain: 2.2,
       knee: 1.6,
       height: Object.freeze([0.1, 0.3]),
       tint: Object.freeze([1.08, 0.95, 0.74]),
@@ -231,7 +254,6 @@ export const SEA = Object.freeze({
     aaMax: 0.18,
   }),
   graze: 0.4,
-  still: 0.004,
   air: Object.freeze({
     amount: 0.9,
     distance: 4600,
@@ -251,6 +273,7 @@ export const SEA = Object.freeze({
     cell: 14,
     albedo: 0.8,
     far: 0.45,
+    strewn: Object.freeze([15, 17, 0.84]),
   }),
   rim: Object.freeze({ from: 0.55, slope: 0.0025 }),
   margin: 2,
@@ -314,17 +337,25 @@ const waveTerms = (list) =>
     length,
   }));
 
+// The water's pictures (coast-water.js loads them after the reveal), shared by the sea, the beach,
+// the cliffs and the falls. Until they come, or without them, the sea lies calm and plain, with no
+// white water, no beach and no falling sheet (on: 1 once they are here).
+export const WATER_MAPS = Object.freeze(
+  Object.fromEntries(
+    ["waves", "flow", "foot", "foam", "sand", "ground", "lay", "grit"].map((name) => [
+      name,
+      { value: null },
+    ]),
+  ),
+);
+export const WATER_ON = { value: 0 };
+
 // Shared GLSL: the hash and value noise with derivatives; the environment
 // (seaEnv(), its CubeUV radiance, or a plain night where there is none) and
 // seaLight(), the scene's own lights as uniforms (lighting()).
 const NOISE_GLSL = `float seaHash(vec2 p){vec3 q=fract(p.xyx*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 vec3 seaNoiseD(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f),du=6.*f*(1.-f);float a=seaHash(i),b=seaHash(i+vec2(1,0)),c=seaHash(i+vec2(0,1)),d=seaHash(i+1.),k=a-b-c+d;return vec3(a+(b-a)*u.x+(c-a)*u.y+k*u.x*u.y,du*(vec2(b-a,c-a)+k*u.yx));}
-float seaNoise(vec2 p){return seaNoiseD(p).x;}
-// White water's grain: two turned octaves, so up close it never shows the noise's square cells.
-float seaFoam(vec2 p){return .6*seaNoise(mat2(.8,.6,-.6,.8)*p)+.4*seaNoise(mat2(.28,-.96,.96,.28)*p*2.13+5.2);}
-// Cells (x: the distance between the nearest two centres' borders), their rows
-// repeating every n (so the cells close round a circle with no seam).
-float seaCells(vec2 p,float n){vec2 i=floor(p),f=fract(p);float d1=8.,d2=8.;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 o=vec2(x,y),k=vec2(i.x+o.x,mod(i.y+o.y,n)),e=o+vec2(seaHash(k),seaHash(k+19.7))-f;float d=dot(e,e);if(d<d1){d2=d1;d1=d;}else d2=min(d2,d);}return sqrt(d2)-sqrt(d1);}`;
+float seaNoise(vec2 p){return seaNoiseD(p).x;}`;
 // Smooth 2D simplex noise with its gradient (x: value, yz: d/dp), named `name`
 // over the hash `hash`: its lattice gradients turn by `a` radians, each corner
 // at its own rate (flow noise), so its pattern evolves in place rather than
@@ -338,57 +369,6 @@ vec3 t=max(.5-vec3(dot(x0,x0),dot(x1,x1),dot(x2,x2)),0.),t2=t*t,t4=t2*t2,gx=vec3
 return 70.*vec3(dot(t4,gx),m.x*x0+m.y*x1+m.z*x2+t4.x*g0+t4.y*g1+t4.z*g2);}`;
 // The flow noise's RMS gradient per lattice unit (coast-water.test.mjs measures it).
 export const FLOW_RMS = 2.571;
-// The fine ripples' octaves (SEA.ripple): wavelength, turn (radians), slope,
-// drift (lattice units a second) and turning rate.
-export function rippleOctaves(ripple = SEA.ripple, swell = SEA.swell) {
-  const wind = swell[0][2] * RAD;
-  return [...Array(ripple.octaves).keys()].map((o) => {
-    const l = ripple.length * ripple.ratio ** o,
-      a = 0.4 + 2.39996 * o,
-      heading = wind + (o % 2 ? -1 : 1) * (25 + 8 * o) * RAD,
-      speed = (ripple.drift * Math.sqrt(l / ripple.length)) / l,
-      d = [Math.cos(heading), Math.sin(heading)];
-    return {
-      l,
-      a,
-      slope: ripple.slope * ripple.ratio ** (o * ripple.fall),
-      drift: [
-        (Math.cos(a) * d[0] + Math.sin(a) * d[1]) * speed,
-        (-Math.sin(a) * d[0] + Math.cos(a) * d[1]) * speed,
-      ],
-      turn: ripple.turn * Math.sqrt(ripple.length / l),
-    };
-  });
-}
-// The falls' spray: a soft cloud about their plunge (seaPlume: x, z, size, on),
-// its centre spray[0] over the sea (y0), standing a little taller than wide;
-// seaSpray() is the share of the light it veils along the ray from the eye to
-// p (a Gaussian's integral, its erf through a logistic), billowing where the
-// ray passes closest to its heart and breathing slowly.
-const sprayGlsl = (falls) => `uniform vec4 seaPlume;
-// The white water where the falls land, churned (pool: from its middle, in its radii):
-// the pool and the sheet's foot take the same, so no line shows where they meet.
-float seaChurn(vec2 pool){return mix(.3,1.,smoothstep(.26,.66,seaFoam(pool*12.+seaTime*vec2(.5,-.32))));}
-float sprayErf(float x){return 1.-2./(exp(2.4*clamp(x,-8.,8.))+1.);}
-float seaSpray(vec3 p,float y0){
-if(seaPlume.w<=0.)return 0.;
-vec3 k=vec3(1.,.8,1.);float plumeHeight=${glsl(falls.spray[0])},plumeSize=seaPlume.z;
-// The coast study keeps the airborne core close to its actual landing instead
-// of veiling the whole lower curtain with a broad elevated cloud.
-if(coastStudy>.5){k.y=1.1;plumeHeight*=.6;plumeSize*=.65;}
-vec3 O=(cameraPosition-vec3(seaPlume.x,y0+plumeHeight,seaPlume.y))*k,D=(p-cameraPosition)*k;
-float L=length(D);D/=max(L,1e-4);
-float t0=-dot(O,D),s=plumeSize,e=exp(-(dot(O,O)-t0*t0)/(s*s));
-if(e<=0.)return 0.;
-vec3 m=cameraPosition+(p-cameraPosition)*clamp(t0/max(L,1e-4),0.,1.);
-float bill=.35+1.3*seaFoam(vec2(m.x+m.z,m.y*1.6)/(.45*s)+seaTime*vec2(.15,-.5));
-if(coastStudy>.5)bill*=mix(.7,1.,1.-smoothstep(y0+1.,y0+4.,p.y));
-return 1.-exp(-${glsl(falls.spray[2])}*e*bill*.886*s*(sprayErf((L-t0)/s)+sprayErf(t0/s))*(.8+.2*sin(seaTime*.9)));
-}`;
-// The spray over c at p (b: behind the text), lit as white water is; its light
-// is computed only where a ray meets the spray (a ray far from it carries none).
-const sprayOver = (falls, p, y0) =>
-  `seaSun=1.;{float sprayA=seaSpray(${p},${y0});if(sprayA>0.)c=mix(c,${glsl(falls.spray[3])}*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b)),sprayA*(1.-${glsl(SEA.text)}*b));}`;
 // The moon's shadow on the coast: its key's own shadow map (rendering.js, lent
 // per draw by lighting()), in which the cliffs and the stacks cast. bias: the
 // depth a lit surface may stand behind its stored depth (a share of the map's
@@ -399,14 +379,13 @@ export const COAST_SHADOW = Object.freeze({ bias: 0.0006, normal: 0.05, edge: 0.
 // seaShadow(w, n): the share of the moon reaching world point w (normal n),
 // filtered over 3x3 texels with bilinear weights (16 taps), so its edges slide
 // smoothly; where the corners and the middle agree (6 taps), no edge runs there.
-// 1 off the map, before its near plane and where shadows are off. seaShadowStep: how many texels
-// (odd) lie between the taps, 1 unless a shader sets it: a wider, softer edge for the same taps.
+// 1 off the map, before its near plane and where shadows are off.
 // seaSun: the share the key terms take (seaDiffuse(), seaGGX()), 1 unless a
 // shader sets it.
 const shadowGlsl = (shadow = COAST_SHADOW) => `uniform sampler2D seaShadowMap;
 uniform mat4 seaShadowMatrix;
 uniform vec2 seaShadowSet;
-float seaSun=1.,seaShadowStep=1.;
+float seaSun=1.;
 float seaShadowTap(vec2 uv,float z){return step(z,dot(texture2D(seaShadowMap,uv),vec4(255./256.)/vec4(16777216.,65536.,256.,1.)));}
 float seaShadowRow(vec2 uv,float z,float f,float d){return (1.-f)*seaShadowTap(uv,z)+seaShadowTap(uv+vec2(d,0.),z)+seaShadowTap(uv+vec2(2.*d,0.),z)+f*seaShadowTap(uv+vec2(3.*d,0.),z);}
 float seaShadow(vec3 w,vec3 n){
@@ -414,7 +393,7 @@ if(seaShadowSet.x<.5)return 1.;
 vec4 c=seaShadowMatrix*vec4(w+n*${glsl(shadow.normal)},1.);c.xyz/=c.w;
 vec2 e=min(c.xy,1.-c.xy);float k=smoothstep(0.,${glsl(shadow.edge)},min(e.x,e.y))*step(c.z,1.)*step(0.,c.z);
 if(k<=0.)return 1.;
-float d=seaShadowStep/seaShadowSet.y,z=c.z-${glsl(shadow.bias)};vec2 t=c.xy/d-.5,f=fract(t),b=(floor(t)-.5)*d;
+float d=1./seaShadowSet.y,z=c.z-${glsl(shadow.bias)};vec2 t=c.xy/d-.5,f=fract(t),b=(floor(t)-.5)*d;
 float q=seaShadowTap(b+d,z)+seaShadowTap(b+2.*d,z)+seaShadowTap(b,z)+seaShadowTap(b+3.*d,z)+seaShadowTap(b+vec2(3.*d,0.),z)+seaShadowTap(b+vec2(0.,3.*d),z);
 if(q<.5||q>5.5)return mix(1.,step(3.,q),k);
 return mix(1.,((1.-f.y)*seaShadowRow(b,z,f.x,d)+seaShadowRow(b+vec2(0.,d),z,f.x,d)+seaShadowRow(b+vec2(0.,2.*d),z,f.x,d)+f.y*seaShadowRow(b+vec2(0.,3.*d),z,f.x,d))/9.,k);}`;
@@ -451,21 +430,29 @@ return seaKeyColor*seaSun*(a2/(SEA_PI*dn*dn))*(f0+(1.-f0)*pow(1.-max(dot(E,H),0.
 // The share of light a cloud of droplets scatters through angle cos c (Henyey-Greenstein, g forward).
 float seaHG(float c,float g){float d=1.+g*g-2.*g*c;return (1.-g*g)/(4.*SEA_PI*d*sqrt(d));}`;
 
+// How high the sea stands at world x/z over its own level: the long waves, dying down over the
+// beach's shallows. The sea's mesh and the water on the sand take the same, so they meet.
+const swellGlsl = (sea = SEA) => `float seaSwell(vec2 p){float sw=0.;
+${waveTerms(sea.swell)
+  .map(
+    ({ k, a, d, w }, i) =>
+      `sw+=${glsl(a)}*sin(dot(${glslVec(...d)},p)*${glsl(k)}-seaTime*${glsl(w)}+${glsl(i * 1.7)});`,
+  )
+  .join("")}
+vec2 q=toBeach(p);float bay=(1.-smoothstep(142.,190.,q.y))*(1.-smoothstep(26.,60.,abs(q.x+38.)));
+return sw*(1.-.45*bay)+.05*bay;}`;
+
 function seaVertex(sea) {
-  const swell = waveTerms(sea.swell)
-    .map(
-      ({ k, a, d, w }, i) =>
-        `sw+=${glsl(a)}*sin(dot(${glslVec(...d)},p)*${glsl(k)}-seaTime*${glsl(w)}+${glsl(i * 1.7)});`,
-    )
-    .join("");
   return `uniform float seaTime;
 varying vec3 vSeaW;
 varying vec4 vSlateClip;
 varying float vSeaY;
+${beachFrameGlsl}
+${swellGlsl(sea)}
 void main(){
-float y0=modelMatrix[3].y+${glsl(sea.level)},r=length(position.xz),sw=0.;
+float y0=modelMatrix[3].y+${glsl(sea.level)},r=length(position.xz);
 vec2 p=cameraPosition.xz+position.xz;
-${swell}
+float sw=seaSwell(p);
 float rim=smoothstep(${glsl(sea.rim.from * sea.radius)},${glsl(sea.radius)},r);
 vec3 w=vec3(p.x,y0+sw*(1.-rim),p.y);
 // The far rim rises so every eye sees the open sea out to rim.slope below eye level.
@@ -480,33 +467,28 @@ function seaFragment(sea, lib) {
   const swell = waveTerms(sea.swell)
       .map(
         ({ k, a, d, w, length }, i) =>
-          `{float f=smoothstep(1.5,3.,${glsl(length)}/fp);g+=${glslVec(...d)}*${glsl(a * k)}*cos(dot(${glslVec(...d)},P.xz)*${glsl(k)}-seaTime*${glsl(w)}+${glsl(i * 1.7)})*f;v+=${glsl((a * k) ** 2 * 0.5)}*(1.-f*f);}`,
+          `{float f=smoothstep(1.5,3.,${glsl(length)}/fp)*${glsl(sea.chop.swell)};g+=${glslVec(...d)}*${glsl(a * k)}*cos(dot(${glslVec(...d)},P.xz)*${glsl(k)}-seaTime*${glsl(w)}+${glsl(i * 1.7)})*f;v+=${glsl((a * k) ** 2 * 0.5)}*(1.-f*f);}`,
       )
       .join("\n"),
-    waves = waveTerms(sea.waves)
-      .map(
-        ({ k, a, d, w, length }, i) =>
-          `{float f=smoothstep(1.5,3.,${glsl(length)}/fp),s=${glsl(a * k)}*cos(dot(${glslVec(...d)},P.xz)*${glsl(k)}-seaTime*${glsl(w)}+${glsl(i * 2.3)}+(phaseWarp.x-.5)*1.4*warpFade);g+=(${glslVec(...d)}+phaseWarp.yz*${glsl(1.4 / (31 * k))}*warpFade)*s*f;v+=${glsl((a * k) ** 2 * 0.5)}*(1.-f*f);}`,
-      )
-      .join("\n"),
-    { surf, glitter } = sea,
-    octaves = rippleOctaves(sea.ripple, sea.swell),
-    spread = Math.sqrt(octaves.reduce((sum, { slope }) => sum + slope * slope, 0));
-  // The fine ripples: each turned by the golden angle, drifting and turning in
-  // place, riding the coarser ones' slopes; the balanced tier's finest stay
-  // roughness (seaFine 0).
-  const ripple = octaves
-    .map(({ l, a, slope, drift, turn }, o) => {
-      const m = `mat2(${glsl(Math.cos(a))},${glsl(Math.sin(a))},${glsl(-Math.sin(a))},${glsl(Math.cos(a))})`,
-        body = `{float f=smoothstep(1.5,3.,${glsl(l)}/fp);vec3 n=seaFlowD(${m}*(P.xz+gr*${glsl(sea.ripple.ride * l)})/${glsl(l)}+rippleTime*${glslVec(...drift)},rippleTime*${glsl(turn)});vec2 go=(n.yz*${m})*${glsl(slope / FLOW_RMS)}*sa;g+=go*f;gr+=go*${glsl(1 / spread)};v+=${glsl(slope * slope)}*(1.-f*f);}`;
-      return o < sea.ripple.balanced
-        ? body
-        : `if(seaFine>.5)${body}else v+=${glsl(slope * slope)};`;
-    })
-    .join("\n");
+    { surf, glitter, chop } = sea,
+    // The slope the mirror of the rock blurs by: every wave too small to bend its image.
+    spread = Math.hypot(
+      ...[...chop.layers.slice(chop.broad), ...chop.fine].map(([, slope]) => slope),
+    );
+  // One laying of the wave map (sea-waves.js): `tile` feet wide along `heading`, its two
+  // instants turned into each other as it slides, so each wave runs at its own speed. Waves
+  // under the pixel leave the slope for the roughness (v), as the map's own mips lose them.
+  const layer = ([tile, slope, heading]) => {
+    const d = [Math.cos(heading * RAD), Math.sin(heading * RAD)],
+      { slide, turn } = waveMotion(tile),
+      gain = 2 * SEA_WAVES.range * slope;
+    return `{float f=1.-smoothstep(${glsl(chop.fades[0])},${glsl(chop.fades[1])},lod+${glsl(Math.log2(SEA_WAVES.size / tile))});vec4 w=(texture2D(waterWaves,vec2(dot(P.xz,${glslVec(...d)})-${glsl(slide)}*waveTime,dot(P.xz,${glslVec(-d[1], d[0])}))/${glsl(tile)},-.5)-.5)*${glsl(gain)};float o=${glsl(turn)}*waveTime;vec2 q=w.xy*cos(o)+w.zw*sin(o);g+=(${glslVec(...d)}*q.x+${glslVec(-d[1], d[0])}*q.y)*sa*waterOn;v+=${glsl(slope * slope)}*sv*(1.-f*f*waterOn);}`;
+  };
   return `#define SEA_PI 3.1415927
-uniform float seaTime, seaLace, seaFine;
+uniform float seaTime, seaFine;
 uniform vec4 uMist, babelFlash, seaFalls, seaSheet;
+uniform sampler2D waterWaves;
+uniform float waterOn;
 uniform mat4 projectionMatrix;
 varying vec3 vSeaW;
 varying vec4 vSlateClip;
@@ -516,8 +498,8 @@ ${lib.HIGHLIGHT_GLSL}
 ${ENV_PARS}
 ${coastGlsl()}
 ${NOISE_GLSL}
-${flowNoiseGlsl("seaFlowD", "seaHash")}
-${sprayGlsl(FALLS)}
+${beachFrameGlsl}
+${foamGlsl}
 ${stackOutlineGlsl()}
 ${surgeGlsl(sea)}
 void main(){
@@ -529,49 +511,45 @@ float rim=smoothstep(${glsl(sea.rim.from * sea.radius)},${glsl(sea.radius)},leng
 vec3 P=mix(vSeaW,cameraPosition+V*t,rim);
 // Its pixel footprint follows the same surface, stretched along a grazing ray.
 float fp=max(mix(L,t,rim)*length(fwidth(V))/max(-V.y,.01),1e-3);
+vec2 fq=toBeach(P.xz),fx=dFdx(fq),fy=dFdy(fq);
 float d=seaCoast(P.xz);
 if(d>${glsl(sea.margin)})discard;
 float z=-d;
-// The cliffs' and the stacks' shadows on the water near them (they fall landward of the stacks).
-if(z<70.)seaSun=seaShadow(P,vec3(0.,1.,0.));
 vec2 g=vec2(0.);float v=${glsl(sea.rough * sea.rough)};
-// Broad, slow phase variation breaks long ruled crests; its derivative
-// keeps the reflected normal consistent, and unresolved waves still fade.
-float rippleTime=seaTime*(1.+${glsl(1 / COAST_PACE - 1)}*coastStudy);
-vec3 phaseWarp=seaNoiseD(P.xz/31.+seaTime*vec2(.008,-.006));
-float warpFade=smoothstep(1.5,3.,31./fp);
-// The displaced mesh's broad swell and the mirror share the same phase and slope.
+// The waves run at their true speed whatever the shot's pace (COAST_PACE slows the falls and the surf).
+float waveTime=seaTime*(1.+${glsl(1 / COAST_PACE - 1)}*coastStudy);
+// Wind lanes: long bands along the wind where the chop lies down or stands up, and the slicks between them.
+vec2 along=vec2(dot(P.xz,${glslVec(Math.cos(sea.swell[0][2] * RAD), Math.sin(sea.swell[0][2] * RAD))}),dot(P.xz,${glslVec(-Math.sin(sea.swell[0][2] * RAD), Math.cos(sea.swell[0][2] * RAD))}));
+float lane=.6*seaNoise(along/vec2(1900.,560.)+vec2(-seaTime*.0011,3.7))+.4*seaNoise(mat2(.94,.34,-.34,.94)*along/vec2(610.,170.)+vec2(-seaTime*.003,8.1));
+float sv=mix(${glsl(chop.lanes[0])},${glsl(chop.lanes[1])},smoothstep(.28,.72,lane))*mix(1.,${glsl(chop.coast)},coastStudy),sa=sqrt(sv);
+// The displaced mesh's broad swell, at its own phase; the waves of the map give it its groups and ends.
 ${swell}
-${waves}
-// The swell's and waves' slope alone: the cliffs' image in the water follows it.
-vec2 gw=g,gr=vec2(0.);
-// Broad slicks (turned, so never patches along the axes): calmer and rougher
-// water drifting with the wind, calming or roughening the fine ripples too.
-float slick=.5+(seaNoise(mat2(.8,.6,-.6,.8)*P.xz/90.+seaTime*vec2(.004,.003))-.5)*.65*smoothstep(1.5,3.,90./fp)+(seaNoise(mat2(.28,-.96,.96,.28)*P.xz/37.-seaTime*vec2(.006,.002))-.5)*.35*smoothstep(1.5,3.,37./fp);
-float sv=mix(.45,1.6,smoothstep(.25,.75,slick)),sa=sqrt(sv);
-${ripple}
-v*=sv;
-// The coast studies resolve less fine slope into a ruled reflection lattice;
-// the removed slope energy broadens the same physical reflection lobe.
-if(coastStudy>.5){vec2 fine=g-gw;float keep=.62;v+=dot(fine,fine)*(1.-keep*keep)+${glsl(sea.still)};g=gw+fine*keep;}
-// Impact roughens only the plunge, leaving the open sea's calm swell intact.
-float impact=0.;
-if(seaFalls.w>0.){vec2 pool=(P.xz-seaFalls.xy)/max(seaFalls.z,1e-4);impact=1.-smoothstep(.15,.95,length(pool));
-if(impact>0.){vec3 churn=seaFlowD(pool*4.+seaTime*vec2(.13,-.09),seaTime*.45);float resolve=smoothstep(1.5,3.,seaFalls.z/(4.*fp));
-g+=churn.yz*${glsl(0.09 / FLOW_RMS)}*impact*resolve;v+=.006*impact+${glsl(0.09 ** 2)}*impact*impact*(1.-resolve*resolve);}}
+// The texture reads its level across the ray, twice finer than the footprint along it.
+float lod=log2(fp*.55);
+${chop.layers.slice(0, chop.broad).map(layer).join("\n")}
+// The swell's and the longer waves' slope: the cliffs' image in the water follows it whole.
+vec2 gw=g;
+${chop.layers.slice(chop.broad).map(layer).join("\n")}
+if(seaFine>.5){
+${chop.fine.map(layer).join("\n")}
+}else v+=${glsl(chop.fine.reduce((sum, [, slope]) => sum + slope * slope, 0))}*sv;
+// The cliffs' and the stacks' shadows on the water near them (they fall landward of the stacks),
+// their edges broken by the waves they lie across.
+if(z<70.)seaSun=seaShadow(P+vec3(g.x,0.,g.y)*${glsl(chop.edge)},vec3(0.,1.,0.));
 // At a graze the facets facing the eye hide the rest: the slopes the pixel holds tilt toward the eye, mirroring higher sky, more weakly.
 float s=sqrt(v);vec2 eh=normalize(-V.xz+1e-6);
 vec3 N=normalize(vec3(-g.x+eh.x*${glsl(sea.mask)}*s*(1.-smoothstep(.1,.6,-V.y)),1.,-g.y+eh.y*${glsl(sea.mask)}*s*(1.-smoothstep(.1,.6,-V.y)))),E=-V;
 // Where the normal turns within the pixel its slopes spread (multisampling never
 // filters shading): the mirror and the moon's lobe widen, so fine ripples
 // sparkle rather than tile or crawl.
-vec3 dN=fwidth(N);float sg=sqrt(v+min(${glsl(glitter.aa)}*dot(dN,dN),${glsl(glitter.aaMax)}));
+vec3 dN=fwidth(N);float sg=sqrt(2.*v+min(${glsl(glitter.aa)}*dot(dN,dN),${glsl(glitter.aaMax)}));
 // Near the horizon the surface's slopes blur its mirror (grazing, the slopes along the ray stretch it).
 float rough=sg+${glsl(sea.graze)}*(1.-smoothstep(.02,.3,-V.y));
 vec3 R=reflect(V,N);R.y=${glsl(sea.horizon)}+(1.-${glsl(sea.horizon)})*max(R.y,0.);R=normalize(R);
 float ne=max(dot(N,E),0.),F=${glsl(sea.f0)}+${glsl(1 - sea.f0)}*pow(1.-ne,5.);
 float b=slateBehindText();
-vec3 sky=seaEnv(R,clamp(rough*1.8,0.,1.))*${glsl(sea.sky)}*(1.+babelFlash.y*(1.-b));
+// In the coast's own shots the sky's rose light goes into the water dusk violet, deeper near the eye.
+vec3 sky=seaEnv(R,clamp(rough*1.8,0.,1.))*${glsl(sea.sky)}*mix(vec3(1.),mix(${sea.dusk.map((v) => glslVec(...v)).join(",")},smoothstep(90.,700.,L)),coastStudy)*(1.+babelFlash.y*(1.-b));
 // Under the cliffs the water mirrors their face, not the sky: the true reflected ray,
 // sampled a few times out to 50 units, meets the rock (inside the fault by more than the
 // face's lean) below the plain's height, along the wall and in the falls' slot too.
@@ -579,7 +557,7 @@ vec3 sky=seaEnv(R,clamp(rough*1.8,0.,1.))*${glsl(sea.sky)}*(1.+babelFlash.y*(1.-
 // slope, no farther than the height of the cliffs' top, its edges softened by the fine ripples' spread along it (never a patchwork
 // of rock and sky from one ripple to the next).
 float rockHides=0.;
-if(z>-${glsl(sea.margin)}&&z<60.){vec3 Rt=reflect(V,normalize(vec3(-gw.x,1.,-gw.y)));float face=0.,th=1e4,sr=${glsl(spread)}*sa+s;
+if(z>-${glsl(sea.margin)}&&z<60.){vec2 gt=gw+(g-gw)*${glsl(chop.calm)};vec3 Rt=reflect(V,normalize(vec3(-gt.x,1.,-gt.y)));float face=0.,th=1e4,sr=${glsl(spread)}*sa+s;
 for(int i=0;i<5;i++){float tt=2.+3.*float(i*i),w=${glsl(sea.mirror)}*sr*tt;if(Rt.y*tt-w>${glsl(1.25 - sea.level + 1)})break;float f=smoothstep(1.-w,3.+w,seaCoast(P.xz+Rt.xz*tt))*(1.-smoothstep(${glsl(1.25 - sea.level - 1.5)}-w,${glsl(1.25 - sea.level + 1)}+w,Rt.y*tt));
 face=max(face,f);if(th>1e3&&f>.5)th=tt;}
 // What it meets is lit as it faces, the moon too (its own light, not the water's shadow), wet near the water:
@@ -589,21 +567,27 @@ float hy=Rt.y*min(th,60.),hwet=1.-smoothstep(0.,${glsl(CLIFF.wet)},hy),hw=face;
 vec3 ha=${glslVec(...CLIFF.rock[0].map((v, i) => (v + CLIFF.rock[1][i]) / 2))}*(1.-.45*hwet),hn=normalize(vec3(${glsl(NX)}-Rt.x,-.3,${glsl(NZ)}-Rt.z));
 ${fallsMirrorGlsl(sea)}
 ${stacksMirrorGlsl(STACKS, sea)}
-rockHides=hw;if(hw>0.){float ss=seaSun;seaSun=1.;
-sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);seaSun=ss;}}
+rockHides=hw;float ss=seaSun;
+if(hw>0.){seaSun=1.;sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);}
+// A stack mirrored on the sun's side also stands before the sun: its shade, where the shadow map does not reach.
+// A little light comes round it on the tilted facets, less from a lower sun.
+// Out from the foot the waves break it up: it narrows (bw: how far inside the stack's side), softens and
+// lets go in patches before the crown's own shade (bt: 1) is reached.
+if(bs>0.){float ragged=seaNoise(P.xz/3.1+g*9.)-.5,fine=seaNoise(P.xz/1.1+7.+g*6.)-.5;
+bs*=smoothstep(0.,.1+.9*bt,bw+(.8*ragged+.5*fine)*(.15+bt))*(1.-smoothstep(.55,1.1,bt+.45*ragged+.3*fine));}
+seaSun=min(ss,1.-(1.-.26*seaKey.y)*bs*smoothstep(.94,.985,dot(normalize(Rt.xz+1e-6),normalize(seaKey.xz+1e-6))));}
 // The water's mirror, through the river's knee (keeping its hue, a little paler than the
 // sky it mirrors: the ripples under a pixel mix it from many parts of the sky).
 vec3 refl=sky*F;float rY=dot(refl,vec3(.2126,.7152,.0722));refl=mix(vec3(rY),refl,${glsl(sea.colour)});refl*=${glsl(sea.knee)}*(1.-exp(-rY/${glsl(sea.knee)}))/max(rY,1e-5);
 // The key's glitter: a GGX lobe at the slopes the pixel holds (Smith-masked), through its own knee.
-vec3 glit=seaGGX(N,E,max(sg,${glsl(glitter.alpha)}),${glsl(sea.f0)})*${glsl(glitter.gain)};
+float low=1.-smoothstep(${glsl(glitter.sun.height[0])},${glsl(glitter.sun.height[1])},seaKey.y);
+vec3 glit=seaGGX(normalize(vec3(N.xz*${glsl(glitter.facet)},N.y).xzy),E,max(sg,${glsl(glitter.alpha)}),${glsl(sea.f0)});
 // A low sun's road also carries the light of the countless facets under the pixel, so it runs
 // unbroken to the horizon between the crests' glints; near the eye the facets show themselves.
-float low=1.-smoothstep(${glsl(glitter.sun.height[0])},${glsl(glitter.sun.height[1])},seaKey.y);
-if(low>0.)glit=mix(glit,seaGGX(normalize(mix(vec3(0.,1.,0.),N,.35)),E,max(sg,${glsl(glitter.alpha)})+${glsl(glitter.sun.sheen[1])},${glsl(sea.f0)})*${glsl(glitter.gain)},${glsl(glitter.sun.sheen[0])}*low*smoothstep(${glsl(glitter.sun.sheen[2])},${glsl(glitter.sun.sheen[3])},fp))*mix(vec3(1.),${glslVec(...glitter.sun.tint)},low);
+if(low>0.)glit=mix(glit,seaGGX(normalize(mix(vec3(0.,1.,0.),N,.35)),E,max(sg,${glsl(glitter.alpha)})+${glsl(glitter.sun.sheen[1])},${glsl(sea.f0)}),${glsl(glitter.sun.sheen[0])}*low*smoothstep(${glsl(glitter.sun.sheen[2])},${glsl(glitter.sun.sheen[3])},fp))*mix(vec3(1.),${glslVec(...glitter.sun.tint)},low);
+glit*=mix(${glsl(glitter.gain)},${glsl(glitter.sun.gain)},low);
 // A low sun's road keeps far more of its light than the high key's glints.
 float gY=dot(glit,vec3(.2126,.7152,.0722)),gk=mix(${glsl(glitter.knee)},${glsl(glitter.sun.knee)},low);glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);
-// Aerated water scatters a low sun's light rather than glinting with it.
-glit*=1.-.75*impact*low;
 // Rock that stands in the mirrored ray stands before the sun there too.
 glit*=1.-rockHides;
 // Behind the text the water lies in a broad, even shade.
@@ -616,7 +600,8 @@ seaSun=sunOn;
 // The water's own body: what of the moon's and the sky's light it scatters back
 // up (body: deep water's albedo), clouded by the surf's sand and bubbles near the
 // rock (turbid, fading out over turbidReach units), in drifting plumes.
-vec3 c=mix(${glslVec(...sea.body)},${glslVec(...sea.turbid)},(1.-smoothstep(${glsl(sea.turbidReach[0])},${glsl(sea.turbidReach[1])},z))*(.55+.45*seaNoise(P.xz/7.+seaTime*vec2(.05,-.03))))*scattered*(1.-F)+refl+glit;
+vec3 deep=mix(${glslVec(...sea.body)},${glslVec(...sea.violet)}*clamp(1.-${glsl(sea.swelling)}*dot(g,normalize(seaKey.xz+1e-6)),.25,2.4),coastStudy);
+vec3 c=mix(deep,${glslVec(...sea.turbid)},(1.-smoothstep(${glsl(sea.turbidReach[0])},${glsl(sea.turbidReach[1])},z))*(.55+.45*seaNoise(P.xz/7.+seaTime*vec2(.05,-.03))))*scattered*(1.-F)+refl+glit;
 // White water at the cliffs' foot: swells breaking against the rock, broken along it, and a far mean where they fall under pixels.
 float sf=0.,foamed=0.;
 ${stacksSurfGlsl()}
@@ -624,7 +609,8 @@ ${stacksSurfGlsl()}
 // on the side away from the sun the water there keeps the shadow it stands in, easing out from the
 // outline; the thin foam on it keeps its light, so the rock always meets the sea at a line.
 if(se<${glsl(sea.foot[1])}){float foot=(1.-smoothstep(${glsl(sea.foot[0])},${glsl(sea.foot[1])},se))*smoothstep(.45,.85,-dot(normalize(sq+1e-4),normalize(seaKey.xz)));c-=glit*foot;}
-if(z<${glsl(surf.reach)}||sf>0.||(seaFalls.w>0.&&length(P.xz-seaFalls.xy)<.95*seaFalls.z)){
+float near=min(se/${glsl(surf.strewn[0])},max(z-1.,0.)/${glsl(surf.strewn[1])}),strewn=coastStudy>.5&&near<1.?${glsl(surf.strewn[2])}*smoothstep(0.,.6,1.-near)*smoothstep(.48,.92,.62*seaNoise(P.xz/7.3+seaTime*vec2(.024,.017)+g*2.)+.38*seaNoise(P.zx/2.9-seaTime*vec2(.03,.041))+.16*(1.-near)):0.;
+if(waterOn>.5&&(z<${glsl(surf.reach)}||sf>0.||strewn>0.)){
 // The swell at the rock, z inland across the fault (the swell meets it nearly head on, so its
 // mean heading serves in the bays too): the last crest to strike there, and what it left.
 float swash=seaWash(seaSurge(P.xz-${glslVec(NX, NZ)}*max(z,0.)),z),n=seaNoise(P.xz/${glsl(surf.cell)}+seaTime*vec2(.03,-.02));
@@ -632,49 +618,20 @@ float burst=smoothstep(${glsl(1 - surf.cover)},${glsl(1 - surf.cover + 0.25)},n)
 // How thick the white water lies: a narrow lace against the rock (the fault's distance
 // runs short in its fractures' corners, so never a solid band there); a
 // breaking swell surging in thinner near it, so it breaks into strands, never one
-// flat sheet; about the stacks (breathing with the swell) and in the churning heart
-// of where the falls land; beyond, it thins into lace.
-float k=max(.75*(1.-smoothstep(.3,2.6+fp,z)),.7*burst*(1.-smoothstep(${glsl(surf.reach * 0.6)},${glsl(surf.reach)},z))),shore=1.,landing=0.;
-if(seaFalls.w>0.){
-vec2 pool=(P.xz-seaFalls.xy)/seaFalls.z;
-// A persistent turbulent core, with broken expanding fans carried seaward.
-// Boils well up where it lands and spread outward (cells in log-polar space:
-// they grow as they go), foam gathering along their borders (FALLS.boil).
-float pr=length(pool),angle=atan(pool.y,pool.x),cell=seaCells(vec2(log(pr+.08)*${glsl(FALLS.boil[1])}-seaTime*${glsl(FALLS.boil[2])}+.35*seaNoise(pool*3.1-seaTime*.04),angle*${glsl(FALLS.boil[0] / (2 * Math.PI))}+.4*seaNoise(pool*2.+seaTime*.05)),${glsl(FALLS.boil[0])}),bw=.25+.35*seaFoam(pool*4.+seaTime*.1);
-float core=1.-smoothstep(.06,.3,pr),wash=.45*(1.-smoothstep(.25,.95,pr))*mix(.35,1.,(1.-smoothstep(0.,bw,cell))*smoothstep(.15,.6,seaFoam(pool*7.-seaTime*.07)))*(.65+.35*seaFoam(pool*3.+seaTime*.08));
-// Where the whole curtain lands, along the cliff its width (seaSheet: its heading),
-// the water churns white end to end, never dark beside a round pool.
-vec2 hd=seaSheet.zw;float la=dot(pool,vec2(-hd.y,hd.x)),lo=dot(pool,hd);
-// (In the coast's shots its bounds wander with the churn, so it has no straight side or corner.)
-if(coastStudy>.5){vec3 wander=seaNoiseD(pool*3.2-seaTime*vec2(.12,.07));la+=.34*(wander.x-.5);lo+=.1*wander.y;}
-core=max(core,(1.-smoothstep(${glsl(0.85 / FALLS.plunge)},${glsl(1.35 / FALLS.plunge)},abs(la)))*(1.-smoothstep(.1,.3,abs(lo+.05)))*(.8+.2*seaFoam(pool*6.+seaTime*vec2(.2,-.1))));
-// Aerated water persists at the landing line; the lace may break its outward
-// fans, but cannot punch dark holes through the sheet's immediate contact.
-if(coastStudy>.5)landing=core;
-// The falling current clears the shore's steady blanket. Its broken fans,
-// rather than a uniform contact band, carry foam across the exposed water.
-shore=1.-.8*(1.-smoothstep(.25,.95,pr));
-if(coastStudy>.5)shore=1.-.94*(1.-smoothstep(.3,1.15,pr));
-// Without the lace (balanced) the contact band beside the falls takes the churn, or it lies as one flat pale sheet.
-if(coastStudy>.5&&pr<1.6)k*=mix(seaLace>0.?.72:.7*seaChurn(pool),1.,smoothstep(1.2,1.6,pr));
-k=max(k*shore,max(core,wash));}
+// flat sheet; and about the stacks (breathing with the swell).
+float k=max(.75*(1.-smoothstep(.3,2.6+fp,z)),.7*burst*(1.-smoothstep(${glsl(surf.reach * 0.6)},${glsl(surf.reach)},z)));
 k=max(k,sf*(.85+.15*sin(seaTime*1.3+P.x*.2+P.z*.13)));
+// What earlier breakers left lies on the water about the rocks in patches that drift off and thin.
+k=max(k,strewn);
 // Thick, it covers the water; thinning, only its lace's strands stay, drifting.
-// The balanced tier, and white water under the pixel, take its mean.
+// White water under the pixel takes its mean.
 // Against the rock it lies solid; elsewhere the swell's patches thin it a little.
 k*=.86+.14*smoothstep(.25,.75,n);
-// (No lace, as on the balanced tier: the mix below takes k alone, so its noise is skipped.)
-float far=clamp(fp*1.2-.6,0.,1.),lace=0.,fw=.18+fp*.6;
-if(seaLace>0.){vec2 fq=mat2(.8,.6,-.6,.8)*(P.xz/1.6+seaTime*vec2(.12,-.08));
-fq+=vec2(.4*sin(fq.y*.6+seaTime*.17),.3*sin(fq.x*.4-seaTime*.12));
-lace=.65*seaFoam(fq)+.35*seaFoam(fq*2.7+3.1);}
-float foam=mix(k,smoothstep(1.-k-fw,1.-k+fw,lace)*smoothstep(0.,.02,k),seaLace*(1.-far));foamed=foam;
-foam=mix(foam,max(${glsl(surf.far)}*(1.-smoothstep(0.,${glsl(surf.reach)},z))*shore*(.6+.8*swash),.45*sf),far);
-if(landing>0.)foam=mix(foam,.8*seaChurn((P.xz-seaFalls.xy)/seaFalls.z),landing);
-foam*=1.-${glsl(sea.text)}*b;
-vec3 lit=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));
-c=mix(c,${glsl(surf.albedo)}*lit,clamp(foam,0.,1.));}
-${sprayOver(FALLS, "P", "vSeaY")}
+vec2 tilt;vec2 fo=foamOver(fq+seaTime*vec2(.10,.05),fx,fy,clamp(k,0.,1.),tilt);foamed=fo.x;
+float foam=mix(fo.x,max(${glsl(surf.far)}*(1.-smoothstep(0.,${glsl(surf.reach)},z))*(.6+.8*swash),max(.45*sf,.4*strewn)),clamp(fp*.4-.6,0.,1.))*(1.-${glsl(sea.text)}*b);
+// It rides the waves: their faces catch the sun, their backs fall into shade.
+vec3 fn=beachNormal(vec3(0.,1.,0.),tilt+2.*toBeach(g));seaSun=0.;vec3 fsky=seaLight(fn,babelFlash.x*(1.-b));seaSun=sunOn;
+c=mix(c,foamLit(fn,seaKeyColor*sunOn/SEA_PI,fsky,fo.y),clamp(foam,0.,1.));}
 // The coast's air, to the horizon's own light: the drifting mist lies on the land.
 c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,clamp(max(foamed,dot(glit,vec3(.2126,.7152,.0722))/max(dot(c,vec3(.2126,.7152,.0722)),1e-4)),0.,1.))),P,vSeaY,1.-${glsl(sea.shade)}*b,0.);
 gl_FragColor=vec4(c,${SEA_SHARED.layer});
@@ -684,9 +641,11 @@ gl_FragColor=vec4(c,${SEA_SHARED.layer});
 // How fast the water's clocks run in the coast's shots, a share of real time: big water
 // falls and heaves slowly, so a little slow motion gives the falls and the swell their
 // size (1 takes it away everywhere). The clocks themselves run at it (terrain-build.js
-// dripClock()); the fine ripples, small in life, keep their own quick pace, and a
-// falling drop streaks no longer than it moves while the shutter is open.
+// dripClock()); the wind's waves, small in life, keep their own true speed.
 export const COAST_PACE = 0.7;
+// The share of the sky's colour the river mirrors in the coast's shots: the dusk its dark bed leaves
+// it, on the shelf (terrain-build.js) and over the lip alike.
+export const RIVER_DUSK = Object.freeze([0.42, 0.45, 0.56]);
 // The clocks' rate for the shot's mood (film-light.js COAST_MOOD): exactly 1 off the coast.
 export const coastPace = (mood) => 1 - (1 - COAST_PACE) * (mood?.value ?? 0);
 
@@ -733,7 +692,6 @@ function lighting(rendering, material, uniforms) {
       uniforms.seaShadowMatrix.value.copy(shadow.matrix);
       uniforms.seaShadowSet.value.y = shadow.mapSize.x;
     }
-    uniforms.seaLace.value = rendering?.tier === "balanced" ? 0 : 1;
     if (uniforms.seaFine) uniforms.seaFine.value = rendering?.tier === "balanced" ? 0 : 1;
   };
 }
@@ -741,21 +699,18 @@ function lighting(rendering, material, uniforms) {
 // the scene's lights and environment (lighting()), the shot's mist, a
 // lightning flash and the text boxes (lent by the entry through MIST_UNIFORMS,
 // which index.js points at the ground's).
-function sharedUniforms(lib, clock, plunge = null, falls = FALLS) {
+function sharedUniforms(lib, clock) {
   const mist = lib.MIST_UNIFORMS ?? {};
   return {
     ...mist,
-    // Where the falls' spray rises (x, z, size, on), if they fall.
-    seaPlume: {
-      value: {
-        x: plunge?.[0] ?? 0,
-        y: plunge?.[1] ?? 0,
-        z: (plunge?.[2] ?? 1) * falls.spray[1],
-        w: plunge ? 1 : 0,
-      },
-    },
+    waterOn: WATER_ON,
+    ...Object.fromEntries(
+      Object.entries(WATER_MAPS).map(([name, map]) => [
+        `water${name[0].toUpperCase()}${name.slice(1)}`,
+        map,
+      ]),
+    ),
     seaTime: clock.uniform,
-    seaLace: { value: 1 },
     seaFine: { value: 1 },
     coastStudy: lib.COAST_MOOD ?? { value: 0 },
     // The horizon's air and the highlight limit (film-light.js), set with the shot's tone.
@@ -788,12 +743,12 @@ function sharedUniforms(lib, clock, plunge = null, falls = FALLS) {
 // the text boxes), FLASH_GROUND and RANGE_MIST. clock: a drip clock
 // (terrain-build.js dripClock()) on the sea's own time.
 export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, sheet = null } = {}) {
-  const uniforms = sharedUniforms(lib, clock, plunge);
+  const uniforms = sharedUniforms(lib, clock);
   // Where the falls land (x, z, radius), if they do.
   uniforms.seaFalls = {
     value: { x: plunge?.[0] ?? 0, y: plunge?.[1] ?? 0, z: plunge?.[2] ?? 1, w: plunge ? 1 : 0 },
   };
-  // Where they leave the brink and their heading (fallsGeometry() sheet), for its mirror.
+  // Where they leave the brink and their heading (fallsFrame() sheet), for its mirror.
   uniforms.seaSheet = {
     value: { x: sheet?.[0] ?? 0, y: sheet?.[1] ?? 0, z: sheet?.[2] ?? 1, w: sheet?.[3] ?? 0 },
   };
@@ -814,9 +769,149 @@ export function createSea({ lib, clock, rendering, sea = SEA, plunge = null, she
     clock.tick(performance.now());
     update();
   };
+  const beach = createBeach({ lib, rendering, uniforms, sea });
+  mesh.add(beach.mesh);
+  const water = createCoastWater({
+    tier: rendering?.assetTier ?? rendering?.tier ?? "high",
+    renderer: rendering?.renderer,
+    apply({ maps, beach: heights }) {
+      for (const [name, map] of Object.entries(maps)) WATER_MAPS[name].value = map;
+      beach.lay(heights);
+      WATER_ON.value = 1;
+    },
+  });
   return {
     mesh,
     material,
+    beach: beach.mesh,
+    // False until its pictures are here, or are known never to come: the fault's shots wait for them.
+    get ready() {
+      return water.ready;
+    },
+    setActive: water.setActive,
+    take: water.take,
+    dispose() {
+      WATER_ON.value = 0;
+      for (const map of Object.values(WATER_MAPS)) map.value = null;
+      water.dispose();
+      beach.dispose();
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      material.dispose();
+    },
+  };
+}
+
+// The wind's small waves on the shallows and the pool, from the sea's own wave map: their slope along (s, n).
+const shallowWavesGlsl = (sea) => `vec2 shallowWaves(vec2 w,float t){vec2 g=vec2(0.);
+${[sea.chop.fine[0], [2.1, 0.05, 251]]
+  .map(([tile, slope, heading]) => {
+    const d = [Math.cos(heading * RAD), Math.sin(heading * RAD)],
+      { slide, turn } = waveMotion(tile);
+    return `{vec4 x=(texture2D(waterWaves,vec2(dot(w,${glslVec(...d)})-${glsl(slide)}*t,dot(w,${glslVec(-d[1], d[0])}))/${glsl(tile)})-.5)*${glsl(2 * SEA_WAVES.range * slope)};float o=${glsl(turn)}*t;vec2 q=x.xy*cos(o)+x.zw*sin(o);g+=${glslVec(...d)}*q.x+${glslVec(-d[1], d[0])}*q.y;}`;
+  })
+  .join("\n")}
+return toBeach(g);}`;
+// The beach (coast-beach.js) and the water on it: the sand, the sea's edge running up and down it,
+// the pool the falls land in and its way out. Its surface is the sand or the water over it,
+// whichever stands higher; where the sea is deeper it lets the sea's own mesh show.
+function beachFragment(sea) {
+  return `#define SEA_PI 3.1415927
+uniform float seaTime,waterOn;
+uniform vec4 babelFlash;
+varying vec3 vW,vSand;
+varying float vHeight,vSeaY;
+varying vec4 vSlateClip;
+${sea.lib.SLATE_TEXT_GUARD}
+${sea.lib.HIGHLIGHT_GLSL}
+${ENV_PARS}
+${NOISE_GLSL}
+${beachFrameGlsl}
+${swellGlsl(sea.sea)}
+${beachGroundGlsl}
+${foamGlsl}
+${landingGlsl}
+${wetStoneGlsl}
+uniform sampler2D waterWaves;
+${shallowWavesGlsl(sea.sea)}
+vec3 beachSky(vec3 n,float flash){float on=seaSun;seaSun=0.;vec3 c=seaLight(n,flash);seaSun=on;return c;}
+void main(){
+if(waterOn<.5)discard;
+vec2 p=toBeach(vW.xz),px=dFdx(p),py=dFdy(p);float b=slateBehindText(),flash=babelFlash.x*(1.-b),h=vHeight,t=seaTime;
+vec3 E=normalize(cameraPosition-vW),n=normalize(vSand);
+// How deep the sea stands here, its edge wandering along the shore, and the pool.
+float d=seaSwell(vW.xz)+.07*sin(t*.785+p.x*.21+1.3*sin(p.x*.13))-h,pool=beachPool(p),q=pool-h+.02*sin(t*.9+p.x*1.3+p.y*.8),depth=max(d,q);
+vec2 rim=min(p-BEACH_AT,BEACH_AT+BEACH_SPAN-p);
+float shown=1.-smoothstep(${glsl(BEACH.sea[0])},${glsl(BEACH.sea[1])},d)*(1.-smoothstep(-.3,0.,q));shown*=mix(1.,smoothstep(0.,5.,min(rim.x,rim.y)),step(q,0.)*step(0.,d));
+if(shown<.004)discard;
+// The rocks that shade it stand well off: a soft, broken edge, three looks wide (one coarse look drew
+// its own grid where the light grazes the sand).
+vec3 sw=vW+vec3(seaNoise(p*1.7)-.5,0.,seaNoise(p.yx*1.9+7.)-.5)*.5;
+seaSun=(seaShadow(sw+vec3(.32,0.,.05),n)+seaShadow(sw+vec3(-.21,0.,.25),n)+seaShadow(sw+vec3(-.13,0.,-.3),n))/3.;float on=seaSun;vec3 sun=seaKeyColor*on/SEA_PI;
+BeachGround g=beachGroundAt(p,h,pool,flowWet(vW.xz,h));
+vec3 m=beachNormal(n,g.slope);float bare=1.-smoothstep(.01,.10,depth),gleam=mix(${glsl(BEACH.gleam["The broken coast"])},1.,smoothstep(.12,.2,seaKey.y));
+// The sunlit rock and sand about it lend its shaded side some of their light.
+vec3 c=g.colour*(sun*max(dot(m,seaKey),0.)+beachSky(m,flash)*.9+seaKeyColor*vec3(1.,.86,.72)*(.045/SEA_PI));
+c+=seaGGX(m,E,g.rough*g.rough,.028)*gleam*bare*(1.-.8*b);
+// The film of water on it holds the sky and the sun.
+vec3 fn=beachNormal(n,g.slope*.25);float F=.02+.98*pow(1.-max(dot(fn,E),0.),5.);
+c=mix(c,seaEnv(reflect(-E,fn),.2),F*g.film*mix(gleam,1.,.4));c+=seaGGX(fn,E,${glsl(BEACH.sheet ** 2)},.02)*g.film*gleam*bare*(1.-.8*b);
+// Water over it: the pool boils where the falls land, and its foam runs out from there.
+vec4 land=flowLanding(vW.xz,t);land.xy*=smoothstep(0.,.12,q);vec2 run=toBeach(land.zw),tilt;
+vec2 fr=foamRun(p,px,py,land.x,run*3.*smoothstep(0.,.5,q),t,tilt);
+if(depth>0.){float a=smoothstep(0.,.10,depth);vec2 r=shallowWaves(vW.xz,t)*a+run*land.y;
+vec3 wn=beachNormal(vec3(0.,1.,0.),r);float Fw=.02+.98*pow(1.-max(dot(wn,E),0.),5.);
+c=mix(c,c*exp(-vec3(.42,.20,.18)*depth*(1.+1./max(E.y,.2)))+vec3(.031,.033,.034)*(1.-exp(-depth))*(sun*max(seaKey.y,0.)+beachSky(vec3(0.,1.,0.),flash)),a);
+vec3 dusk=mix(vec3(1.),vec3(.55,.52,.68),coastStudy);
+c=mix(c,seaEnv(normalize(max(reflect(-E,wn),vec3(-1.,.03,-1.))),.15)*dusk,Fw*a);c+=seaGGX(wn,E,.12,.02)*gleam*a*(1.-land.x)*(1.-.8*b);
+if(fr.x>0.){vec3 w=beachNormal(wn,tilt);c=mix(c,foamLit(w,sun,beachSky(w,flash)*.9,fr.y),fr.x*(1.-.9*b));}}
+// The lace the sea leaves along its edge, and the pool's thinner one.
+float line=max((.62*exp(-d*d/.0036)+.38*smoothstep(-.03,.05,d)*exp(-max(d,0.)*2.6))*(1.-smoothstep(-.05,.10,q)),.08*exp(-pow((q-.05)/.05,2.))*smoothstep(.1,1.,sin(p.x*.63+1.7*sin(p.y*.47+t*.1))));
+vec2 lace=foamOver(p,px,py,line,tilt);if(lace.x>0.){vec3 w=beachNormal(n,tilt);c=mix(c,foamLit(w,sun,beachSky(w,flash)*.9,lace.y),lace.x*(1.-.9*b));}
+c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,max(fr.x*step(0.,depth),lace.x))),vW,vSeaY,1.-${glsl(sea.sea.shade)}*b,0.);
+gl_FragColor=vec4(c,shown);
+}`;
+}
+function createBeach({ lib, rendering, uniforms, sea }) {
+  const material = new ShaderMaterial({
+    name: "EstateBeach",
+    uniforms,
+    blending: CustomBlending,
+    blendSrc: SrcAlphaFactor,
+    blendDst: OneMinusSrcAlphaFactor,
+    blendSrcAlpha: ZeroFactor,
+    blendDstAlpha: OneFactor,
+    vertexShader: `uniform float seaTime;
+varying vec3 vW,vSand;
+varying float vHeight,vSeaY;
+varying vec4 vSlateClip;
+${beachFrameGlsl}
+${swellGlsl(sea)}
+void main(){
+vec4 w=modelMatrix*vec4(position,1.);vSeaY=modelMatrix[3].y+${glsl(sea.level)};vHeight=w.y-vSeaY;vSand=normal;
+// The water's surface where it covers the sand, a little over the sea's own coarser mesh.
+w.y=max(w.y,vSeaY+max(seaSwell(w.xz)+.08,beachPool(toBeach(w.xz))));
+vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;
+}`,
+    fragmentShader: beachFragment({ sea, lib }),
+    extensions: { derivatives: true },
+  });
+  // A stub holds its place, and links its program, until its shape is here.
+  const stub = new BufferGeometry();
+  for (const name of ["position", "normal"])
+    stub.setAttribute(name, new BufferAttribute(new Float32Array(9), 3));
+  const mesh = new Mesh(stub, material);
+  mesh.name = "estate-beach";
+  mesh.frustumCulled = false;
+  mesh.castShadow = mesh.receiveShadow = false;
+  mesh.renderOrder = 0.55;
+  mesh.onBeforeRender = lighting(rendering, material, uniforms);
+  return {
+    mesh,
+    lay(heights) {
+      mesh.geometry.dispose();
+      mesh.geometry = beachGeometry(heights, sea.level);
+    },
     dispose() {
       mesh.removeFromParent();
       mesh.geometry.dispose();
@@ -956,7 +1051,7 @@ if(t>0.){float w=${glsl(sea.mirror)}*sr*t+.3,fc=.85*(1.-smoothstep(seaFalls.z*${
 ha=mix(ha,vec3(${glsl(FALLS.albedo)}),fc);hn=normalize(mix(hn,vec3(0.,1.,0.),fc));hwet*=1.-fc;hw=max(hw,fc);}}`;
 // The stacks in the sea's mirror: each one's waterline section (an ellipse of its
 // mean outline), leaning with it, up to its crown, where the reflected ray first
-// enters it, its sides torn by the ripples (torn) and thinning with distance, never a ruled edge; in front of the cliffs' face or behind it (face). The stack it meets
+// enters it (at once, from the water that laps inside the ellipse), its sides torn by the ripples (torn) and thinning with distance, never a ruled edge; in front of the cliffs' face or behind it (face). The stack it meets
 // most is shaded: the cliffs' rock at STACKS.wet, its weedy band at the foot, wet up
 // to the cliffs' wet band.
 export function stacksMirrorGlsl(stacks = STACKS, sea = SEA) {
@@ -971,11 +1066,11 @@ export function stacksMirrorGlsl(stacks = STACKS, sea = SEA) {
       slope = Math.tan(lean * RAD),
       top = height * Math.cos(lean * RAD);
     return `{vec2 o=P.xz-${glslVec(...profile.center)},dv=Rt.xz-${glslVec(h[0] * slope, h[1] * slope)}*Rt.y,a=vec2(dot(dv,${glslVec(...U)})/${glsl(A)},dot(dv,${glslVec(...h)})/${glsl(B)}),q=vec2(dot(o,${glslVec(...U)})/${glsl(A)},dot(o,${glslVec(...h)})/${glsl(B)});
-float qa=max(dot(a,a),1e-6),qb=dot(a,q),d2=max(dot(q,q)-qb*qb/qa,0.),t=-qb/qa-sqrt(max(1.-d2,0.)/qa);
+float qa=max(dot(a,a),1e-6),qb=dot(a,q),d2=max(dot(q,q)-qb*qb/qa,0.),t=dot(q,q)<1.?.05:-qb/qa-sqrt(max(1.-d2,0.)/qa);
 if(t>0.){float w=${glsl(sea.mirror)}*sr*t,y=Rt.y*t,sc=(1.-smoothstep(.62-w/${glsl(Math.min(A, B))},1.22+w/${glsl(Math.min(A, B))},sqrt(d2)+tornBy))*(1.-.55*smoothstep(1.,22.,t))*(1.-smoothstep(${glsl(top - 1.2)}-w,${glsl(top + 0.6)}+w,y))*(t<th?1.:1.-face);
-if(sc>bs){vec2 m=a*t+q;bs=sc;by=y;bn=vec2(m.x*${glsl(U[0] / A)}+m.y*${glsl(h[0] / B)},m.x*${glsl(U[1] / A)}+m.y*${glsl(h[1] / B)});}}}`;
+if(sc>bs){vec2 m=a*t+q;bs=sc;by=y;bw=1.-sqrt(d2);bt=t*length(Rt.xz)*seaKey.y/(max(length(seaKey.xz),.05)*${glsl(top)});bn=vec2(m.x*${glsl(U[0] / A)}+m.y*${glsl(h[0] / B)},m.x*${glsl(U[1] / A)}+m.y*${glsl(h[1] / B)});}}}`;
   });
-  return `float bs=0.,by=0.,tornBy=.5*(seaNoise(P.xz*.8+seaTime*vec2(.09,-.06))-.5)+.3*(seaNoise(P.zx*2.3-seaTime*vec2(.11,.08))-.5);vec2 bn=vec2(1.,0.);
+  return `float bs=0.,by=0.,bw=0.,bt=0.,tornBy=.5*(seaNoise(P.xz*.8+seaTime*vec2(.09,-.06))-.5)+.3*(seaNoise(P.zx*2.3-seaTime*vec2(.11,.08))-.5);vec2 bn=vec2(1.,0.);
 ${hits.join("\n")}
 if(bs>0.){ha=mix(ha,${glslVec(...rock)}*mix(${glslVec(...stacks.weedTone)},vec3(1.),smoothstep(${glsl(stacks.weed - 0.5)},${glsl(stacks.weed + 0.5)},by)),bs);
 hn=normalize(mix(hn,normalize(vec3(bn.x,-.05,bn.y)),bs));hwet=mix(hwet,1.-smoothstep(0.,${glsl(CLIFF.wet)},by),bs);hw=max(hw,bs);}`;
@@ -1021,12 +1116,11 @@ if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-s
 sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));}`;
 }
 
-// The falls' spray, then a shot's low mist, at a point vW of the cliffs, their stacks or the
-// falls: it lies on the land alone, gone 10 units past the fault, where the coast's own air
-// (coastAir()) takes over. Needs seaCoast() (coastGlsl()) and the mist's uniforms.
-const landMist = (sea = SEA) =>
-  `${sprayOver(FALLS, "vW", "vSeaY")}
-{float ml=length(vW-cameraPosition);
+// A shot's low mist, at a point vW of the cliffs, their stacks or the falls: it lies on the
+// land alone, gone 10 units past the fault, where the coast's own air (coastAir()) takes over.
+// Needs seaCoast() (coastGlsl()) and the mist's uniforms.
+const landMist = () =>
+  `{float ml=length(vW-cameraPosition);
 if(uMist.w>0.)c=mix(c,uMist.rgb,uMist.w*(1.-smoothstep(-2.,10.,-seaCoast(vW.xz)))*smoothstep(55.,190.,ml));}`;
 
 // Rock under the low evening sun of The falls and Over the fault turns gold, a little darker: the
@@ -1095,8 +1189,8 @@ ${lib.SLATE_TEXT_GUARD}
 ${lib.HIGHLIGHT_GLSL}
 ${ENV_PARS}
 ${NOISE_GLSL}
-${sprayGlsl(FALLS)}
 ${coastGlsl()}
+${wetStoneGlsl}
 vec3 rockScan(vec2 p,vec2 px,vec2 py){vec3 a=textureGrad(coastAlbedo,p,px,py).rgb/${glslVec(...COAST_ALBEDO.mean)};return mix(vec3(dot(a,vec3(.2126,.7152,.0722))),a,${glsl(ROCK_LOOK.scanHue)});}
 void main(){
 vec3 N=normalize(vN),E=normalize(cameraPosition-vW);float l=length(vW-cameraPosition),b=slateBehindText(),day=smoothstep(${glsl(ROCK_LOOK.low[0])},${glsl(ROCK_LOOK.low[1])},seaKey.y);
@@ -1136,6 +1230,8 @@ if(coastDetailOn>.5){vec2 g=textureGrad(coastDetail,p,px,py).rg*2.-1.;vec3 t=vec
 // The swell wets the foot as it rises and drains back between crests.
 float hs=vW.y-vSeaY;
 if(hs<4.){float line=.8+.35*sin(seaTime*.55+vW.x*.21+vW.z*.17)+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);c*=1.-.34*(1.-smoothstep(line-.12,line+.16,hs));}
+// The falls keep the stone behind and about them wet and dark.
+if(cliffRiver.w>0.)c*=1.-.55*flowWet(vW.xz,hs);
 c*=1.+babelFlash.x*(1.-b)*2.5;
 // The evening's own gold on what the low sun reaches, and broad breaks of cloud over the land.
 if(day>.5){float lit=smoothstep(.12,.6,dot(c,vec3(.2126,.7152,.0722)));c*=mix(vec3(1.),${glslVec(...ROCK_LOOK.gold)},lit);
@@ -1190,16 +1286,9 @@ function withSeam(geometry) {
 // under the ground's parent), lit as the sea is lit, and dispose(). height:
 // the land's height at x/z in that frame; drop: where the river falls
 // (riverFalls()), whose slot the cliffs leave and whose last run their shelf
-// paints; plunge: where it lands (its spray veils them).
-export function createCliff({
-  lib,
-  clock,
-  rendering,
-  groundMaterial = null,
-  drop = null,
-  plunge = null,
-} = {}) {
-  const uniforms = sharedUniforms(lib, clock, plunge),
+// paints.
+export function createCliff({ lib, clock, rendering, groundMaterial = null, drop = null } = {}) {
+  const uniforms = sharedUniforms(lib, clock),
     tier = rendering?.assetTier ?? rendering?.tier ?? "high";
   for (const name of ["rockCoast", "rockCoastHue", "rockDay", "rockDayHue"])
     uniforms[name] = { value: null };
@@ -1540,13 +1629,12 @@ export const COAST_SHOTS = Object.freeze([
 export const SPRAY_FIT = 1.2;
 export function coastShot(shot, frame, falls = null) {
   const at = (x, y, z) => new Vector3(x, y, z).applyMatrix4(frame.matrixWorld);
-  // Fit the delivered sheet and visible plunge/spray envelope, not a stand-in
-  // point. The camera keeps its established shore-side path; its lens fits the
+  // Fit the river where it leaves the shelf and the visible plunge/spray envelope, not a
+  // stand-in point. The camera keeps its established shore-side path; its lens fits the
   // whole move once per viewport, so it never breathes to follow the bounds.
   const detail = [];
   if (shot.frameFalls && falls) {
-    const p = falls.mesh.geometry.attributes.position;
-    for (let i = 0; i < p.count; i++) detail.push([p.getX(i), p.getY(i), p.getZ(i)]);
+    detail.push(...falls.outline);
     const [x, z, radius] = falls.plunge,
       spray = radius * FALLS.spray[1] * SPRAY_FIT,
       centre = SEA.level + FALLS.spray[0],
@@ -1643,68 +1731,25 @@ export function coastShot(shot, frame, falls = null) {
   };
 }
 
-// The river's falls: where the river (reversed, it runs to the fault) meets
-// the cliffs it pours over the lip into the sea. Its water starts on the
-// cliffs' shelf's last row (about 1.4 inland, carrying the ground's own river),
-// `lift` above the shelf there; run: the rows it runs over the sunken lip to
-// its brink on the fault, its surface drawing down by `draw`; rows: all of
-// its rows; push: its speed off the brink; drag: how much slower its thinner
-// edges leave it; spread: how much longer along the cliff it falls; albedo:
-// the white water's; plunge: the radius of the white water where it lands, as
-// a share of its width. spray: the cloud it raises there: its centre's height
-// over the sea, its size (a share of the plunge's radius), its density and
-// its albedo. boil: the boils where it lands: how many round, their size
-// outward (in the log of the radius) and how fast they spread. packets: the
-// dense white water falling through the streams ([its noise's band, its cells
-// across the sheet, along its travel time, the thin water's share between]).
-// splash: the water thrown into the air where it lands (createFallsSplash()):
-// drops [high, balanced] thrown up at `up` and out at `out` units a second
-// (spread radians about the outflow), slowed by `drag` (linear, a second) and
-// falling back under gravity, thrown up in `bursts` places that each go off
-// together; mist [high, balanced] motes rising at rise[0] (easing over rise[1]
-// seconds) and driven out by the falls' own wind (carry: its speed, the seconds it
-// eases over, the drift left), `line` of them born along the line the sheet lands
-// on, the rest, thinner, about the pool; knee: the luminance the mist's light eases into; life: the drops' and
-// the motes' lifetimes [min, max] in seconds; size: their sizes in units;
-// alpha: their peak opacities; shutter: a drop streaks along its path over up to
-// a film shutter's time; scatter: their light's forward lean (g) and
-// how much of the moon they carry toward an eye looking into it.
-// scatter: falling
-// white water lit through, as a cloud of droplets is: its forward lean (g) and
-// how much of the moon it carries toward an eye looking into the light.
+// The river's falls: where the river (reversed, it runs to the fault) meets the cliffs it pours
+// over a slanted lip into the pool on the beach (falls-flow.js holds the water's own form). Its water
+// starts on the cliffs' shelf's last row (about 1.4 inland, carrying the ground's own river), `lift`
+// above the shelf there. The rest frames the shot and hangs the falls in the sea's mirror: draw: how
+// far the surface draws down to the brink; push: its speed off it; plunge: the radius of the white
+// water where it lands, as a share of the river's width; spray: the cloud it raises there, its centre's
+// height over the sea and its size (a share of the plunge's radius); albedo: the white water's in the
+// mirror. sun: the share of the key's light on the falling water; knee: the luminance it eases into;
+// cards, sheet: how strongly the splash and the falling sheet cover.
 export const FALLS = Object.freeze({
   lift: -0.01,
-  run: 3,
   draw: 0.12,
-  rows: 22,
   push: 6.4,
-  depth: 1.64,
-  drag: 0.25,
-  spread: 0,
-  albedo: 0.8,
   plunge: 2.2,
-  spray: Object.freeze([3.4, 0.7, 0.24, 0.42]),
-  boil: Object.freeze([9, 2, 0.25]),
-  packets: Object.freeze([0.3, 0.75, 3.5, 2.2, 0.3]),
-  splash: Object.freeze({
-    drops: Object.freeze([500, 180]),
-    mist: Object.freeze([260, 100]),
-    up: Object.freeze([4, 15]),
-    out: Object.freeze([1, 6]),
-    spread: 1.2,
-    drag: 0.9,
-    life: Object.freeze([0.8, 1.8, 3, 6]),
-    size: Object.freeze([0.02, 0.06, 1, 4]),
-    rise: Object.freeze([2.5, 2]),
-    carry: Object.freeze([4.5, 1.1, 0.5]),
-    line: 0.65,
-    bursts: 24,
-    knee: 1.6,
-    alpha: Object.freeze([0.5, 0.11]),
-    shutter: 1 / 48,
-    scatter: Object.freeze([0.6, 1.6]),
-  }),
-  scatter: Object.freeze([0.55, 1.4]),
+  spray: Object.freeze([3.4, 0.7]),
+  albedo: 0.8,
+  sun: 0.8,
+  sky: 0.8,
+  knee: 2.2,
 });
 
 // Where the river (its sampled line, [x, z, along, half-width], from its
@@ -1948,6 +1993,9 @@ export function riverShelfLift(x, z, falls = FALLS) {
   );
 }
 
+// How many edges the ground's last row across the river has (terrain-build.js).
+export const RUN_HEADS = 14;
+
 // The cap's last cross-section is the falls' first, on the actual irregular
 // shelf edge. Both owners use these points rather than nearby cutoff lines.
 export function riverRunStart(drop, w) {
@@ -1963,515 +2011,123 @@ export function riverRunStart(drop, w) {
   return [bx + hx * from, bz + hz * from];
 }
 
-// The falls' geometry: across the river (aFall.x, -1 to 1) and along its
-// course (aFall.y: 0.8 under the shelf, 0.85 at the brink, 2 at the sea).
-// The river meets the fault at a slant, so each of its streams runs on to its
-// own brink on the fault: from the shelf's edge, where the river on it ends
-// (at the shelf's height there), over the sunken lip, its surface drawing down, then
-// off the brink under gravity, pushed out along the flow. This guide carries
-// a closed water body: an uneven front and back joined by rounded lateral
-// currents, closed under the river at its head and below the sea at its toe.
-export function fallsGeometry(drop, height, falls = FALLS, level = SEA.level) {
+// Where the falls stand, for what frames and mirrors them. start(w): the ground's own last row, w -1 to 1
+// across the river, the water's height there; plunge: where the river's middle lands and how wide its
+// white water spreads; sheet: its middle's brink and heading; outline: the river at its banks where it
+// leaves the shelf, which the shot's lens takes in (coastShot()).
+export function fallsFrame(drop, height, falls = FALLS, level = SEA.level) {
   const { lip, heading } = drop,
-    across = 15,
     [hx, hz] = heading,
-    falling = falls.rows - falls.run,
-    reach = (x, z, d) => alongToFault(x, z, heading, d),
-    // The inland edge of the shelf's rock at along-shore s, which the river's
-    // last run leaves: its distance inland of the fault, its height over the land.
     last = CLIFF.shelfRows - 1,
-    shelfEdge = (s) => [
-      (SHORE.shelf + 1.2 * fbm(s / 9, 0.3)) / CLIFF.shelfRows,
-      0.04 + 0.12 * (last / CLIFF.shelfRows) * fbm(s / 3, last),
-    ],
-    streams = [...Array(across).keys()].map((c) => {
-      const w = (c / (across - 1)) * 2 - 1,
-        bx = lip[0] - hz * lip[2] * w,
+    stream = (w) => {
+      const bx = lip[0] - hz * lip[2] * w,
         bz = lip[1] + hx * lip[2] * w,
-        brink = reach(bx, bz, 0);
-      const [sx, sz] = riverRunStart(drop, w),
+        brink = alongToFault(bx, bz, heading, 0),
+        [sx, sz] = riverRunStart(drop, w),
         top =
-          height.water?.(sx, sz) ?? height(sx, sz) + shelfEdge(faultAlong(sx, sz))[1] + falls.lift,
-        edge = top - falls.draw;
-      return {
-        w,
-        start: [sx, sz],
-        brink: [bx + hx * brink, bz + hz * brink],
-        top,
-        edge,
-        fall: Math.sqrt((2 * (edge - level + 1)) / 32.2),
-      };
-    }),
-    middle = streams[(across - 1) / 2],
-    rows = falls.rows + 1,
-    positions = new Float32Array(rows * across * 3),
-    attrs = new Float32Array(rows * across * 2),
-    times = new Float32Array(rows * across);
-  for (let r = 0; r < rows; r++)
-    streams.forEach(({ w, start, brink, top, edge, fall }, c) => {
-      const i = r * across + c;
-      if (r <= falls.run) {
-        // Over the lip: from under the shelf to the brink, drawing down.
-        const a = r / falls.run;
-        positions.set(
-          [
-            start[0] + (brink[0] - start[0]) * a,
-            top - (top - edge) * a * a,
-            start[1] + (brink[1] - start[1]) * a,
-          ],
-          i * 3,
-        );
-        attrs.set([w, 0.8 + 0.05 * a], i * 2);
-        times[i] = -rapidsTravel(Math.hypot(brink[0] - start[0], brink[1] - start[1]) * (1 - a));
-        return;
-      }
-      const k = (r - falls.run) / falling,
-        t = k * fall,
-        v = 0.85 + 1.15 * k,
-        hw = lip[2] * (1 + falls.spread * k),
-        folding = smooth(1.2, 1.65, v),
-        // The middle carries the most water and shoots out farthest; the
-        // thinner edges fall closer to the rock, so the curtain bows outward
-        // and has body from any side.
-        out =
-          falls.push * t * (1 - falls.drag * w * w) +
-          // Only broad folds belong in the silhouette. Fine corrugation at
-          // this width sampling aliases into a rigid zigzag down the fall;
-          // smaller streams remain the fragment shader's filtered detail.
-          hw *
-            0.055 *
-            (Math.sin(w * 7 + 0.7) * (1 - folding) +
-              (Math.sin(w * 7 + 0.9 * Math.sin(w * 4) + k * 3.2) - Math.sin(k * 3.2)) * folding) *
-            smooth(0.85, 1.2, v),
-        // Along the cliff it spreads from its middle's brink.
-        x = middle.brink[0] + (brink[0] - middle.brink[0]) * (1 + falls.spread * k),
-        z = middle.brink[1] + (brink[1] - middle.brink[1]) * (1 + falls.spread * k);
-      positions.set([x + hx * out, edge - 16.1 * t * t, z + hz * out], i * 3);
-      attrs.set([w, v], i * 2);
-      times[i] = t;
-    });
-  // Around each course station: the outer face, the rounded right side,
-  // the inner face in reverse, and the rounded left side. The lip's surface
-  // stays on the river; its depth turns outward as it leaves the brink, then
-  // the guide is its inner face, retaining the known clearance from the rock.
-  const ring = across * 2 + 4,
-    count = rows * ring,
-    body = new Float32Array((count + ring) * 3),
-    course = new Float32Array((count + ring) * 3),
-    travel = new Float32Array(count + ring),
-    depths = new Float32Array(across),
-    sides = [0, 1 / 3, 2 / 3, 1];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < across; c++) {
-      const i = r * across + c,
-        w = attrs[i * 2],
-        v = attrs[i * 2 + 1],
-        t = Math.max(0, (v - 0.85) / 1.15) * streams[c].fall,
-        velocity = Math.hypot(falls.push, 32.2 * t),
-        aeration = 1 + 0.25 * smooth(0.95, 1.8, v);
-      depths[c] =
-        ((falls.depth * falls.push) / velocity) *
-        aeration *
-        (0.78 + 0.22 * (1 - w * w)) *
-        (1 + 0.07 * Math.sin(w * 7.3 + r * 0.43));
-    }
-    const put = (slot, c, depth) => {
-      const source = r * across + c,
-        i = r * ring + slot,
-        w = attrs[source * 2],
-        v = attrs[source * 2 + 1],
-        front = smooth(0.85, 1.05, v),
-        // The upper face leaves the brink on the river surface it carries (the
-        // guide) and takes its outward depth only as the water drops away;
-        // reaching it at once rolled a thick tube over the lip, seen from above.
-        out = depths[c] * smooth(0.85, 1.45, v) * (1 - depth),
-        down = depths[c] * (1 - front) * depth,
-        bulge = 0.08 * Math.sin(depth * Math.PI) * Math.sign(w);
-      body.set(
-        [
-          positions[source * 3] + hx * out - hz * bulge,
-          positions[source * 3 + 1] - down,
-          positions[source * 3 + 2] + hz * out + hx * bulge,
-        ],
-        i * 3,
-      );
-      course.set([w, v, depth], i * 3);
-      travel[i] = times[source];
-    };
-    for (let c = 0; c < across; c++) put(c, c, sides[0]);
-    put(across, across - 1, sides[1]);
-    put(across + 1, across - 1, sides[2]);
-    for (let c = 0; c < across; c++) put(across + 2 + c, across - 1 - c, sides[3]);
-    put(ring - 2, 0, sides[2]);
-    put(ring - 1, 0, sides[1]);
-  }
-  const indices = new Uint16Array(((rows - 1) * ring * 2 + ((across - 1) * 2 + 4) * 2) * 3);
-  let k = 0;
-  for (let r = 0; r < rows - 1; r++)
-    for (let c = 0; c < ring; c++) {
-      const a = r * ring + c,
-        b = r * ring + ((c + 1) % ring),
-        d = a + ring,
-        e = b + ring;
-      indices.set([a, b, d, b, e, d], k);
-      k += 6;
-    }
-  // The submerged upstream closure has its own normal. Sharing it with the
-  // water's first row would tilt the upper surface into a false raised bar.
-  body.set(body.subarray(0, ring * 3), count * 3);
-  course.set(course.subarray(0, ring * 3), count * 3);
-  travel.set(travel.subarray(0, ring), count);
-  for (const r of [0, rows - 1]) {
-    // Paired front/back strips follow the concave folded profile. A fan from
-    // its centroid would cross folds and reverse some submerged toe faces.
-    const cap = (a, b, c) => {
-      const at = r ? r * ring : count;
-      indices.set(r ? [at + a, at + b, at + c] : [at + a, at + c, at + b], k);
-      k += 3;
-    };
-    for (let c = 0; c < across - 1; c++) {
-      const back = across + 2 + across - 1 - c;
-      cap(c, c + 1, back);
-      cap(c + 1, back - 1, back);
-    }
-    cap(across - 1, across, across + 1);
-    cap(across - 1, across + 1, across + 2);
-    cap(ring - 3, ring - 2, ring - 1);
-    cap(ring - 3, ring - 1, 0);
-  }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(body, 3));
-  geometry.setAttribute("aFall", new BufferAttribute(course, 3));
-  geometry.setAttribute("aTravel", new BufferAttribute(travel, 1));
-  geometry.setIndex(new BufferAttribute(indices, 1));
-  geometry.userData.falls = { across, ring, rows };
-  geometry.computeVertexNormals();
-  const out = falls.push * middle.fall;
+          height.water?.(sx, sz) ??
+          height(sx, sz) +
+            0.04 +
+            0.12 * (last / CLIFF.shelfRows) * fbm(faultAlong(sx, sz) / 3, last) +
+            falls.lift;
+      return { start: [sx, top, sz], brink: [bx + hx * brink, bz + hz * brink] };
+    },
+    middle = stream(0),
+    out = falls.push * Math.sqrt((2 * (middle.start[1] - falls.draw - level + 1)) / 32.2);
   return {
-    geometry,
+    // On the straight edges between the ground's own points, so no crack opens at the join.
+    start(w) {
+      const at = Math.min(Math.max(((w + 1) / 2) * RUN_HEADS, 0), RUN_HEADS),
+        i = Math.min(Math.floor(at), RUN_HEADS - 1),
+        [a, b] = [i, i + 1].map((k) => stream((k / RUN_HEADS) * 2 - 1).start);
+      return at === i ? a : a.map((v, k) => v + (b[k] - v) * (at - i));
+    },
     plunge: [middle.brink[0] + hx * out, middle.brink[1] + hz * out, lip[2] * falls.plunge],
-    // Its middle's brink and heading: the sea's mirror hangs it between there and the plunge.
-    sheet: [middle.brink[0], middle.brink[1], hx, hz],
+    sheet: [...middle.brink, hx, hz],
+    outline: [-1, 1].flatMap((w) => {
+      const { start, brink } = stream(w);
+      // To the precision of a mesh's points, which the shot's approved lens was fitted to.
+      return [0, 1 / 3, 2 / 3, 1].map((a) =>
+        [
+          start[0] + (brink[0] - start[0]) * a,
+          start[1] - falls.draw * a * a,
+          start[2] + (brink[1] - start[2]) * a,
+        ].map(Math.fround),
+      );
+    }),
   };
 }
 
-function fallsFragment(falls, lib, run = [1, 41, 1, 0], frame = null, rapids = RAPIDS) {
-  const [hx, hz] = frame?.head ?? [1, 0];
-  return `#define SEA_PI 3.1415927
-uniform float seaTime, fallsFlow;
-uniform vec4 uMist, babelFlash;
-uniform mat4 projectionMatrix;
-varying vec3 vW, vN;
+// What the falls' three programs share: the scene's light, and falling white water's own.
+const fallsPars = (lib, falls) => `#define SEA_PI 3.1415927
+uniform float seaTime,waterOn;
+uniform vec4 babelFlash;
 varying vec4 vSlateClip;
-varying vec3 vF;
-varying float vSeaY, vTravel;
 ${lib.SLATE_TEXT_GUARD}
 ${lib.HIGHLIGHT_GLSL}
 ${ENV_PARS}
 ${NOISE_GLSL}
-${sprayGlsl(falls)}
+${flowShadeGlsl}
+// White water at w, facing the eye along E, under its own share of the sun.
+vec3 fallsLit(float white,float light,vec3 E,float flash){float on=seaSun;seaSun=0.;vec3 sky=${glsl(falls.sky)}*seaLight(vec3(0.,1.,0.),flash);seaSun=on;
+vec3 c=flowShade(white,light,seaKeyColor*on*${glsl(falls.sun)}/SEA_PI,sky,E);float y=dot(c,vec3(.2126,.7152,.0722));return c*${glsl(falls.knee)}*(1.-exp(-y/${glsl(falls.knee)}))/max(y,1e-4);}`;
+// The river's clear water at the lip, on its run and in the sheet's skin alike: its dark body, the sky and
+// the key in its ripples (n), blurred by \`rough\`. Under the coast's own light it meets the ground's river.
+const riverSkinGlsl = (
+  rapids = RAPIDS,
+) => `vec3 riverLight(float flash){float on=seaSun;seaSun=0.;vec3 env=seaEnv(vec3(0.,1.,0.),1.)*(1.+flash);seaSun=on;
+return seaKeyColor*max(seaKey.y,0.)*on*1.35+seaFillColor*max(seaFill.y,0.)*.35+(.3*(seaAmbient+seaHemiSky)+1.5*env)*vec3(1.14,1.19,1.25);}
+vec3 riverSkin(vec3 n,vec3 E,float rough,float b){vec3 R=reflect(-E,n);R.y=mix(max(R.y,.08),R.y,coastStudy);float F=.02+.98*pow(1.-max(dot(n,E),0.),5.);
+vec3 w=seaEnv(normalize(R),.25+.5*rough)*mix(vec3(1.),${glslVec(...RIVER_DUSK)},coastStudy)*F*mix(${glsl(2 * SEA.sky)},1.,coastStudy);float y=dot(w,vec3(.2126,.7152,.0722));w*=${glsl(SEA.knee)}*(1.-exp(-y/${glsl(SEA.knee)}))/max(y,1e-5);
+w=mix((vec3(.004,.007,.009)+w)*vec3(1.25,1.25,1.5),w+riverLight(babelFlash.x*(1.-b))*${glslVec(...RAPIDS_BODY)}*(1.-F),coastStudy);
+// Where it curls away its normal turns within a pixel: the highlight widens by that turn.
+vec3 nx=dFdx(n),ny=dFdy(n);float gloss=.07+.3*rough;gloss=sqrt(gloss*gloss+min(.5*(dot(nx,nx)+dot(ny,ny)),.35)*coastStudy);
+return w+seaGGX(n,E,gloss,.02)*(1.-.8*b)*mix(1.,smoothstep(.02,.15,dot(n,E)),coastStudy);}`;
+
+function fallsRunFragment(falls, lib, frame, rapids = RAPIDS) {
+  const [hx, hz] = frame.head;
+  return `${fallsPars(lib, falls)}
+uniform vec4 uMist;
+uniform float fallsFlow;
+varying vec3 vW,vN;
+varying vec2 vCourse;
+varying float vSeaY;
 ${coastGlsl()}
-${flowNoiseGlsl("fallsSheet", "seaHash")}
-${frame ? rapidsGlsl("fallsRp", frame, rapids, "coastStudy") : ""}
+${riverSkinGlsl(rapids)}
+${flowSkinGlsl}
+${rapidsGlsl("fallsRp", frame, rapids, "coastStudy")}
 void main(){
-// It whitens over the first eighth of its drop (its rows are spaced by time: v 1.25 is about 12% of the height down).
-float a=abs(vF.x),v=vF.y,fall=smoothstep(.86,1.1,v),white=smoothstep(.9,1.25,v),q=vF.x+.18*vF.z;
-// Its streams: ribbons sliding down with the water, finer ones over them (each
-// fading to its mean under the pixel, across and along). They move with its
-// travel time to v (slow over the lip, then speeding up; the falling rows are
-// spaced by time), so they stretch as it speeds up and never shear as time
-// runs on. Their density d keeps the same contrast whichever of them the pixel
-// resolves, so from afar the falls still read as streams of white water, never
-// one smooth band.
-// The guide's own seconds from the brink: negative on the river, then the
-// ballistic flight time. Remapping v again made foam outrun the falling water.
-float tau=vTravel;
-float fx=fwidth(q),ft=fwidth(tau);
-float a1=1.-smoothstep(.3,1.05,max(fx*6.,ft*4.5)),a2=1.-smoothstep(.3,1.05,max(fx*16.,ft*5.)),a3=1.-smoothstep(.32,1.06,max(fx*40.,ft*10.));
-// Broad channels wander and merge; finer aerated folds ride them. Their
-// coordinates follow travel time, so neither the lip nor the falling sheet
-// slides at a constant world speed or resets its clock at a cut.
-vec3 bend=fallsSheet(vec2(q*2.3+.7,tau*.5-seaTime*.3),seaTime*.13);
-float r1=mix(.5,.5+.5*fallsSheet(vec2(q*6.+bend.x*.9,4.5*(tau-seaTime)),seaTime*.35).x,a1),r2=mix(.5,.5+.5*fallsSheet(vec2(q*16.+bend.x*1.7+3.,5.*(tau-seaTime)),seaTime*.53).x,a2),r3=mix(.5,.5+.5*fallsSheet(vec2(q*40.+bend.x*2.4+7.,10.*(tau-seaTime)),seaTime*.71).x,a3);
-float streak=r1*.45+r2*.35+r3*.2,d=smoothstep(.22,.78,.5+(streak-.5)*1.4/max(.3,sqrt(.2025*a1*a1+.1225*a2*a2+.04*a3*a3)));
-// Broad aerated clusters interrupt the fine vertical ribbons without changing
-// the closed body, travel clock, sample count or upper river's rapids.
-if(coastStudy>.5){float cluster=clamp(.5+(r1-.5)*.6+.27*bend.x+(r2-.5)*.2,0.,1.);d=mix(d,smoothstep(.12,.88,cluster),.5);}
-// The closed skin defines the silhouette. The same current turns around its
-// real lateral faces; froth may thin, but never discards a wall of the body.
-float side=4.*vF.z*(1.-vF.z),edge=max(side,1.-smoothstep(.62-fx,1.+fx,a+.3*(r2-.5)*smoothstep(.86,1.,v)+.4*smoothstep(1.2,2.,v)*(r1-.5)));
-// Where it runs over the lip, in the rapids' frame (the shelf's, ocean.js rapidsFrame()).
-${frame ? "vec2 rpU=fallsRpUQ(vW.xz);float rpA=fallsRpRA(rpU),rpFP=max(length(fwidth(vW.xz)),1e-4);" : ""}
-float toe=1.-smoothstep(vSeaY+.15,vSeaY+1.8,vW.y);
-// Its hem rides up and down with the streams that land, so it meets the pool in tongues.
-float hem=.5*bend.x+.8*(r1-.5)+.5*(r2-.5);
-if(coastStudy>.5)toe=1.-smoothstep(vSeaY+.05,vSeaY+max(1.2+hem,.35),vW.y);
-vec3 E=normalize(cameraPosition-vW),n=normalize(vN);
-if(coastStudy>.5)n=normalize(mix(vec3(0.,1.,0.),n,fall));
-// The slot's walls may hide the moon from it.
-// At contact the same lookup approaches the pool's sea-level/up-facing datum;
-// a lit vertical skin cannot keep a different shadow from the water it enters.
-vec3 shadowPoint=vW,shadowNormal=n;
-if(coastStudy>.5){shadowPoint=mix(vW,vec3(vW.x,vSeaY,vW.z),toe);shadowNormal=normalize(mix(n,vec3(0.,1.,0.),toe));}
-seaSun=seaShadow(shadowPoint,shadowNormal);
-// Over the lip it is the river's rapids (RAPIDS: the shelf's own, on the ground's
-// clock, so they meet at its edge): their streaks, standing waves and white
-// water, breaking white at each stream's own brink (raV units up from it), its
-// smooth middle (the tongue) last and its sides first. Falling, it whitens into
-// its streams over thinner white water between them (never a mirror), and its
-// edges feather into that thinner water.
-float raV=max(.85-v,0.)*${glsl(run[1])};
-${
-  frame
-    ? `float rpR=a;if(coastStudy>.5){rpR=abs(rpU.y)/${glsl(frame.half)};raV=rpA;}
-vec4 rp=fallsRpRapids(rpU.y,rpA,rpR,fallsFlow,rpFP)*(1.-fall);
-vec3 rn=normalize(n-vec3((${glsl(-hx)})*rp.x+(${glsl(hz)})*rp.y,0.,(${glsl(-hz)})*rp.x-(${glsl(hx)})*rp.y));`
-    : "vec4 rp=vec4(0.);vec3 rn=n;"
-}
-float tongue=1.-smoothstep(.15,.45,a),crest=(1.-smoothstep(0.,${glsl(rapids.brink[0])}*(1.-${glsl(rapids.tongue)}*tongue),raV))*(1.-fall);
-float runFoam=max(rp.z,${glsl(rapids.brink[1])}*crest*(.7+.3*rp.z));
-// The accelerating water roughens before it curls: soften hard reflected
-// cloud bands at the brink while the shared upstream handoff stays exact.
-if(coastStudy>.5)runFoam=rp.z;
-// Adjacent streams aerate at slightly different depths, keeping the head
-// joined while white water gathers gradually into broader current clusters.
-// It whitens a little way down the drop, never at the brink (Alex's pick of 2026-10-28, D): from
-// above, the river runs on over the edge rather than ending in a white strip.
-white=smoothstep(1.1+.045*bend.x-.04*smoothstep(.2,.5,a),1.5+.065*bend.x,v);
-float headFoam=max(smoothstep(.5,.9,streak)*.4*smoothstep(.835,.87,v),runFoam)*.35;
-if(coastStudy>.5)headFoam=runFoam;
-float foam=mix(headFoam,mix(.03,1.,d),white)*mix(1.,smoothstep(.02,.45,edge),fall);
-// Near the plunge, broken pockets of aerated water interrupt long ribbons
-// without widening the sheet or adding another particle/effect pass.
-// Packets of denser white water fall through the streams, each at its own pace.
-// Packets of dense white water fall with the water (in its travel time, so
-// they stretch as it speeds up), the thinner water between them darker:
-// the sheet reads as water falling, never a curtain hanging still.
-float pk=smoothstep(${glsl(falls.packets[0])},${glsl(falls.packets[1])},.5+.5*fallsSheet(vec2(q*${glsl(falls.packets[2])}+5.,${glsl(falls.packets[3])}*(tau-seaTime)),seaTime*.3).x);
-foam*=mix(1.,mix(${glsl(falls.packets[4])},1.15,pk),white*a1);
-float impact=smoothstep(1.5,2.,v)*(.5+.5*bend.x);
-foam=mix(foam,max(foam,.4+.5*r2),impact*.45);
-// Fine streams thin unevenly into the existing impact cloud. Lower coverage
-// changes optical thickness, not geometry or an opaque grey overlay.
-foam=mix(foam,max(foam,.75+.25*r2),toe*.8);
-if(coastStudy>.5&&toe>0.)foam=mix(foam,.8*seaChurn((vW.xz-seaPlume.xy)*${glsl(falls.spray[1])}/seaPlume.z),toe);
-float b=slateBehindText();
-vec3 R=reflect(-E,rn);float runSky=${glsl(2 * SEA.sky)};
-if(coastStudy>.5){R.y=mix(R.y,max(R.y,.08),white);runSky=mix(1.,runSky,white);}
-else R.y=max(R.y,.08);
-// Its mirror at the river's gain, through its knee, blurred where the rapids are steep.
-vec3 water=seaEnv(normalize(R),.25+.5*rp.w)*(.02+.98*pow(1.-max(dot(rn,E),0.),5.))*runSky;
-float wY=dot(water,vec3(.2126,.7152,.0722));water=vec3(.004,.007,.009)+water*${glsl(SEA.knee)}*(1.-exp(-wY/${glsl(SEA.knee)}))/max(wY,1e-5);
-// Lit through as well as on: falling white water scatters the light from every side, as the surf does.
-// Falling, it is a cloud of droplets: lit through, it glows toward an eye looking into the moon (FALLS.scatter).
-vec3 poolLight=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));
-vec3 lit=(mix(seaLight(n,babelFlash.x*(1.-b)),poolLight,white)+seaKeyColor*seaSun*(.25/SEA_PI+${glsl(falls.scatter[1])}*seaHG(dot(-seaKey,E),${glsl(falls.scatter[0])})*white))*${glsl(falls.albedo)};
-// The already-submerged toe shares the pool's diffuse aeration instead of
-// carrying the falling sheet's forward-scattering stripes to a straight edge.
-if(coastStudy>.5)lit=mix(lit,poolLight*${glsl(SEA.surf.albedo)},toe);
-// Falling, the water between its streams is thinner white water, never a mirror: only the lip is glassy.
-// Over the lip it takes the river's bluer, brighter sheen (the ground's own mirror of the film's sky),
-// and its froth the shelf's soil-lit froth's light, up from the crest (RAPIDS.run).
-if(coastStudy<=.5)water*=mix(vec3(1.),vec3(1.25,1.25,1.5),1.-fall);
-// Glassy over the lip, it catches the moon.
-// Where it curls away the normal turns within a pixel: the highlight widens by that
-// turn, or it lands on stray pixels as a dotted line along the lip.
-float runGloss=.07+.3*rp.w;
-if(coastStudy>.5){vec3 nx=dFdx(rn),ny=dFdy(rn);runGloss=sqrt(runGloss*runGloss+min(.5*(dot(nx,nx)+dot(ny,ny)),.35));}
-water+=seaGGX(rn,E,runGloss,.02)*(1.-white)*(1.-.8*b)*(coastStudy>.5?smoothstep(.02,.15,dot(rn,E)):1.);
-lit*=mix(1.,${glsl(rapids.run)},smoothstep(.3,1.6,raV)*(1.-fall));
-if(coastStudy>.5){
-// Match the ground's legacy-light Lambert balance and its indirect tint.
-// poolLight already contains this environment lookup; recover that component
-// rather than sampling the sky again. The white falling body keeps its own light.
-vec3 runEnv=poolLight-seaDiffuse(vec3(0.,1.,0.))/SEA_PI;
-vec3 runLight=seaKeyColor*max(seaKey.y,0.)*seaSun*1.35+seaFillColor*max(seaFill.y,0.)*.35;
-runLight+=(.3*(seaAmbient+seaHemiSky)+1.5*runEnv)*vec3(1.14,1.19,1.25);
-float runF=.02+.98*pow(1.-max(dot(rn,E),0.),5.);
-float runCover=foam*(1.-${glsl(SEA.text)}*b),runDiffuse=1.-runF*(1.-runCover);
-water+=(runLight*${glslVec(...RAPIDS_BODY)}*runDiffuse-vec3(.004,.007,.009))*(1.-white);
-lit=mix(runLight*${glsl(rapids.albedo)}*runDiffuse,lit,white);
-}
-water=mix(water,lit*.12,white);
-if(coastStudy>.5)water=mix(water,lit*.16,white);
-vec3 c=mix(water,lit,foam*(1.-${glsl(SEA.text)}*b));
-// Its sides turn away into shade, so the sheet reads rounded, not cut from paper.
-c*=mix(.4,1.,1.-smoothstep(.55,1.,a));
+float b=slateBehindText();vec3 E=normalize(cameraPosition-vW),n=normalize(vN);seaSun=seaShadow(vW,n);
+// The shelf's own rapids, on the ground's clock (RAPIDS), so they meet at its edge; toward the lip their
+// ripples pass into the falling sheet's.
+vec2 u=fallsRpUQ(vW.xz);float ra=fallsRpRA(u),fp=max(length(fwidth(vW.xz)),1e-4),r=mix(abs(u.y)/${glsl(frame.half)},abs(vCourse.x+1.37)/6.2,vCourse.y),over=smoothstep(.45,1.,vCourse.y);
+vec4 rp=fallsRpRapids(u.y,ra,r,fallsFlow,fp);
+vec3 rn=normalize(n-vec3((${glsl(-hx)})*rp.x+(${glsl(hz)})*rp.y,0.,(${glsl(-hz)})*rp.x-(${glsl(hx)})*rp.y));
+rn=normalize(mix(rn,flowSkinNormal(n,vCourse.x,seaTime+(1.-vCourse.y)*.35),over));
+float foam=rp.z*(1.-.75*over);vec3 c=riverSkin(rn,E,rp.w*(1.-.6*over),b);
+vec3 froth=mix(seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))*.8*${glsl(rapids.run)},riverLight(babelFlash.x*(1.-b))*${glsl(rapids.albedo)},coastStudy);
+c=mix(c,froth,foam*(1.-${glsl(SEA.text)}*b));
+c=filmLimit(c,mix(babelLimit.x,babelLimit.y,foam));
 ${landMist()}
-c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,max(white,clamp(foam,0.,1.)))),vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);
+c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);
 gl_FragColor=vec4(c,${SEA_SHARED.layer});
 }`;
 }
+const FALLING = {
+  transparent: true,
+  depthWrite: false,
+  side: DoubleSide,
+  blending: CustomBlending,
+  blendSrc: OneFactor,
+  blendDst: OneMinusSrcAlphaFactor,
+  blendSrcAlpha: ZeroFactor,
+  blendDstAlpha: OneFactor,
+  extensions: { derivatives: true },
+};
 
-// The water thrown into the air where the falls land (FALLS.splash): drops in
-// ballistic arcs under gravity and linear drag, falling back to the sea, and
-// mist motes rising from the impact, spreading and fading; one points draw,
-// lit as the spray is (the moon's light scattered forward toward an eye that
-// looks into it), thinning behind the text. Its emitters lie on the impact's
-// ellipse about the plunge, along the cliff and out along the outflow.
-const GRAVITY = 32.2;
-function createFallsSplash({ lib, plunge, sheet, uniforms, falls = FALLS }) {
-  const { drops, mist, up, out, spread, drag, life, size, rise, carry, alpha } = falls.splash,
-    { scatter, shutter, knee } = falls.splash,
-    count = drops[0] + mist[0],
-    position = new Float32Array(count * 3),
-    seed = new Float32Array(count * 4),
-    [px, pz, radius] = plunge,
-    [hx, hz] = [sheet[2], sheet[3]];
-  let state = 0x9e3779b9;
-  const random = () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-  for (let i = 0; i < count; i++) {
-    // The balanced share of each first (drops, then motes), then the rest of each.
-    const isMist = (i >= drops[1] && i < drops[1] + mist[1]) || i >= drops[0] + mist[1] ? 1 : 0,
-      // A drop's burst has its own place along the landing line and its own beat (its
-      // seed's y); most of the mist is born on that line, where the sheet strikes.
-      burst = isMist ? 0 : i % falls.splash.bursts,
-      line = isMist && random() < falls.splash.line,
-      along = isMist
-        ? (random() * 2 - 1) * radius * (line ? 1 : 1.2)
-        : (((burst * 0.618034) % 1) * 1.7 - 0.85 + (random() + random() - 1) * 0.22) * radius,
-      outward = isMist
-        ? (random() * 2 - 1) * radius * (line ? 0.12 : 0.8)
-        : (random() * 0.6 - 0.1) * radius;
-    position[i * 3] = px + hx * outward - hz * along;
-    position[i * 3 + 1] = SEA.level + 0.1;
-    position[i * 3 + 2] = pz + hz * outward + hx * along;
-    seed.set(
-      [
-        random(),
-        isMist ? random() : (burst * 0.7548777 + 0.1) % 1,
-        random(),
-        line ? 1 : isMist * 0.51,
-      ],
-      i * 4,
-    );
-  }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(position, 3));
-  geometry.setAttribute("aSeed", new BufferAttribute(seed, 4));
-  const splashUniforms = {
-    ...uniforms,
-    splashScale: { value: 450 },
-    splashView: { value: new Vector2(1600, 900) },
-    splashHead: { value: { x: hx, y: hz } },
-    splashTear: { value: 1 },
-  };
-  const material = new ShaderMaterial({
-    name: "EstateFallsSplash",
-    uniforms: splashUniforms,
-    transparent: true,
-    depthWrite: false,
-    blending: CustomBlending,
-    blendSrc: SrcAlphaFactor,
-    blendDst: OneMinusSrcAlphaFactor,
-    blendSrcAlpha: ZeroFactor,
-    blendDstAlpha: OneFactor,
-    vertexShader: `attribute vec4 aSeed;
-uniform float seaTime,splashScale,coastStudy;
-uniform vec2 splashHead,splashView;
-varying float vAlpha,vMist;
-varying vec4 vStreak;
-varying vec3 vPuff;
-// A drop's place at an age: thrown up and out, slowed by the air (linear drag), falling back under gravity.
-vec3 splashDrop(vec3 p,vec2 dir,float v0,float h0,float age){float k=${glsl(drag)},e=(1.-exp(-k*age))/k;p.xz+=dir*h0*e;p.y+=v0*e-${glsl(GRAVITY)}/k*(age-e);return p;}
-varying vec3 vW;
-varying vec4 vSlateClip;
-void main(){
-float mist=step(.5,aSeed.w),r2=fract(aSeed.x*7.13+aSeed.z*3.7),r3=fract(aSeed.y*5.31+aSeed.x*2.9);
-float life=mix(mix(${glsl(life[0])},${glsl(life[1])},aSeed.x),mix(${glsl(life[2])},${glsl(life[3])},aSeed.x),mist);
-float age=mod(seaTime+aSeed.y*life*7.31,life);
-// A burst's drops go up within a moment of each other, on the burst's own beat.
-if(mist<.5){float beat=mix(${glsl(life[0])}+.3,${glsl(life[1])},fract(aSeed.y*5.7));age=mod(seaTime+aSeed.y*beat*7.31-.3*r3,beat);life=min(life,beat);}
-float u=min(age/life,1.);
-float turn=(aSeed.z-.5)*2.*${glsl(spread)};
-vec2 side=vec2(-splashHead.y,splashHead.x),dir=splashHead*cos(turn)+side*sin(turn);
-vec3 p=position;float sz;
-vec3 p1=p;vStreak=vec4(1.,0.,0.,1.);
-if(mist<.5){
-// A drop, and where it is a film shutter later (its streak).
-float v0=mix(${glsl(up[0])},${glsl(up[1])},r2*r2),h0=mix(${glsl(out[0])},${glsl(out[1])},r3);
-p=splashDrop(position,dir,v0,h0,age);p1=splashDrop(position,dir,v0,h0,age+${glsl(shutter)}*(1.-${glsl(1 - COAST_PACE)}*coastStudy)*mix(.4,1.,r2));
-sz=mix(${glsl(size[0])},${glsl(size[1])},aSeed.x*aSeed.x);
-vAlpha=${glsl(alpha[0])}*mix(.35,1.,r3)*smoothstep(0.,.08,u)*(1.-smoothstep(.75,1.,u))*step(position.y-.05,p.y);
-}else{
-// A mote of mist: rising off the impact, spreading, growing and fading.
-p.xz+=dir*(${glsl(carry[0])}*(1.-exp(-age/${glsl(carry[1])}))+${glsl(carry[2])}*age)+side*.4*sin(age*.7+aSeed.z*6.28);p.y+=${glsl(rise[0])}*${glsl(rise[1])}*(1.-exp(-age/${glsl(rise[1])}));
-p1=p;
-sz=mix(${glsl(size[2])},${glsl(size[3])},sqrt(u))*mix(.7,1.3,r2);
-vAlpha=${glsl(alpha[1])}*sin(3.14159*u)*mix(.6,1.,r3)*aSeed.w;
-}
-vMist=mist;
-vec4 w=modelMatrix*vec4(p,1.),c0=projectionMatrix*viewMatrix*w,c1=projectionMatrix*viewMatrix*modelMatrix*vec4(p1,1.);vW=w.xyz;
-gl_Position=mix(c0,c1,.5);vSlateClip=gl_Position;
-// Its size on screen; finer than a pixel, it fades by the share it covers rather than shrinks. A drop
-// streaks along its screen path over the shutter, its light spread along the streak.
-float px=sz*splashScale*projectionMatrix[1][1]/max(gl_Position.w,1e-3);
-vAlpha*=min(1.,px*px);px=max(px,1.);
-vec2 sd=(c1.xy/max(c1.w,1e-3)-c0.xy/max(c0.w,1e-3))*splashView*.5;float sl=length(sd)*(1.-mist),ps=clamp(px+sl,1.5,128.);
-vStreak=vec4(sl>.01?vec2(sd.x,-sd.y)/max(length(sd),1e-4):vec2(1.,0.),sl/ps,px/ps);vAlpha*=px/(px+sl);
-gl_PointSize=ps;
-// Where the puff stands in one field shared by them all, square to the view and carried out
-// with them, and its half-size there (as drawn, the size limit included).
-vec3 field=w.xyz-vec3(${glsl(px)},0.,${glsl(pz)})-vec3(splashHead.x,.35,splashHead.y)*seaTime*.8;
-vPuff=vec3((mat3(viewMatrix)*field).xy,.5*ps*gl_Position.w/(splashScale*projectionMatrix[1][1]));
-}`,
-    fragmentShader: `#define SEA_PI 3.1415927
-uniform float seaTime,splashTear;
-uniform vec4 babelFlash;
-varying float vAlpha,vMist;
-varying vec4 vStreak;
-varying vec3 vPuff;
-varying vec3 vW;
-varying vec4 vSlateClip;
-${lib.SLATE_TEXT_GUARD}
-${NOISE_GLSL}
-${flowNoiseGlsl("splashFlow", "seaHash")}
-${ENV_PARS}
-void main(){
-vec2 c=gl_PointCoord*2.-1.;if(vAlpha<=0.)discard;
-float d=dot(c,c),along=dot(c,vStreak.xy),dd=length(vec2(max(abs(along)-vStreak.z,0.),dot(c,vec2(-vStreak.y,vStreak.x))));
-float shape=vMist>.5?max(1.-d,0.)*max(1.-d,0.):1.-smoothstep(.5*vStreak.w,vStreak.w,dd);
-if(shape<=0.)discard;
-// The puffs are torn by one drifting noise they share, so they read as a single ragged veil.
-if(vMist>.5&&splashTear>.5){vec2 tearAt=(vPuff.xy+vec2(c.x,-c.y)*vPuff.z)*vec2(.62,.45);
-shape*=mix(.5,1.4,smoothstep(-.55,.6,.7*splashFlow(tearAt,seaTime*.5).x+.3*splashFlow(mat2(1.88,1.32,-1.32,1.88)*tearAt+4.7,seaTime*.6).x));}
-vec3 E=normalize(cameraPosition-vW);float b=slateBehindText();
-// White water's light from every side, and the moon carried forward through it.
-vec3 lit=${glsl(falls.albedo)}*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))+seaKeyColor*${glsl(scatter[1])}*seaHG(dot(-seaKey,E),${glsl(scatter[0])});
-if(vMist>.5){float lY=dot(lit,vec3(.2126,.7152,.0722));lit*=${glsl(knee)}*(1.-exp(-lY/${glsl(knee)}))/max(lY,1e-4);}
-gl_FragColor=vec4(lit,shape*vAlpha*(1.-${glsl(SEA.text)}*b));
-}`,
-  });
-  const points = new Points(geometry, material);
-  points.name = "estate-falls-splash";
-  points.frustumCulled = false;
-  points.renderOrder = 0.7;
-  return {
-    points,
-    material,
-    uniforms: splashUniforms,
-    // Each draw: the frame's height for the points' sizes, and the tier's share.
-    update(renderer, tier) {
-      renderer.getDrawingBufferSize(splashUniforms.splashView.value);
-      splashUniforms.splashScale.value = splashUniforms.splashView.value.y / 2;
-      const balanced = tier === "balanced";
-      splashUniforms.splashTear.value = balanced ? 0 : 1;
-      geometry.setDrawRange(0, balanced ? drops[1] + mist[1] : count);
-      return balanced;
-    },
-    dispose() {
-      points.removeFromParent();
-      geometry.dispose();
-      material.dispose();
-    },
-  };
-}
-
-// The falls for a scene (drop: riverFalls()), lit as the sea is, and dispose().
-// Its plunge ([x, z, radius]) is where the sea's white water gathers.
+// The falls for a scene (drop: riverFalls()), lit as the sea is, and dispose(): the river's last run to
+// the lip (mesh), and on it the falling sheet and the splash at its foot, which wait for their pictures
+// (WATER_MAPS). plunge ([x, z, radius]), sheet, outline: fallsFrame().
 export function createFalls({
   lib,
   clock,
@@ -2481,66 +2137,115 @@ export function createFalls({
   falls = FALLS,
   flow = null,
 } = {}) {
-  const { geometry, plunge, sheet } = fallsGeometry(drop, height, falls),
-    uniforms = sharedUniforms(lib, clock, plunge, falls),
-    frame = rapidsFrame(drop),
-    // The run over the lip in the river's own units: its half-width, its length
-    // per unit of aFall.y (the middle stream's) and the flow's heading.
-    p = geometry.attributes.position,
-    { across, ring } = geometry.userData.falls,
-    middle = (across - 1) / 2,
-    brink = falls.run * ring + middle,
-    run = [
-      drop.lip[2],
-      Math.hypot(p.getX(brink) - p.getX(middle), p.getZ(brink) - p.getZ(middle)) / 0.05,
-      ...drop.heading,
-    ];
-  // The run over the lip keeps the ground's clock (terrain-build.js passes it), so its rapids meet the shelf's.
+  const { start, plunge, sheet, outline } = fallsFrame(drop, height, falls),
+    uniforms = sharedUniforms(lib, clock),
+    tier = (rendering?.assetTier ?? rendering?.tier) === "balanced" ? "balanced" : "high",
+    part = (name, geometry, order, options) => {
+      const material = new ShaderMaterial({ name, uniforms, ...options }),
+        mesh = new Mesh(geometry, material);
+      mesh.castShadow = mesh.receiveShadow = false;
+      mesh.renderOrder = order;
+      mesh.onBeforeRender = lighting(rendering, material, uniforms);
+      return mesh;
+    };
+  // The run keeps the ground's clock (terrain-build.js passes it), so its rapids meet the shelf's.
   uniforms.fallsFlow = flow ?? clock.uniform;
-  const material = new ShaderMaterial({
-    name: "EstateFalls",
-    uniforms,
-    side: 0,
-    vertexShader: `attribute vec3 aFall;
-attribute float aTravel;
-varying vec3 vW, vN;
+  const mesh = part("EstateFalls", fallsRunGeometry(start, SEA.level), 0.6, {
+    side: DoubleSide,
+    vertexShader: `attribute vec2 aCourse;
+varying vec3 vW,vN;
 varying vec4 vSlateClip;
-varying vec3 vF;
-varying float vSeaY, vTravel;
+varying vec2 vCourse;
+varying float vSeaY;
 void main(){
 vec4 w=modelMatrix*vec4(position,1.);
-vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);vF=aFall;vTravel=aTravel;vSeaY=modelMatrix[3].y+${glsl(SEA.level)};
-gl_Position=projectionMatrix*viewMatrix*w;
-vSlateClip=gl_Position;
+vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);vCourse=aCourse;vSeaY=modelMatrix[3].y+${glsl(SEA.level)};
+gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;
 }`,
-    fragmentShader: fallsFragment(falls, lib, run, frame),
+    fragmentShader: fallsRunFragment(falls, lib, rapidsFrame(drop)),
     extensions: { derivatives: true },
   });
-  const update = lighting(rendering, material, uniforms);
-  const mesh = new Mesh(geometry, material);
   mesh.name = "estate-falls";
-  mesh.castShadow = mesh.receiveShadow = false;
-  mesh.renderOrder = 0.6;
-  mesh.onBeforeRender = update;
-  // The water thrown into the air where it lands, on the falls' own light and clock.
-  const splash = createFallsSplash({ lib, plunge, sheet, uniforms, falls }),
-    updateSplash = lighting(rendering, splash.material, splash.uniforms);
-  splash.points.onBeforeRender = (renderer) => {
-    updateSplash();
-    splash.update(renderer, rendering?.tier);
-  };
-  mesh.add(splash.points);
+  const curtain = part("EstateFallsSheet", fallsFlowGeometry(SEA.level), 0.65, {
+    ...FALLING,
+    vertexShader: `uniform float seaTime,waterOn;
+attribute vec4 aCourse;
+attribute float aLight;
+varying vec3 vW,vN;
+varying vec4 vSlateClip,vCourse;
+varying float vSeaY,vLight;
+${flowVertexGlsl}
+void main(){
+vec4 w=modelMatrix*vec4(flowSwell(position,normal,aCourse,seaTime),1.);
+vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);vCourse=aCourse;vLight=aLight;vSeaY=modelMatrix[3].y+${glsl(SEA.level + FORM.pool)};
+gl_Position=projectionMatrix*viewMatrix*w*waterOn;vSlateClip=gl_Position;
+}`,
+    fragmentShader: `${fallsPars(lib, falls)}
+varying vec3 vW,vN;
+varying vec4 vCourse;
+varying float vSeaY,vLight;
+${riverSkinGlsl()}
+${flowSkinGlsl}
+${flowGlsl(tier === "high" ? 192 : 96)}
+void main(){
+float b=slateBehindText(),left=seaTime-vCourse.y-vCourse.z;vec3 E=normalize(cameraPosition-vW),N=normalize(vN);
+Flow o=flowAt(vCourse,vLight,seaTime,vW.y-vSeaY);if(o.white+o.glass<.004)discard;
+o.white*=flowRim(N,E,o.white,vCourse.x,left);seaSun=seaShadow(vW,N);
+vec3 lit=fallsLit(o.white,o.light,E,babelFlash.x*(1.-b)),n=flowSkinNormal(N,vCourse.x,left);n*=dot(n,E)<0.?-1.:1.;
+vec3 clear=riverSkin(n,E,.15,b);
+float white=o.white*(1.-${glsl(SEA.text)}*b),glass=o.glass*(1.-white);
+vec3 c=(lit*white+clear*glass)/max(white+glass,1e-4);
+c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,white/max(white+glass,1e-4))),vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);
+gl_FragColor=vec4(c*(white+glass),white+glass);
+}`,
+  });
+  curtain.name = "estate-falls-sheet";
+  curtain.frustumCulled = false;
+  const splash = part("EstateFallsSplash", fallsFootGeometry(tier), 0.7, {
+    ...FALLING,
+    vertexShader: `uniform float seaTime,waterOn;
+attribute vec3 aCentre;
+attribute vec4 aCard;
+varying vec3 vW,vPlace;
+varying vec4 vSlateClip,vCard;
+varying float vSeaY,vSun;
+${shadowGlsl()}
+${footVertexGlsl}
+void main(){
+vSeaY=modelMatrix[3].y+${glsl(SEA.level + FORM.pool)};
+vW=footAt((modelMatrix*vec4(aCentre,1.)).xyz,aCard,position.xy,vec3(viewMatrix[0].x,viewMatrix[1].x,viewMatrix[2].x),vSeaY,seaTime,vPlace);vCard=aCard;
+vSun=seaShadow(vW+vec3(0.,.4,0.),vec3(0.,1.,0.));
+gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.)*waterOn;vSlateClip=gl_Position;
+}`,
+    fragmentShader: `${fallsPars(lib, falls)}
+varying vec3 vW,vPlace;
+varying vec4 vCard;
+varying float vSeaY,vSun;
+${footGlsl}
+void main(){
+float b=slateBehindText();vec2 m=footLook(vCard,vPlace,seaTime);
+float a=min(m.x*smoothstep(.02,.75,vW.y-vSeaY),1.)*(1.-${glsl(SEA.text)}*b);if(a<.004)discard;
+seaSun=vSun;vec3 c=coastAir(filmLimit(fallsLit(m.x,m.y,normalize(cameraPosition-vW),babelFlash.x*(1.-b)),babelLimit.y),vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);
+gl_FragColor=vec4(c*a,a);
+}`,
+  });
+  splash.name = "estate-falls-splash";
+  splash.frustumCulled = false;
+  mesh.add(curtain, splash);
   return {
     mesh,
-    material,
+    material: mesh.material,
     plunge,
     sheet,
-    splash: splash.points,
+    outline,
+    curtain,
+    splash,
     dispose() {
-      splash.dispose();
-      mesh.removeFromParent();
-      mesh.geometry.dispose();
-      material.dispose();
+      for (const object of [splash, curtain, mesh]) {
+        object.removeFromParent();
+        object.geometry.dispose();
+        object.material.dispose();
+      }
     },
   };
 }

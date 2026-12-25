@@ -21,6 +21,7 @@ import {
   riverFalls,
   RAPIDS,
   RAPIDS_BODY,
+  RIVER_DUSK,
   rapidsFrame,
   rapidsGlsl,
   rapidsSpeed,
@@ -2261,6 +2262,7 @@ ${
   if (slateCoastStudy > .5) slateEnvRough = max(slateEnvRough, (.25+.5*slateRoughT)*slateBrink);
   slateEnvRough = max(slateEnvRough, ${glsl(M.soft.rough)}*slateSoft);
   vec3 slateSkyW = textureCubeUV(envMap, slateR, slateEnvRough).rgb*envMapIntensity*${glsl(M.sky)}*(babelFlash.y > 0.0 ? 1.0+babelFlash.y*(1.0-slateBehindText()) : 1.0);
+  if (slateCoastStudy > .5) slateSkyW *= ${glslVec(...RIVER_DUSK)};
   #else
   vec3 slateSkyW = mix(mix(${glslVec(...M.horizon)}, fogColor, smoothstep(0.0, .1, slateR.y)), ${glslVec(...M.zenith)}, smoothstep(.12, .6, slateR.y));
   slateSkyW *= 1.0+${glsl(2 * M.cloud)}*(slateNoise((slateP.xz+slateR.xz*(60.0/max(slateR.y, .05)))/45.0)-.5)*smoothstep(.02, .12, slateR.y);
@@ -4748,7 +4750,6 @@ export function settleRoots(
           rendering,
           groundMaterial: material,
           drop,
-          plunge: falls?.plunge,
         }),
         ...(falls ? [falls] : []),
       ]
@@ -4788,7 +4789,7 @@ export function settleRoots(
     if (!checking) check();
     return opening;
   };
-  // The fault's shots join the tour once its stone is here (coast-rock.js).
+  // The fault's shots join the tour once its stone (coast-rock.js) and its water (coast-water.js) are here.
   const stoneHere = () => shore.length > 0 && shore.every((part) => part.ready !== false),
     landShots = () => {
       if (!stoneHere()) return false;

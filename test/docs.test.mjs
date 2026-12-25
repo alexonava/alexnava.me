@@ -286,16 +286,20 @@ test("the byte tables in Assets match the files they list", () => {
   const models = (tier) => [...sizes.keys()].filter((file) => file.endsWith(`-${tier}.glb`));
   // The slate maps are published but no shot asks for them, so they are in no scene's total.
   const materialTier = new Map(
-    ["## The wet plain", "## Coast detail", "## Coast stone", "## The sky's plates"].flatMap(
-      (heading) => {
-        const [table] = tables(section(markdown, heading)),
-          tierColumn = table.header.indexOf("Tier");
-        return table.rows.map((row) => [
-          "images/materials/" + row[0].replaceAll("`", ""),
-          row[tierColumn],
-        ]);
-      },
-    ),
+    [
+      "## The wet plain",
+      "## Coast detail",
+      "## Coast stone",
+      "## Coast water",
+      "## The sky's plates",
+    ].flatMap((heading) => {
+      const [table] = tables(section(markdown, heading)),
+        tierColumn = table.header.indexOf("Tier");
+      return table.rows.map((row) => [
+        "images/materials/" + row[0].replaceAll("`", ""),
+        row[tierColumn],
+      ]);
+    }),
   );
   const materials = (tier) =>
     [...materialTier].filter(([, own]) => own === tier || own === "both").map(([file]) => file);

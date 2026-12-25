@@ -32,7 +32,7 @@ import {
   createCliff,
   createFalls,
   createSea,
-  fallsGeometry,
+  fallsFrame,
   faultAlong,
   landFactor,
   riverFalls,
@@ -43,6 +43,7 @@ import {
   stacksSurfGlsl,
   stackWaterlineProfile,
 } from "../src/scene/ocean.js";
+import { BEACH } from "../src/scene/coast-beach.js";
 import { DEPTH_LAYER } from "../src/scene/depth-layers.js";
 import { DIRECTED_SHOTS, shotPose } from "../src/scene/directed-shots.js";
 import { TOUR_ORDER } from "../src/scene/camera-tour.js";
@@ -193,25 +194,30 @@ test("the sea is one program: the film's environment its only texture, the groun
   // The ground's depth layer, as the entry's (depth-layers.js).
   assert.equal(SEA_SHARED.layer, DEPTH_LAYER.ground);
   assert.ok(fragment.includes(`gl_FragColor=vec4(c,${DEPTH_LAYER.ground});`));
-  // No texture but the environment's (through three's CubeUV chunks) and the moon's
-  // shadow map, which it reads itself (it casts none, and takes none from three).
-  assert.deepEqual(fragment.match(/uniform sampler\w+ \w+/g), ["uniform sampler2D seaShadowMap"]);
+  // No texture but its waves and its foam (coast-water.js), the environment's (through three's
+  // CubeUV chunks) and the moon's shadow map, which it reads itself (it casts none, and takes none from three).
+  assert.deepEqual(fragment.match(/uniform sampler\w+ \w+/g), [
+    "uniform sampler2D waterWaves",
+    "uniform sampler2D seaShadowMap",
+    "uniform sampler2D waterFoam",
+  ]);
   assert.ok(fragment.includes("#include <cube_uv_reflection_fragment>"));
   assert.equal(mesh.castShadow, false);
   assert.equal(mesh.receiveShadow, false);
   // Near the rock the cliffs' and the stacks' shadows lie on it.
-  assert.ok(fragment.includes("if(z<70.)seaSun=seaShadow(P,vec3(0.,1.,0.));"));
+  assert.ok(fragment.includes("if(z<70.)seaSun=seaShadow(P+vec3(g.x,0.,g.y)*4.0,vec3(0.,1.,0.));"));
   assert.equal(mesh.frustumCulled, false, "it rides on the lens");
   assert.equal(mesh.renderOrder, 0.5);
-  // Under the high key its light stays quiet: the mirror's and the glitter's knees. A low
-  // sun's road is brighter (the ground's layer gives no bloom), and the high key never takes it.
-  assert.ok(SEA.knee + SEA.glitter.knee < 0.85);
-  assert.ok(SEA.glitter.sun.knee > SEA.glitter.knee);
+  // Under the high key its light stays quiet: its road is broken glints on facets as sharp as the
+  // water's own (alpha), at a fraction of a low sun's gain (the ground's layer gives no bloom).
+  assert.ok(SEA.glitter.gain < SEA.glitter.sun.gain / 3 && SEA.glitter.alpha <= 0.06);
+  // Its glints keep unequal brightness, and the waves' dark backs cut through the road (facet).
+  assert.ok(SEA.glitter.knee > SEA.glitter.sun.knee && SEA.glitter.facet > 1);
   const [lowest, highest] = SEA.glitter.sun.height;
   assert.ok(lowest < highest && highest < new Vector3(...MOON_LIGHTS.key).normalize().y);
   assert.ok(fragment.includes("if(low>0.)glit="));
   // White water reflects at most foam's own share of the light it takes.
-  assert.ok(SEA.surf.albedo <= 0.8 && FALLS.albedo <= 0.8);
+  assert.ok(Math.max(...BEACH.foam) <= 0.8 && FALLS.albedo <= 0.8);
   // The white water about the stacks and where the falls land.
   assert.ok(fragment.includes(stacksSurfGlsl()));
   assert.equal(material.uniforms.seaFalls.value.w, 0);
@@ -252,11 +258,10 @@ test("the sea reads raw light intensities and applies its subdued custom 1/pi no
   assert.deepEqual(u.seaHemiGround.value.toArray(), [0, 0, 0]);
   assert.equal(material.envMap, view.homeScene.environment);
   assert.equal(u.envMap.value, view.homeScene.environment);
-  // The balanced tier draws no lace in the foam, and only the coarser fine ripples.
+  // The balanced tier draws only the coarser waves.
   assert.equal(u.seaFine.value, 1);
   view.tier = "balanced";
   mesh.onBeforeRender();
-  assert.equal(u.seaLace.value, 0);
   assert.equal(u.seaFine.value, 0);
   material.dispose();
 });
@@ -365,38 +370,29 @@ test("the river pours off the cliffs where it meets the fault, into white water 
   );
   assert.ok(half > 2 && half < 6);
   const height = () => 1.25,
-    { geometry, plunge } = fallsGeometry(drop, height),
-    p = geometry.attributes.position,
-    f = geometry.attributes.aFall;
-  let low = Infinity,
-    high = -Infinity;
-  for (let i = 0; i < p.count; i++) {
-    low = Math.min(low, p.getY(i));
-    high = Math.max(high, p.getY(i));
-    assert.ok(f.getY(i) >= 0 && f.getY(i) <= 2);
-  }
-  assert.ok(low <= SEA.level, "the sheet reaches the sea");
+    { plunge, sheet, start } = fallsFrame(drop, height);
   // At most a hand over the land.
-  assert.ok(high <= 1.25 + 0.14 + FALLS.lift + 1e-6, "and starts on the shelf");
+  for (const w of [-1, -0.5, 0, 0.5, 1])
+    assert.ok(start(w)[1] <= 1.25 + 0.14 + FALLS.lift + 1e-6, "it starts on the shelf");
   assert.ok(coastDistance(plunge[0], plunge[1]) < 0, "it lands out at sea");
   assert.ok(Math.hypot(plunge[0] - x, plunge[1] - z) < 8, "at the cliffs' foot");
   assert.equal(plunge[2], half * FALLS.plunge);
-  geometry.dispose();
   // The falls, and the cliffs' slot and shelf water for them.
   const clock = dripClock({ value: 0 }),
     falls = createFalls({ lib, clock, rendering: rendering(), drop, height }),
     cliff = createCliff({ lib, clock, rendering: rendering(), height, drop });
   assert.deepEqual(falls.plunge, plunge);
   // Its middle's brink and heading, which the sea's mirror hangs it from.
-  const brink = fallsGeometry(drop, height);
-  assert.deepEqual(falls.sheet, brink.sheet);
-  brink.geometry.dispose();
+  assert.deepEqual(falls.sheet, sheet);
   assert.ok(Math.abs(coastDistance(falls.sheet[0], falls.sheet[1])) < 0.2, "on the fault");
   assert.deepEqual(falls.sheet.slice(2), [...drop.heading]);
   const mirror = createSea({ lib, clock, rendering: rendering(), plunge, sheet: falls.sheet });
   assert.deepEqual(Object.values(mirror.material.uniforms.seaSheet.value), falls.sheet);
   mirror.dispose();
-  assert.equal(falls.material.side, 0, "the closed solid has outward-facing front, back and sides");
+  const { position } = falls.curtain.geometry.attributes;
+  let low = Infinity;
+  for (let i = 0; i < position.count; i++) low = Math.min(low, position.getY(i));
+  assert.ok(low <= SEA.level + 0.9, "the sheet reaches the pool");
   assert.equal(cliff.material.uniforms.cliffRiver.value.w, half);
   assert.ok(falls.material.fragmentShader.includes(`gl_FragColor=vec4(c,${DEPTH_LAYER.ground});`));
   falls.dispose();
@@ -454,13 +450,18 @@ test("the moon's shadow on the coast: the rock casts it, and the cliffs, the sta
     assert.ok(fragment.includes("seaKeyColor*max(dot(n,seaKey),0.)*seaSun"));
     assert.ok(fragment.includes("return seaKeyColor*seaSun*(a2/"));
     assert.ok(fragment.includes(`smoothstep(0.,${COAST_SHADOW.edge},min(e.x,e.y))`));
-    // The spray is lit in the open, never in the surface's shadow (and only where a ray meets it).
-    assert.ok(fragment.includes("seaSun=1.;{float sprayA=seaSpray("));
-    assert.ok(fragment.includes("if(sprayA>0.)c=mix(c,"));
   }
-  assert.ok(falls.material.fragmentShader.includes("vec3 shadowPoint=vW,shadowNormal=n;"));
-  assert.ok(falls.material.fragmentShader.includes("seaSun=seaShadow(shadowPoint,shadowNormal);"));
-  assert.ok(falls.material.fragmentShader.includes("seaKeyColor*seaSun*(.25/SEA_PI+"));
+  // The run and the sheet take it at the pixel, the splash at its card's middle, the sand soft and broken.
+  for (const { material } of [falls.mesh, falls.curtain])
+    assert.match(material.fragmentShader, /seaSun=seaShadow\(vW,[nN]\);/);
+  assert.ok(falls.splash.material.vertexShader.includes("vSun=seaShadow(vW+vec3(0.,.4,0.)"));
+  assert.ok(falls.splash.material.fragmentShader.includes("seaSun=vSun;"));
+  // The sand's soft edge is the mean of three looks at the map, each at its full grain.
+  assert.match(
+    sea.beach.material.fragmentShader,
+    /seaSun=\((?:seaShadow\(sw\+vec3\([^)]+\),n\)\+?){3}\)\/3\.;/,
+  );
+  for (const mesh of [falls.curtain, falls.splash, sea.beach]) assert.equal(mesh.castShadow, false);
   sea.dispose();
   cliff.dispose();
   falls.dispose();
@@ -485,13 +486,15 @@ test("the sea mirrors the cliffs' lit, wet face, the stacks and the falls where 
   // All of it lit as it faces (its own moonlight, not the water's shadow) and its wet sheen, in one light.
   assert.ok(
     fragment.includes(
-      "float ss=seaSun;seaSun=1.;\nsky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);seaSun=ss;",
+      "rockHides=hw;float ss=seaSun;\nif(hw>0.){seaSun=1.;sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);}",
     ),
   );
+  // A stack mirrored on the sun's side shades the water, its glitter and its foam.
+  assert.match(fragment, /seaSun=min\(ss,1\.-\(1\.-\.26\*seaKey\.y\)\*bs\*smoothstep\(\.94,\.985,/);
   assert.equal(
     fragment.split("seaLight(").length - 1,
-    5,
-    "no more lights than before (four, and its own)",
+    4,
+    "no more lights than its body, its foam, the rock it mirrors and the call's own",
   );
   sea.dispose();
 });
@@ -648,8 +651,18 @@ test("the ranges sink past the fault in both mountain programs, off until the se
   assert.deepEqual(imports("src/scene/ocean.js"), [
     "three",
     "./coast-detail.js",
+    "./coast-beach.js",
     "./coast-rock.js",
+    "./coast-water.js",
+    "./falls-flow.js",
+    "./sea-waves.js",
   ]);
+  for (const water of ["coast-beach", "falls-flow", "sea-waves"])
+    assert.deepEqual(
+      imports(`src/scene/${water}.js`),
+      ["three"],
+      "its water draws on nothing else",
+    );
   assert.deepEqual(imports("src/scene/coast-rock.js"), [
     "three",
     "./coast-detail.js",
@@ -1132,7 +1145,11 @@ test("disposing a film with pending coastal programs settles ready and releases 
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
         if (material !== r.ground.material) resources.add(material);
     }
-    assert.equal(resources.size, 6, "three shore geometries and three owned materials");
+    assert.equal(
+      resources.size,
+      12,
+      "the sea, the beach, the cliffs and the falls' three parts, each with its own material",
+    );
     const freed = new Map([...resources].map((resource) => [resource, 0]));
     for (const resource of resources)
       resource.addEventListener("dispose", () => freed.set(resource, freed.get(resource) + 1));

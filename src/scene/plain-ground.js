@@ -350,7 +350,8 @@ export function shadePlain(shader, uniforms) {
   if (!source.includes(before) || !source.includes(after) || !has("slatePuddle")) return false;
   const rooted = has("slateKeyOcc"),
     zoned = has("vSlateRiverSurface"),
-    rocky = has("slateBedrock"),
+    // Declared, not only named: until the film's terrain lands the ground names the rock but has none.
+    rocky = /\bfloat slateBedrock\b/.test(source),
     { window, sheet } = LANTERN_PLANE,
     v4 = (v) => `vec4(${v.map((x) => f(+x.toFixed(5))).join(",")})`,
     light = PLAIN_LIGHT.replace(/PLAIN_SKY/g, f(1.5))
@@ -364,6 +365,7 @@ export function shadePlain(shader, uniforms) {
       // the lamp's own glint is only in the grounds that carry it
       .replace("slateLampGlint*=1.-plainW;", has("slateLampGlint") ? "$&" : "");
   shader.fragmentShader =
+    (/\buniform float [^;]*\bslateFlow\b/.test(source) ? "" : "const float slateFlow = 0.;\n") +
     PLAIN_PARS +
     source
       .replace(

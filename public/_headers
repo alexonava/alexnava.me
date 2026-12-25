@@ -141,6 +141,16 @@
   Cache-Control: public, max-age=31536000, immutable
   Content-Type: application/octet-stream
 
+# The coast's water: the falls, their splash, the foam, and the beach's sand and shape (.bin).
+/images/materials/coast-water-:part.:hash.webp
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/images/materials/coast-water-:shape.:hash.bin
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+  Content-Type: application/octet-stream
+
 # The sky's plates (cloud-<shot>[-balanced]), fingerprinted the same way.
 /images/materials/cloud-:plate.:hash.webp
   ! Cache-Control

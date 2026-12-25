@@ -436,14 +436,17 @@ test("the scene requests only the plain's pictures, the slate maps and the optio
         name.startsWith("slate-") ||
         PLAIN_FILE.test(name) ||
         /^(?:coast-(?:detail-256|albedo-512)|cloud-[\w-]+)\.webp$/.test(name) ||
-        /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name),
+        /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name) ||
+        /^coast-water-(?:(?:flow(?:-balanced)?|foot|foam|sand|ground|lay|grit)\.webp|beach\.bin)$/.test(
+          name,
+        ),
     ),
     materials.join(", "),
   );
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:slate-[\w-]+|plain-[\w-]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-rock-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
+      /^(?:slate-[\w-]+|plain-[\w-]+|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
         name,
       ),
     ),
@@ -460,6 +463,14 @@ for (const [file, budget, owner] of [
     [`coast-rock-${tier}-day-hue.webp`, 48 * 1024, "scene.terrain-build."],
   ]),
   ["coast-albedo-512.webp", 96 * 1024, "scene.terrain-build."],
+  ["coast-water-flow.webp", 132 * 1024, "scene.terrain-build."],
+  ["coast-water-flow-balanced.webp", 44 * 1024, "scene.terrain-build."],
+  ["coast-water-foot.webp", 36 * 1024, "scene.terrain-build."],
+  ["coast-water-foam.webp", 32 * 1024, "scene.terrain-build."],
+  ["coast-water-sand.webp", 10 * 1024, "scene.terrain-build."],
+  ["coast-water-ground.webp", 28 * 1024, "scene.terrain-build."],
+  ["coast-water-lay.webp", 8 * 1024, "scene.terrain-build."],
+  ["coast-water-grit.webp", 44 * 1024, "scene.terrain-build."],
   ...["watch", "moon", "broken-coast", "close-up", "root-and-lantern"].flatMap((key) => [
     [`cloud-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
     [`cloud-${key}-balanced.webp`, 224 * 1024, "scene.cloud-plate."],
@@ -847,6 +858,11 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
         (light) => `coast-rock-${tier}-${light}.webp`,
       ),
       "coast-albedo-512.webp",
+      `coast-water-flow${tier === "balanced" ? "-balanced" : ""}.webp`,
+      ...["foot", "foam", "sand", "ground", "lay", "grit"].map(
+        (part) => `coast-water-${part}.webp`,
+      ),
+      "coast-water-beach.bin",
       ...["watch", "moon", "close-up", "root-and-lantern", "broken-coast"].map(
         (key) => `cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
       ),

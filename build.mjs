@@ -69,7 +69,7 @@ export function isFingerprintedSource(file) {
   return (
     /^fonts\/[^/]+\.woff2$/.test(path) ||
     /^images\/architecture\/[^/]+\.glb$/.test(path) ||
-    /^images\/materials\/(?:slate-[^/]+|plain-(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-rock-[\w-]+)\.(?:webp|bin)$/.test(
+    /^images\/materials\/(?:slate-[^/]+|plain-(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?|coast-detail-256|coast-albedo-512|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.(?:webp|bin)$/.test(
       path,
     ) ||
     /^images\/materials\/plain-(?:lift|props(?:-balanced)?)\.bin$/.test(path) ||
@@ -247,7 +247,33 @@ async function materialAssetManifest() {
       coastRockUrls[tier][key] = `/images/materials/${hashedName}`;
     }
   }
-  return { urls, files, plainUrls, plainShapeUrls, ...coast, cloudPlateUrls, coastRockUrls };
+  // The coast's water and beach (src/scene/coast-water.js): one set for both tiers but the falls' picture.
+  const coastWaterUrls = { high: {}, balanced: {} };
+  for (const [key, name, tiers] of [
+    ["flow", "coast-water-flow.webp", ["high"]],
+    ["flow", "coast-water-flow-balanced.webp", ["balanced"]],
+    ...["foot", "foam", "sand", "ground", "lay", "grit"].map((part) => [
+      part,
+      `coast-water-${part}.webp`,
+      ["high", "balanced"],
+    ]),
+    ["beach", "coast-water-beach.bin", ["high", "balanced"]],
+  ]) {
+    const bytes = await readFile(join(__dirname, "images", "materials", name)),
+      hashedName = name.replace(/\.(?=\w+$)/, `.${sha8(bytes)}.`);
+    files.push({ hashedName, bytes });
+    for (const tier of tiers) coastWaterUrls[tier][key] = `/images/materials/${hashedName}`;
+  }
+  return {
+    urls,
+    files,
+    plainUrls,
+    plainShapeUrls,
+    ...coast,
+    cloudPlateUrls,
+    coastRockUrls,
+    coastWaterUrls,
+  };
 }
 
 // The opening's paper (images/paper/paper-*.webp, a CC0 scan's detail and height) is
@@ -371,6 +397,7 @@ async function buildScriptBundle(
           __BABEL_PLAIN_SHAPE_URLS__: JSON.stringify(JSON.stringify(materials.plainShapeUrls)),
           __BABEL_COAST_MATERIAL_URL__: JSON.stringify(materials.coastUrl),
           __BABEL_COAST_ROCK_URLS__: JSON.stringify(JSON.stringify(materials.coastRockUrls)),
+          __BABEL_COAST_WATER_URLS__: JSON.stringify(JSON.stringify(materials.coastWaterUrls)),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
         }
