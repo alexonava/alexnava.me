@@ -26,6 +26,7 @@ import {
   SrcAlphaFactor,
   Texture,
   UnsignedByteType,
+  Vector3,
   Vector4,
   WebGLArrayRenderTarget,
   WebGLMultipleRenderTargets,
@@ -190,7 +191,14 @@ export const FILM_WATER = Object.freeze({
   // The sand's own points (film-beach.js readBeach()).
   mesh: "beach",
   // Pictures of two grey planes, one above the other: each becomes one map the card can shrink.
-  pairs: Object.freeze(["beach-grain", "beach-grit", "falls", "splash", "river-foam"]),
+  pairs: Object.freeze([
+    "beach-ground",
+    "beach-grain",
+    "beach-grit",
+    "falls",
+    "splash",
+    "river-foam",
+  ]),
   // What a foot of this water takes; what its depth gives back; its bed; its lit crests.
   absorb: Object.freeze([0.1, 0.084, 0.088]),
   bed: Object.freeze([0.03, 0.036, 0.032]),
@@ -671,7 +679,6 @@ const LOOK = {
   foam: { repeat: true },
   "beach-sand": { colour: true, mips: true },
   river: { colour: true },
-  "beach-ground": { mips: true },
   "beach-lay": { mips: true },
   "bay-sand": { mips: true },
 };
@@ -793,7 +800,7 @@ export function createWaterPasses(renderer, maps) {
     // The beach's run-up at this instant; with no beach (a test's own maps) there is none.
     ground = maps.shore?.userData.shape,
     shore = ground && {
-      target: target(BEACH.size, BEACH.size, 1, { repeat: false, anisotropy: 1 }),
+      target: target(BEACH.size, BEACH.size, 2, { repeat: false, anisotropy: 1 }),
       material: pass(shoreFragment(), {
         wWash: { value: maps["beach-wash"] },
         wDry: { value: maps["beach-dry"] },
@@ -854,7 +861,8 @@ export function createWaterPasses(renderer, maps) {
       wFoam: foam.texture,
       wFroth: froth.texture,
       wFronts: fronts.texture,
-      wShore: shore ? shore.target.texture : null,
+      wShore: shore ? shore.target.texture[0] : null,
+      wDrying: shore ? shore.target.texture[1] : null,
     },
     pairs,
     tick,
@@ -862,7 +870,7 @@ export function createWaterPasses(renderer, maps) {
     bake() {
       const material = pass(FOAM, { wTile: { value: maps.foam } }),
         pair = pass(PAIR, { wTile: { value: null } }),
-        slopes = pass(PAIR_SLOPES, { wTile: { value: null } });
+        slopes = pass(PAIR_SLOPES, { wTile: { value: null }, wTilt: { value: new Vector3() } });
       within(() => {
         draw(foam, material);
         const age = pass(FROTH_LAYER, { wTile: { value: maps.froth }, wLayer: { value: 0 } }),
@@ -887,12 +895,15 @@ export function createWaterPasses(renderer, maps) {
         for (const name of FILM_WATER.pairs) {
           const { width, height } = maps[name].image,
             // The sand is lit by its relief's own stored slopes.
-            sloped = BEACH.sloped.includes(name),
+            sloped = BEACH.sloped[name],
+            [full, squared, paired] = sloped ?? [1, false, true],
             made = sloped ? slopes : pair;
-          pairs[name] = target(width, height / 2, 1, {
+          pairs[name] = target(width, paired ? height / 2 : height, 1, {
             type: UnsignedByteType,
             format: sloped ? RGBAFormat : RGFormat,
+            repeat: paired,
           });
+          slopes.uniforms.wTilt.value.set(full, Number(squared), Number(paired));
           made.uniforms.wTile.value = maps[name];
           draw(pairs[name], made);
         }
@@ -1191,7 +1202,7 @@ export function createFilmWater({
           name: "FilmBeach",
           uniforms: {
             ...own,
-            bGround: { value: maps["beach-ground"] },
+            bGround: pairs["beach-ground"],
             bLay: { value: maps["beach-lay"] },
             bGrit: pairs["beach-grit"],
           },
