@@ -187,7 +187,7 @@ vec4 a=pNow[vStrike],b=pNext[vStrike],c=pFrom[vStrike],m=pMix[vStrike];float f=m
 // Back to where this water was in the picture before, on to where it will be in the next.
 vec4 g0=textureLod(pGoes,spot(vCard,a,c.xy),0.),g1=textureLod(pGoes,spot(vCard,b,c.zw),0.);
 // (Its drops were drawn as upright dashes: here their paths wander, each a little its own way.)
-vec2 own=fract(pLast[vStrike].w*vec2(.137,.0713))*40.,card=vCard+(1.-smoothstep(.6,.95,abs(pAt[vStrike].w)))*(vec2(9.,5.)*(vec2(seaNoise(vCard*.045+own),seaNoise(vCard*.045+own.yx+31.))-.5)+vec2(5.,3.5)*(vec2(seaNoise(vCard*.17+own+7.),seaNoise(vCard*.17+own.yx+53.))-.5));
+vec2 own=fract(pLast[vStrike].w*vec2(.137,.0713))*40.,card=vCard+(1.-smoothstep(.6,.95,abs(pAt[vStrike].w)))*(vec2(30.,8.)*(vec2(seaNoise(vCard*.017+own+13.),seaNoise(vCard*.017+own.yx+67.))-.5)+vec2(9.,5.)*(vec2(seaNoise(vCard*.045+own),seaNoise(vCard*.045+own.yx+31.))-.5)+vec2(5.,3.5)*(vec2(seaNoise(vCard*.17+own+7.),seaNoise(vCard*.17+own.yx+53.))-.5));
 vec2 go=mix(pace(g0),pace(g1),f)*m.y,p0=card-go*f,p1=card+go*(1.-f);
 g0=textureLod(pGoes,spot(p0,a,c.xy),0.);g1=textureLod(pGoes,spot(p1,b,c.zw),0.);
 p0=card-pace(g0)*m.y*f;p1=card+pace(g1)*m.y*(1.-f);
@@ -203,7 +203,7 @@ float S0=textureLod(pSheet,spot(p0,a,c.xy),3.6).r*inside(p0,a,c.xy),S1=textureLo
 float great=1.-smoothstep(.6,.95,abs(pAt[vStrike].w)),day=smoothstep(.10,.22,seaKey.y),heart=mix(S0,S1,k),clot=1.;
 // (thrown: the pace, feet a second, each place's water left the stone with. It keeps that all its way, so these tears fly with it.)
 if(great>0.){float t=pLast[vStrike].z+.06;vec2 thrown=vec2(m.z+card.x/${glsl(TEX)},m.w-card.y/${glsl(TEX)}+${glsl(DROPS.gravity / 2)}*t*t)/t*${glsl(TEX * 0.7)}+own*9.;
-float tear=.55*seaNoise(thrown*vec2(.040,.026))+.30*seaNoise(thrown*vec2(.11,.07)+7.)+.15*seaNoise(thrown*.27),keep=mix(1.,smoothstep(.30,.62,tear+mix(.95,.6,day)*heart)*mix(1.,smoothstep(.1,1.5,low+2.2*(tear-.42)),day),great);A*=keep;about*=mix(1.,keep*mix(1.,.30,day),great);
+float tear=.55*seaNoise(thrown*vec2(.040,.026))+.30*seaNoise(thrown*vec2(.11,.07)+7.)+.15*seaNoise(thrown*.27),keep=mix(1.,smoothstep(.30,.62,tear+mix(.62,.6,day)*heart)*mix(1.,smoothstep(.1,1.5,low+2.2*(tear-.42)),day),great);A*=keep;about*=mix(1.,keep*mix(.92,.30,day),great);
 // (From over the fault it is seen against dark water, as clots and drops with gaps between them, never one soft cloud.)
 if(day>0.){clot=.40*seaNoise(thrown*vec2(.060,.034)+3.)+.34*seaNoise(thrown*vec2(.15,.09)+11.)+.26*seaNoise(thrown*.33);
 A*=mix(1.,smoothstep(.31,.61,clot+.10*heart),great*day);clot=mix(1.,mix(.42,1.45,smoothstep(.38,.62,seaNoise(thrown*vec2(.045,.03)+19.)*.6+clot*.4)),great*day);}}
