@@ -51,7 +51,9 @@ import {
   wideLip,
 } from "../src/scene/film-falls.js";
 import { FORM } from "../src/scene/film-falls-form.js";
-import { plainSteps } from "../src/scene/film-plain.js";
+import { FAULT, FAULT_BAKE } from "../src/scene/film-fault.js";
+import { plainFragment, plainSteps } from "../src/scene/film-plain.js";
+import { COAST_RIVER } from "../src/scene/coast-river.js";
 import { unpackFilmRock } from "../src/scene/film-rock.js";
 import { filmPart, filmSwitch } from "../src/scene/film-switch.js";
 import {
@@ -104,8 +106,8 @@ test("the water's maps are the ones its loader asks for, inside its limits", asy
     assert.ok(size <= FILM_WATER.maxBytes, `${name} is ${size} bytes`);
     total += size;
   }
-  // (With its script, about 130,000 bytes, it stays far inside the 2.6 million allowed.)
-  assert.ok(total <= 2_080_000, `the water downloads ${total} bytes`);
+  // (With its script, about 130,000 bytes, it stays inside the 2.6 million allowed.)
+  assert.ok(total <= 2_330_000, `the water downloads ${total} bytes`);
 });
 
 test("the sea shader lends whole parts, and the film's sea is built from them", () => {
@@ -301,13 +303,20 @@ test("broken stone stands at the lip and the pool's far wall, clear of the falli
     rock = await unpackFilmRock(file.buffer.slice(file.byteOffset, file.byteOffset + file.length)),
     stones = drain(lipBlockSteps(rock, SEA.level)),
     { position, normal, uv } = stones.attributes;
-  assert.equal(position.count % BLOCKS.stones.length, 0);
+  let chips = 0;
   assert.ok(position.count <= 65535 && stones.index.array.every((i) => i < position.count));
   for (let i = 0; i < position.count; i++) {
     const [a, t] = inFlow(position.getX(i), position.getZ(i));
     assert.ok(a > -11 && a < 5 && t > -8 && t < 4, `a stone at ${a}, ${t}`);
+    // The chips stand behind the lip's block, in its slit, and only they are drawn as chips (lipBlockGlsl).
+    if (t < -5 && position.getY(i) > SEA.level + 5) {
+      const h = position.getY(i) - SEA.level;
+      chips++;
+      assert.ok(a < -4 && h > 6 && h < 13, `a chip at ${a}, ${t}, ${h}`);
+    }
     assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-4);
   }
+  assert.ok(chips > 1000 && chips % BLOCKS.chips.stones.length === 0, `${chips} points of chips`);
   assert.equal(uv.normalized, rock.attributes.uv.normalized);
   // Water of any depth falls clear of them; only its last drops wet the block's side.
   for (let b = FORM.wet[0]; b < FORM.wet[1]; b += 0.25) {
@@ -350,8 +359,11 @@ test("the cliff clears the falls for as long as they stand, and gets every point
       moved = Math.hypot(array[i] - before[i], array[i + 2] - before[i + 2]);
     assert.equal(array[i + 1], before[i + 1]);
     if (moved) assert.ok(a > -7.01 && a < 6.01 && t > -7.01 && t < 6.01, `${a}, ${t} moved`);
-    // What comes forward is the foot of the wall alone, under the falling water.
-    if (now > t + 0.01) assert.ok(before[i + 1] - SEA.level < 3.7, "only the wall's foot");
+    // What comes forward is the foot of the wall under the falling water, and the two flat ends of the block
+    // beside it, clear of every drop.
+    const h = before[i + 1] - SEA.level;
+    if (now > t + 0.01)
+      assert.ok(h < 3.7 || (a < -3.9 && h > 7.9 && h < 12.8), `${a}, ${t}, ${h} came forward`);
   }
   undo();
   assert.deepEqual(array, before);
@@ -403,6 +415,20 @@ test("the stone reads the water's level from the bay's own square", () => {
     0,
     "the page's own swell until the water stands",
   );
+});
+
+test("Over the fault alone the river has its own bed, in the frame its banks are cut to", () => {
+  for (const key of ["start", "size", "lip", "turn", "height", "steep", "drift"])
+    assert.deepEqual(FAULT[key], COAST_RIVER[key], key);
+  const sea = createSea({ lib, clock: { uniform: { value: 0 }, tick() {} } }),
+    code = plainFragment(filmSeaParts(sea.material.fragmentShader), { foot: { x: 0, z: 0 } }),
+    branch = code.indexOf("if(coastClouds>.5){");
+  // Its own reads all lie inside its branch, and the other shots' river outside it.
+  assert.ok(branch > 0);
+  assert.equal(code.split("faultBed(").length - 1, 2);
+  assert.ok(code.indexOf("faultBed(faultUv") > branch);
+  assert.ok(code.includes("if(pic>0.&&coastClouds<=.5)"));
+  assert.ok(FAULT_BAKE.rFault.includes(`ivec2(0,${FAULT.maps.rFault[1]})`));
 });
 
 test("the river's banks keep their stone while the cliff paints no water of its own", () => {

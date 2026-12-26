@@ -49,9 +49,16 @@ export const FALLS_FILM = Object.freeze({
 // The coast's stone leaves the whole lip and the whole landing free but for a few points at the lip's two
 // ends. While the film's falls stand, those points of the cliff move back along the flow (half a foot at
 // most), keeping their own light. And the foot of the wall behind the pool, which met the water in one
-// straight line, stands out in lumps (2.1 ft at most). No other point moves. sea: the still sea's height in
+// straight line, stands out in lumps (2.1 ft at most). The block beside the fall was cut off flat at both its
+// ends: those stand out unevenly too, one into the slit on its right. No other point moves. sea: the still sea's height in
 // the mesh. Worked out in steps, ahead of the cut that shows it (film-water.js paced()); returns the way to
 // move them, which returns the way to put them back.
+// Each end of that block: where it is cut (z), where it is its own shape again, how far and which way it
+// may stand out (ft), from which height over the sea to which, and its own roughness.
+const BLOCK_ENDS = [
+  [74.89, 74.2, 0.85, 8.7, 12.7, 3],
+  [71.9, 72.6, -0.8, 8, 12.4, 11],
+];
 export function* setBackSteps(geometry, sea) {
   const { position } = geometry.attributes,
     { array } = position,
@@ -104,6 +111,17 @@ export function* setBackSteps(geometry, sea) {
         nz = Math.fround(nz - back * FORM.along[1]);
       }
     }
+    for (const [cut, inner, out, low, high, seed] of BLOCK_ENDS) {
+      if (x < 79 || x > 81 || h < low || h > high || (z - inner) * (cut - z + 0.12 * out) <= 0)
+        continue;
+      const end =
+          ease(0, 1, (z - inner) / (cut - inner)) *
+          ease(low, low + 0.5, h) *
+          (1 - ease(high - 0.4, high, h)),
+        rough = (k) => 0.62 * lumps(h * 1.15 + k, x * 0.9) + 0.38 * lumps(h * 3.4, x * 2.3 + k);
+      nz = Math.fround(nz + out * end * (0.08 + 0.85 * rough(seed)));
+      nx = Math.fround(nx + 0.55 * end * (rough(seed + 5) - 0.5));
+    }
     if (nx !== x || nz !== z) moved.push([i, x, z, nx, nz]);
   }
   const put = (from) => {
@@ -144,57 +162,80 @@ export const BLOCKS = Object.freeze({
       [2.9, 2.2, -1.3, 0.15, 0.22, 5],
     ].map((stone) => Object.freeze(stone)),
   ),
+  // Broken stone wedged in the slit beside the lip's block: copies of the small rock at the big stack's foot, a
+  // tenth of the other's points.
+  chips: Object.freeze({
+    from: Object.freeze([111.2, -13.4, 114.1]),
+    size: Object.freeze([1.9, 2.1, 1.7]),
+    stones: Object.freeze(
+      [
+        [-6.36, -6.2, 7.75, 0.8, 0.75, 0.9],
+        [-6.3, -6.25, 8.7, 0.95, 0.85, 3.3],
+        [-6.34, -6.15, 9.55, 0.72, 0.7, 5.2],
+        [-6.4, -6.3, 10.5, 0.6, 0.55, 2.2],
+        [-6.3, -6.2, 11.2, 0.5, 0.45, 4.1],
+      ].map((stone) => Object.freeze(stone)),
+    ),
+  }),
   // The stack stands in the open sun; these stand by the browner, wet cliff: their light's share.
   dim: Object.freeze([0.31, 0.29, 0.27]),
 });
+// The stones nearest the falling water stand wet and dark. The chips are too small for that stack's own light: theirs
+// is drawn here, a broken brown stone deep in the slit's shade.
+export const lipBlockGlsl = `{vec2 d=vW.xz-${vec(FORM.lip)};float a=dot(d,${vec(FORM.across)}),t=dot(d,${vec(FORM.along)});c*=1.-.55*smoothstep(-1.9,-2.6,a);
+if(t<-5.&&vW.y-vSeaY>5.){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,v)>0.)n=-n;vec2 q=vec2(vW.x+.7*vW.z,vW.y);float grain=.4*seaNoise(q*4.3+3.)+.3*seaNoise(q*11.)+.3*seaNoise(q*24.),crack=smoothstep(.03,.10,abs(seaNoise(q*2.7+9.)-.5));
+c=vec3(.43,.25,.145)*(.32+1.5*smoothstep(.28,.72,grain))*mix(.45,1.,crack)*(.30+.55*max(n.y,0.)+1.1*max(dot(n,seaKey),0.));}}`;
 // In steps (film-water.js paced()).
 export function* lipBlockSteps(rock, sea) {
   const { position, normal, uv } = rock.attributes,
     index = rock.index.array,
-    { from: low, size, stones } = BLOCKS,
-    inside = (i) =>
-      [position.getX(i), position.getY(i), position.getZ(i)].every(
-        (v, k) => v > low[k] && v < low[k] + size[k],
-      ),
-    place = new Map(),
-    face = [];
-  for (let i = 0; i < index.length; i += 3) {
-    if (i % 3000 === 0) yield;
-    const corners = [index[i], index[i + 1], index[i + 2]];
-    if (!corners.every(inside)) continue;
-    for (const k of corners) {
-      if (!place.has(k)) place.set(k, place.size);
-      face.push(place.get(k));
-    }
-  }
-  const count = place.size;
-  if (!count || count * stones.length > 65535) return null;
-  const [cx, , cz] = low.map((v, k) => v + size[k] / 2),
-    points = new Float32Array(count * stones.length * 3),
-    normals = new Float32Array(points.length),
-    uvs = new uv.array.constructor(count * stones.length * 2),
+    points = [],
+    normals = [],
+    uvs = [],
     faces = [];
-  for (const [n, [a, t, foot, across, up, turn]] of stones.entries()) {
-    const [cos, sin] = [Math.cos(turn), Math.sin(turn)],
-      turned = (x, z) => [x * cos + z * sin, z * cos - x * sin],
-      [ox, , oz] = toWorld(a, t, 0);
-    for (const [from, own] of place) {
-      if (own % 1000 === 0) yield;
-      const to = own + n * count,
-        [x, z] = turned((position.getX(from) - cx) * across, (position.getZ(from) - cz) * across),
-        [nx, nz] = turned(normal.getX(from) / across, normal.getZ(from) / across),
-        ny = normal.getY(from) / up,
-        long = Math.hypot(nx, ny, nz) || 1;
-      points.set([ox + x, sea + foot + (position.getY(from) - low[1]) * up, oz + z], to * 3);
-      normals.set([nx / long, ny / long, nz / long], to * 3);
-      uvs.set([uv.array[from * 2], uv.array[from * 2 + 1]], to * 2);
+  for (const { from: low, size, stones } of [BLOCKS, BLOCKS.chips]) {
+    const inside = (i) =>
+        [position.getX(i), position.getY(i), position.getZ(i)].every(
+          (v, k) => v > low[k] && v < low[k] + size[k],
+        ),
+      place = new Map(),
+      face = [];
+    for (let i = 0; i < index.length; i += 3) {
+      if (i % 3000 === 0) yield;
+      const corners = [index[i], index[i + 1], index[i + 2]];
+      if (!corners.every(inside)) continue;
+      for (const k of corners) {
+        if (!place.has(k)) place.set(k, place.size);
+        face.push(place.get(k));
+      }
     }
-    for (const k of face) faces.push(k + n * count);
+    const [cx, , cz] = low.map((v, k) => v + size[k] / 2);
+    for (const [a, t, foot, across, up, turn] of stones) {
+      const first = points.length / 3,
+        [cos, sin] = [Math.cos(turn), Math.sin(turn)],
+        turned = (x, z) => [x * cos + z * sin, z * cos - x * sin],
+        [ox, , oz] = toWorld(a, t, 0);
+      for (const [from, own] of place) {
+        if (own % 1000 === 0) yield;
+        const [x, z] = turned(
+            (position.getX(from) - cx) * across,
+            (position.getZ(from) - cz) * across,
+          ),
+          [nx, nz] = turned(normal.getX(from) / across, normal.getZ(from) / across),
+          ny = normal.getY(from) / up,
+          long = Math.hypot(nx, ny, nz) || 1;
+        points.push(ox + x, sea + foot + (position.getY(from) - low[1]) * up, oz + z);
+        normals.push(nx / long, ny / long, nz / long);
+        uvs.push(uv.array[from * 2], uv.array[from * 2 + 1]);
+      }
+      for (const k of face) faces.push(k + first);
+    }
   }
+  if (!points.length || points.length / 3 > 65535) return null;
   const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(points, 3));
-  geometry.setAttribute("normal", new BufferAttribute(normals, 3));
-  geometry.setAttribute("uv", new BufferAttribute(uvs, 2, uv.normalized));
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(points), 3));
+  geometry.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
+  geometry.setAttribute("uv", new BufferAttribute(new uv.array.constructor(uvs), 2, uv.normalized));
   geometry.setIndex(new BufferAttribute(new Uint16Array(faces), 1));
   return geometry;
 }

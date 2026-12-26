@@ -19,6 +19,7 @@ import {
   ZeroFactor,
 } from "three";
 
+import { faultGlsl, faultMain } from "./film-fault.js";
 import { RIVER_RIPPLES, riverGlsl, riverMain, WIND_LAYER, WIND_MAP } from "./film-river.js";
 
 // The film's river (part of ?film=water, built and landed by film-water.js): one skin laid over
@@ -215,14 +216,15 @@ const crossing = ([patch, tile, turn, strength], i) => {
   return `{vec4 x=mix(${at("c0")},${at("c1")},wn);float k=kc*${glsl(strength)};vc+=max(x.z-dot(x.xy,x.xy),0.)*k*k;gc+=x.xy*${mat(turn + RIVER_RIPPLES.turned[patch])}*k*${vec(tile.map((feet) => Math.sqrt(tile[0] * tile[1]) / feet))};}`;
 };
 
-export const plainFragment = ({ pars }, { foot }, shape = FILM_PLAIN) => {
+export const plainFragment = ({ pars, land = "" }, { foot }, shape = FILM_PLAIN) => {
   const turned = (a) => `mat2(${[Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)].map(glsl)})`;
   return `${pars}
 uniform sampler2D pSand,pStone;${WIND_MAP}
 uniform vec4 pLamp,pLampColor,pLip;uniform vec3 pFogColor;uniform vec2 pFog;
 varying vec3 vN,vShade;varying vec4 vRiver,vFlow;
 const vec2 FOOT=${vec([foot.x, foot.z])};
-${riverGlsl}// Slopes come back in the ground's own x and z whatever way a tile is turned.
+${riverGlsl}${faultGlsl()}${land}
+// Slopes come back in the ground's own x and z whatever way a tile is turned.
 vec4 sandAt(vec2 p,mat2 m,float size){vec4 s=texture2D(pSand,m*p/size);s.xy=((s.xy-.5)*${glsl(2 * STEEP[0])})*m;return s;}
 vec4 stoneAt(vec2 p,mat2 m,float size){vec4 s=texture2D(pStone,m*p/size);s.xy=((s.xy-.5)*${glsl(2 * STEEP[1])})*m;return s;}
 // The ground's own light: the page's strengths, without the coast's division by pi.
@@ -247,7 +249,9 @@ float low_=coastStudy*(1.-smoothstep(.2,.55,E.y)),day=smoothstep(.10,.22,seaKey.
 // one drawn, and where the eye is low. From there a river is dark, and shows the sky, not its bed.)
 vec2 rp=riverPlace();float pic=riverHas(rp)*step(abs(vRiver.y),7.)*step(.5,coastStudy)*smoothstep(.36,.46,E.y);if(vFlow.w<.5&&pic>0.&&textureLod(rForm,riverUv(rp),3.).r*2.2-1.45>.66)pic=0.;
 vec3 c=vec3(0.);float T=1.;
-if(pic>=1.){}else if(vFlow.w>.5){
+// (Over the fault looks down on it: there it has a bed of its own, film-fault.js.)
+if(coastClouds>.5)${faultMain()}
+else if(pic>=1.){}else if(vFlow.w>.5){
 // The river. Its water runs toward the falls: along (dn), across (ac).
 vec2 dn=-normalize(vFlow.xy+1e-6),ac=vec2(-dn.y,dn.x);float along=-vRiver.x,over_=vRiver.y;
 // Its edge: a thin sheet that runs out over the sand in tongues, never the ground's own bumps.
@@ -344,7 +348,9 @@ c=mirrored(Rs,mix(.45,.16,film));if(coastStudy>.5){float m=dot(c,vec3(.2126,.715
 {vec3 g=seaGGX(Ns,E,mix(.34,.17,film),.03)*(film+.2*damp);float gY=dot(g,vec3(.2126,.7152,.0722));c+=mix(g*.22*log(1.+gY/.5)/max(gY,1e-5),vec3(1.2,.98,.76)*.04*(1.-exp(-gY)),coastStudy)*(1.-.35*b);}
 T=1.-.62*damp-.12*film+.10*pebble*k1.w;
 }
-if(pic>0.)${riverMain}
+if(pic>0.&&coastClouds<=.5)${riverMain}
+// (The lip's right end lies in the falls' own spray: what shows past the water there is wet stone.)
+if(vFlow.w>1.5){float high_=smoothstep(.15,.2,seaKey.y)*(1.-coastClouds);T*=1.-.58*high_*smoothstep(.02,.12,vFlow.z+.08*(1.-vRiver.w))*(.75+.5*seaNoise(p*3.));}
 if(T>.996)discard;
 float keep=1.-T;
 {float f=smoothstep(pFog.x,pFog.y,L);c=mix(c,pFogColor*keep,f);}

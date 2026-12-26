@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { BufferAttribute, BufferGeometry, Object3D, Texture } from "three";
 import { packBlocks, packLight } from "../src/scene/film-pack.js";
 import {
+  chipBlock,
   createFilmRock,
   FILM_ROCK,
   filmRockFragment,
@@ -433,6 +434,53 @@ const picture = (width, height, at) => ({ width, height, at, close() {} }),
         out.set([...image.at(i, y + j), 255], (j * image.width + i) * 4);
     return out;
   };
+
+test("only the small block at the big stack's foot loses its corners, and it stands lower", () => {
+  const { at, reach, size } = FILM_ROCK.cube,
+    points = [];
+  for (let x = -2; x <= 2; x += 0.25)
+    for (let y = -2; y <= 3; y += 0.25)
+      for (let z = -2; z <= 2; z += 0.25) points.push(at[0] + x, at[1] + y, at[2] + z);
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(points), 3));
+  const before = geometry.attributes.position.array.slice();
+  chipBlock(geometry);
+  const { array } = geometry.attributes.position;
+  let moved = 0;
+  for (let i = 0; i < array.length; i += 3) {
+    const [x, y, z] = [0, 1, 2].map((k) => before[i + k] - at[k]);
+    if (Math.hypot(x, z) > reach + 1e-4 || before[i + 1] > FILM_ROCK.cube.low + 1e-4) {
+      assert.deepEqual([...array.slice(i, i + 3)], [...before.slice(i, i + 3)]);
+      continue;
+    }
+    moved++;
+    if (y > 0.5) assert.ok(array[i + 1] < before[i + 1], "its top is lower");
+  }
+  assert.ok(moved > 100);
+  // A corner comes in by more than a side does.
+  const drawn = (q) => {
+    const one = new BufferGeometry();
+    one.setAttribute(
+      "position",
+      new BufferAttribute(new Float32Array(q.map((v, k) => at[k] + v * size[k])), 3),
+    );
+    chipBlock(one);
+    return Math.hypot(...[0, 2].map((k) => (one.attributes.position.array[k] - at[k]) / size[k]));
+  };
+  assert.ok(drawn([1, 0, 1]) / Math.SQRT2 < drawn([1, 0, 0]));
+});
+
+test("the stacks take their tint Over the fault alone, at their own brightness", () => {
+  const code = filmRockFragment({ pars: "", weather: "" }),
+    line = code.split("\n").find((row) => row.startsWith("if(coastClouds>0.)c*="));
+  assert.ok(line);
+  const [shade, sun] = [...line.matchAll(/vec3\(([\d.]+),([\d.]+),([\d.]+)\)/g)].map((found) =>
+    found.slice(1).map(Number),
+  );
+  for (const tint of [shade, sun])
+    assert.ok(Math.abs(0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2] - 1) < 1e-3);
+  assert.ok(shade[2] > shade[0] && sun[2] < sun[0], "a cool shade and a golden sun");
+});
 
 test("a packed block keeps its ends and every texel within half a step", () => {
   const src = Uint8Array.from({ length: 64 }, (_, i) => (i * 73) % 256),

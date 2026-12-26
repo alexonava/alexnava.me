@@ -27,7 +27,7 @@ test("the film tree's file decodes to one whole tree at the page's height", asyn
       wait: async () => void slices++,
       now: () => (clock += 1),
     }),
-    { position, uv, share } = geometry.attributes;
+    { position, uv, share, face } = geometry.attributes;
   assert.ok(geometry.index.count / 3 <= 140000, `${geometry.index.count / 3} triangles`);
   assert.ok(geometry.index.count / 3 > 100000);
   assert.equal(uv.count, position.count);
@@ -78,6 +78,20 @@ test("the film tree's file decodes to one whole tree at the page's height", asyn
   const seen = new Uint8Array(position.count);
   for (const corner of geometry.index.array) seen[corner] = 1;
   assert.ok(seen.every(Boolean), "every point is used");
+  // Every point faces some way, and points at one place face the same way.
+  assert.equal(face.count, position.count);
+  assert.ok(face.normalized);
+  const ways = new Map();
+  let apart = 0;
+  for (let i = 0; i < position.count; i++) {
+    const way = [face.array[i * 4], face.array[i * 4 + 1], face.array[i * 4 + 2]],
+      place = [position.getX(i), position.getY(i), position.getZ(i)].join();
+    assert.ok(Math.abs(Math.hypot(...way) - 127) < 2 || Math.hypot(...way) === 0);
+    if (ways.has(place) && ways.get(place) !== way.join()) apart++;
+    ways.set(place, way.join());
+  }
+  assert.equal(apart, 0);
+  assert.ok(ways.size < position.count, "the pictures' seams share their places");
 });
 
 test("a damaged film tree file is refused, never drawn", async () => {
@@ -217,6 +231,38 @@ test("the film tree fetches a shot's pictures only as that shot comes near, and 
   film.dispose();
   film.dispose();
   assert.equal(own.children.length, 0);
+});
+
+test("a shot's front light falls on the film tree where the page's tree takes it, and in no other shot", async (t) => {
+  const { film, tree } = await rig(t),
+    fill = SHOTS.find((shot) => shot.name === "Close-up").fill;
+  film.near(["Portrait"]);
+  await until(() => film.shots.length === 1);
+  film.near(["Close-up"]);
+  await until(() => film.shots.length === 2);
+  const shown = () => {
+    let uniforms;
+    tree.root.traverse(
+      (part) => (uniforms = part.material?.uniforms?.uFront ? part.material.uniforms : uniforms),
+    );
+    return uniforms;
+  };
+  assert.ok(film.show("Close-up", tree, fill));
+  const { uFront, uFrontWay } = shown(),
+    way = uFrontWay.value;
+  assert.ok(uFront.value.x > 0.5 && uFront.value.z < uFront.value.x);
+  assert.ok(Math.abs(Math.hypot(way.x, way.y, way.z) - 1) < 1e-6);
+  assert.ok(Math.abs(way.x / way.z - fill.at[0] / fill.at[2]) < 1e-6, "the shot's own way");
+  film.show("Portrait", tree);
+  assert.equal(shown().uFront.value.length(), 0);
+  // Only the shots that have such a light ask for it.
+  for (const shot of SHOTS)
+    assert.equal(
+      Boolean(FILM_TREE_PICTURES[shot.name]?.front),
+      Boolean(shot.fill && FILM_TREE_PICTURES[shot.name]),
+      shot.name,
+    );
+  film.dispose();
 });
 
 test("the page's tree leaves the card once no shot needs it, and comes back for the walk", async (t) => {

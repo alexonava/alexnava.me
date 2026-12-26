@@ -29,6 +29,7 @@ import {
   ZeroFactor,
 } from "three";
 import { createBake, createSheet, shrinkLayers } from "./film-bake.js";
+import { FAULT, FAULT_BAKE } from "./film-fault.js";
 import { RIVER, RIVER_BAKE, WIND_LAYER, WIND_MAP } from "./film-river.js";
 import { createPlain, glsl, plainSteps, plainTiles, vec } from "./film-plain.js";
 import {
@@ -76,6 +77,7 @@ import {
   landingGlsl,
   landingLeap,
   BLOCKS,
+  lipBlockGlsl,
   lipBlockSteps,
   setBackSteps,
   wetStoneFragment,
@@ -187,6 +189,7 @@ export const FILM_WATER = Object.freeze({
     "splash",
     "river",
     "river-foam",
+    "fault",
     "burst",
     "drain",
   ]),
@@ -593,7 +596,7 @@ vec3 c=body*(1.-F)+refl+glit;
 // carries, what a crest spills out at sea, and what gathers where stone and falls beat it.
 float sf=0.,lift=max(C.z-A.x,0.)*in_;
 ${stone ? "filmTide=vec2(eta,lift);" : ""}
-${shore}
+${shore.replaceAll(/\bsn\b/g, "seNext")}
 // How far out from the nearest stack: the film stone's own field near it, the page's outline past its reach.
 // (The one runs into the other before that field ends: at its end it climbs a few feet within a hand, and drew a dark dashed ring in the foam.)
 float st=${stone ? "filmFrom<1e4?(se<50.?mix(se,filmFrom,smoothstep(3.,6.5,se)):filmFrom):se" : "se"};
@@ -736,6 +739,7 @@ const LOOK = {
   foam: { repeat: true },
   "beach-sand": { colour: true, mips: true },
   river: { colour: true },
+  fault: { colour: true },
   "beach-lay": { mips: true },
   "bay-sand": { mips: true },
 };
@@ -918,15 +922,19 @@ export function createWaterPasses(renderer, maps) {
       },
     });
   }
-  // The river's picture becomes three maps.
-  for (const [name, size] of Object.entries(maps.river ? RIVER.maps : {})) {
-    pairs[name] = target(...size, { type: UnsignedByteType, repeat: false });
-    draws.push({
-      into: pairs[name],
-      fragment: RIVER_BAKE[name],
-      uniforms: { wTile: { value: maps.river } },
-    });
-  }
+  // The river's picture becomes three maps, its bed in Over the fault one.
+  for (const [picture, sizes, bakes] of [
+    [maps.river, RIVER.maps, RIVER_BAKE],
+    [maps.fault, FAULT.maps, FAULT_BAKE],
+  ])
+    for (const [name, size] of Object.entries(picture ? sizes : {})) {
+      pairs[name] = target(...size, { type: UnsignedByteType, repeat: false });
+      draws.push({
+        into: pairs[name],
+        fragment: bakes[name],
+        uniforms: { wTile: { value: picture } },
+      });
+    }
   const passes = [bay("trace", trace), ...winds, ...Object.values(live)];
   let last = null;
   return {
@@ -1165,7 +1173,7 @@ export function createFilmWater({
         bBay: { value: maps["bay-sand"] ?? null },
         bGrain: { value: passes.pairs?.["beach-grain"]?.texture ?? null },
         ...Object.fromEntries(
-          Object.keys(RIVER.maps).map((name) => [
+          Object.keys({ ...RIVER.maps, ...FAULT.maps }).map((name) => [
             name,
             { value: passes.pairs?.[name]?.texture ?? null },
           ]),
@@ -1256,7 +1264,7 @@ export function createFilmWater({
             .replace("filmTide=filmTideAt(vW.xz);", "filmTide=vec2(poolAt(vW.xz),.35);")
             .replace(
               "float hs=vW.y-vSeaY;",
-              `c*=vec3(${BLOCKS.dim.join()});c+=vec3(.104,.080,.062)*exp(-dot(c,vec3(.2126,.7152,.0722))/.05);$&`,
+              `c*=vec3(${BLOCKS.dim.join()});${lipBlockGlsl}c+=vec3(.104,.080,.062)*exp(-dot(c,vec3(.2126,.7152,.0722))/.05);$&`,
             ),
           extensions: { derivatives: true },
         }),
@@ -1491,6 +1499,7 @@ export function createFilmWater({
         for (const name of [
           "foam",
           "river",
+          "fault",
           "froth",
           "crest",
           "fronts",

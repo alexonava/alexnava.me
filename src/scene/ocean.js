@@ -702,6 +702,8 @@ export function filmSeaParts(fragment, sea = SEA, film = false) {
     pars: `${fragment.slice(0, main)}\n${flowNoiseGlsl("seaFlowD", "seaHash")}\n`,
     mirror: fragment.slice(mirror, mirrorEnd),
     shore: stacksSurfGlsl(STACKS, sea, film, false),
+    // What the evening's broken cloud lets through to the land about the river (film-fault.js).
+    land: landGlsl().replace("uniform float coastClouds,", "uniform float "),
     finish: fragment.slice(finish),
   };
 }

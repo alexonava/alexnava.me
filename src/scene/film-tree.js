@@ -60,9 +60,12 @@ export const FILM_TREE = Object.freeze({
 // the still's own exposure, trimmed
 // until the wood's tones in the page read as the still's; `flame`, the flame picture's top and colour.
 // Three fit it to the wet plain it stands on, and take no relief from the wood: `glow`, how many times
-// brighter the lantern burns there than in the render; `sun`, the plain's warmer sun on the lit wood
+// brighter the lantern burns there than in the render, by channel (its light on the roots is the page's own); `sun`, the plain's warmer sun on the lit wood
 // (a tint, at the wood's own brightness); `foot`, where the water stands (the page's height), how
 // far the wood drinks it, and how much darker it is there.
+// `front`: a shot's own front light (directed-shots.js `fill`, whose way it takes) falls on the page's tree but
+// was not in the render: how many times the wood's own light it adds where it strikes square, how far it
+// reaches round, and its tint on this wood.
 export const FILM_TREE_PICTURES = Object.freeze({
   Portrait: {
     file: "portrait",
@@ -80,7 +83,7 @@ export const FILM_TREE_PICTURES = Object.freeze({
     red: [0.2329, 0.68],
     blue: [0.0611, 0.5049],
     flame: [0.5257, 0.2071, 0.043],
-    glow: 4,
+    glow: [5.7, 6.4, 7],
     sun: [1.12, 1, 0.78],
     foot: [-6.23, 0.45, 0.45],
     // prettier-ignore
@@ -92,6 +95,7 @@ export const FILM_TREE_PICTURES = Object.freeze({
     red: [0.1892, 0.6291],
     blue: [0.1232, 0.5849],
     sun: [1.09, 1, 0.86],
+    front: [0.74, 0.3, [1.02, 1, 0.74]],
     // prettier-ignore
     lens: [0.009189946, 0.1303365, 1.070097, 0.555629, 0.6458555, -1.148199, 0.3014533, 1.291191, 0.6975996, 0.2176919, 0.3256049, 1.0],
   },
@@ -102,7 +106,7 @@ export const FILM_TREE_PICTURES = Object.freeze({
     blue: [0.0596, 0.5624],
     gain: 0.93,
     flame: [0.4151, 0.1611, 0.0338],
-    glow: 4,
+    glow: [6.5, 7.4, 8.3],
     sun: [1.1, 1, 0.82],
     foot: [-6.38, 0.5, 0.45],
     // prettier-ignore
@@ -207,9 +211,48 @@ function* unpack(raw, points, triangles, shots, unit) {
   geometry.setAttribute("position", new BufferAttribute(place, 3));
   geometry.setAttribute("uv", new BufferAttribute(uv, 2, true));
   geometry.setAttribute("share", new BufferAttribute(share, shots, true));
+  geometry.setAttribute("face", new BufferAttribute(yield* faces(place, index, unit), 4, true));
   geometry.setIndex(new BufferAttribute(index, 1));
   geometry.boundingSphere = new Sphere(new Vector3(...middle), Math.sqrt(reach));
   return geometry;
+}
+
+// Which way the wood faces, smooth over each place and across the seams of its pictures.
+function* faces(place, index, unit) {
+  const { step } = FILM_TREE,
+    count = place.length / 3,
+    first = new Uint32Array(count),
+    seen = new Map(),
+    sum = new Float32Array(place.length),
+    face = new Int8Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    // (Every coordinate is one of 65536 steps, so the three make one exact number.)
+    const [x, y, z] = [0, 1, 2].map((k) => Math.round(place[i * 3 + k] / unit) + 32768),
+      key = (x * 65536 + y) * 65536 + z;
+    if (!seen.has(key)) seen.set(key, i);
+    first[i] = seen.get(key);
+    if (i % step === step - 1) yield;
+  }
+  for (let i = 0; i < index.length; i += 3) {
+    const [a, b, c] = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3],
+      ux = place[b] - place[a],
+      uy = place[b + 1] - place[a + 1],
+      uz = place[b + 2] - place[a + 2],
+      vx = place[c] - place[a],
+      vy = place[c + 1] - place[a + 1],
+      vz = place[c + 2] - place[a + 2],
+      way = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    for (let k = 0; k < 3; k++)
+      for (let axis = 0; axis < 3; axis++) sum[first[index[i + k]] * 3 + axis] += way[axis];
+    if (i % (step * 3) === 0) yield;
+  }
+  for (let i = 0; i < count; i++) {
+    const at = first[i] * 3,
+      long = Math.hypot(sum[at], sum[at + 1], sum[at + 2]) || 1;
+    for (let k = 0; k < 3; k++) face[i * 4 + k] = Math.round((sum[at + k] / long) * 127);
+    if (i % step === step - 1) yield;
+  }
+  return face;
 }
 
 const f4 = (v) => v.toFixed(4);
@@ -235,9 +278,12 @@ attribute vec4 share;
 uniform vec4 uShot;
 uniform vec4 uLens[3];
 uniform vec4 babelBreeze;
+attribute vec4 face;
 varying float vHeight;
+varying vec3 vFace;
 #include <common>
 void main(){
+vFace=mat3(modelMatrix)*face.xyz;
 vUv=uv;
 vec4 rest=vec4(position,1.);
 vHeight=(modelMatrix*rest).y;
@@ -254,7 +300,9 @@ varying float vShare;
 uniform sampler2D tLight,tHue,tFlame,tStill,tStillHue,tStillFlame;
 uniform vec4 uHue;
 uniform float uTop;
-uniform vec3 uFlame,uSun,uFoot;
+uniform vec3 uFlame,uSun,uFoot,uFront;
+uniform vec4 uFrontWay;
+varying vec3 vFace;
 varying float vHeight;
 #include <common>
 ${filmRetoneGLSL(tone)}
@@ -264,6 +312,7 @@ float s=smoothstep(0.,1.,vShare),y=mix(texture2D(tLight,vUv).r,texture2D(tStill,
 vec2 h=uHue.xz+uHue.yw*mix(texture2D(tHue,vUv).rg,texture2D(tStillHue,at).rg,s);
 vec3 hue=vec3(h.x,1.-h.x-h.y,h.y),light=hue*(uTop*y*y/dot(hue,vec3(.2126,.7152,.0722)));
 light*=mix(vec3(1.),uSun,smoothstep(.2,.6,y));
+light*=1.+uFront*smoothstep(-uFrontWay.w,1.,dot(normalize(vFace),uFrontWay.xyz));
 #ifdef FLAME
 float f=mix(texture2D(tFlame,vUv).r,texture2D(tStillFlame,at).r,s);
 light+=uFlame*(f*f);
@@ -290,6 +339,8 @@ function material(flame, lib) {
       uFlame: { value: new Vector3() },
       uSun: { value: new Vector3(1, 1, 1) },
       uFoot: { value: new Vector3(0, 1, 0) },
+      uFront: { value: new Vector3() },
+      uFrontWay: { value: new Vector4(0, 1, 0, 0) },
       uBaked: { value: new Vector3() },
     },
     vertexShader: vertex(lib.sway),
@@ -497,7 +548,7 @@ export function createFilmTree({
           .finally(() => pending.delete(shot));
       }
     },
-    show(shot, tree) {
+    show(shot, tree, fill = null) {
       const own = tree?.root.getObjectByName("meshy-tree") ?? null,
         set = own && mesh && !gone() ? sets[shot] : null;
       if (host && host !== own) {
@@ -517,7 +568,8 @@ export function createFilmTree({
       const numbers = FILM_TREE_PICTURES[shot],
         chosen = materials[set.glow ? 1 : 0],
         u = chosen.uniforms,
-        { red, blue, top, lens, gain = 1, flame, glow = 1, sun, foot = [0, 1, 0] } = numbers,
+        { red, blue, top, lens, gain = 1, flame, glow, sun, foot = [0, 1, 0], front } = numbers,
+        way = front && fill?.at,
         [exposure, contrast, mid] = FILM_TREE.tone;
       u.tLight.value = set.light;
       u.tHue.value = set.hue;
@@ -535,9 +587,16 @@ export function createFilmTree({
       u.uTop.value = top;
       u.uSun.value.fromArray(luminance(sun));
       u.uFoot.value.fromArray(foot);
+      u.uFront.value
+        .fromArray(way ? luminance(front[2]) : [0, 0, 0])
+        .multiplyScalar(front?.[0] ?? 0);
+      if (way) {
+        const long = Math.hypot(...way);
+        u.uFrontWay.value.set(...way.map((v) => v / long), front[1]);
+      }
       u.uBaked.value.set(lib.exposure * exposure * gain, contrast, mid);
       mesh.material = chosen;
-      mesh.userData.flame = flame?.map((v) => v * glow) ?? null;
+      mesh.userData.flame = flame?.map((v, k) => v * glow[k]) ?? null;
       const changed = current === null;
       current = shot;
       mesh.visible = true;

@@ -59,6 +59,25 @@ export const FILM_ROCK = Object.freeze({
   // The smaller of them, before the other (x, z, radius), spared nothing: it stands in shade by this
   // much, wet to its top, under the thin line of sun its upper edge catches.
   second: Object.freeze([112.2, 114.9, 1.3, 0.25]),
+  // Over the fault alone, beside the cliff's violet shade: a tint for the stone's shade and one for what the
+  // sun strikes (each keeps its luminance), and the light between which one passes into the other.
+  over: Object.freeze(
+    [
+      [0.92, 1, 1.45],
+      [1.09, 0.985, 0.8],
+      [0.17, 0.42],
+    ].map(Object.freeze),
+  ),
+  // Its piece of the mesh (feet in the mesh): its middle, how far its points lie from it and under what height,
+  // its half size, how much of a ball it becomes, and what is left of its height.
+  cube: Object.freeze({
+    at: Object.freeze([112.15, -12.35, 114.95]),
+    reach: 1.1,
+    low: -11.4,
+    size: Object.freeze([0.75, 0.85, 0.65]),
+    round: 0.85,
+    rise: 0.5,
+  }),
   // The maps are read a little sharper than their footprint on the face, and a little
   // softer where it turns edge-on, so the sunlit crests never sparkle.
   sharpen: Object.freeze([0.4, -0.5]),
@@ -116,6 +135,7 @@ function* unpack(raw, points, faces, box) {
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(position, 3));
+  chipBlock(geometry);
   geometry.setAttribute(
     "normal",
     new BufferAttribute(yield* placeNormals(position, index), 3, true),
@@ -166,7 +186,29 @@ function* placeNormals(position, index) {
 
 const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(+value.toFixed(5))),
   vec2 = ([x, z]) => `vec2(${glsl(x)},${glsl(z)})`,
-  vec = (values) => `vec3(${values.map(glsl).join(",")})`;
+  vec = (values) => `vec3(${values.map(glsl).join(",")})`,
+  // A tint that leaves the luminance of white as it is.
+  even = ([r, g, b]) => vec([r, g, b].map((v) => v / (0.2126 * r + 0.7152 * g + 0.0722 * b)));
+
+// That smaller block was cut as a cube. Its corners are knocked off and half of it lies lower in the water: only
+// its own points move, a piece of the mesh for itself.
+export function chipBlock({ attributes: { position } }) {
+  const { at, reach, low, size, round, rise } = FILM_ROCK.cube,
+    { array } = position;
+  for (let i = 0; i < array.length; i += 3) {
+    if (Math.hypot(array[i] - at[0], array[i + 2] - at[2]) > reach || array[i + 1] > low) continue;
+    const q = [0, 1, 2].map((k) => (array[i + k] - at[k]) / size[k]),
+      long = Math.hypot(...q) || 1,
+      turn = Math.atan2(q[2], q[0]),
+      // From the cube's own reach that way to a ball's, no two sides of it alike.
+      ball = Math.max(...q.map(Math.abs)) / long,
+      uneven = 1 + 0.13 * Math.sin(2 * turn + 0.6) + 0.09 * Math.sin(5 * turn + 3 * q[1]),
+      k = (1 + (ball - 1) * round) * uneven;
+    array[i] = at[0] + q[0] * k * size[0];
+    array[i + 1] = at[1] + (q[1] > 0 ? q[1] * k * rise + 0.14 * q[0] : q[1]) * size[1];
+    array[i + 2] = at[2] + q[2] * k * size[2];
+  }
+}
 
 // pars: the page's text guard, mist, noise, coast and swell GLSL (ocean.js lends
 // them, so this chunk restates none); weather: the bay shots' mist at a point.
@@ -175,7 +217,7 @@ export function filmRockFragment({ pars, weather, limit = "" }) {
     FILM_ROCK;
   return `#define SEA_PI 3.1415927
 uniform sampler2D filmLight, filmCoastHue, filmDayHue;
-uniform float seaTime;
+uniform float seaTime, coastClouds;
 uniform vec4 uMist, babelFlash;
 uniform mat4 projectionMatrix;
 varying vec3 vW, vN;
@@ -207,6 +249,7 @@ float damp=${glsl(band[0])}+${glsl(band[1])}*(.5*seaNoise(vec2(vW.x*.7-vW.z*.6,v
 // thin skin, drying upward.)
 damp=mix(damp*block,stood+.7*damp,tidal);
 c*=1.-mix(${glsl(band[2])},${glsl(band[3])},day)*(1.-.45*tidal)*(1.-smoothstep(damp-.04-.7*tidal,damp+.05+.2*tidal,hs))*(1.-.55*max(smoothstep(.35,.9,normalize(vN).y),smoothstep(.25,.9,dot(c,vec3(.2126,.7152,.0722)))));}
+if(coastClouds>0.)c*=mix(vec3(1.),mix(${even(FILM_ROCK.over[0])},${even(FILM_ROCK.over[1])},smoothstep(${FILM_ROCK.over[2].map(glsl).join(",")},dot(c,vec3(.2126,.7152,.0722)))),coastClouds);
 c*=1.+babelFlash.x*(1.-b)*2.5;
 if(day<.5){
 // The target's grade, then its air: both from the light the picture was made in.

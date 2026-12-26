@@ -1100,7 +1100,8 @@ const GROUND_WAIT_S = 6;
       // In the walk no lens is a shot's, so the page's own tree does.
       function showFilmTree(shot) {
         filmTreeShot = shot;
-        if (filmTree?.show(shot, treeArchitecture)) rendering.invalidateShadows();
+        if (filmTree?.show(shot, treeArchitecture, cinematic.shot?.fill))
+          rendering.invalidateShadows();
         plainGround.plainMirror.value = filmTree?.mirror ?? plainMirror;
       }
       const architectureAssets = createArchitectureAssetController({
