@@ -11,6 +11,7 @@ export function normalizeSceneSubsystem(source = {}) {
     applyQuality: asHook(subsystem, "applyQuality"),
     dispose: asHook(subsystem, "dispose"),
     resize: asHook(subsystem, "resize"),
+    setPixelRatio: asHook(subsystem, "setPixelRatio"),
     update: asHook(subsystem, "update"),
   };
 }
@@ -83,6 +84,9 @@ export function createSceneSubsystemRegistry(initialSubsystems = []) {
     register,
     resize(...args) {
       return invoke("resize", ...args);
+    },
+    setPixelRatio(...args) {
+      return invoke("setPixelRatio", ...args);
     },
     update(...args) {
       return invoke("update", ...args);

@@ -149,7 +149,8 @@ export function createFilmScene({
               lib,
               () => disposed,
             );
-            if (disposed) return;
+            // Let go while it waited to settle: the shore is nobody else's to free.
+            if (disposed) return shore?.parts.forEach((part) => part.dispose());
             settled = settleRoots?.(terrain, ground, rendering, groundHeight, invalidate, tour, {
               ...lib,
               shore,

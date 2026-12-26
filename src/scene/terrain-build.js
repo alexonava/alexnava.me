@@ -4547,9 +4547,11 @@ export function* shoreSteps(terrain, ground, rendering, groundHeight, lib) {
     parts = [],
     shore = { coastRock, falls: null, parts };
   if (!lib || !rendering?.homeScene || !ground.parent) return shore;
-  const clock = dripClock(SEA_TIME, motionHeld(), () => coastPace(lib.COAST_MOOD)),
+  let falls, whole;
+  try {
     // The river pours off the cliff where it meets the fault (ocean.js riverFalls()).
-    drop = riverFalls(RIVER_LINE),
+    const clock = dripClock(SEA_TIME, motionHeld(), () => coastPace(lib.COAST_MOOD)),
+      drop = riverFalls(RIVER_LINE);
     falls =
       drop &&
       (yield* fallsSteps({
@@ -4563,18 +4565,27 @@ export function* shoreSteps(terrain, ground, rendering, groundHeight, lib) {
         scan: coastRock,
         terrain,
       }));
-  yield;
-  parts.push(createSea({ lib, clock, rendering, plunge: falls?.plunge, sheet: falls?.sheet }));
-  yield;
-  parts.push(createCliff({ lib, clock, rendering, groundMaterial: ground.material, drop }));
-  if (falls) parts.push((shore.falls = falls));
-  // Settling the ground (settleRoots()) is a step of its own.
-  yield;
-  return shore;
+    yield;
+    parts.push(createSea({ lib, clock, rendering, plunge: falls?.plunge, sheet: falls?.sheet }));
+    yield;
+    parts.push(createCliff({ lib, clock, rendering, groundMaterial: ground.material, drop }));
+    if (falls) parts.push((shore.falls = falls));
+    // Settling the ground (settleRoots()) is a step of its own.
+    yield;
+    whole = true;
+    return shore;
+  } finally {
+    // Let go part way, what stands is freed.
+    if (!whole) for (const part of new Set([...parts, falls])) part?.dispose();
+  }
 }
 // The same in the page's own slices, for a page that shows must not wait for it all at once; nothing once cancelled.
+// A hidden opening waits for the whole of it, and slices only make that longer (over 200 ms on a slow laptop): it
+// leaves the shore to settleRoots(), which builds it in one go.
 export const prepareShore = (terrain, ground, rendering, groundHeight, lib, cancelled) =>
-  inPageSlices(shoreSteps(terrain, ground, rendering, groundHeight, lib), rendering, cancelled);
+  openingHidden(rendering)
+    ? null
+    : inPageSlices(shoreSteps(terrain, ground, rendering, groundHeight, lib), rendering, cancelled);
 
 // Prepare the film terrain's tufts, shore and shading, then land them together
 // over film-scene.js's borrowed geometry. The returned sampler's ready promise
@@ -6112,13 +6123,14 @@ function inSlices(
   );
 }
 
+const openingHidden = (rendering) =>
+  rendering.openingPreparing === true &&
+  !rendering.renderer?.domElement?.parentNode?.classList?.contains("is-ready");
 // A build for the scene's ground: at full pace for a hidden opening that waits on it and
 // under the canvas's fade-in, in idle time else.
 function inPageSlices(steps, rendering, cancelled) {
   const fade = fading(rendering, false),
-    opening = () =>
-      rendering.openingPreparing === true &&
-      !rendering.renderer?.domElement?.parentNode?.classList?.contains("is-ready");
+    opening = () => openingHidden(rendering);
   return inSlices(
     steps,
     () => opening() || fade(),

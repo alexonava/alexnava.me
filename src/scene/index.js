@@ -350,7 +350,7 @@ const GROUND_WAIT_S = 6;
             queueTourShot(cinematic, subject, angle, () =>
               runtimeDisposed
                 ? null
-                : [viewport.width, viewport.height, cameraTour?.transition ?? TOUR_IDLE],
+                : [viewport.width, viewport.height, cameraTour?.transition ?? TOUR_IDLE, tourCutIn],
             ),
           )
           .catch(() => {});
@@ -394,12 +394,18 @@ const GROUND_WAIT_S = 6;
         const cap = Math.min(maximum, state.profile.anisotropy.max);
         return Math.max(1, Math.min(renderer.capabilities.getMaxAnisotropy(), cap));
       }
-      function applyActiveQualityProfile(profile, reason = "runtime") {
+      // A new canvas size waits until the card has drawn all it was given, 20 to 60 ms on a slow
+      // laptop, so on a `cut`, which also lands the ground and draws the new shot, the canvas
+      // keeps its size and takes the new one a frame later, under the kept frame still.
+      let ratioDue = 0;
+      function applyActiveQualityProfile(profile, reason = "runtime", cut = false) {
         state.profile = profile;
-        const pixelRatio = Math.min(
-          window.devicePixelRatio || 1,
-          qualityState.resolveDprCap(state.profile),
-        );
+        const due = Math.min(
+            window.devicePixelRatio || 1,
+            qualityState.resolveDprCap(state.profile),
+          ),
+          pixelRatio = cut ? renderer.getPixelRatio() : due;
+        ratioDue = pixelRatio === due ? 0 : due;
         // Built and loaded content follows the pinned asset tier (context).
         subsystemRegistry.applyQuality(state.profile, { pixelRatio, assetTier });
         if (reason === "adaptive" && !canvasShown) retireOpening();
@@ -1437,7 +1443,12 @@ const GROUND_WAIT_S = 6;
           shotProfile = shotLevels.enter(shotKey, { nowMs, profile: state.profile });
         }
         const adaptiveProfile = shotProfile ?? queuedProfile;
-        if (adaptiveProfile) applyActiveQualityProfile(adaptiveProfile, "adaptive");
+        if (adaptiveProfile) applyActiveQualityProfile(adaptiveProfile, "adaptive", transition.cut);
+        else if (ratioDue) {
+          subsystemRegistry.setPixelRatio(ratioDue);
+          updateSceneDebug({ pixelRatio: ratioDue });
+          ratioDue = 0;
+        }
         // The lantern hangs on a cut, or while the watch hides everything that stands on the
         // ground: its programs then link, and the next shot fits it, well before that shot's
         // cut, which would otherwise do both on its own frame.
@@ -1455,7 +1466,8 @@ const GROUND_WAIT_S = 6;
         }
         // The capture, cut and first dissolve frames carry one-off work, not load.
         // A frame samples the interval before it, so this frame's sample (above)
-        // predates the capture; the next three cover capture, cut and dissolve.
+        // predates the capture; the next three cover capture, cut and dissolve, with the
+        // canvas's new size (applyActiveQualityProfile()).
         if (transition.capture) qualityState.skipSamples?.(3);
         rendering.postprocessPipeline.setTransition?.(transition);
         const cameraProfile = compositionState.profile.camera;

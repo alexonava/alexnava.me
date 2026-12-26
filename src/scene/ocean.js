@@ -1342,12 +1342,14 @@ gl_FragColor=vec4(c,cover);
 }
 
 // Each point's distance in from the fault (coastDistance()), for the seam with the plain.
-function withSeam(geometry) {
+export function* seamSteps(geometry) {
   const p = geometry.attributes.position,
     seam = new Float32Array(p.count);
-  for (let i = 0; i < p.count; i++) seam[i] = coastDistance(p.getX(i), p.getZ(i));
+  for (let i = 0; i < p.count; i++) {
+    if (i % 256 === 255) yield;
+    seam[i] = coastDistance(p.getX(i), p.getZ(i));
+  }
   geometry.setAttribute("seam", new BufferAttribute(seam, 1));
-  return geometry;
 }
 
 // The cliffs for a scene, beside the sea: their mesh (in the estate's frame,
@@ -1406,7 +1408,9 @@ vSlateClip=gl_Position;
   const update = lighting(rendering, material, uniforms);
   // The stacks, the cliff and its shelf are one mesh (coast-rock.js); a stub
   // holds its place, and links its program, until the stone is here.
-  const mesh = new Mesh(withSeam(coastRockStub()), material);
+  const stub = coastRockStub();
+  drain(seamSteps(stub));
+  const mesh = new Mesh(stub, material);
   // After the ground, which shows through the shelf's inland edge.
   mesh.renderOrder = 0.1;
   mesh.name = "estate-cliff";
@@ -1416,9 +1420,12 @@ vSlateClip=gl_Position;
   const rock = createCoastRock({
     tier,
     renderer: rendering?.renderer,
-    apply({ geometry, maps }) {
+    // The stone's seam, 20 ms of a slow laptop's cut, is worked out while it waits for that cut.
+    prepare: (stone) => (stone.seam = seamSteps(stone.geometry)),
+    apply({ geometry, maps, seam }) {
+      drain(seam);
       mesh.geometry.dispose();
-      mesh.geometry = withSeam(geometry);
+      mesh.geometry = geometry;
       uniforms.rockOn.value = 1;
       uniforms.rockCoast.value = maps.coast;
       uniforms.rockCoastHue.value = maps.coastHue;

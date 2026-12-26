@@ -198,7 +198,7 @@ function createCoastMaterial({
             texture.anisotropy = anisotropy;
             texture.needsUpdate = true;
             cached = { texture, image };
-            void stage(renderer, [texture], () => cached?.texture === texture);
+            stage(renderer, [texture], () => cached?.texture === texture).catch(() => {});
           } catch {
             texture?.dispose();
             image?.close?.();

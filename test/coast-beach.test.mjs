@@ -466,3 +466,50 @@ test("the coast's pictures go to the card one an idle moment while they wait for
   for (const make of ["createCoastRock", "createCoastDetail", "createCoastAlbedo"])
     assert.match(ocean, new RegExp(`${make}\\(\\{[^}]*?renderer: rendering\\?\\.renderer,`));
 });
+
+test("water that lands before its idle moment has nothing prepared after it, and a failed piece is left to the cut", async () => {
+  const idles = [],
+    previous = globalThis.requestIdleCallback;
+  globalThis.requestIdleCallback = (task) => idles.push(task);
+  const run = async () => {
+    while (idles.length) {
+      idles.shift()();
+      await settle();
+    }
+  };
+  try {
+    for (const early of [true, false]) {
+      let prepared = 0,
+        applied = 0;
+      const sent = [],
+        water = createCoastWater({
+          renderer: {
+            initTexture(map) {
+              sent.push(map.name);
+              throw new Error("lost");
+            },
+          },
+          prepare() {
+            prepared++;
+            if (!early) throw new Error("no memory");
+          },
+          apply: () => applied++,
+          load: async () => ({ maps: { sand: { name: "sand" } }, dispose() {} }),
+        });
+      water.setActive(true);
+      water.take({ revealed: true });
+      await settle();
+      if (early) assert.equal(water.take({ cut: true }), true);
+      // A rejection left unhandled here fails the run.
+      await run();
+      assert.equal(prepared, early ? 0 : 1);
+      assert.deepEqual(sent, early ? ["sand"] : []);
+      if (!early) assert.equal(water.take({ cut: true }), true, "it still lands");
+      assert.equal(applied, 1);
+      water.dispose();
+    }
+  } finally {
+    if (previous) globalThis.requestIdleCallback = previous;
+    else delete globalThis.requestIdleCallback;
+  }
+});

@@ -866,6 +866,9 @@ test("scene subsystem registry invokes in order and disposes once in reverse ord
       applyQuality() {
         calls.push("quality-a");
       },
+      setPixelRatio(ratio) {
+        calls.push(`ratio-a ${ratio}`);
+      },
       dispose() {
         calls.push("dispose-a");
       },
@@ -889,6 +892,8 @@ test("scene subsystem registry invokes in order and disposes once in reverse ord
   registry.update();
   registry.resize();
   registry.applyQuality();
+  // Only what draws in device pixels has the hook.
+  registry.setPixelRatio(1.25);
   assert.deepEqual(calls, [
     "update-a",
     "update-b",
@@ -896,6 +901,7 @@ test("scene subsystem registry invokes in order and disposes once in reverse ord
     "resize-b",
     "quality-a",
     "quality-b",
+    "ratio-a 1.25",
   ]);
 
   assert.equal(registry.dispose(), true);
@@ -1074,6 +1080,10 @@ test("scene rendering owns quality, sizing, rendering, and disposal lifecycle", 
   rendering.applyQuality(profile, { pixelRatio: 1.5 });
   assert.equal(rendererRatio, 1.5);
   assert.equal(composerRatio, rendererRatio, "composer targets follow the canvas pixel ratio");
+  // The size alone, for the frame after a cut's step (index.js).
+  rendering.setPixelRatio(1.25);
+  assert.deepEqual([rendererRatio, composerRatio], [1.25, 1.25]);
+  rendering.setPixelRatio(1.5);
   assert.equal(
     calls.some((entry) => entry[0] === "postprocessSize"),
     false,

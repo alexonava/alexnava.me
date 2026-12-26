@@ -18,7 +18,9 @@ function aheadRig({ render = () => {} } = {}) {
   const scene = new Scene(),
     camera = new PerspectiveCamera(),
     screen = {},
-    draws = [];
+    draws = [],
+    // Targets the card holds: a draw allocates one, and only dispose() gives it back.
+    held = new Set();
   let target = screen;
   const renderer = {
     autoClear: true,
@@ -40,6 +42,8 @@ function aheadRig({ render = () => {} } = {}) {
         }
       });
       draws.push(seen);
+      held.add(target);
+      target.addEventListener?.("dispose", ({ target: freed }) => held.delete(freed));
       render(seen);
     },
   };
@@ -49,6 +53,7 @@ function aheadRig({ render = () => {} } = {}) {
     camera,
     renderer,
     draws,
+    held,
     screen,
     rendering: {
       renderer,
@@ -58,6 +63,7 @@ function aheadRig({ render = () => {} } = {}) {
     },
     atRest() {
       assert.equal(target, screen);
+      assert.equal(held.size, 0, "its few pixels are freed");
       assert.equal(scene.background, "sky");
       assert.ok(renderer.autoClear && renderer.shadowMap.autoUpdate && renderer.info.autoReset);
       assert.equal(renderer.shadowMap.needsUpdate, true, "the shadow still waits for its frame");

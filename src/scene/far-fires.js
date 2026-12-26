@@ -553,10 +553,13 @@ export function createFarFires({
     applyQuality(next = {}, { pixelRatio = uniforms.uPixelRatio.value } = {}) {
       if (disposed) return false;
       tier = next.tier ?? tier;
-      uniforms.uPixelRatio.value = Math.max(0.5, pixelRatio);
-      uniforms.uHeight.value = cssHeight * uniforms.uPixelRatio.value;
+      controller.setPixelRatio(pixelRatio);
       applyTier();
       return true;
+    },
+    setPixelRatio(pixelRatio) {
+      uniforms.uPixelRatio.value = Math.max(0.5, pixelRatio);
+      uniforms.uHeight.value = cssHeight * uniforms.uPixelRatio.value;
     },
     resize({ height = cssHeight } = {}) {
       if (disposed) return false;

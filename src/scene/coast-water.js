@@ -343,9 +343,11 @@ export function createCoastWater({
           owned = water;
           // What the cut would have to make or send is ready before it, a piece an idle moment.
           const waits = () => owned === water;
-          void idle()
+          idle()
             .then(() => waits() && !landed && prepare?.(water))
-            .then(() => stage(renderer, Object.values(water.maps ?? {}), waits));
+            .then(() => stage(renderer, Object.values(water.maps ?? {}), waits))
+            // What failed here the cut makes or sends itself.
+            .catch(() => {});
         },
         (error) => {
           globalThis.BabelSite?.sceneDebug && console.warn("coast water", error);

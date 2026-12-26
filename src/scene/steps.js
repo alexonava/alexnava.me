@@ -7,6 +7,18 @@ export function drain(steps) {
   }
 }
 
+// The same a slice of 4 ms an idle moment. `live` false leaves the rest to whoever still needs it
+// (drain()).
+export async function unhurried(steps, live) {
+  for (;;) {
+    await idle();
+    if (!live()) return;
+    const until = performance.now() + 4;
+    do if (steps.next().done) return;
+    while (performance.now() < until);
+  }
+}
+
 // Pictures that wait for a cut go to the card beforehand, one an idle moment, so the cut that
 // first shows them does not take them all in one frame. `live` false ends it.
 export async function stage(renderer, maps, live) {

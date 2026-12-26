@@ -1615,3 +1615,76 @@ test("a rejected lazy camera helper settles as unavailable without retrying fore
   assert.equal(context.controller.prepare("tree", 0, 1440, 900), "unavailable");
   assert.equal(requests, 1);
 });
+
+test("with no idle moment at all the next shot is fitted before its cut, the very fit the cut would make", async () => {
+  await loadPreparationTasks();
+  const { queueTourShot } = await import("../src/scene/preparation-tasks.js"),
+    transition = { capture: false, progress: 1 },
+    pose = (f) => [
+      f.camera.position.toArray(),
+      f.camera.quaternion.toArray(),
+      f.camera.fov,
+      [...f.camera.projectionMatrix.elements],
+      f.fog.near,
+      f.fog.far,
+      { ...f.controller.frame },
+    ];
+  // Frames only; the page's size, the shot asked for and the scene's end change part way.
+  for (const change of ["none", "size", "shot", "disposed"]) {
+    const f = terrainSetup(1440, 900),
+      cut = terrainSetup(1440, 900),
+      frames = [];
+    let size = [1440, 900],
+      angle = 1,
+      live = true;
+    const host = {
+        document: { hidden: false },
+        requestIdleCallback: () => 1,
+        requestAnimationFrame: (task) => frames.push(task),
+        cancelIdleCallback() {},
+        cancelAnimationFrame() {},
+      },
+      ask = () =>
+        queueTourShot(
+          f.controller,
+          "tree",
+          angle,
+          () => (live ? [...size, transition, 3] : null),
+          host,
+        );
+    try {
+      for (const fixture of [f, cut]) fixture.apply(1440, 900);
+      const shown = pose(f);
+      ask();
+      let count = 0;
+      for (; frames.length && count < 3000; count++) {
+        if (count === 3) {
+          assert.ok(frames.length, "still at work");
+          if (change === "size") size = [1280, 720];
+          if (change === "shot") {
+            angle = 2;
+            ask();
+          }
+          if (change === "disposed") live = false;
+        }
+        for (const task of frames.splice(0)) task();
+      }
+      assert.equal(frames.length, 0, change);
+      assert.deepEqual(pose(f), shown, "the shot on screen is untouched");
+      if (change === "disposed") {
+        assert.ok(count <= 5, `${count} frames after the scene's end`);
+        continue;
+      }
+      const before = { ...f.counts };
+      for (const fixture of [f, cut]) {
+        fixture.controller.setPreviewShot("tree", angle);
+        fixture.apply(...size, 0);
+      }
+      assert.deepEqual(f.counts, before, `${change}: the cut measures and fits nothing`);
+      assert.deepEqual(pose(f), pose(cut), `${change}: to the bit`);
+    } finally {
+      f.dispose();
+      cut.dispose();
+    }
+  }
+});

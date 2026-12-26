@@ -257,7 +257,13 @@ export function createSceneRendering({
         const [map] = maps;
         if (!map) return resolve(true);
         nextFrame(() => {
-          if (take(map) && valid()) renderer.initTexture(map);
+          // A picture the card refuses waits for the draw that needs it; the next ones, and
+          // every later call, still get their turn.
+          try {
+            if (take(map) && valid()) renderer.initTexture(map);
+          } catch (error) {
+            globalThis.BabelSite?.sceneDebug && console.warn("texture upload", error);
+          }
           step();
         });
       }
@@ -562,14 +568,17 @@ export function createSceneRendering({
         sunLight.shadow.mapSize.height = nextProfile.shadows.mapSize;
         sunLight.shadow.needsUpdate = true;
       }
-      if (Number.isFinite(pixelRatio)) {
-        renderer.setPixelRatio(pixelRatio);
-        // EffectComposer captured the renderer's construction-time ratio of 1;
-        // its targets and passes now follow the canvas in device pixels.
-        composer.setPixelRatio?.(pixelRatio);
-      }
+      rendering.setPixelRatio(pixelRatio);
       postprocessPipeline.setQualityProfile(nextProfile);
       return true;
+    },
+    // The canvas's own size alone: a cut's quality step takes it a frame later (index.js).
+    setPixelRatio(pixelRatio) {
+      if (disposed || !Number.isFinite(pixelRatio)) return;
+      renderer.setPixelRatio(pixelRatio);
+      // EffectComposer captured the renderer's construction-time ratio of 1;
+      // its targets and passes now follow the canvas in device pixels.
+      composer.setPixelRatio?.(pixelRatio);
     },
     dispose() {
       if (disposed) return false;

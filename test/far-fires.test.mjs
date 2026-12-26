@@ -316,6 +316,8 @@ test("balanced draws fewer fires, with no pools and a smaller halo", () => {
   assert.equal(fires.uniforms.uPixelRatio.value, 1.5);
   fires.resize({ height: 900 });
   assert.equal(fires.uniforms.uHeight.value, 1350);
+  fires.setPixelRatio(1);
+  assert.deepEqual([fires.uniforms.uPixelRatio.value, fires.uniforms.uHeight.value], [1, 900]);
 });
 
 test("the fires borrow the slate's text boxes, and The watch keeps its reference clouds clear", () => {
@@ -407,4 +409,34 @@ test("the bootstrap adds the fires under the ground's root and shows them with t
     /const farFires = createFarFires\(\{ parent: environmentRoot, camera, subjects: \(\) => \[treeArchitecture\?\.root\], shot: shotOnScreen, textGuard: groundContacts, profile: state\.profile \}\); subsystemRegistry\.register\(farFires\);/,
   );
   assert.match(index, /rockScatter\.setFilmActive\(active\); farFires\.setFilmActive\(active\);/);
+});
+
+test("each fire's square is as wide as its shape in the pixels of whatever it is drawn to, its own pixels y down", () => {
+  const { root, uniforms } = createFarFires({ parent: new Group() }),
+    { vertexShader } = root.material,
+    viewport = [0, 0, 1280, 536];
+  // The viewport is read at each draw: a tier's step, a resize or a draw into a smaller target.
+  root.onBeforeRender({ getCurrentViewport: (view) => view.set(...viewport) });
+  assert.deepEqual(uniforms.uView.value.toArray(), viewport);
+  // The shader's own two lines, an axis at a time.
+  const line = (name) => vertexShader.split(`${name}=`)[1].split(";")[0],
+    run = (code, axis, corner) =>
+      new Function(
+        ...["aCorner", "shape", "view", "w"],
+        `return ${code
+          .replace("vShape.z", "shape")
+          .replace("uView.zw", "view")
+          .replace("clip.w", "w")
+          .replace(/vec2\(([^,]+),([^)]+)\)/, axis ? "($2)" : "($1)")}`,
+      )(corner, 41, viewport[2 + axis], 7);
+  const corners = root.geometry.attributes.aCorner;
+  for (let i = 0; i < corners.count; i++)
+    for (const axis of [0, 1]) {
+      const corner = corners.array[2 * i + axis],
+        // Clip space spans two units over the viewport; the divide by w is the card's.
+        offset = (run(line("gl_Position.xy+"), axis, corner) / 7) * (viewport[2 + axis] / 2);
+      assert.equal(Math.abs(corner), 1);
+      assert.ok(Math.abs(offset - (corner * 41) / 2) < 1e-9, `${offset} px from its middle`);
+      assert.equal(run(line("vPixel"), axis, corner), axis ? -offset : offset);
+    }
 });

@@ -218,6 +218,13 @@ export function createCameraPreparation(
   };
 }
 
+// The upcoming shot's fit, a slice of 4 ms at a time, finished before its cut whatever the page
+// is doing: worked out in the cut itself it held a slow laptop's frame for 77 ms. A slice waits
+// for an idle moment, but a busy page may have none for a whole shot, and an idle request's own
+// timeout then spaces the slices too far apart to finish. So a slice whose idle moment has not
+// come by the second frame runs in that frame, the next ones a frame each until the page idles
+// again, and two of them a frame in the last second before the cut. `frame` gives the size, the
+// tour's transition and the seconds left to the cut, or null once the scene is gone.
 const tourPreparations = new WeakMap();
 export function queueTourShot(camera, subject, angle, frame, host = globalThis) {
   let job = tourPreparations.get(camera);
@@ -228,26 +235,45 @@ export function queueTourShot(camera, subject, angle, frame, host = globalThis) 
   }
   job = { shot: [subject, angle], frame };
   tourPreparations.set(camera, job);
-  const idle = (task) =>
-    host.requestIdleCallback
-      ? host.requestIdleCallback(task, { timeout: 1500 })
-      : host.setTimeout(task, 50);
-  idle(function step() {
+  let wait = 2;
+  const soon = () => {
+    if (!host.requestIdleCallback) return host.setTimeout(step, 50);
+    let left = wait,
+      frame;
+    const idle = host.requestIdleCallback(
+      () => {
+        host.cancelAnimationFrame?.(frame);
+        wait = 2;
+        step();
+      },
+      { timeout: 1500 },
+    );
+    const tick = () => {
+      if (--left > 0) return (frame = host.requestAnimationFrame(tick));
+      host.cancelIdleCallback?.(idle);
+      wait = 1;
+      step();
+    };
+    frame = host.requestAnimationFrame?.(tick);
+  };
+  function step() {
     const current = job.frame();
-    if (!current) {
-      tourPreparations.delete(camera);
-      return;
-    }
-    const [width, height, transition] = current;
+    // A shot that cannot be measured leaves the queue free for the next one.
+    tourPreparations.delete(camera);
+    if (!current) return;
+    const [width, height, transition, cutIn] = current,
+      slice = () => camera.prepare(...job.shot, width, height, createCameraPreparation);
     if (
       host.document?.hidden ||
       transition.capture ||
       transition.progress < 1 ||
-      camera.prepare(...job.shot, width, height, createCameraPreparation) === "pending"
-    )
-      idle(step);
-    else tourPreparations.delete(camera);
-  });
+      (slice() === "pending" && (!(cutIn < 1) || slice() === "pending"))
+    ) {
+      tourPreparations.set(camera, job);
+      soon();
+    }
+  }
+  soon();
 }
 
 // A readiness timeout does not finish the driver's link. Keep an owned probe's

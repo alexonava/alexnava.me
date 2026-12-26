@@ -736,6 +736,47 @@ test("once the page shows, new maps go up one a frame, before the warm-up settle
   }
 });
 
+test("a picture the card refuses never holds the ones after it, nor a later warm-up", async () => {
+  const uploaded = [],
+    queue = [],
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const step = async () => {
+    for (const task of queue.splice(0)) task(0);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const { rendering } = createRendering({
+    initTexture(texture) {
+      uploaded.push(texture.name);
+      if (texture.name === "a") throw new Error("out of memory");
+    },
+    compile: (scene) => materialsOf(scene),
+  });
+  const group = (...names) => {
+    const root = new Group();
+    for (const name of names) {
+      const map = Object.assign(new Texture({}), { name });
+      root.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map })));
+    }
+    rendering.homeScene.add(root);
+    return root;
+  };
+  try {
+    let settled = 0;
+    const first = group("a", "b"),
+      second = group("c");
+    rendering.compileShaders(2000, first, first, true).then(() => settled++);
+    rendering.compileShaders(2000, second, second, true).then(() => settled++);
+    for (let i = 0; i < 6; i++) await step();
+    assert.deepEqual(uploaded, ["a", "b", "c"]);
+    assert.equal(settled, 2);
+  } finally {
+    rendering.dispose();
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
 test("shader completion rejects an unsuccessful native link even with diagnostics disabled", async () => {
   for (const linked of [false, true]) {
     const handle = {},
