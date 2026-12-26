@@ -77,6 +77,7 @@ import {
   TERRAIN_BASE,
   TREE_FOOTING,
 } from "../src/scene/terrain-build.js";
+import { drain } from "../src/scene/steps.js";
 import { compilePrograms } from "../src/scene/shader-programs.js";
 import { createRockScatter, ROCK_LIB } from "../src/scene/rock-scatter.js";
 import { createRocks, createRockLayout } from "../src/scene/rock-build.js";
@@ -1021,9 +1022,9 @@ test("rock GLBs start beside coastal linking but their layout waits for the coas
     assert.ok(r.ground.geometry === r.terrain);
     assert.equal(root.children.length, 2);
     assert.equal(root.visible, false, "rock programs and placement retain their own cut gate");
-    rocks.take({ cut: false, running: true, nowMs: 0 });
+    rocks.take({ cut: false, running: true, nowMs: 1000 });
     await r.step();
-    assert.equal(rocks.take({ cut: true, running: true, nowMs: 16 }), true);
+    assert.equal(rocks.take({ cut: true, running: true, nowMs: 1016 }), true);
     assert.equal(root.visible, true);
   } finally {
     rocks?.dispose();
@@ -1431,7 +1432,17 @@ test("a hidden opening that waits on the ground takes its shore in one go, never
   try {
     assert.equal(prepare(), null, "settleRoots() builds it");
     assert.equal(idles.length, 0);
-    shown = true;
+    // Its river is laid on the ground as both land, beside the programs' link and not before it.
+    for (shown of [false, true]) {
+      const { falls, parts } = drain(shoreSteps(terrain, ground, rendering, () => 0, lib)),
+        skin = falls.mesh.getObjectByName("estate-river"),
+        made = skin.geometry;
+      assert.ok(skin.userData.terrain === (shown ? terrain : null));
+      falls.layRiver(terrain);
+      assert.ok(skin.userData.terrain === terrain);
+      assert.equal(skin.geometry === made, shown, "a page that shows lays it once, ahead");
+      parts.forEach((part) => part.dispose());
+    }
     assert.ok(prepare() instanceof Promise);
   } finally {
     terrain.dispose();

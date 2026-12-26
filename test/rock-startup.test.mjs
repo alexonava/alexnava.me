@@ -169,6 +169,38 @@ for (const tier of ["high", "balanced"])
     }
   });
 
+test("rocks built on the ground a cut lands link clear of that cut and its dissolve", async () => {
+  let links = 0;
+  const r = rig({
+    terrain: () => Object.assign(() => 0, { ready: Promise.resolve(true) }),
+    compile: () => (++links, true),
+  });
+  const frame = (nowMs, cut = false) => r.owner.take({ cut, running: true, nowMs });
+  try {
+    r.open();
+    await flush();
+    assert.equal(r.root().children.length, 2, "built");
+    // The landing cut and its dissolve.
+    for (const [nowMs, cut] of [
+      [5000, true],
+      [5016, false],
+      [5999, false],
+    ]) {
+      assert.equal(frame(nowMs, cut), false);
+      assert.equal(links, 0, `${nowMs} ms`);
+    }
+    assert.equal(frame(6000), false);
+    assert.equal(links, 1);
+    await flush();
+    assert.equal(frame(6016), false, "linked, they wait for a cut");
+    assert.equal(frame(11000, true), true);
+    assert.equal(links, 1);
+  } finally {
+    r.owner.dispose();
+    r.freed();
+  }
+});
+
 test("optional opening rocks prepare, link and commit while the canvas remains hidden", async () => {
   const r = rig({ terrain: () => Object.assign(() => 0, { ready: Promise.resolve(true) }) });
   try {

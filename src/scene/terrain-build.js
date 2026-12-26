@@ -4563,7 +4563,9 @@ export function* shoreSteps(terrain, ground, rendering, groundHeight, lib) {
         flow: RIPPLE_TIME,
         river: { riverAt, riverPoint, from: RAPIDS_AT.s },
         scan: coastRock,
-        terrain,
+        // A hidden opening waits for these programs' link, so the river and its slabs are laid on
+        // the ground beside that link, as they land, and not before it.
+        terrain: openingHidden(rendering) ? null : terrain,
       }));
     yield;
     parts.push(createSea({ lib, clock, rendering, plunge: falls?.plunge, sheet: falls?.sheet }));
@@ -4580,8 +4582,8 @@ export function* shoreSteps(terrain, ground, rendering, groundHeight, lib) {
   }
 }
 // The same in the page's own slices, for a page that shows must not wait for it all at once; nothing once cancelled.
-// A hidden opening waits for the whole of it, and slices only make that longer (over 200 ms on a slow laptop): it
-// leaves the shore to settleRoots(), which builds it in one go.
+// A hidden opening waits for the whole of it, and slices only make that longer: it leaves the shore to settleRoots(),
+// which builds it in one go.
 export const prepareShore = (terrain, ground, rendering, groundHeight, lib, cancelled) =>
   openingHidden(rendering)
     ? null
@@ -6128,6 +6130,9 @@ const openingHidden = (rendering) =>
   !rendering.renderer?.domElement?.parentNode?.classList?.contains("is-ready");
 // A build for the scene's ground: at full pace for a hidden opening that waits on it and
 // under the canvas's fade-in, in idle time else.
+// The hidden opening's slice: its hand-overs between slices are time it waits (at 4 ms, some 60 more of them
+// and 70 ms on a slow laptop), and nothing of the film shows that a longer one could hold.
+const OPENING_SLICE_MS = 5;
 function inPageSlices(steps, rendering, cancelled) {
   const fade = fading(rendering, false),
     opening = () => openingHidden(rendering);
@@ -6138,7 +6143,7 @@ function inPageSlices(steps, rendering, cancelled) {
     () => {
       if (opening()) rendering.openingProgress = (rendering.openingProgress ?? 0) + 1;
     },
-    () => (opening() ? 4 : 12),
+    () => (opening() ? OPENING_SLICE_MS : 12),
   );
 }
 

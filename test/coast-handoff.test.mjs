@@ -233,3 +233,33 @@ test("synchronous and non-scene producers retain the terrain-only compatibility 
     idle.restore();
   }
 });
+
+test("a hidden opening builds its ground in 5 ms slices: shorter ones cost it their hand-overs", async () => {
+  const { scheduler } = globalThis,
+    { now } = performance,
+    rendering = {
+      ...renderingFor("balanced"),
+      openingPreparing: true,
+      renderer: { domElement: { parentNode: { classList: { contains: () => false } } } },
+    };
+  let clock = 0,
+    slices = 0;
+  // A step a millisecond, so that a slice's steps are its length.
+  performance.now = () => clock++;
+  globalThis.scheduler = {
+    postTask: (task) => {
+      slices++;
+      return Promise.resolve().then(task);
+    },
+  };
+  try {
+    const terrain = await createEarthGeometry(base, EARTH, rendering, null, () => false, false);
+    terrain.dispose();
+  } finally {
+    performance.now = now;
+    if (scheduler) globalThis.scheduler = scheduler;
+    else delete globalThis.scheduler;
+  }
+  assert.ok(slices > 20, `${slices} slices`);
+  assert.equal(Math.round(rendering.openingProgress / slices), 5);
+});
