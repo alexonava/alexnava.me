@@ -382,6 +382,8 @@ vec2 bayRear(float front){return clamp(vec2(smoothstep(.08,.36,front)*2.2,smooth
 // The heap a front pushes before it, with the froth's own lumps on it (feet).
 float heapAt(vec4 roll,vec2 q){if(roll.w<=0.)return 0.;vec2 u=q/${glsl(FROTH.tile)};float near=exp(-roll.x/7.);return roll.w*(.52+2.1*near*(textureLod(wFroth,vec3(u,0.),3.4).z*.8-.25)+.35*near*(textureLod(wFroth,vec3(u*1.7+.37,0.),3.4).z*.8-.25));}
 // slope: the open sea's alone (the bay's own comes from its pictures, by the pixel).
+// rowsWide: 1 where the grid's rows stand wider apart than that heap: it would climb them in even teeth, and lies lower.
+float rowsWide=0.;
 vec4 seaBig(vec2 p,out float crest,out vec2 slope){
 vec2 uv=bayAt(p);float in_=bayShare(uv),h=0.;vec2 mv=vec2(0.);crest=0.;slope=vec2(0.);
 if(in_<1.){
@@ -392,7 +394,7 @@ h+=k*${glsl(BREAK.rear)}*ridge;slope-=${vec(head)}*k*${glsl(BREAK.rear)}*ridge*2
 mv+=${vec(head)}*k*${glsl(BREAK.lean)}*exp(-(q.x-.4)*(q.x-.4)/14.);crest=k*ridge*1.4;
 }
 if(in_>0.){vec4 a=textureLod(wBayA,uv,0.),b=textureLod(wBayB,uv,1.6);float mean=textureLod(wBayA,uv,4.).x,hi=max(textureLod(wBayA,uv,2.).x-mean,0.);
-vec2 k=bayRear(b.z),way=b.xy/max(length(b.xy),.05),come,sn=vec2(dot(p,${vec([TX, TZ])}),dot(p,${vec([NX, NZ])}));vec4 roll=rollerAt(sn,uv*${vec([dn, ds])},come);float heap=heapAt(roll,sn-come);
+vec2 k=bayRear(b.z),way=b.xy/max(length(b.xy),.05),come,sn=vec2(dot(p,${vec([TX, TZ])}),dot(p,${vec([NX, NZ])}));vec4 roll=rollerAt(sn,uv*${vec([dn, ds])},come);float heap=heapAt(roll,sn-come)*(1.-.8*rowsWide);
 h=mix(h,a.x+k.x*hi*${glsl(BREAK.bay)}+heap,in_);mv=mix(mv,way*k.y*.75*hi*(1.+.25*hi),in_);crest=max(crest,in_*(k.x*hi+.35*hi));
 if(wBeach.z>0.){vec2 q=shoreUv(p);if(all(greaterThan(q,vec2(0.)))&&all(lessThan(q,vec2(1.)))){vec4 w=textureLod(wShore,q,0.);float own=shoreOwns(q,w.x)*in_;h=mix(h,w.w+w.x+heap*smoothstep(.0,.35,w.x)*.8,own);mv*=1.-own;crest*=1.-own;}}}
 return vec4(mv.x,h,mv.y,in_);}`;
@@ -416,7 +418,7 @@ return mix(1.,.52+.48*pow(clamp(1.-3.2*((a+b)*.5-1.),0.,1.9),2.),k);}
 `;
 export function filmSeaVertex({ level, slope }) {
   const [a, b] = WIND.patches;
-  return `uniform float coastStudy;uniform sampler2D wMoveA,wMoveB;
+  return `uniform float coastStudy;uniform vec3 seaKey;uniform sampler2D wMoveA,wMoveB;
 varying vec3 vSeaW;varying vec4 vSlateClip,vBig;varying vec2 vP;varying float vSeaY;
 ${bigGlsl()}
 vec3 place(vec2 p,vec3 mv,float y0){return vec3(p.x+mv.x,y0+mv.y,p.y+mv.z);}
@@ -433,7 +435,7 @@ float h=max(cameraPosition.y-y0,.5),t=h/max(-d.y,1e-5);
 vec2 p=cameraPosition.xz+d.xz*t;
 // How far apart the grid's rows stand here.
 float gap=t/max(-d.y,1e-5)*(hi-lo)/${glsl(FILM_WATER.grid[1])},wide=t*sx*2.24/${glsl(FILM_WATER.grid[0])};
-rollFine=0.;float crest;vec2 g;vec4 big=seaBig(p,crest,g);vec3 mv=big.xyz;
+rowsWide=smoothstep(.3,.75,gap)*smoothstep(.1,.24,seaKey.y);rollFine=0.;float crest;vec2 g;vec4 big=seaBig(p,crest,g);vec3 mv=big.xyz;
 float lodA=log2(max(gap*${glsl(WIND.size / a.width)}*.7,1.)),lodB=log2(max(gap*${glsl(WIND.size / b.width)}*.7,1.));
 float still=mix(1.,.8,big.w);
 if(big.w>0.){vec4 a=textureLod(wBayA,bayAt(p),0.);still*=mix(1.,smoothstep(.3,3.,a.x-a.w),big.w);}
