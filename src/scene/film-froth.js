@@ -126,7 +126,7 @@ export const frothLitGlsl = `
 // drawn well down, its lumps' own light and dark kept (grain: the finest of it, 1 in the mean), and its brightest just under the frame's own knee (postprocess.js
 // TEXT_KNEE), which would leave one flat tone of all that passes it.
 vec3 frothText(vec3 c,vec3 broad,float grain){float b=slateBehind(slateText,vSlateClip.xy/vSlateClip.w*.5+.5,.17);if(b<=0.)return c;
-const vec3 W=vec3(.2126,.7152,.0722);float Y=max(dot(c,W),1e-4),M=max(dot(broad,W),1e-4),T=.37*pow(M,.42)*pow(Y/M,.85)*pow(grain,.5);T/=sqrt(1.+pow(T/1.2,2.));return mix(c/Y,vec3(.945,.985,1.13),.72*b)*Y*pow(min(T/Y,1.),b);}
+const vec3 W=vec3(.2126,.7152,.0722);float Y=max(dot(c,W),1e-4),M=max(dot(broad,W),1e-4),T=.34*pow(M,.42)*pow(Y/M,.85)*pow(grain,.5);T/=sqrt(1.+pow(T/.88,2.));return mix(c/Y,vec3(.945,.985,1.13),.72*b)*Y*pow(min(T/Y,1.),b);}
 vec3 frothLit(vec4 f,vec3 Nm,vec3 sunTo,vec3 sun,vec3 sky){
 float Y=dot(sun,vec3(.2126,.7152,.0722)),low=max(sunTo.y,.14),turn=max(dot(Nm,sunTo)*.82+.045,0.)/low;
 vec3 key=mix(vec3(Y),sun,.42)*low*.60,shade=mix(vec3(dot(sky,vec3(.2126,.7152,.0722))),sky,.13)*vec3(1.025,.985,.965);
