@@ -343,6 +343,7 @@ export function createNightEnvironment(
       if (prefilter._pingPongRenderTarget) {
         prefilter._pingPongRenderTarget.dispose();
         filter = prefilter;
+        if (!clear) holdClear();
       }
     } finally {
       if (prefilter !== filter) prefilter.dispose();
@@ -350,28 +351,23 @@ export function createNightEnvironment(
     status = "ready";
     ms = (globalThis.performance?.now?.() ?? 0) - start;
   }
+  // Without the preparation's own (prepareCapture()), as after a lost context, the background's
+  // program is held from here, linked behind the frame.
+  function holdClear() {
+    const previous = renderer.getRenderTarget?.() ?? null;
+    clear = clearMaterial();
+    try {
+      renderer.setRenderTarget(target);
+      renderer.compile(new Mesh(filter._lodPlanes[0], clear), new PerspectiveCamera());
+    } catch {
+      // The next capture links it in its own draw instead.
+    } finally {
+      renderer.setRenderTarget?.(previous);
+    }
+  }
   function dropFilter() {
     filter?.dispose();
     filter = null;
-  }
-  // The same for a capture drawn at once, on a restored context: its program links here first.
-  function holdClear() {
-    dropClear();
-    const previous = renderer.getRenderTarget?.() ?? null;
-    let probe = null;
-    try {
-      const { geometry } = captureScene();
-      clear = clearMaterial();
-      probe = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
-      renderer.setRenderTarget(probe);
-      renderer.compile(new Mesh(geometry, clear), new PerspectiveCamera(90, 1, 0.1, 100));
-    } catch {
-      // The capture links its own, as every one after it.
-      dropClear();
-    } finally {
-      renderer.setRenderTarget?.(previous);
-      probe?.dispose();
-    }
   }
   function dropClear() {
     clear?.dispose();
@@ -458,7 +454,6 @@ export function createNightEnvironment(
       generation += 1;
       cancelPreparation();
       if (!target && (!sky || status === "failed")) return null;
-      if (!clear && !contextLost()) holdClear();
       return attempt();
     },
     dispose() {

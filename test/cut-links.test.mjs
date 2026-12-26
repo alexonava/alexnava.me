@@ -168,14 +168,16 @@ test("a cut draws the sky's light again with the programs the first capture link
   assert.ok(environment.refresh());
   assert.deepEqual(kinds(linked.slice(before)), []);
   assert.equal(held(), programs);
-  // Nor after a lost context, whose restore draws the sky at once.
+  // A lost and restored context draws it at once and links it all again: the cuts after it, none.
   environment.contextLost();
   assert.equal(held(), 0);
   assert.ok(environment.restore());
+  assert.equal(held(), programs);
   const restored = linked.length;
   assert.ok(environment.refresh());
   assert.ok(environment.refresh());
   assert.deepEqual(kinds(linked.slice(restored)), []);
+  assert.equal(held(), programs);
   environment.dispose();
   assert.equal(held(), 0, "nothing it linked outlives it");
 });

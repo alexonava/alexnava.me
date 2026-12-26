@@ -23,9 +23,10 @@ import { createPostprocessPipeline } from "./postprocess.js";
 import { disposeSceneRuntimeResources } from "./runtime.js";
 import { compilePrograms, linkedPrograms } from "./shader-programs.js";
 
+// The longest the title card stands for what a lost context emptied (refill()).
+const REFILL_MS = 2000;
 // `bloom`, `lean`, `samples`: whether any profile it takes can bloom, whether this device takes the
 // lean path, and its samples a pixel (postprocess.js): all the startup's, fixed for the visit.
-const REFILL_MS = 2000;
 export function createSceneRendering({
   bloom,
   container,
