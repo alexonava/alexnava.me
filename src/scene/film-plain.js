@@ -19,7 +19,7 @@ import {
   ZeroFactor,
 } from "three";
 
-import { RIVER_RIPPLES, riverGlsl, riverMain } from "./film-river.js";
+import { RIVER_RIPPLES, riverGlsl, riverMain, WIND_LAYER, WIND_MAP } from "./film-river.js";
 
 // The film's river (part of ?film=water, built and landed by film-water.js): one skin laid over
 // the page's own ground, on its own points, so it stands exactly where the ground does. Clear
@@ -210,14 +210,15 @@ const CLOSE = [
 const crossing = ([patch, tile, turn, strength], i) => {
   const mat = (a) =>
       vec([Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)]).replace("vec4", "mat2"),
-    at = (c) => `texture2D(wSlope${patch},${mat(turn)}*(${c}/${vec(tile)})+${glsl(0.37 * i)})`;
+    at = (c) =>
+      `texture(wWind,vec3(${mat(turn)}*(${c}/${vec(tile)})+${glsl(0.37 * i)},${WIND_LAYER[`slope${patch}`]}.))`;
   return `{vec4 x=mix(${at("c0")},${at("c1")},wn);float k=kc*${glsl(strength)};vc+=max(x.z-dot(x.xy,x.xy),0.)*k*k;gc+=x.xy*${mat(turn + RIVER_RIPPLES.turned[patch])}*k*${vec(tile.map((feet) => Math.sqrt(tile[0] * tile[1]) / feet))};}`;
 };
 
 export const plainFragment = ({ pars }, { foot }, shape = FILM_PLAIN) => {
   const turned = (a) => `mat2(${[Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)].map(glsl)})`;
   return `${pars}
-uniform sampler2D pSand,pStone,wSlopeB,wSlopeC;
+uniform sampler2D pSand,pStone;${WIND_MAP}
 uniform vec4 pLamp,pLampColor,pLip;uniform vec3 pFogColor;uniform vec2 pFog;
 varying vec3 vN,vShade;varying vec4 vRiver,vFlow;
 const vec2 FOOT=${vec([foot.x, foot.z])};
@@ -261,7 +262,7 @@ vec2 ex=dn,ey=ac,b0=a0,b1=a1;if(coastStudy>.5){ex=normalize(seaKey.xz+.55*vec2(-
 // lying its own way; riffles stand where the bed lifts them, and between them it runs glassy.
 float riffle=smoothstep(.34,.78,seaNoise(vec2(along*.13+2.,over_*.42))*.65+seaNoise(vec2(along*.37,over_*.9+5.))*.35);
 mat2 m3=mat2(0.259,-0.966,0.966,0.259),m1=mat2(.92,.39,-.39,.92),m2=mat2(.85,-.53,.53,.85);vec2 st=mix(mix(vec2(.8,1.15),vec2(.45,1.3),rapid),mix(vec2(.55,1.35),vec2(.7,1.15),day),low_);
-vec4 s0=texture2D(wSlopeC,m1*(b0*st)/5.9),s1=texture2D(wSlopeC,m1*(b1*st)/5.9),t0=texture2D(wSlopeB,m2*(b0*st)/31.),t1=texture2D(wSlopeB,m2*(b1*st)/31.),u0=coastStudy>.5?texture2D(wSlopeC,m3*(b0*st)/3.3+.3):texture2D(wSlopeB,m1*(b0*st)/8.3+.3),u1=coastStudy>.5?texture2D(wSlopeC,m3*(b1*st)/3.3+.3):texture2D(wSlopeB,m1*(b1*st)/8.3+.3);
+vec4 s0=texture(wWind,vec3(m1*(b0*st)/5.9,${WIND_LAYER.slopeC}.)),s1=texture(wWind,vec3(m1*(b1*st)/5.9,${WIND_LAYER.slopeC}.)),t0=texture(wWind,vec3(m2*(b0*st)/31.,${WIND_LAYER.slopeB}.)),t1=texture(wWind,vec3(m2*(b1*st)/31.,${WIND_LAYER.slopeB}.)),u0=coastStudy>.5?texture(wWind,vec3(m3*(b0*st)/3.3+.3,${WIND_LAYER.slopeC}.)):texture(wWind,vec3(m1*(b0*st)/8.3+.3,${WIND_LAYER.slopeB}.)),u1=coastStudy>.5?texture(wWind,vec3(m3*(b1*st)/3.3+.3,${WIND_LAYER.slopeC}.)):texture(wWind,vec3(m1*(b1*st)/8.3+.3,${WIND_LAYER.slopeB}.));
 // Two copies half and half are flatter than one: their slopes are brought back to one copy's strength.
 vec4 sf=mix(s0,s1,w0),sg=mix(t0,t1,w0),sh=mix(u0,u1,w0);{float k=1./sqrt(w0*w0+(1.-w0)*(1.-w0));sf*=vec4(k,k,1.,1.);sg*=vec4(k,k,1.,1.);sh*=vec4(k,k,1.,1.);}
 float shallow=1.-smoothstep(.15,.9,D),boil=.5+.5*seaFlowD(vec2(along*.16-seaTime*.12,over_*.4),seaTime*.15).x;
@@ -296,7 +297,7 @@ bed=mix(mix(vec3(.108,.076,.058),vec3(.150,.122,.098),rim)*(.8+.4*z0.z)*mix(1.,m
 bed=mix(bed,vec3(.070,.072,.038),.5*big*smoothstep(.45,.7,seaNoise(q*.55+3.)));
 vec2 bs=mix(mix(z0.xy*.6*(1.-smoothstep(.015,.08,fp)),k1.xy*.5,mid),k0.xy*.62,big);vec3 Nb=normalize(vec3(-bs.x,1.,-bs.y));
 float hollow=mix(1.,mix(.45,1.,smoothstep(.0,.35,max(k0.z,k1.z*.8))),max(big,mid));
-vec4 cz=texture2D(wSlopeC,(q+seaKey.xz*D*.6)/4.1+vec2(seaTime*.011,0.));float net=mix(1.,.75+.45*pow(clamp(1.75-cz.w,0.,1.6),3.),smoothstep(.1,.5,D)*near);
+vec4 cz=texture(wWind,vec3((q+seaKey.xz*D*.6)/4.1+vec2(seaTime*.011,0.),${WIND_LAYER.slopeC}.));float net=mix(1.,.75+.45*pow(clamp(1.75-cz.w,0.,1.6),3.),smoothstep(.1,.5,D)*near);
 vec3 absorb=exp(-(D+.05)*(1.+run*run*.6)*vec3(.46,.37,.66));
 float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,P,sky,lampOn);down=mix(k,vec3(dot(k,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75*coastStudy)*net;}
 // (Under a low eye the bed is lost, and the sand at its edge is dark with water.)

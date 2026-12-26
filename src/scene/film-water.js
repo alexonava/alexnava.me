@@ -28,8 +28,8 @@ import {
   WebGLRenderTarget,
   ZeroFactor,
 } from "three";
-import { createBake, createSheet } from "./film-bake.js";
-import { RIVER, RIVER_BAKE } from "./film-river.js";
+import { createBake, createSheet, shrinkLayers } from "./film-bake.js";
+import { RIVER, RIVER_BAKE, WIND_LAYER, WIND_MAP } from "./film-river.js";
 import { createPlain, glsl, plainSteps, plainTiles, vec } from "./film-plain.js";
 import {
   beachColour,
@@ -405,25 +405,27 @@ if(wBeach.z>0.){vec2 q=shoreUv(p);if(all(greaterThan(q,vec2(0.)))&&all(lessThan(
 return vec4(mv.x,h,mv.y,in_);}`;
 };
 
-export const shoalGlsl = `// The clear water between the surf and the sand. Its own small ripples run with the current, two sets that take turns; each
+export const shoalGlsl = `// One set of the ripples below. (Called twice, for in a loop the compiler warns that a map may be read at a wrong size.)
+void shoalSet(vec2 p,vec2 flow,float x,inout vec2 g,inout float v){float j=floor(x),h=x-j,m=1.-abs(2.*h-1.);vec2 q=p-flow*(h-.5)*1.1+vec2(3.7,8.1)*j;
+vec4 a=texture(wWind,vec3(mat2(.8,.6,-.6,.8)*q/5.2,${WIND_LAYER.slopeC}.),1.2),b=texture(wWind,vec3(mat2(.28,.96,-.96,.28)*q/2.3,${WIND_LAYER.slopeC}.),1.);
+g+=m*(a.xy*mat2(.8,-.6,.6,.8)*2.3+b.xy*mat2(.28,-.96,.96,.28)*1.0);v+=m*(max(a.z-dot(a.xy,a.xy),0.)*.9+max(b.z-dot(b.xy,b.xy),0.)*.16);}
+// The clear water between the surf and the sand. Its own small ripples run with the current, two sets that take turns; each
 // sheet that slides back runs smooth and thin, and the sky lies on it. Returns (slope, how rough, how much more sky it shows).
 vec4 shoalAt(vec2 p,float depth,vec2 flow,float t){
 float thin=(1.-smoothstep(.7,2.6,depth))*smoothstep(.0,.05,depth);if(thin<=0.)return vec4(0.);
 float quick=length(flow);flow*=min(1.,5./max(quick,.01));float out_=smoothstep(.4,3.,dot(flow,${vec([NX, NZ])}));
 vec2 g=vec2(0.);float v=0.;
-for(int i=0;i<2;i++){float x=t/1.7+.5*float(i),j=floor(x),h=x-j,m=1.-abs(2.*h-1.);vec2 q=p-flow*(h-.5)*1.1+vec2(3.7,8.1)*j;
-vec4 a=texture2D(wSlopeC,mat2(.8,.6,-.6,.8)*q/5.2,1.2),b=texture2D(wSlopeC,mat2(.28,.96,-.96,.28)*q/2.3,1.);
-g+=m*(a.xy*mat2(.8,-.6,.6,.8)*2.3+b.xy*mat2(.28,-.96,.96,.28)*1.0);v+=m*(max(a.z-dot(a.xy,a.xy),0.)*.9+max(b.z-dot(b.xy,b.xy),0.)*.16);}
+shoalSet(p,flow,t/1.7,g,v);shoalSet(p,flow,t/1.7+.5,g,v);
 float k=thin*mix(1.,.45,out_)*mix(.6,1.25,smoothstep(.5,4.,quick));
 g*=k;return vec4(g/(1.+3.2*length(g)),v*k*k*.6,thin*(.4+4.5*out_*smoothstep(-.03,.05,g.x+g.y)));}
 // Sun drawn into threads on the bed by the ripples over it, and the ripples' own shadows.
 float shoalNet(vec2 q,float depth,float t){float k=smoothstep(.03,.30,depth)*(1.-smoothstep(1.2,3.5,depth));if(k<=0.)return 1.;
-float a=texture2D(wSlopeC,(q+vec2(t*.13,-t*.09))/3.3).w,b=texture2D(wSlopeC,mat2(.6,.8,-.8,.6)*(q-vec2(t*.10,t*.12))/5.1).w;
+float a=texture(wWind,vec3((q+vec2(t*.13,-t*.09))/3.3,${WIND_LAYER.slopeC}.)).w,b=texture(wWind,vec3(mat2(.6,.8,-.8,.6)*(q-vec2(t*.10,t*.12))/5.1,${WIND_LAYER.slopeC}.)).w;
 return mix(1.,.52+.48*pow(clamp(1.-3.2*((a+b)*.5-1.),0.,1.9),2.),k);}
 `;
 export function filmSeaVertex({ level, slope }) {
   const [a, b] = WIND.patches;
-  return `uniform float coastStudy;uniform vec3 seaKey;uniform sampler2D wMoveA,wMoveB;
+  return `uniform float coastStudy;uniform vec3 seaKey;${WIND_MAP}
 varying vec3 vSeaW;varying vec4 vSlateClip,vBig;varying vec2 vP;varying float vSeaY;
 ${bigGlsl()}
 vec3 place(vec2 p,vec3 mv,float y0){return vec3(p.x+mv.x,y0+mv.y,p.y+mv.z);}
@@ -444,8 +446,8 @@ rowsWide=smoothstep(.3,.75,gap)*smoothstep(.1,.24,seaKey.y);rollFine=0.;float cr
 float lodA=log2(max(gap*${glsl(WIND.size / a.width)}*.7,1.)),lodB=log2(max(gap*${glsl(WIND.size / b.width)}*.7,1.));
 float still=mix(1.,.8,big.w);
 if(big.w>0.){vec4 a=textureLod(wBayA,bayAt(p),0.);still*=mix(1.,smoothstep(.3,3.,a.x-a.w),big.w);}
-mv+=textureLod(wMoveA,${patchUv(a, "p")},lodA).xyz*still;
-if(gap<6.)mv+=textureLod(wMoveB,${patchUv(b, "p")},lodB).xyz*still;
+mv+=textureLod(wWind,vec3(${patchUv(a, "p")},${WIND_LAYER.moveA}.),lodA).xyz*still;
+if(gap<6.)mv+=textureLod(wWind,vec3(${patchUv(b, "p")},${WIND_LAYER.moveB}.),lodB).xyz*still;
 // Far out the grid's rows stand as far apart as the swell's own crests, and single points of it
 // would stand up like boats before the horizon: there the level lies still, and every pixel
 // works out the swell's slope for itself (the fragments' farSwell()). In the coast's three shots.
@@ -468,7 +470,7 @@ export function filmSeaFragment({ pars, mirror, shore, finish, f0, mask, shade, 
   const [a, b, c] = WIND.patches,
     { absorb, deep, bed, glow, sky } = FILM_WATER;
   return `${pars}
-uniform sampler2D wSlopeA,wSlopeB,wSlopeC;
+${WIND_MAP}
 ${bedGlsl(BAY.box)}
 varying vec4 vBig;varying vec2 vP;
 ${bigGlsl()}
@@ -515,9 +517,9 @@ float slick=seaNoise(mat2(.8,.6,-.6,.8)*vP/118.+seaTime*vec2(.006,.004))*.6+seaN
 float paws=seaNoise(mat2(.6,-.8,.8,.6)*vP/19.+seaTime*vec2(.03,.05))*.65+seaNoise(mat2(.96,.28,-.28,.96)*vP/7.3-seaTime*vec2(.06,.02))*.35;
 paws=mix(paws,.5,smoothstep(2.5,9.,fp)*coastStudy);slick=mix(slick,.5,smoothstep(16.,50.,fp)*coastStudy);
 float breeze=mix(.55,1.35,smoothstep(.28,.72,slick)),lee=mix(1.,.85,in_)*mix(1.,smoothstep(0.,1.2,depth),in_);
-vec4 sa=texture2D(wSlopeA,${patchUv(a, "vP")}),sb=texture2D(wSlopeB,${patchUv(b, "vP")}),sc=texture2D(wSlopeC,${patchUv(c, "vP")}+seaTime*.003);
+vec4 sa=texture(wWind,vec3(${patchUv(a, "vP")},${WIND_LAYER.slopeA}.)),sb=texture(wWind,vec3(${patchUv(b, "vP")},${WIND_LAYER.slopeB}.)),sc=texture(wWind,vec3(${patchUv(c, "vP")}+seaTime*.003,${WIND_LAYER.slopeC}.));
 {float far_=smoothstep(170.,330.,L)*coastStudy;if(far_>0.){float major=max(log2(fp*1.3),0.);
-sa=mix(sa,textureLod(wSlopeA,${patchUv(a, "vP")},max(major+${glsl(Math.log2(WIND.size / a.width))},0.)),far_);sb=mix(sb,textureLod(wSlopeB,${patchUv(b, "vP")},major+${glsl(Math.log2(WIND.size / b.width))}),far_);}}
+sa=mix(sa,textureLod(wWind,vec3(${patchUv(a, "vP")},${WIND_LAYER.slopeA}.),max(major+${glsl(Math.log2(WIND.size / a.width))},0.)),far_);sb=mix(sb,textureLod(wWind,vec3(${patchUv(b, "vP")},${WIND_LAYER.slopeB}.),major+${glsl(Math.log2(WIND.size / b.width))}),far_);}}
 float ka=lee,kb=lee*mix(1.,breeze,.6)*mix(.5,1.45,smoothstep(.25,.75,paws)),kc=breeze*mix(.35,1.5,smoothstep(.2,.8,paws))*mix(.3,1.,lee);
 vec3 fs_=L>300.&&coastStudy>.5?farSwell(vP,dx,dy)*smoothstep(300.,520.,L):vec3(0.);
 vec2 gw=vBig.xy+bs*in_+fs_.xy,g=gw+sa.xy*ka+sb.xy*kb+sc.xy*kc;
@@ -807,15 +809,32 @@ export function createWaterPasses(renderer, maps) {
   waves.forEach((list, row) =>
     list.forEach(({ n, height }, i) => data.set([...n, height, 0], (row * WIND.waves + i) * 4)),
   );
-  const wind = (row, move) => ({
-      target: target(WIND.size, WIND.size),
+  const layered = (size, layers, type) => {
+      const made = new WebGLArrayRenderTarget(size, size, layers);
+      made.depthBuffer = false;
+      Object.assign(made.texture, {
+        type,
+        minFilter: LinearMipmapLinearFilter,
+        magFilter: LinearFilter,
+        wrapS: RepeatWrapping,
+        wrapT: RepeatWrapping,
+        generateMipmaps: false,
+        anisotropy: 8,
+        colorSpace: NoColorSpace,
+      });
+      return made;
+    },
+    gusts = layered(WIND.size, Object.keys(WIND_LAYER).length, HalfFloatType),
+    wind = (row, move) => ({
+      target: gusts,
+      layer: WIND_LAYER[(move ? "move" : "slope") + "ABC"[row]],
       material: sheet.material(windFragment(WIND.patches[row], move), {
         wWaves: { value: table },
         wRow: { value: row },
       }),
     }),
     foam = target(512, 512, { type: UnsignedByteType }),
-    froth = new WebGLArrayRenderTarget(FROTH.size, FROTH.size, FROTH.ages + 1),
+    froth = layered(FROTH.size, FROTH.ages + 1, UnsignedByteType),
     fronts = target(...FROTH.map, { repeat: false, anisotropy: 1 }),
     tick = { value: 0 },
     seen = {
@@ -848,27 +867,15 @@ export function createWaterPasses(renderer, maps) {
       material: sheet.material(shoreFragment(told), wash),
     }),
     // What each instant is drawn into, by the name the sea's shader has for it.
+    // (Of the shortest waves only the slope is seen.)
+    winds = [wind(0, true), wind(0, false), wind(1, true), wind(1, false), wind(2, false)],
     live = {
-      wMoveA: wind(0, true),
-      wSlopeA: wind(0, false),
-      wMoveB: wind(1, true),
-      wSlopeB: wind(1, false),
-      wSlopeC: wind(2, false),
       wBayA: bay("a"),
       wBayB: bay("b"),
       wBayC: bay("c"),
       ...(ground ? { wShore: shore(false), wDrying: shore(true) } : {}),
     },
     pairs = {};
-  Object.assign(froth.texture, {
-    minFilter: LinearMipmapLinearFilter,
-    magFilter: LinearFilter,
-    wrapS: RepeatWrapping,
-    wrapT: RepeatWrapping,
-    generateMipmaps: false,
-    anisotropy: 8,
-    colorSpace: NoColorSpace,
-  });
   for (const { texture } of [fronts, trace]) {
     texture.generateMipmaps = false;
     texture.minFilter = LinearFilter;
@@ -888,15 +895,7 @@ export function createWaterPasses(renderer, maps) {
       layer: FROTH.ages,
       fragment: FROTH_CREST,
       uniforms: { wTile: { value: maps.crest } },
-      then() {
-        // (three.js r160 shrinks no layered target by itself.)
-        const gl = renderer.getContext(),
-          held = renderer.properties.get(froth.texture).__webglTexture;
-        renderer.setRenderTarget(null);
-        renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, held);
-        gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-        renderer.state.unbindTexture();
-      },
+      then: () => shrinkLayers(renderer, froth),
     },
     { into: fronts, fragment: FRONTS, uniforms: { wTile: { value: maps.fronts } } },
   ];
@@ -928,7 +927,7 @@ export function createWaterPasses(renderer, maps) {
       uniforms: { wTile: { value: maps.river } },
     });
   }
-  const passes = [bay("trace", trace), ...Object.values(live)];
+  const passes = [bay("trace", trace), ...winds, ...Object.values(live)];
   let last = null;
   return {
     textures: {
@@ -937,6 +936,7 @@ export function createWaterPasses(renderer, maps) {
       ...Object.fromEntries(
         Object.entries(live).map(([name, { target }]) => [name, target.texture]),
       ),
+      wWind: gusts.texture,
       wFoam: foam.texture,
       wFroth: froth.texture,
       wFronts: fronts.texture,
@@ -964,7 +964,8 @@ export function createWaterPasses(renderer, maps) {
       seen.wClock.value = tick.value = at;
       if (wash) wash.wTime.value = at;
       sheet.within(() => {
-        for (const { target: into, material } of passes) sheet.draw(into, material);
+        for (const { target: into, material, layer } of passes) sheet.draw(into, material, layer);
+        shrinkLayers(renderer, gusts);
       });
       return true;
     },

@@ -14,6 +14,15 @@ import {
 // writes more is compiled again inside the frame that first draws it (it held that frame 300 ms).
 const SCREEN = `in vec3 position;out vec2 vUv;void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}`;
 
+// three.js r160 shrinks no layered map by itself: done once its layers are drawn.
+export function shrinkLayers(renderer, { texture }) {
+  const gl = renderer.getContext();
+  renderer.setRenderTarget(null);
+  renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, renderer.properties.get(texture).__webglTexture);
+  gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  renderer.state.unbindTexture();
+}
+
 export function createSheet(renderer) {
   const scene = new Scene(),
     lens = new OrthographicCamera(-1, 1, 1, -1, 0, 1),

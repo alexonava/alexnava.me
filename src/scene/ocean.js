@@ -1468,7 +1468,7 @@ export function stacksSurfGlsl(stacks = STACKS, sea = SEA, film = false, trails 
   // The swell breaks on each stack's seaward side, white water hugging its
   // waterline all round, and in its lee only thin strands trail away (a third
   // of the thickness, so only the lace's strands show).
-  // Each stack's distance out from its waterline (its outline, `se`, the nearest's):
+  // Each stack's distance out from its waterline (its outline, `se`, the nearest's, and `seNext`, the next one's):
   // they stand far enough apart that only the nearest's white water reaches a point,
   // and the swell strikes it there (seaSurge() at its rock) once.
   const heading = sea.swell[0][2] * RAD,
@@ -1477,9 +1477,9 @@ export function stacksSurfGlsl(stacks = STACKS, sea = SEA, film = false, trails 
       const [, , , half, stretch] = stack,
         { h, tilt } = stackFrame(stack),
         profile = stackWaterlineProfile(stacks, k);
-      return `{vec2 q=P.xz-${glslVec(...profile.center)},p=vec2(dot(q,${glslVec(-h[1], h[0])})/${glsl(half * stretch * profile.taper)},dot(q,${glslVec(...h)})/${glsl(half * tilt * profile.taper)});float r=max(length(p),1e-4),e=(r-stackOutline(p/r,${glsl(STACK_FEET[k][0])},${glslVec(...STACK_FEET[k].slice(1, 5))},${glslVec(...STACK_FEET[k].slice(5, 9))},${glslVec(...STACK_FEET[k].slice(9))}))*${glsl(half)};if(e<se){sn=se;se=e;sq=q;}else sn=min(sn,e);}`;
+      return `{vec2 q=P.xz-${glslVec(...profile.center)},p=vec2(dot(q,${glslVec(-h[1], h[0])})/${glsl(half * stretch * profile.taper)},dot(q,${glslVec(...h)})/${glsl(half * tilt * profile.taper)});float r=max(length(p),1e-4),e=(r-stackOutline(p/r,${glsl(STACK_FEET[k][0])},${glslVec(...STACK_FEET[k].slice(1, 5))},${glslVec(...STACK_FEET[k].slice(5, 9))},${glslVec(...STACK_FEET[k].slice(9))}))*${glsl(half)};if(e<se){seNext=se;se=e;sq=q;}else seNext=min(seNext,e);}`;
     });
-  return `float se=1e4,sn=1e4;vec2 sq=vec2(1.,0.);
+  return `float se=1e4,seNext=1e4;vec2 sq=vec2(1.,0.);
 ${near.join("\n")}${film ? `\n${filmShoreGlsl()}` : ""}
 if(se<${glsl(stacks.surf * 1.75)}){vec2 sd=normalize(sq+1e-4),sg=seaSurge(P.xz-sd*max(se,0.));float e=se,facing=.5+.5*dot(sd,${glslVec(...seaward)}),breaks=seaWash(sg,0.),torn=.6*seaNoise(P.xz*1.3+seaTime*vec2(.05,-.04))+.4*seaNoise(P.zx*3.1-seaTime*vec2(.07,.05)),ragged=e+.34*(torn-.5),body=(1.-smoothstep(.02,.25+1.1*max(facing,.7*coastStudy),ragged))*mix(.15+.8*coastStudy,1.,facing)*(.3+.7*breaks),splash=max(.55*(1.-smoothstep(0.,${glsl(stacks.surf)}*(.35+.9*facing),e)),seaWash(sg,max(e,0.)*${glsl(sea.surf.reach / stacks.surf)}/(.35+.9*facing)))*facing,tail=(1.-smoothstep(.25,${glsl(stacks.surf)}*(.4+1.1*(1.-facing)),e))*smoothstep(.2,.85,breaks)*(.32+.5*coastStudy)*(1.-facing);
 sf=max(body,max(splash,tail))*mix(.28,1.32,smoothstep(.3,.62,torn));${film ? FILM_CONTACT : ""}}${film ? FILM_CALM : ""}${
@@ -1493,7 +1493,7 @@ float out_=max(se,0.),wide=max(length(sq)-out_,2.5),struck=seaWash(seaSurge(P.xz
 float collar=max(1.-smoothstep(.15,(${glsl(stacks.collar[0])}+${glsl(stacks.collar[1])}*struck)*(.75+.5*facing),se+2.6*(rag-.5)),1.-smoothstep(.1,.85,se+1.1*(rag-.5)));
 float past=max(w.x-wide*.3,0.),bend=1.6*(seaNoise(vec2(w.x*.17-seaTime*.05,sq.x*.02+4.))-.5)*min(past*.25,1.5),side=abs(w.y+bend),arm=abs(side-wide*(.92+.022*past))/(.8+.15*past);
 float thread=.5*seaNoise(vec2(w.x*.15-seaTime*.11,(w.y+bend)*.75+7.))+.32*seaNoise(vec2(w.x*.42-seaTime*.26,(w.y+bend)*1.7))+.18*seaNoise(vec2(w.x*1.1,w.y*2.9));
-float trail=max(1.-smoothstep(.15,1.35,arm),.55*(1.-smoothstep(wide*.6,wide*1.1,side)))*smoothstep(-.5*wide,.5*wide,w.x)*exp(-past/${glsl(stacks.trail[1])})*smoothstep(.36,.70,thread+.22*exp(-past*.22))*smoothstep(0.,2.5,sn-se)*mix(1.-smoothstep(5.,13.,past),1.,coastClouds)*(1.-smoothstep(${glsl(stacks.trail[0] * 0.6)},${glsl(stacks.trail[0])},se));
+float trail=max(1.-smoothstep(.15,1.35,arm),.55*(1.-smoothstep(wide*.6,wide*1.1,side)))*smoothstep(-.5*wide,.5*wide,w.x)*exp(-past/${glsl(stacks.trail[1])})*smoothstep(.36,.70,thread+.22*exp(-past*.22))*smoothstep(0.,2.5,seNext-se)*mix(1.-smoothstep(5.,13.,past),1.,coastClouds)*(1.-smoothstep(${glsl(stacks.trail[0] * 0.6)},${glsl(stacks.trail[0])},se));
 sf=max(collar*mix(.62,1.1,smoothstep(.3,.6,rag)),${glsl(stacks.trail[2])}*trail);}`
       : ""
   }`;

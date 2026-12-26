@@ -21,6 +21,11 @@ export const RIVER = Object.freeze({
   foam: Object.freeze([8 + 8 / 15, 10.24]),
 });
 
+// The wind's patches (film-water.js WIND) share one map, a layer each: how far patches A and B move the
+// water, and all three's slopes. A shader may read 16 maps, and the sea needs nearly every one.
+export const WIND_LAYER = Object.freeze({ moveA: 0, slopeA: 1, moveB: 2, slopeB: 3, slopeC: 4 });
+export const WIND_MAP = "uniform highp sampler2DArray wWind;";
+
 const HEAD = `precision highp float;precision highp sampler2D;in vec2 vUv;out vec4 o;uniform sampler2D wTile;
 vec4 at(int x,int y){return texelFetch(wTile,ivec2(gl_FragCoord.xy)+ivec2(x,y),0);}`;
 // Each map's own bake, run once (film-water.js createWaterPasses().bake()).
@@ -61,7 +66,7 @@ const rippled = ([patch, tile, turn, strength, [side, on]], i) => {
       return `mat2(${[c, s, -s, c].map(f).join(",")})`;
     },
     k = ["mix(.7,1.2,gust)", "boil", "boil"][i];
-  return `{vec4 x=texture2D(wSlope${patch},${mat(turn)}*(w+vec2(${f(side)},${f(on)})*t)/${f(tile)}+${f(0.37 * i)});float k=${f(strength)}*${k};v+=max(x.z-dot(x.xy,x.xy),0.)*k*k;gm+=x.xy*${mat(turn + RIVER_RIPPLES.turned[patch])}*k;}`;
+  return `{vec4 x=texture(wWind,vec3(${mat(turn)}*(w+vec2(${f(side)},${f(on)})*t)/${f(tile)}+${f(0.37 * i)},${WIND_LAYER[`slope${patch}`]}.));float k=${f(strength)}*${k};v+=max(x.z-dot(x.xy,x.xy),0.)*k*k;gm+=x.xy*${mat(turn + RIVER_RIPPLES.turned[patch])}*k;}`;
 };
 
 // c: the light that leaves this place, T: the share of what lies under the skin that stays.
@@ -97,7 +102,7 @@ float share=bed.a*.8*min(seaKey.y/.242,1.4),keepSun=seaSun;vec3 key=seaKeyColor*
 // The evening's gold, not the clouds' violet: as film-plain.js lights its ground.
 sky3=mix(sky3,vec3(dot(sky3,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75);
 // The ripples gather what light comes down into moving threads on the bed.
-vec4 cz=texture2D(wSlopeC,(w+vec2(.2,.3)*t)/3.4+.2),cy=texture2D(wSlopeC,mat2(.6,.8,-.8,.6)*(w-vec2(.2,.1)*t)/4.7);float net=mix(1.,.62+.75*pow(clamp(1.9-(cz.w+cy.w)*.5,0.,1.7),3.),smoothstep(.04,.3,D)*(1.-smoothstep(.6,1.3,D))*near);
+vec4 cz=texture(wWind,vec3((w+vec2(.2,.3)*t)/3.4+.2,${WIND_LAYER.slopeC}.)),cy=texture(wWind,vec3(mat2(.6,.8,-.8,.6)*(w-vec2(.2,.1)*t)/4.7,${WIND_LAYER.slopeC}.));float net=mix(1.,.62+.75*pow(clamp(1.9-(cz.w+cy.w)*.5,0.,1.7),3.),smoothstep(.04,.3,D)*(1.-smoothstep(.6,1.3,D))*near);
 float path=D*sqrt(1.+run*run);vec3 gone=exp(-path*vec3(.62,.72,1.05));
 vec3 body=stone*mix(.92,.78,smoothstep(0.,.1,D))*mix(1.,.82,deep)*(sky3+key*share)*net*gone+vec3(.036,.029,.022)*(sky3+key*.2)*(1.-gone);
 body*=mix(.34,1.,day);
