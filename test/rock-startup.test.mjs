@@ -152,8 +152,9 @@ for (const tier of ["high", "balanced"])
           );
       }
       assert.equal(r.owner.take({ cut: false, running: true, nowMs: 0 }), false);
+      assert.equal(r.owner.take({ cut: false, running: true, nowMs: 1000 }), false);
       await flush();
-      assert.equal(r.owner.take({ cut: true, running: true, nowMs: 16 }), true);
+      assert.equal(r.owner.take({ cut: true, running: true, nowMs: 1016 }), true);
       assert.equal(r.root().visible, true);
       assert.deepEqual(r.statuses, ["loading", "ready"]);
       r.owner.setFilmActive(false);
@@ -180,20 +181,38 @@ test("rocks built on the ground a cut lands link clear of that cut and its disso
     r.open();
     await flush();
     assert.equal(r.root().children.length, 2, "built");
-    // The landing cut and its dissolve.
+    // The capture frame, where the ground lands and they are built, its cut and the dissolve.
     for (const [nowMs, cut] of [
-      [5000, true],
-      [5016, false],
-      [5999, false],
+      [5000, false],
+      [5016, true],
+      [5033, false],
+      [6015, false],
     ]) {
       assert.equal(frame(nowMs, cut), false);
       assert.equal(links, 0, `${nowMs} ms`);
     }
-    assert.equal(frame(6000), false);
+    assert.equal(frame(6016), false);
     assert.equal(links, 1);
     await flush();
-    assert.equal(frame(6016), false, "linked, they wait for a cut");
+    assert.equal(frame(6033), false, "linked, they wait for a cut");
     assert.equal(frame(11000, true), true);
+    assert.equal(links, 1);
+  } finally {
+    r.owner.dispose();
+    r.freed();
+  }
+});
+
+test("with no tour running the rocks link as soon as they are built", async () => {
+  let links = 0;
+  const r = rig({
+    terrain: () => Object.assign(() => 0, { ready: Promise.resolve(true) }),
+    compile: () => (++links, true),
+  });
+  try {
+    r.open();
+    await flush();
+    r.owner.take({ running: false, nowMs: 5000 });
     assert.equal(links, 1);
   } finally {
     r.owner.dispose();

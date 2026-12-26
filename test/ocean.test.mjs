@@ -1022,6 +1022,7 @@ test("rock GLBs start beside coastal linking but their layout waits for the coas
     assert.ok(r.ground.geometry === r.terrain);
     assert.equal(root.children.length, 2);
     assert.equal(root.visible, false, "rock programs and placement retain their own cut gate");
+    rocks.take({ cut: false, running: true, nowMs: 0 });
     rocks.take({ cut: false, running: true, nowMs: 1000 });
     await r.step();
     assert.equal(rocks.take({ cut: true, running: true, nowMs: 1016 }), true);
@@ -1157,8 +1158,9 @@ test("rocks loading across film withdrawal retain the committed film height whil
     await r.link();
     rocks.setFilmActive(true);
     rocks.take({ cut: false, running: true, nowMs: 0 });
+    rocks.take({ cut: false, running: true, nowMs: 1000 });
     await r.step();
-    assert.equal(rocks.take({ cut: true, running: true, nowMs: 16 }), true);
+    assert.equal(rocks.take({ cut: true, running: true, nowMs: 1016 }), true);
     assert.equal(root.visible, true);
     assert.ok(r.ground.geometry === r.terrain);
     assert.equal(height(100, 40), height.film(100, 40));

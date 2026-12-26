@@ -193,8 +193,9 @@ export function writeRockContacts(contacts, rocks) {
 }
 
 const NONE = Object.freeze([]);
-// The ground lands with a cut, and the rocks are built on it: their link waits out that cut's own
-// work and its dissolve. They hang on a later cut, seconds on.
+// The ground lands under a cut's kept frame, and the rocks are built on it there and then, in the
+// frame before the cut's own: their link waits out that cut and its dissolve. They hang on a
+// later cut, seconds on.
 const AFTER_CUT_MS = 1000;
 
 // Loads the two stones and builds one InstancedMesh per stone with no
@@ -230,7 +231,8 @@ export function createRocks(
   let film = false,
     disposed = false,
     queued = false,
-    cutAt = -Infinity,
+    stood = false,
+    busyAt = -Infinity,
     committed = false,
     placed = NONE;
   const abort = new AbortController();
@@ -337,12 +339,16 @@ export function createRocks(
       film = Boolean(active);
       sync();
     },
-    // Called each frame: queues the link once built, clear of a cut, and commits on the first
+    // Called each frame: queues the link once built, clear of a cut while a tour runs, and commits on the first
     // cut after it settles (at once when no tour runs and the link is done).
     take({ cut = false, running = false, nowMs = 0 } = {}) {
-      if (cut) cutAt = nowMs;
+      if (cut) busyAt = nowMs;
       if (disposed || committed || !meshes.length) return false;
-      if (!queued && nowMs - cutAt >= AFTER_CUT_MS) {
+      if (!stood) {
+        stood = true;
+        busyAt = nowMs;
+      }
+      if (!queued && (!running || nowMs - busyAt >= AFTER_CUT_MS)) {
         queued = true;
         step.queue(true, nowMs);
       }
