@@ -63,7 +63,7 @@ test("the beach rides in the sea's own mesh, hidden until it lands, and gives it
     { beach } = sea,
     fragment = flat(beach.material.fragmentShader);
   assert.equal(beach.name, "estate-beach");
-  assert.equal(beach.parent, sea.mesh);
+  assert.ok(beach.parent === sea.mesh);
   assert.ok(beach.renderOrder > sea.mesh.renderOrder);
   assert.ok(fragment.includes("if(waterOn<.5)discard;"));
   // Both take the same swell, so the water on the sand meets the sea beside it.
@@ -506,6 +506,46 @@ test("planes still waiting when the water is let go are never drawn", async () =
   );
   assert.equal(renderer.drawn.length, 1);
   assert.ok(renderer.restored());
+});
+
+test("planes already drawn go in the very moment the water is let go, once each", async () => {
+  // By the next idle moment a lost context may be back, and what was made for the old one would be
+  // let go in the new.
+  const stop = new AbortController(),
+    freed = [],
+    renderer = planeRenderer(() => {
+      const target = renderer.getRenderTarget(),
+        n = renderer.drawn.length;
+      target.addEventListener("dispose", () => freed.push(n));
+      if (n < 3) return;
+      queueMicrotask(() => {
+        stop.abort();
+        assert.deepEqual(freed, [1, 2, 3], "before the load itself has noticed");
+      });
+    });
+  await assert.rejects(
+    layPlanes(renderer, planeImages(), createPlanePress(renderer), stop.signal),
+    /Coast water stopped/,
+  );
+  assert.deepEqual(freed, [1, 2, 3]);
+});
+
+test("a water let go while its planes are drawn closes every picture it had read", async () => {
+  let closed = 0;
+  await assert.rejects(
+    loadCoastWater("balanced", {
+      renderer: {},
+      raise: (done) => void done({ size: 1, data: new Uint8Array(4) }),
+      fetcher: async (url) =>
+        url.endsWith(".bin")
+          ? new Response(buffer)
+          : new Response(new Uint8Array(64), { headers: { "content-type": "image/webp" } }),
+      decode: async () => ({ width: 8, height: 8, close: () => closed++ }),
+      lay: async () => Promise.reject(new Error("Coast water stopped")),
+    }),
+    /Coast water stopped/,
+  );
+  assert.equal(closed, 10);
 });
 
 test("the plane program's compile reaches the press from the sea through each owner, and a failed load frees it", async () => {

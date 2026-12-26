@@ -180,6 +180,7 @@ function harness({
     sceneFailed: false,
     webglContextAvailable: true,
     retireOpening: () => {},
+    linkAgain: () => {},
     sceneVisible: true,
     document: { hidden: false },
     window: {

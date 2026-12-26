@@ -4502,7 +4502,7 @@ export function prelinkSlateGround(ground, rendering) {
   );
   let live = true;
   const previous = renderer.getRenderTarget?.() ?? null,
-    run = { key, began: performance.now(), ended: null };
+    run = { key, began: performance.now(), ended: null, properties: renderer.properties };
   try {
     renderer.setRenderTarget?.(rendering.composer?.readBuffer ?? null);
     withChainShown(ground, () =>
@@ -5048,10 +5048,13 @@ export function settleRoots(
         left = cutDeadline(began) - now,
         early = PRELINKS.get(material),
         ended = early?.ended ?? now;
-      // A ground linked ahead (prelinkSlateGround()) has its driver at work since that link's end.
+      // A ground linked ahead (prelinkSlateGround()) has its driver at work since that link's end,
+      // unless its context has gone since, and that program with it.
       const wait = Math.max(
         driverWait(now - began, left),
-        early?.key === key ? driverWait(ended - early.began, left) - (now - ended) : 0,
+        early?.key === key && early.properties === properties
+          ? driverWait(ended - early.began, left) - (now - ended)
+          : 0,
       );
       if (wait > 0) setTimeout(draw, wait);
       else draw();

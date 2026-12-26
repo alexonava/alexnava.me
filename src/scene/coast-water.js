@@ -201,9 +201,17 @@ export function createPlanePress(renderer, compile = null) {
 }
 
 // Draws the grey planes into maps of their own, one in each idle moment, once their program
-// has linked; none once `signal` stops them.
+// has linked; none once `signal` stops them. Those already drawn go with the signal itself: a lost
+// context is still lost then, and by the next idle moment another may stand in its place.
 export async function layPlanes(renderer, images, press = createPlanePress(renderer), signal) {
-  const made = {};
+  const made = {},
+    free = () => {
+      for (const name of Object.keys(made)) {
+        made[name].dispose();
+        delete made[name];
+      }
+    };
+  signal?.addEventListener("abort", free);
   try {
     await press.linked;
     for (const name of Object.keys(PLANES)) {
@@ -212,9 +220,10 @@ export async function layPlanes(renderer, images, press = createPlanePress(rende
       made[name] = press.lay(name, images);
     }
   } catch (error) {
-    for (const target of Object.values(made)) target.dispose();
+    free();
     throw error;
   } finally {
+    signal?.removeEventListener("abort", free);
     press.dispose();
   }
   return made;
@@ -286,7 +295,12 @@ export async function loadCoastWater(
       throw error;
     }),
     images = Object.fromEntries(names.map((name, i) => [name, pictures[i]])),
-    targets = await lay(renderer, images, press, signal),
+    targets = await new Promise((resolve) => {
+      resolve(lay(renderer, images, press, signal));
+    }).catch((error) => {
+      for (const image of pictures) image?.close?.();
+      throw error;
+    }),
     maps = {
       waves: seaWaveTexture(waves),
       sand: picture(images.sand, { colorSpace: SRGBColorSpace }),

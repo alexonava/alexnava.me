@@ -181,7 +181,8 @@ const GROUND_WAIT_S = 6;
       filmScene = null;
     const groundRepeats = new WeakMap();
     let webglContextAvailable = true,
-      retireOpening = () => {};
+      retireOpening = () => {},
+      linkAgain = () => {};
     const reducedMotionMQ = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reducedMotion = Boolean(reducedMotionMQ.matches);
     // The fixed geometry (sky and ground segments) and the renderer's first
@@ -310,6 +311,7 @@ const GROUND_WAIT_S = 6;
         webglContextAvailable = true;
         sceneReadyMarked = false;
         qualityState.holdSampling();
+        linkAgain();
         // The restored canvas is blank; a paused scene draws it once.
         visitorHold?.redraw();
         frameScheduler?.resume();
@@ -1030,7 +1032,7 @@ const GROUND_WAIT_S = 6;
       }
       // The watch hides all that stands on the ground, and its cut shows it: each mesh is drawn
       // once out of sight before then, as soon as its programs have linked.
-      const drawnAhead = new WeakSet();
+      let drawnAhead = new WeakSet();
       function drawGroundAhead(linkMs) {
         const hidden = () =>
           canvasShown && !environmentRoot.visible && !runtimeDisposed && webglContextAvailable;
@@ -1040,7 +1042,8 @@ const GROUND_WAIT_S = 6;
             if (!hidden()) return;
             for (const child of environmentRoot.children)
               child.traverseVisible((object) => {
-                if (!object.material || drawnAhead.has(object)) return;
+                // On no layer at all it is never drawn (the page's tree under the film's).
+                if (!object.material || object.layers.mask === 0 || drawnAhead.has(object)) return;
                 drawnAhead.add(object);
                 meshes.push(object);
               });
@@ -1049,6 +1052,15 @@ const GROUND_WAIT_S = 6;
           .catch(() => {})
           .then(linkGroundAhead);
       }
+      // A lost context took every program and every first draw with it. The shot on screen gets its
+      // own back as it draws; the later shots' link here, not in the cuts that show them: the
+      // sky's under the lights it is drawn with now, then what stands on the ground.
+      linkAgain = () => {
+        drawnAhead = new WeakSet();
+        if (!canvasShown) return;
+        void rendering.compileShaders(2000, atmosphereSystem.root, null, true);
+        warmShaders("restored");
+      };
       // Then the ground's own shaded program, the longest link, starts beside its terrain's build,
       // once its maps are final. (An opening on the tree links it itself, opening-presentation.js.)
       function linkGroundAhead() {
@@ -1125,12 +1137,13 @@ const GROUND_WAIT_S = 6;
           })
           .catch(() => reportFilmTree("failed"));
       }
-      // Linked with the lights of the shots that show it: over The watch the tree's are off.
+      // Linked with the lights of the shots that show it: over The watch the tree's are off. Its
+      // shadow's program with it: no other caster has needed that one yet when it lands.
       function linkFilmTree(mesh) {
         const visible = environmentRoot.visible;
         environmentRoot.visible = true;
         try {
-          return rendering.compileShaders(60000, mesh);
+          return rendering.compileShaders(60000, mesh, mesh);
         } finally {
           environmentRoot.visible = visible;
         }

@@ -497,7 +497,7 @@ test("shader warm-up compiles against the composer's scene target and always set
   assert.deepEqual(ready.calls[0], ["post"], "the crossfade's programs link in the same task");
   const compile = ready.calls.find(([kind]) => kind === "compile");
   assert.equal(compile[1], "scene-target", "program keys follow the scene pass's target");
-  assert.equal(compile[2], ready.rendering.homeScene);
+  assert.ok(compile[2] === ready.rendering.homeScene);
   assert.equal(compile[3], ready.rendering.camera);
   assert.equal(ready.getTarget(), "screen", "the previous target is restored");
 
@@ -586,17 +586,16 @@ test("an opening scope uploads only its maps and compiles against the scene ligh
   assert.equal(await rendering.compileShaders(2000, sky), true);
   assert.deepEqual(uploads, ["sky"], "unrelated physical maps wait for their cohort");
   assert.equal(compiles.length, 1, "unrelated shadow casters are not warmed for the sky");
-  assert.equal(compiles[0].objects, sky);
+  assert.ok(compiles[0].objects === sky);
   assert.equal(compiles[0].camera, rendering.camera);
-  assert.equal(
-    compiles[0].lightingScene,
-    rendering.homeScene,
+  assert.ok(
+    compiles[0].lightingScene === rendering.homeScene,
     "scoped materials retain real scene lighting",
   );
   assert.equal(rendering.renderer.shadowMap.enabled, true);
   assert.equal(await rendering.compileShaders(), true);
   assert.ok(uploads.includes("ground"), "the full preparation still uploads the physical set");
-  assert.equal(compiles[1].objects, rendering.homeScene);
+  assert.ok(compiles[1].objects === rendering.homeScene);
   rendering.dispose();
   geometry.dispose();
   skyMaterial.dispose();
@@ -957,11 +956,11 @@ test("the first draw waits for compositor and caster depth programs without chan
   let result = null;
   const ready = rendering.compileShaders().then((value) => (result = value));
   const depth = compiles.find((subject) => subject.isGroup).children[0];
-  assert.equal(depth.geometry, geometry);
+  assert.ok(depth.geometry === geometry);
   assert.notEqual(depth.material, material);
   assert.equal(depth.material.depthPacking, RGBADepthPacking);
   assert.equal(depth.material.alphaTest, 0.4);
-  assert.equal(caster.parent, rendering.homeScene);
+  assert.ok(caster.parent === rendering.homeScene);
   assert.equal(caster.material, material);
   finishDepth();
   await flush();
@@ -1243,12 +1242,13 @@ async function warmupHarness({ shown = true, storm = null, outcome = "ready" } =
     },
     runtimeDisposed: false,
     webglContextAvailable: false,
+    linkAgain: null,
     sceneNow: () => 0,
     state: { profile: { tier: "balanced" } },
   };
   vm.createContext(context);
   vm.runInContext(
-    `${hill}\n${warmup}\nglobalThis.integration = { hillSilhouette, shaderWarmup, warmShaders };`,
+    `${hill}\n${warmup}\nglobalThis.integration = { hillSilhouette, shaderWarmup, warmShaders, linkAgain };`,
     context,
   );
   integration = context.integration;
@@ -2007,6 +2007,42 @@ test("what stands on the ground is drawn ahead once its programs have linked, on
   root.add(late);
   await warm();
   assert.deepEqual(calls.slice(-2), [[""], "ground"]);
+  // The page's own tree, on no layer at all under the film's, is never drawn; it may be again.
+  const under = mesh("under");
+  under.layers.disableAll();
+  root.add(under);
+  await warm();
+  assert.deepEqual(calls.slice(-2), ["ground", "ground"]);
+  under.layers.enable(0);
+  await warm();
+  assert.deepEqual(calls.slice(-2), [["under"], "ground"]);
+  // A context lost and restored links it all again, and draws each once more.
+  const before = h.compiles.length;
+  calls.length = 0;
+  h.linkAgain();
+  while (h.tasks.length) h.tasks.shift()();
+  assert.deepEqual(
+    h.compiles
+      .slice(before)
+      .map(({ scope, ground }) => [scope === root ? "ground" : scope, ground]),
+    [
+      [h.context.atmosphereSystem.root, false],
+      ["ground", true],
+    ],
+    "the sky as it is drawn now, and all that stands on the ground",
+  );
+  h.compiles.at(-1).finish(true);
+  await flush();
+  await flush();
+  assert.deepEqual(calls, [["tree", "off", "lantern", "", "under"], "ground"]);
+  h.context.canvasShown = false;
+  h.linkAgain();
+  assert.equal(h.tasks.length, 0, "before the reveal the opening prepares itself again");
+  h.context.canvasShown = true;
+  assert.match(
+    flat(await source("scene/index.js")),
+    /onContextRestored\(\) \{ webglContextAvailable = true; [^}]*linkAgain\(\);/,
+  );
   root.visible = true;
   calls.length = 0;
   await warm();

@@ -89,6 +89,10 @@ function insertBefore(source, anchor, text) {
   return match && source.slice(0, match.index) + text + source.slice(match.index);
 }
 
+// As the pinned generator makes it for each cube's background.
+const clearMaterial = () =>
+  new MeshBasicMaterial({ side: BackSide, depthWrite: false, depthTest: false });
+
 // The environment, captured from the live sky material's own shader. setSky()
 // links the capture's sky program in the background where programs compile in
 // parallel, so the capture itself costs a few milliseconds. capture() returns
@@ -291,7 +295,7 @@ export function createNightEnvironment(
       prefilter = createGenerator();
       prefilter._setSize(256);
       probe = prefilter._allocateTargets();
-      background = new MeshBasicMaterial({ side: BackSide, depthWrite: false, depthTest: false });
+      background = clearMaterial();
       const programs = new Group();
       programs.add(new Mesh(prefilter._lodPlanes[0], prefilter._blurMaterial));
       programs.add(new Mesh(prefilter._lodPlanes[0], background));
@@ -349,6 +353,25 @@ export function createNightEnvironment(
   function dropFilter() {
     filter?.dispose();
     filter = null;
+  }
+  // The same for a capture drawn at once, on a restored context: its program links here first.
+  function holdClear() {
+    dropClear();
+    const previous = renderer.getRenderTarget?.() ?? null;
+    let probe = null;
+    try {
+      const { geometry } = captureScene();
+      clear = clearMaterial();
+      probe = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
+      renderer.setRenderTarget(probe);
+      renderer.compile(new Mesh(geometry, clear), new PerspectiveCamera(90, 1, 0.1, 100));
+    } catch {
+      // The capture links its own, as every one after it.
+      dropClear();
+    } finally {
+      renderer.setRenderTarget?.(previous);
+      probe?.dispose();
+    }
   }
   function dropClear() {
     clear?.dispose();
@@ -434,7 +457,9 @@ export function createNightEnvironment(
     restore() {
       generation += 1;
       cancelPreparation();
-      return target || (sky && status !== "failed") ? attempt() : null;
+      if (!target && (!sky || status === "failed")) return null;
+      if (!clear && !contextLost()) holdClear();
+      return attempt();
     },
     dispose() {
       disposed = true;

@@ -157,6 +157,7 @@ import { plainLift, readPlainProps } from "../src/scene/plain-shape.js";
 import { plainDunes } from "./support/terrain.mjs";
 import { plantRushes, poolField, scatterBanks, scatterLitter } from "./support/steps.mjs";
 import { coastStone } from "./support/coast-stone.mjs";
+import { sameValues } from "./support/same.mjs";
 
 test("rain stands where the soil lies below its neighbours, never on the pinned ground", () => {
   // The cavity is the local mean height less the height: a bowl holds water
@@ -291,7 +292,7 @@ test("root supports preserve coarse terrain vertices, map scale and bounded mesh
   );
   assert.equal(hills.groups.length, 0, "one ground material and draw");
   const repeat = createEarthGeometry(base);
-  assert.deepEqual(repeat.attributes.position.array, b.array);
+  sameValues(repeat.attributes.position.array, b.array);
   repeat.dispose();
   original.dispose();
   hills.dispose();
@@ -1792,7 +1793,7 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
     // most shots hide): with the tufts' material, receiving shadows.
     const [stones, sedge] = plain();
     for (const mesh of [stones, sedge]) {
-      assert.equal(mesh.parent, ground.parent);
+      assert.ok(mesh.parent === ground.parent);
       assert.equal(mesh.material, tufts.mesh.material);
       assert.deepEqual(
         [mesh.receiveShadow, mesh.castShadow, mesh.matrixAutoUpdate],
@@ -1816,13 +1817,13 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
     const [link] = links,
       stand = link.object;
     assert.equal(stand.parent, null, "the stand-in never draws");
-    assert.equal(stand.geometry, terrain);
+    assert.ok(stand.geometry === terrain);
     assert.equal(stand.material.customProgramCacheKey(), "moonlit-slate-v3+root");
     const shader = PHYSICAL();
     stand.material.onBeforeCompile(shader);
     assert.match(shader.fragmentShader, /vSlateRoot/);
     assert.match(shader.fragmentShader, /slateDrip/);
-    assert.equal(link.scene, r.root);
+    assert.ok(link.scene === r.root);
     assert.equal(link.camera, rendering.camera);
     assert.equal(link.target, rendering.composer.readBuffer);
     assert.equal(rendering.renderer.target, null, "the render target is restored");
@@ -2016,7 +2017,7 @@ test("the plain's new form moves the bed alone: the water keeps its height, and 
   assert.equal(lift(400, 400), 0);
   const held = Float32Array.from(p);
   liftPlain(terrain, null);
-  assert.deepEqual(Float32Array.from(p), held);
+  sameValues(Float32Array.from(p), held);
   assert.throws(() => plainLift(new ArrayBuffer(12)), /wrong length/);
   terrain.dispose();
 });
@@ -2169,6 +2170,12 @@ test("a slow link's program waits for the driver's own compile before a cut may 
 });
 
 test("a ground linked ahead of its terrain leaves the driver its time from that link's end", async () => {
+  await afterEarlyLink(1);
+  // A context lost since took that program with it, and its driver's work.
+  await afterEarlyLink(0, ({ renderer }) => (renderer.properties = { ...renderer.properties }));
+});
+
+async function afterEarlyLink(holds, meanwhile = () => {}) {
   const r = linkRig({ revealed: true }),
     clock = frames(),
     { now } = performance,
@@ -2185,6 +2192,7 @@ test("a ground linked ahead of its terrain leaves the driver its time from that 
     await clock.step();
     // The terrain comes 200 ms later, and its own link is the kept program's.
     at += 200;
+    meanwhile(r.rendering);
     settleRoots(r.terrain, r.ground, r.rendering, r.base, () => {}, {
       running: true,
       transition: { cut: true },
@@ -2194,9 +2202,9 @@ test("a ground linked ahead of its terrain leaves the driver its time from that 
       Math.abs(ms - 800) < 1 ? held.push(task) : timer(task, ms, ...rest);
     r.links[1].finish();
     await clock.step(3);
-    assert.equal(held.length, 1, "a quarter of the 4 s, less the 200 ms gone");
-    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3", "the cut waits");
-    held[0]();
+    assert.equal(held.length, holds, "a quarter of the 4 s, less the 200 ms gone");
+    if (holds) assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3", "it waits");
+    held[0]?.();
     await clock.step(2);
     assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3+root");
   } finally {
@@ -2208,7 +2216,7 @@ test("a ground linked ahead of its terrain leaves the driver its time from that 
     r.material.dispose();
     clock.restore();
   }
-});
+}
 
 // A link of 5 s begun `shownBefore` ms after the reveal waits `waits` ms more.
 async function waitsForDriver(shownBefore, waits) {
@@ -2485,8 +2493,8 @@ test("the film terrain builds in idle slices and arrives only where it cannot sh
       "bf9c8ba2459e66e8a3d76525e9f3ba3a6988ec245c7b9a9f1a36021d74a6fd4d",
     );
     for (const name of Object.keys(direct.attributes))
-      assert.deepEqual(arrived.attributes[name].array, direct.attributes[name].array, name);
-    assert.deepEqual(arrived.index.array, direct.index.array);
+      sameValues(arrived.attributes[name].array, direct.attributes[name].array, name);
+    sameValues(arrived.index.array, direct.index.array);
     assert.deepEqual(arrived.boundingBox, direct.boundingBox);
     assert.deepEqual(arrived.boundingSphere, direct.boundingSphere);
     for (const [x, z] of [
@@ -2539,7 +2547,7 @@ test("the atomic film owner prepares terrain before a cut while the missing-sett
       await Promise.resolve();
       await idle.flush();
       await clock.step(2);
-      assert.equal(ground.geometry, original, "detached preparation never publishes mid-shot");
+      assert.ok(ground.geometry === original, "detached preparation never publishes mid-shot");
       assert.equal(shadows, 0, "detached preparation never invalidates the drawn shadows");
       if (atomic) {
         assert.equal(
@@ -2552,7 +2560,7 @@ test("the atomic film owner prepares terrain before a cut while the missing-sett
       } else assert.equal(prepared, undefined, "legacy publication still waits unseen");
       tour.transition.cut = true;
       await clock.step(3);
-      assert.notEqual(ground.geometry, original, "the first eligible cut publishes terrain");
+      assert.ok(ground.geometry !== original, "the first eligible cut publishes terrain");
       assert.equal(shadows, 1, "only publication invalidates the drawn shadows");
       if (atomic) assert.equal(await prepared.ready, true);
     } finally {
@@ -2653,7 +2661,7 @@ test("a terrain finished after the film scene is disposed is freed, never kept",
   finish(late);
   await r.film.ready;
   assert.equal(freed, 1);
-  assert.equal(r.ground.geometry, original);
+  assert.ok(r.ground.geometry === original);
   original.dispose();
   r.ground.material.dispose();
 });
@@ -3126,7 +3134,7 @@ test("sparse dark litter and small grey stones lie among the roots, clear of the
   assert.ok(litter.attributes.aGrass.array.every((value) => value === 0));
   assert.equal(litter.attributes.aGrass.count, p.count);
   // Deterministic.
-  assert.deepEqual(scatterLitter(surface, color).attributes.position.array, p.array);
+  sameValues(scatterLitter(surface, color).attributes.position.array, p.array);
   litter.dispose();
   terrain.dispose();
 });
@@ -3497,7 +3505,7 @@ test("the river's rushes stand in clumps on its banks near the lantern, clear of
     assert.ok(Math.abs(along) < RUSHES.reach + 0.6, `rush ${along} along from the lantern`);
     assert.ok(riverRadius(x, z) < RUSHES.bank[1] + 0.6, "on the bank");
   }
-  assert.deepEqual(plantRushes(surface).attributes.position.array, p.array);
+  sameValues(plantRushes(surface).attributes.position.array, p.array);
   rushes.dispose();
   terrain.dispose();
 });
@@ -3987,13 +3995,13 @@ test("late terrain stays detached while film is inactive and restores before dis
   r.film.setActive(false);
   complete({ createEarthGeometry });
   await r.film.ready;
-  assert.equal(r.ground.geometry, original);
+  assert.ok(r.ground.geometry === original);
   r.film.setActive(true);
   const derived = r.ground.geometry;
   let freed = 0;
   derived.addEventListener("dispose", () => {
     freed++;
-    assert.equal(r.ground.geometry, original);
+    assert.ok(r.ground.geometry === original);
   });
   r.film.dispose();
   r.film.dispose();
@@ -4029,7 +4037,7 @@ test("the terrain chunk is requested only when the film activates, once, and a f
   const original = failed.ground.geometry;
   failed.film.setActive(true);
   await failed.film.ready;
-  assert.equal(failed.ground.geometry, original);
+  assert.ok(failed.ground.geometry === original);
   failed.film.dispose();
   for (const each of [r, failed]) {
     each.ground.geometry.dispose();
@@ -4056,17 +4064,17 @@ test("failed terrain settlement frees its geometry and cannot expose it on film 
   const original = r.ground.geometry;
   terrain.addEventListener("dispose", () => {
     freed++;
-    assert.equal(r.ground.geometry, original, "borrowed ground remains visible during cleanup");
+    assert.ok(r.ground.geometry === original, "borrowed ground remains visible during cleanup");
   });
   try {
     r.film.setActive(true);
     assert.equal(await r.film.ready, undefined);
-    assert.equal(r.ground.geometry, original);
+    assert.ok(r.ground.geometry === original);
     assert.equal(freed, 1);
     r.film.setActive(false);
     r.film.setActive(true);
     assert.equal(await r.film.ready, undefined);
-    assert.equal(r.ground.geometry, original, "reactivation cannot publish failed terrain");
+    assert.ok(r.ground.geometry === original, "reactivation cannot publish failed terrain");
     assert.deepEqual([builds, settlements, freed], [1, 1, 1], "no implicit retry or second free");
     assert.equal(r.invalidations(), 0);
   } finally {
@@ -4120,7 +4128,7 @@ test("the film's ready resolves to the root-aware ground once the roots settle",
   const geometry = r.ground.geometry;
   r.film.dispose();
   assert.equal(r.ground.material.userData.slateRoot, undefined, "disposal withdraws the shading");
-  assert.notEqual(r.ground.geometry, geometry);
+  assert.ok(r.ground.geometry !== geometry);
   r.ground.geometry.dispose();
   r.ground.material.dispose();
 });
@@ -4130,7 +4138,7 @@ test("failed or disposed optional terrain retains the borrowed fallback without 
   const original = failed.ground.geometry;
   failed.film.setActive(true);
   await failed.film.ready;
-  assert.equal(failed.ground.geometry, original);
+  assert.ok(failed.ground.geometry === original);
   failed.film.dispose();
   let complete,
     builds = 0;
@@ -4189,7 +4197,7 @@ test("the water's banks: gravel bars, reeds and debris stay out of the water, of
     soil = { r: 0.36, g: 0.31, b: 0.28 };
   const banks = scatterBanks(surface, soil),
     again = scatterBanks(surface, soil);
-  assert.deepEqual(banks.attributes.position.array, again.attributes.position.array);
+  sameValues(banks.attributes.position.array, again.attributes.position.array);
   const p = banks.attributes.position,
     c = banks.attributes.color;
   // None lies in the river: the few that would are left out.
@@ -4257,7 +4265,7 @@ test("the water's banks: gravel bars, reeds and debris stay out of the water, of
   const reeds = plantReeds(surface),
     q = reeds.attributes.position;
   assert.equal(reeds.userData.clumps, STREAM_REEDS.clumps);
-  assert.deepEqual(plantReeds(surface).attributes.position.array, q.array);
+  sameValues(plantReeds(surface).attributes.position.array, q.array);
   for (let i = 0; i < q.count; i += 2) {
     const x = q.getX(i),
       z = q.getZ(i);
