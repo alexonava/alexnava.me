@@ -203,10 +203,13 @@ float S0=textureLod(pSheet,spot(p0,a,c.xy),3.6).r*inside(p0,a,c.xy),S1=textureLo
 float great=1.-smoothstep(.6,.95,abs(pAt[vStrike].w)),day=smoothstep(.10,.22,seaKey.y),heart=mix(S0,S1,k),clot=1.;
 // (thrown: the pace, feet a second, each place's water left the stone with. It keeps that all its way, so these tears fly with it.)
 if(great>0.){float t=pLast[vStrike].z+.06;vec2 thrown=vec2(m.z+card.x/${glsl(TEX)},m.w-card.y/${glsl(TEX)}+${glsl(DROPS.gravity / 2)}*t*t)/t*${glsl(TEX * 0.7)}+own*9.;
-float tear=.55*seaNoise(thrown*vec2(.040,.026))+.30*seaNoise(thrown*vec2(.11,.07)+7.)+.15*seaNoise(thrown*.27),keep=mix(1.,smoothstep(.30,.62,tear+mix(.62,.6,day)*heart)*mix(1.,smoothstep(.1,1.5,low+2.2*(tear-.42)),day),great);A*=keep;about*=mix(1.,keep*mix(.92,.30,day),great);
+float tear=.55*seaNoise(thrown*vec2(.040,.026))+.30*seaNoise(thrown*vec2(.11,.07)+7.)+.15*seaNoise(thrown*.27),keep=mix(1.,smoothstep(.30,.62,tear+mix(.40,.6,day)*heart)*mix(1.,smoothstep(.1,1.5,low+2.2*(tear-.42)),day),great);A*=keep;
 // (From over the fault it is seen against dark water, as clots and drops with gaps between them, never one soft cloud.)
-if(day>0.){clot=.40*seaNoise(thrown*vec2(.060,.034)+3.)+.34*seaNoise(thrown*vec2(.15,.09)+11.)+.26*seaNoise(thrown*.33);
-A*=mix(1.,smoothstep(.31,.61,clot+.10*heart),great*day);clot=mix(1.,mix(.42,1.45,smoothstep(.38,.62,seaNoise(thrown*vec2(.045,.03)+19.)*.6+clot*.4)),great*day);}}
+{clot=.40*seaNoise(thrown*vec2(.060,.034)+3.)+.34*seaNoise(thrown*vec2(.15,.09)+11.)+.26*seaNoise(thrown*.33);
+// (Against the low sun it hangs together more, and only its thinner water opens.)
+A*=mix(1.,smoothstep(.31,.61,clot+mix(.20,.10,day)*heart),great*mix(.8,1.,day));
+// (Its mist fills the gaps, so the sea shows through in no slats; but against the low sun the mist's own side is ragged too.)
+about*=mix(1.,mix(.92*smoothstep(.10,.50,about+.9*(clot-.5)),keep*.30,day),great);clot=mix(1.,mix(.42,1.45,smoothstep(.38,.62,seaNoise(thrown*vec2(.045,.03)+19.)*.6+clot*.4)),great*mix(.6,1.,day));}}
 if(max(A,about)<.004)discard;
 vec2 light=mix(g0.zw,g1.zw,k);light.x=pow(light.x*light.x*${glsl(SHEET.sun)},${glsl(SPLASH.form)});
 float shy=slateBehindText();vec3 E=normalize(cameraPosition-vSeaW);
