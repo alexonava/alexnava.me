@@ -524,6 +524,15 @@ test("the fibres' wander is laid once a size, in maps of at most 4.5 MB that cov
     /const prog = program\(gl\), wander = wanderMaps\(gl\); (?:[^;]* )?wander\(size\); linked\(gl, prog\);/,
   );
   assert.match(paper, /if \(laid !== String\(size\)\) \{/);
+  // The first map holds the first two layers, on unit 2, the second the last two, on unit 3; and
+  // the shader reads them over the px they span, not over the window.
+  assert.match(paper, /gl\.activeTexture\(gl\.TEXTURE2 \+ i\);/);
+  assert.match(
+    paper,
+    /gl\.uniform1i\(uniforms\.uWanderA, 2\); gl\.uniform1i\(uniforms\.uWanderB, 3\);/,
+  );
+  assert.match(paper, /return \[cols \* step, rows \* step\]; \}; \}/);
+  assert.match(paper, /gl\.uniform2f\(uniforms\.uWanderSpan, \.\.\.wander\(view\)\);/);
 });
 
 test("the doors are washi: no parchment's ageing, and the stylesheet's paper matched to it", async () => {
