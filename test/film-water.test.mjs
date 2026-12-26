@@ -55,14 +55,16 @@ import { plainSteps } from "../src/scene/film-plain.js";
 import { unpackFilmRock } from "../src/scene/film-rock.js";
 import { filmPart, filmSwitch } from "../src/scene/film-switch.js";
 import {
+  cliffUnderFilm,
   createCliff,
   createFalls,
   createSea,
   FILM_TIDE,
   filmSeaParts,
+  riverFalls,
   SEA,
 } from "../src/scene/ocean.js";
-import { RIVER_LINE, riverAt } from "../src/scene/terrain-build.js";
+import { RAPIDS_AT, RIVER_LINE, riverAt, riverPoint } from "../src/scene/terrain-build.js";
 import { coastStone } from "./support/coast-stone.mjs";
 import { drain } from "./support/steps.mjs";
 
@@ -420,6 +422,13 @@ test("the river's banks keep their stone while the cliff paints no water of its 
     assert.ok(plain.includes("smoothstep(cliffRiver.w+1.8,cliffRiver.w+4.2,"));
     assert.ok(!film.includes("cliffRiver.w+") && film.includes("if(cliffRiver.w>0."));
     assert.equal(width, drop.lip[2]);
+    // The froth the cliff paints at its foot goes with that width: the film's pool has its own.
+    assert.ok(film.includes("froth*.6*step(1e-3,cliffRiver.w)*("));
+    assert.ok(plain.includes("froth*.6*(") && !plain.includes("froth*.6*step("));
+    assert.equal(cliffUnderFilm(plain, width), film);
+    // A text either edit no longer finds is an error, never a cliff left as it was.
+    for (const seam of ["cliffRiver.w+4.2", "froth*.6*("])
+      assert.throws(() => cliffUnderFilm(plain.replace(seam, "0.*("), width), /seams/, seam);
   } finally {
     globalThis.location = was;
   }
@@ -490,7 +499,15 @@ test("the river runs whole over the slanted lip in the river's own frame", () =>
   falls.dispose();
 });
 
-function rig({ load, tier = "high", uniforms = {}, passes, frame = null, land = null } = {}) {
+function rig({
+  load,
+  tier = "high",
+  uniforms = {},
+  passes,
+  frame = null,
+  land = null,
+  falls = null,
+} = {}) {
   const freed = [],
     parent = new Object3D(),
     stand = new Mesh(),
@@ -503,7 +520,7 @@ function rig({ load, tier = "high", uniforms = {}, passes, frame = null, land = 
         render() {},
       },
     },
-    curtain = {
+    curtain = falls ?? {
       mesh: new Mesh(),
       // What hangs on the river's last run (ocean.js createFalls()): water, and the stone about it.
       ...Object.fromEntries(
@@ -512,7 +529,8 @@ function rig({ load, tier = "high", uniforms = {}, passes, frame = null, land = 
       start: (w) => [w, 0, 0],
       sheet: [0, 0, 1, 0],
     };
-  curtain.mesh.add(curtain.curtain, curtain.splash, curtain.river, curtain.shelf, curtain.banks);
+  if (!falls)
+    curtain.mesh.add(curtain.curtain, curtain.splash, curtain.river, curtain.shelf, curtain.banks);
   let calls = 0;
   const owner = createFilmWater({
     uniforms,
@@ -602,6 +620,94 @@ test("the water loads after the opening, lands on a cut, and gives way on lighte
   assert.equal(r.parent.children.length, 0);
   assert.deepEqual([r.stand.visible, pageFalls(r)], [true, "whole"]);
   assert.deepEqual([...r.freed].sort(), [...FILM_WATER.files, "passes"].sort());
+});
+
+test("over the fault no block of the page's lip stands up through the film's water", async () => {
+  const was = globalThis.location,
+    make = (search) => {
+      globalThis.location = { search };
+      return createFalls({
+        // The shot that looks down on the lip: its cloud is broken.
+        lib: { ...lib, CLOUD_BREAK_UNIFORM: { value: 1 } },
+        clock: { uniform: { value: 0 }, tick() {} },
+        rendering: { tier: "high" },
+        drop: riverFalls(RIVER_LINE),
+        height: () => 0,
+        river: { riverAt, riverPoint, from: RAPIDS_AT.s },
+      });
+    };
+  let plain, falls;
+  try {
+    [plain, falls] = [make(""), make("?film=water")];
+  } finally {
+    globalThis.location = was;
+  }
+  // Whether each of the banks' two programs raises the blocks, by its own words and values.
+  const raised = ({ banks: { material } }) =>
+    [material.vertexShader, material.fragmentShader].map((text) => {
+      const uses = [...text.matchAll(/(?:return |=)([^=;?{}]+)\?[^?;]*lipBlocks\(at\)/g)];
+      assert.equal(uses.length, 1);
+      assert.equal(text.split("lipBlocks(").length, 3, "the blocks are read behind that alone");
+      return Function(
+        "coastClouds",
+        "lipStones",
+        `return ${uses[0][1]}`,
+      )(material.uniforms.coastClouds.value, material.uniforms.lipStones?.value);
+    });
+  assert.deepEqual(raised(plain), [true, true]);
+  assert.doesNotMatch(plain.banks.material.vertexShader, /lipStones/, "the page's own text stays");
+  assert.doesNotMatch(plain.banks.material.fragmentShader, /lipStones/);
+  const r = rig({ falls });
+  r.owner.setActive(true);
+  r.owner.take({ revealed: true });
+  await settle();
+  assert.equal(r.owner.status, "ready");
+  assert.deepEqual(raised(falls), [true, true], "they stand in the page's water till the cut");
+  r.owner.take({ cut: true });
+  assert.equal(r.owner.status, "landed");
+  assert.deepEqual(raised(falls), [false, false]);
+  assert.deepEqual(drawn(falls.mesh), [falls.shelf, falls.banks], "the banks themselves stay");
+  r.rendering.tier = "balanced";
+  assert.deepEqual(raised(falls), [true, true], "and they come back with the page's water");
+  r.rendering.tier = "high";
+  assert.deepEqual(raised(falls), [false, false]);
+  r.owner.dispose();
+  assert.deepEqual(raised(falls), [true, true]);
+  plain.dispose();
+  falls.dispose();
+});
+
+test("the cliff steps back from the falls as the water lands, late stone too, and returns", async () => {
+  const stone = await coastStone("high"),
+    set = stone.clone(),
+    cliff = new Mesh(stone, new MeshBasicMaterial()),
+    coast = new Object3D(),
+    r = rig(),
+    // (Counted: a failed comparison of the arrays themselves would print them whole.)
+    apart = (a, b) =>
+      a.attributes.position.array.reduce(
+        (n, v, i) => n + Number(v !== b.attributes.position.array[i]),
+        0,
+      );
+  cliff.name = "estate-cliff";
+  coast.add(r.stand, cliff);
+  const own = stone.clone(),
+    late = stone.clone();
+  drain(setBackSteps(set, SEA.level))();
+  assert.ok(apart(set, own) > 0);
+  r.owner.setActive(true);
+  r.owner.take({ revealed: true });
+  await settle();
+  assert.equal(apart(stone, own), 0, "not before the cut");
+  r.owner.take({ cut: true });
+  assert.equal(r.owner.status, "landed");
+  assert.equal(apart(stone, set), 0, "on the cut it stands clear");
+  cliff.geometry = late;
+  r.owner.take({});
+  assert.equal(apart(late, set), 0, "and so does stone that comes after");
+  r.owner.dispose();
+  assert.equal(apart(late, own), 0, "every point comes back");
+  for (const geometry of [stone, set, own, late]) geometry.dispose();
 });
 
 test("the water's programs link before it lands, and what comes later waits for its own", async () => {

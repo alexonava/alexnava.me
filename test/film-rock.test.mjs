@@ -22,7 +22,14 @@ import {
   openingOver,
 } from "../src/scene/film-switch.js";
 import { dripClock } from "../src/scene/terrain-build.js";
-import { createSea, FILM_SHORE, filmLapGlsl, STACKS } from "../src/scene/ocean.js";
+import {
+  createSea,
+  FILM_SHORE,
+  filmLapGlsl,
+  filmSeaParts,
+  SEA,
+  STACKS,
+} from "../src/scene/ocean.js";
 import { flat } from "./support/code.mjs";
 
 const lib = {
@@ -543,10 +550,11 @@ test("the page's own stone is packed after the landing and changes over on a cut
   assert.deepEqual(freed, ["light", "coastHue", "dayHue"]);
 });
 
-test("without the switch the sea's shader names nothing of the film's", () => {
+test("the sea's shader names nothing of the film's without the switch, and gives way to its shore with it", () => {
   const sea = createSea({ lib, clock: dripClock({ value: 0 }) });
   assert.doesNotMatch(sea.material.fragmentShader, /film(?!Limit\b)/i);
   assert.equal(sea.material.uniforms.filmShore, undefined);
+  assert.match(sea.material.fragmentShader, /if\(coastStudy>\.5&&se<[\d.]+\)\{vec2 dw=/);
   sea.dispose();
   globalThis.location = { search: "?film=rock" };
   try {
@@ -588,6 +596,18 @@ test("without the switch the sea's shader names nothing of the film's", () => {
       film.material.fragmentShader,
       /near=min\(\(filmShoreOn\*coastStudy>\.5\?filmFrom:se\)\//,
     );
+    // The page's own trails behind its stacks give way once the film's shore stands.
+    assert.match(
+      film.material.fragmentShader,
+      /if\(coastStudy>\.5&&filmShoreOn<\.5&&se<[\d.]+\)\{vec2 dw=/,
+    );
+    // The film's own sea meets the film's stacks by the same shore, and never draws those trails.
+    const { shore, stone } = filmSeaParts(film.material.fragmentShader, SEA, true);
+    assert.equal(stone, true);
+    assert.match(shore, /if\(filmShoreOn\*coastStudy>\.5\)\{filmFrom=se;/);
+    assert.doesNotMatch(shore, /vec2 dw=/);
+    const alone = filmSeaParts(sea.material.fragmentShader).shore;
+    assert.doesNotMatch(alone, /filmShoreOn|vec2 dw=/, "nor beside the page's own");
     assert.doesNotMatch(film.material.fragmentShader, /\$\{|undefined|NaN/);
     assert.equal(film.material.uniforms.filmShore, FILM_SHORE.uniforms.filmShore);
     // The sea and the stone change from the low sun to the bay's at one height.

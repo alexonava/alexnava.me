@@ -1730,6 +1730,20 @@ function stacksLast(geometry, stand) {
   return geometry;
 }
 
+// The cliff's text where the film's water stands in for the page's (film-water.js). That water takes the
+// painted river's width away, but the banks keep their stone: their width (`wide`) is written in. The pool's
+// painted froth goes with that width, since the film's pool has its own; the wall stays wet at its foot.
+export function cliffUnderFilm(fragment, wide) {
+  const banks = "cliffRiver.w+",
+    froth = "froth*.6*(";
+  // A reworded text would keep the page's froth in the film's pool, or lose the banks, and say nothing.
+  if (fragment.split(banks).length !== 3 || fragment.split(froth).length !== 2)
+    throw new Error("Cliff shader seams");
+  return fragment
+    .replaceAll(banks, `${glsl(wide)}+`)
+    .replace(froth, "froth*.6*step(1e-3,cliffRiver.w)*(");
+}
+
 // The cliffs for a scene, beside the sea: their mesh (in the estate's frame,
 // under the ground's parent), lit as the sea is lit, and dispose(). height:
 // the land's height at x/z in that frame; drop: where the river falls
@@ -1782,13 +1796,8 @@ vW=w.xyz;vRock=place;vSeam=seam;vRockUv=uv;vN=normalize(mat3(modelMatrix)*normal
 gl_Position=projectionMatrix*viewMatrix*w;
 vSlateClip=gl_Position;
 }`,
-    // (The film's water takes the painted river's width away, film-water.js, but the banks keep
-    // their stone: their width is written in. The pool's painted froth goes with that width, since
-    // the film's pool has its own; the wall stays wet at its foot.)
     fragmentShader: filmWanted("water", lib, rendering)
-      ? cliffFragment(lib, filmed)
-          .replaceAll("cliffRiver.w+", `${glsl(uniforms.cliffRiver.value.w)}+`)
-          .replace("froth*.6*(", "froth*.6*step(1e-3,cliffRiver.w)*(")
+      ? cliffUnderFilm(cliffFragment(lib, filmed), uniforms.cliffRiver.value.w)
       : cliffFragment(lib, filmed),
     extensions: { derivatives: true },
   });
@@ -2820,6 +2829,9 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
   // coast's own stone (createCliff()) lies over their seaward edge; then its banks, before the water.
   for (const name of ["coastAlbedo", "coastAlbedoOn", "coastDetail", "coastDetailOn"])
     uniforms[name] = scan?.[name] ?? { value: name.endsWith("On") ? 0 : null };
+  // Whether the lip's blocks stand in the water: the film's own water takes them away while it is shown.
+  const filmed = filmWanted("water", lib, rendering);
+  if (filmed) uniforms.lipStones = { value: 1 };
   const layShelf = (terrain = null) =>
       coastShelfGeometry(terrain, river.riverAt, coastDistance, COAST_SHELF.land),
     stone = river && {
@@ -2828,7 +2840,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
       blendDst: OneMinusSrcAlphaFactor,
       blendSrcAlpha: ZeroFactor,
       blendDstAlpha: OneFactor,
-      vertexShader: coastShelfVertex(SEA.level, tier),
+      vertexShader: coastShelfVertex(SEA.level, tier, filmed),
       fragmentShader: coastShelfFragment({
         pars: `${fallsPars(lib, falls)}
 uniform vec4 uMist;
@@ -2843,6 +2855,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
         grain: ROCK_LOOK.grain,
         tile: COAST_DETAIL.tile,
         mean: glslVec(...COAST_ALBEDO.mean),
+        film: filmed,
       }),
       extensions: { derivatives: true },
     },
@@ -2889,6 +2902,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
     river: skin,
     shelf,
     banks,
+    lipStones: uniforms.lipStones ?? null,
     // Lays the river on the ground that has just landed (terrain-build.js landShore()).
     layRiver(terrain) {
       if (!skin || skin.userData.terrain === terrain) return;

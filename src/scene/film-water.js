@@ -1081,6 +1081,15 @@ export function createFilmWater({
         set() {},
       });
   swap(stand, () => kept && !shown());
+  // The blocks of the ledge in the page's lip go with its water, which dips and whitens about them
+  // (coast-river.js): this lip runs whole, and they would stand up through it.
+  if (curtain?.lipStones)
+    Object.defineProperty(curtain.lipStones, "value", {
+      configurable: true,
+      enumerable: true,
+      get: () => (shown() ? 0 : 1),
+      set() {},
+    });
   // The page's falls too: the river's last run, its skin, the sheet and the splash. Not the plateau's slabs
   // and the river's banks, which hang on the run: they are stone, and this water runs between them. So the
   // run leaves by its material, which takes nothing that hangs on it along.

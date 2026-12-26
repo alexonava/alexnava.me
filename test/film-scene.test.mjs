@@ -29,9 +29,12 @@ import {
   streamDistance,
   STONE_COAST,
 } from "../src/scene/estate-ground-detail.js";
-import { COAST_MOOD, GRASS_MOOD, GROWTH_SHOT } from "../src/scene/film-light.js";
+import * as filmLight from "../src/scene/film-light.js";
 import { rockKeepouts } from "../src/scene/rock-scatter.js";
 import { createSceneEnvironment } from "../src/scene/environment.js";
+import { source } from "./support/code.mjs";
+
+const { COAST_MOOD, GRASS_MOOD, GROWTH_SHOT } = filmLight;
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, `${a} != ${b}`);
 
@@ -881,6 +884,43 @@ test("environment owns composition and its disposal", () => {
   assert.equal(environment.root.visible, false);
   assert.equal(environment.applyQuality(highProfile), false);
   assert.equal(parent.children.includes(environment.root), true);
+});
+
+test("the terrain's chunk is lent every shared part the coast reads, the very one the page sets", async () => {
+  const ground = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
+  let lib = null;
+  const controller = createFilmScene({
+    ground,
+    groundHeight: () => 0,
+    skyMaterial: { uniforms: { sunColor: { value: new Color() } } },
+    rendering: { setFilmTreatment() {} },
+    atmosphere: { setFilmTreatment() {} },
+    loadTerrain: async () => ({
+      createEarthGeometry: async () => new BoxGeometry(),
+      settleRoots(...args) {
+        lib = args[6];
+        return Object.assign(() => 0, { ready: Promise.resolve(true), setActive() {} });
+      },
+    }),
+  });
+  controller.setActive(true);
+  await controller.ready;
+  // The coast falls back in silence on what it is not lent (ocean.js sharedUniforms()).
+  const names = new Set(
+    ["ocean", "terrain-build"].flatMap((name) =>
+      [...source(`src/scene/${name}.js`).matchAll(/\blib\??\.([A-Z][A-Z_]+)/g)].map(
+        ([, own]) => own,
+      ),
+    ),
+  );
+  assert.ok(names.has("TEXT_NEAR") && names.has("COAST_MOOD") && names.size > 8);
+  for (const name of names) {
+    assert.ok(lib[name] !== undefined, `${name} is not lent`);
+    if (name in filmLight) assert.equal(lib[name] === filmLight[name], true, name);
+  }
+  controller.dispose();
+  ground.geometry.dispose();
+  ground.material.dispose();
 });
 
 test("the film's ground reports when it has landed, or that it never will", async () => {

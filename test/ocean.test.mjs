@@ -876,6 +876,65 @@ test("the sea, the cliffs and the falls link with the slate's root shading and l
   }
 });
 
+test("the film's water is handed the page's falls with the coast, so the two never run together", async () => {
+  const starts = [],
+    scene = new Scene(),
+    root = new Group(),
+    terrain = createEarthGeometry(() => 0),
+    ground = new Mesh(terrain, new MeshStandardMaterial());
+  scene.add(root);
+  root.add(ground);
+  settleRoots(
+    terrain,
+    ground,
+    rendering(),
+    () => 0,
+    () => {},
+    null,
+    {
+      ...lib,
+      filmSwitch: {
+        filmPart: (part) => part === "water",
+        filmFits: () => true,
+        filmTurn: () => new Promise(() => {}),
+        afterOpening(start) {
+          starts.push(start);
+          return () => {};
+        },
+        openingOver: () => true,
+      },
+    },
+  ).setActive(true);
+  const at = (name) => root.getObjectByName(name),
+    // What the film's water shows and hides, it reads as each frame asks.
+    held = (object, key = "visible") =>
+      typeof Object.getOwnPropertyDescriptor(object, key)?.get === "function",
+    parts = () => [
+      at("estate-sea"),
+      at("estate-falls").material,
+      at("estate-falls-sheet"),
+      at("estate-falls-splash"),
+      at("estate-river"),
+    ];
+  assert.deepEqual(
+    parts().map((part) => held(part)),
+    [false, false, false, false, false],
+  );
+  assert.equal(starts.length, 1);
+  starts[0]();
+  for (let i = 0; i < 200 && !held(at("estate-sea")); i++)
+    await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    parts().map((part) => held(part)),
+    [true, true, true, true, true],
+  );
+  const { lipStones } = at("estate-river-banks").material.uniforms;
+  assert.ok(held(lipStones, "value"), "the lip's blocks too");
+  assert.equal(lipStones.value, 1, "which stand until it lands");
+  terrain.dispose();
+  ground.material.dispose();
+});
+
 // The real film/terrain owners, with only frame delivery and driver completion
 // controlled. The camera can reveal the borrowed ground while this tuple waits.
 function coastalFilmRig({ revealed = true, holdBuild = false } = {}) {

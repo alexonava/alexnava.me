@@ -1,6 +1,7 @@
 // The film's new content stays behind a switch in the page's address until it is
 // approved: ?film=rock shows one part, ?film=rock,tree two, ?film=all every one.
-// Without it nothing here loads, and no shader or picture changes.
+// Without it nothing here loads and no picture changes: of the shaders only the final grain pass
+// knows of it, by one uniform that stays 0 (film-light.js TEXT_NEAR).
 // This module is the scene entry's: the terrain's chunk and the film's own borrow it
 // (`lib.filmSwitch`), so every part goes by one rule and waits in one line.
 export function filmPart(name, search = globalThis.location?.search ?? "") {
