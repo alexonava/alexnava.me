@@ -114,7 +114,10 @@ vec3 sand=dry.rgb*dry.rgb*mix(vec3(1.),vec3(.60,.585,.58),damp)*(sky3+key*dry.a*
 {vec3 Rb=reflect(V,vec3(0.,1.,0.));Rb.y=abs(Rb.y)+.02;float fb=.03+.6*pow(1.-max(E.y,0.),5.);vec3 m=mirrored(normalize(Rb),.38);sand+=mix(vec3(dot(m,vec3(.2126,.7152,.0722)))*vec3(1.2,.98,.76),m,.3)*fb*damp*damp*dry.a*1.2;}
 vec3 c2=mix(sand,water,wetIn);
 // White water: born where the standing waves tumble and stones part them, carried on and torn.
-float A=form.a*form.a;A*=mix(.55,1.35,(boil-.45)/.9);
+// (In the picture its streams run side by side and all end in one place: here each wanders, begins where it likes, and
+// thickens and gives out along its way.)
+vec2 stray=vec2(at.x*mix(.62,1.45,seaNoise(vec2(at.y*.95+31.,at.x*.06)))+1.3*(seaNoise(p*.7+13.)-.5),at.y+1.5*(seaNoise(p*vec2(.33,.41)+27.)-.5)+.5*(seaNoise(p*1.1+3.)-.5));
+float A=texture2D(rForm,riverUv(stray)).a;A*=A*mix(.55,1.35,(boil-.45)/.9)*mix(.16,1.8,smoothstep(.28,.70,.65*seaNoise(vec2(w.x*.8+17.,w.y*.21))+.35*seaNoise(vec2(w.x*2.1,w.y*.55+9.))));
 // (And where it bends over the lip the streams tear into white, the falls' own beginning.)
 A=max(A,(1.-smoothstep(-1.4,2.2,near_))*(.12+.66*smoothstep(.38,.70,seaNoise(vec2(at.y*2.3+3.,(tau+t)*1.7))*.6+seaNoise(vec2(at.y*6.1,(tau+t)*2.9))*.4)));
 vec2 torn=vec2(seaNoise(w*vec2(2.1,1.3)),seaNoise(w.yx*vec2(1.7,2.4)+5.))-.5,fu=vec2((name+torn.x*.22)/${f(RIVER.foam[0])},(tau+t+torn.y*.16)/${f(RIVER.foam[1])}),fm=texture2D(rFoam,fu*2.3+.37,-.5).rg;
