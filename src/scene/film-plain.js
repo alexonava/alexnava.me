@@ -23,7 +23,7 @@ import {
   ZeroFactor,
 } from "three";
 
-import { riverGlsl, riverMain } from "./film-river.js";
+import { RIVER_RIPPLES, riverGlsl, riverMain } from "./film-river.js";
 
 // The film's river (part of ?film=water, built and landed by film-water.js): one skin laid over
 // the page's own ground, on its own points, so it stands exactly where the ground does. Clear
@@ -224,6 +224,20 @@ vec4 w=modelMatrix*vec4(position,1.);vSeaW=w.xyz;vN=mat3(modelMatrix)*normal;vRi
 gl_Position=projectionMatrix*(modelViewMatrix*vec4(position,1.));vSlateClip=gl_Position;
 }`;
 
+// The near ripples of the coast's river: two of the wind's patches (film-water.js WIND), [patch, feet a tile
+// (along, across), turn, strength]. turned: how each patch's slopes lie to its picture (film-river.js).
+const CLOSE = [
+  ["C", [5.4, 3.4], 0.4, 0.36],
+  ["C", [2.9, 1.9], -0.45, 0.4],
+  ["B", [19, 12], 1.2, 0.24],
+];
+const crossing = ([patch, tile, turn, strength], i) => {
+  const mat = (a) =>
+      vec([Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)]).replace("vec4", "mat2"),
+    at = (c) => `texture2D(wSlope${patch},${mat(turn)}*(${c}/${vec(tile)})+${glsl(0.37 * i)})`;
+  return `{vec4 x=mix(${at("c0")},${at("c1")},wn);float k=kc*${glsl(strength)};vc+=max(x.z-dot(x.xy,x.xy),0.)*k*k;gc+=x.xy*${mat(turn + RIVER_RIPPLES.turned[patch])}*k*${vec(tile.map((feet) => Math.sqrt(tile[0] * tile[1]) / feet))};}`;
+};
+
 export const plainFragment = ({ pars }, { foot }, shape = FILM_PLAIN) => {
   const turned = (a) => `mat2(${[Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)].map(glsl)})`;
   return `${pars}
@@ -279,6 +293,16 @@ float amp=mix(mix(.30,.62,low_),1.,riffle)*mix(.7,1.15,boil)*mix(1.,mix(.55,.95,
 vec2 g=(sf.xy*m1*kf+sg.xy*m2*kg+sh.xy*(coastStudy>.5?m3:m1)*kh)*st;
 float v=max(sf.z-dot(sf.xy,sf.xy),0.)*kf*kf+max(sg.z-dot(sg.xy,sg.xy),0.)*kg*kg+max(sh.z-dot(sh.xy,sh.xy),0.)*kh*kh+.0004;
 g=ex*g.x+ey*g.y;
+// (Drawn out like that they would lie as long strokes towards the bank where the eye is close enough to look
+// down on them: there the current's own small ripples stand, round and bent, three headings crossing.)
+float close_=low_*(1.-day)*smoothstep(.245,.30,E.y);
+if(close_>0.){vec2 sun_=normalize(seaKey.xz+1e-6),ax=normalize(.74*vec2(-sun_.y,sun_.x)-.67*sun_),ay=vec2(-ax.y,ax.x),wc=(vec2(seaNoise(p*.46+3.),seaNoise(p*.41+9.))-.5)*.8+(vec2(seaNoise(p*1.35+5.),seaNoise(p*1.2+8.))-.5)*.2,
+gc=vec2(0.);
+// (Their own turns change little from place to place: what turned over sooner beside what turned later would be combed into lines.)
+float pn=seaTime/beat+1.1*seaNoise(p/19.+3.),h0=fract(pn),h1=fract(pn+.5),wn=abs(1.-2.*h0),vc=.0004,kc=amp/sqrt(wn*wn+(1.-wn)*(1.-wn));vec2 c0=p-dn*pace*go*beat*(h0-.5)+floor(pn)*vec2(3.7,1.3)+wc,c1=p-dn*pace*go*beat*(h1-.5)+floor(pn+.5)*vec2(3.7,1.3)+1.9+wc;
+c0=vec2(dot(c0,ax),dot(c0,ay));c1=vec2(dot(c1,ax),dot(c1,ay));
+${CLOSE.map(crossing).join("\n")}
+float o=1.-close_,k=1./sqrt(close_*close_+o*o);g=(g*o+(ax*gc.x+ay*gc.y)*close_)*k;v=mix(v,vc,close_);}
 // Facets that lean away are hidden behind the ones before them when the eye is low.
 // (And over the lip, where the skin turns from a low eye, its ripples still show their near sides.)
 vec3 N=normalize(normalize(n+E*max(E.y*1.1-dot(n,E),0.)*low_)+vec3(-g.x,0.,-g.y)+vec3(E.x,0.,E.z)*.7*sqrt(v)*(1.-smoothstep(.1,.6,E.y)));
@@ -311,8 +335,8 @@ vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722
 // crests that lean to it under the low sun, slate under the higher one, and near black behind them.)
 vec3 seen=refl*F*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy);
 if(low_>0.){float rY=dot(refl,vec3(.2126,.7152,.0722))*F,patch_=mix(.35,1.2,smoothstep(.28,.68,seaNoise(vec2(along*.35-seaTime*.6,over_*.9))));
-vec3 crest=mix(vec3(1.66,.91,.62)*2.8,vec3(1.10,.99,.92)*1.5,day)*patch_,dim=mix(vec3(.135,.10,.135),vec3(.70,.62,.66),day);
-vec3 q_=rY*mix(crest,dim,smoothstep(mix(.10,-.02,day),mix(.46,.40,day),R.y));float qY=dot(q_,vec3(.2126,.7152,.0722)),qk=mix(.15,.42,day);q_*=qk*(1.-exp(-qY/qk))/max(qY,1e-5);seen=mix(seen,q_,low_);
+vec3 crest=mix(vec3(1.66,.91,.62)*mix(2.8,2.5,close_),vec3(1.10,.99,.92)*1.5,day)*patch_,dim=mix(vec3(.135,.10,.135),vec3(.70,.62,.66),day);
+vec3 q_=rY*mix(crest,dim,smoothstep(mix(mix(.10,.0,close_),-.02,day),mix(mix(.46,.42,close_),.40,day),R.y));float qY=dot(q_,vec3(.2126,.7152,.0722)),qk=mix(.15,.42,day);q_*=qk*(1.-exp(-qY/qk))/max(qY,1e-5);seen=mix(seen,q_,low_);
 glit*=1.-low_;}
 c=body*(1.-F)+(seen+glit)*(1.-.35*b);
 // Foam: threads the current draws out, gathered in its slack lines, by the stones and in the rapid.
