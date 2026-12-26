@@ -95,13 +95,15 @@ export async function readBeach(buffer) {
     }
   return { size, s, n, span, heights };
 }
-// The sand's mesh, its still sea at `level`. Its rim runs on inside the stone and under the sea.
-export function beachGeometry({ size, s, n, span, heights }, level) {
+// The sand's mesh, its still sea at `level`, in steps (film-water.js paced()). Its rim runs on
+// inside the stone and under the sea.
+export function* beachSteps({ size, s, n, span, heights }, level) {
   const step = span / (size - 1),
     at = new Int32Array(size * size).fill(-1),
     position = [],
     index = [];
-  for (let i = 0; i < size; i++)
+  for (let i = 0; i < size; i++) {
+    if (i % 16 === 0) yield;
     for (let j = 0; j < size; j++) {
       const h = heights[i * size + j];
       if (Number.isNaN(h)) continue;
@@ -109,7 +111,9 @@ export function beachGeometry({ size, s, n, span, heights }, level) {
       const [x, z] = fromBeach(s + i * step, n + j * step);
       position.push(x, level + h, z);
     }
-  for (let i = 0; i + 1 < size; i++)
+  }
+  for (let i = 0; i + 1 < size; i++) {
+    if (i % 16 === 0) yield;
     for (let j = 0; j + 1 < size; j++) {
       const a = at[i * size + j],
         b = at[(i + 1) * size + j],
@@ -117,10 +121,33 @@ export function beachGeometry({ size, s, n, span, heights }, level) {
         d = at[i * size + j + 1];
       if (Math.min(a, b, c, d) >= 0) index.push(a, b, c, a, c, d); // faces up
     }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(new Float32Array(position), 3));
+  }
+  yield;
+  const geometry = new BufferGeometry(),
+    p = new Float32Array(position),
+    normal = new Float32Array(p.length);
+  geometry.setAttribute("position", new BufferAttribute(p, 3));
   geometry.setIndex(new BufferAttribute(new Uint16Array(index), 1));
-  geometry.computeVertexNormals();
+  // three.js's own computeVertexNormals(), which takes a frame's half in one go.
+  for (let i = 0; i < index.length; i += 3) {
+    if (i % 12000 === 0) yield;
+    const [a, b, c] = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3],
+      cx = p[c] - p[b],
+      cy = p[c + 1] - p[b + 1],
+      cz = p[c + 2] - p[b + 2],
+      ax = p[a] - p[b],
+      ay = p[a + 1] - p[b + 1],
+      az = p[a + 2] - p[b + 2],
+      [x, y, z] = [cy * az - cz * ay, cz * ax - cx * az, cx * ay - cy * ax];
+    for (const at of [a, b, c]) {
+      normal[at] += x;
+      normal[at + 1] += y;
+      normal[at + 2] += z;
+    }
+  }
+  yield;
+  geometry.setAttribute("normal", new BufferAttribute(normal, 3));
+  geometry.normalizeNormals();
   return geometry;
 }
 // The same heights for the water's shader; deep where there is no beach.
@@ -154,11 +181,19 @@ export const beachColour = (map) => {
 // (below 0: how far under the sand's face the sheet's edge has passed), its white water, how fast
 // the water rises (feet a second), and the sand's height. Second: the seconds since water last lay
 // here as the pictures tell it, and whether the sheet still climbs; sinceGlsl ends the count in each pixel.
-export const shoreFragment = () => {
+export const shoreFragment = (told) => {
   const [wash, scale] = BEACH.wash,
     [cx, cy] = BEACH.cells,
-    [dx, dy] = BEACH.dry;
-  return `precision highp float;precision highp sampler2D;in vec2 vUv;layout(location=0) out vec4 o;layout(location=1) out vec4 o2;
+    [dx, dy] = BEACH.dry,
+    when = `// Small tongues, a hand to a foot across.
+vec2 p=vUv*${glsl(BEACH.box[2])}+${vec(BEACH.box.slice(0, 2))},at=bent+(.34*vec2(sin(p.y*2.1+1.6*sin(p.x*1.3)),sin(p.x*2.4+1.4*sin(p.y*1.7+1.)))+.07*sin(vec2(p.y*6.1+2.*sin(p.x*3.7),p.x*5.3+2.*sin(p.y*4.3))))/${glsl(BEACH.box[2])};
+// Each second ends where the next begins, so nothing jumps when the picture changes. Sliding back:
+// over to the later picture early, for water may have come and gone. Climbing: sand soaks past the
+// edge only once the sheet stops, so a second earlier is read, or a dark rim runs before it.
+float j=floor(wTime),e=wTime-j,up=smoothstep(.04,.16,w.z),now=dry(at,j);
+float a=mix(now,dry(at,j+1.)-1.,pow(max(e,1e-6),1.-.88*(1.-smoothstep(-.06,.02,w.z)))),b=mix(dry(at,j-1.)+1.,now,e*e*e);
+o=vec4(max(mix(a,b,up),0.)+e,up,0.,1.);`;
+  return `precision highp float;precision highp sampler2D;in vec2 vUv;out vec4 o;
 uniform sampler2D wWash,wDry,wGround;uniform float wTime,wSide;
 // Two planes stand one above the other in the wash: feet of water, then white water.
 vec2 cell(vec2 q,float k){k=mod(k,${glsl(cx * cy)});vec2 c=vec2(mod(k,${glsl(cx)}),floor(k/${glsl(cx)})),u=(c+clamp(q.yx,.5/96.,1.-.5/96.))/${vec([cx, cy])};
@@ -180,14 +215,7 @@ float lump(vec2 p){vec2 i=floor(p),f=p-i;f*=f*(3.-2.*f);return mix(mix(hash(i),h
 void main(){
 vec2 bent=vUv+vec2(1.7*lump(vUv*9.)+.7*lump(vUv*27.+3.),1.7*lump(vUv*9.+31.)+.7*lump(vUv*27.+57.))/48.;
 vec3 w=water(bent,wTime);
-// Small tongues, a hand to a foot across.
-vec2 p=vUv*${glsl(BEACH.box[2])}+${vec(BEACH.box.slice(0, 2))},at=bent+(.34*vec2(sin(p.y*2.1+1.6*sin(p.x*1.3)),sin(p.x*2.4+1.4*sin(p.y*1.7+1.)))+.07*sin(vec2(p.y*6.1+2.*sin(p.x*3.7),p.x*5.3+2.*sin(p.y*4.3))))/${glsl(BEACH.box[2])};
-// Each second ends where the next begins, so nothing jumps when the picture changes. Sliding back:
-// over to the later picture early, for water may have come and gone. Climbing: sand soaks past the
-// edge only once the sheet stops, so a second earlier is read, or a dark rim runs before it.
-float j=floor(wTime),e=wTime-j,up=smoothstep(.04,.16,w.z),now=dry(at,j);
-float a=mix(now,dry(at,j+1.)-1.,pow(max(e,1e-6),1.-.88*(1.-smoothstep(-.06,.02,w.z)))),b=mix(dry(at,j-1.)+1.,now,e*e*e);
-o=vec4(w,texture(wGround,(vUv.yx*(wSide-1.)+.5)/wSide).r);o2=vec4(max(mix(a,b,up),0.)+e,up,0.,1.);}`;
+${told ? when : `o=vec4(w,texture(wGround,(vUv.yx*(wSide-1.)+.5)/wSide).r);`}}`;
 };
 // The seconds since water lay here. Past a run-up's highest line they grow by 17 a foot, so that
 // line is a soft one; inside a climbing sheet the soaking starts .012 ft deep, not at its lip.

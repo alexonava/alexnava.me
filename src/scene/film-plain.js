@@ -2,17 +2,13 @@ import {
   BufferAttribute,
   BufferGeometry,
   CustomBlending,
-  GLSL3,
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
   NoColorSpace,
   OneFactor,
-  OrthographicCamera,
   RGBAFormat,
-  RawShaderMaterial,
   RepeatWrapping,
-  Scene,
   ShaderMaterial,
   Color,
   SrcAlphaFactor,
@@ -46,7 +42,7 @@ export const glsl = (value) =>
   vec = (values) => `vec${values.length}(${values.map(glsl).join(",")})`;
 
 // The skin's points: the ground's own by the river, each with what the water
-// needs to know there. Yields now and then, so it never holds a frame.
+// needs to know there. In steps short enough that no frame waits (film-water.js paced()).
 export function* plainSteps(land, shape = FILM_PLAIN) {
   const { geometry, riverAt, water } = land,
     from = geometry.attributes,
@@ -73,7 +69,7 @@ export function* plainSteps(land, shape = FILM_PLAIN) {
     return info;
   };
   for (let i = 0; i < index.length; i += 3) {
-    if (i % 6000 === 0) yield;
+    if (i % 600 === 0) yield;
     const cap = i >= bed;
     if (!cap && ![0, 1, 2].some((k) => near(index[i + k]).in)) continue;
     for (let k = 0; k < 3; k++) {
@@ -93,15 +89,18 @@ export function* plainSteps(land, shape = FILM_PLAIN) {
       }
   }
   // (Where it runs on over the lip, or in from upstream, its end is no side.)
-  const sides = [...rims]
-    .filter(([, open]) => open)
-    .map(([key]) => [Math.floor(key / count), key % count])
-    .filter(([a, b]) => {
-      const { at } = near(a),
-        x = source[b * 3] - source[a * 3],
-        z = source[a * 3 + 1] - source[b * 3 + 1];
-      return Math.abs(x * at.dx + z * at.dz) > 0.8 * Math.hypot(x, z) * Math.hypot(at.dx, at.dz);
-    });
+  const sides = [];
+  let looked = 0;
+  for (const [key, open] of rims) {
+    if (++looked % 2000 === 0) yield;
+    if (!open) continue;
+    const [a, b] = [Math.floor(key / count), key % count],
+      { at } = near(a),
+      x = source[b * 3] - source[a * 3],
+      z = source[a * 3 + 1] - source[b * 3 + 1];
+    if (Math.abs(x * at.dx + z * at.dz) > 0.8 * Math.hypot(x, z) * Math.hypot(at.dx, at.dz))
+      sides.push([a, b]);
+  }
   // How far a point lies from the nearest side, up to four feet.
   const inside = (x, z) => {
     let best = 16;
@@ -129,7 +128,7 @@ export function* plainSteps(land, shape = FILM_PLAIN) {
     aShade: new Float32Array(list.length * 3),
   };
   for (let i = 0; i < list.length; i++) {
-    if (i % 4000 === 0) yield;
+    if (i % 100 === 0) yield;
     const v = list[i],
       { at, rise } = near(v),
       half = at.r > 1e-4 ? at.d / at.r : at.w;
@@ -168,25 +167,13 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy);
 vec2 g=vec2(at(p+ivec2(1,0),${first})-at(p-ivec2(1,0),${first}),at(p+ivec2(0,1),${first})-at(p-ivec2(0,1),${first}))*${glsl((relief * 256) / size)};
 o=vec4(clamp(g/${glsl(steep)}*.5+.5,0.,1.),at(p,${first}),at(p,${first + 1}));}`;
 const STEEP = [1.4, 5];
-export function plainTiles(renderer, picture) {
-  const scene = new Scene(),
-    lens = new OrthographicCamera(-1, 1, 1, -1, 0, 1),
-    triangle = new BufferGeometry(),
-    before = renderer.getRenderTarget(),
-    { autoClear } = renderer;
-  triangle.setAttribute(
-    "position",
-    new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3),
-  );
-  const sheet = new Mesh(triangle);
-  sheet.frustumCulled = false;
-  scene.add(sheet);
-  renderer.autoClear = false;
+// draws: how the card makes them (film-bake.js createBake()).
+export function plainTiles(picture) {
   const made = [
     [0, ...FILM_PLAIN.sand, STEEP[0]],
     [2, ...FILM_PLAIN.stone, STEEP[1]],
   ].map((tile) => {
-    const target = new WebGLRenderTarget(512, 512, {
+    const into = new WebGLRenderTarget(512, 512, {
       type: UnsignedByteType,
       format: RGBAFormat,
       depthBuffer: false,
@@ -195,26 +182,15 @@ export function plainTiles(renderer, picture) {
       magFilter: LinearFilter,
       anisotropy: 8,
     });
-    target.texture.colorSpace = NoColorSpace;
-    target.texture.wrapS = target.texture.wrapT = RepeatWrapping;
-    sheet.material = new RawShaderMaterial({
-      glslVersion: GLSL3,
-      vertexShader:
-        "in vec3 position;out vec2 vUv;void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}",
-      fragmentShader: TILE(...tile),
-      uniforms: { tPlain: { value: picture } },
-      depthTest: false,
-      depthWrite: false,
-    });
-    renderer.setRenderTarget(target);
-    renderer.render(scene, lens);
-    sheet.material.dispose();
-    return target;
+    into.texture.colorSpace = NoColorSpace;
+    into.texture.wrapS = into.texture.wrapT = RepeatWrapping;
+    return { into, fragment: TILE(...tile), uniforms: { tPlain: { value: picture } } };
   });
-  renderer.setRenderTarget(before);
-  renderer.autoClear = autoClear;
-  triangle.dispose();
-  return made;
+  return {
+    textures: made.map(({ into }) => into.texture),
+    draws: made,
+    dispose: () => made.forEach(({ into }) => into.dispose()),
+  };
 }
 
 export const plainVertex = `attribute vec4 aRiver,aFlow;attribute vec3 aShade;
@@ -385,8 +361,8 @@ export function createPlain({ name, geometry, own, glsl: lent, land, tiles, ligh
       name,
       uniforms: {
         ...own,
-        pSand: { value: tiles[0].texture },
-        pStone: { value: tiles[1].texture },
+        pSand: { value: tiles[0] },
+        pStone: { value: tiles[1] },
         pLamp: { value: new Vector4(0, 0, 0, 1) },
         pLampColor: { value: new Vector4(0, 0, 0, 1) },
         pLip: { value: new Vector4(lip?.[0] ?? 0, lip?.[1] ?? 0, 0, lip ? 1 : 0) },

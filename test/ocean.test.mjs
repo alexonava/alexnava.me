@@ -750,6 +750,7 @@ test("the far plain gives way to the sea over the fault's own bearing, off until
   assert.deepEqual(imports("src/scene/film-pack.js"), ["three"]);
   assert.deepEqual(imports("src/scene/film-water.js"), [
     "three",
+    "./film-bake.js",
     "./film-river.js",
     "./film-plain.js",
     "./film-beach.js",
@@ -758,6 +759,7 @@ test("the far plain gives way to the sea over the fault's own bearing, off until
     "./film-drops.js",
     "./film-falls.js",
   ]);
+  assert.deepEqual(imports("src/scene/film-bake.js"), ["three"]);
   assert.deepEqual(imports("src/scene/film-drops.js"), ["three", "./film-plain.js"]);
   assert.deepEqual(imports("src/scene/film-splash.js"), [
     "three",

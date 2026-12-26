@@ -50,9 +50,10 @@ export const FALLS_FILM = Object.freeze({
 // bank stood before the lip's right end, and a few stones stood in the falling sheet. While the
 // film's falls stand, those points of the cliff move back along the flow (1.6 ft at most), keeping
 // their own light. And the foot of the wall behind the pool, which met the water in one straight line,
-// stands out in lumps. No other point moves. sea: the still sea's height in the mesh. Returns the way
-// to put them back.
-export function setBackStone(geometry, sea) {
+// stands out in lumps. No other point moves. sea: the still sea's height in the mesh. Worked out in
+// steps, ahead of the cut that shows it (film-water.js paced()); returns the way to move them, which
+// returns the way to put them back.
+export function* setBackSteps(geometry, sea) {
   const { position } = geometry.attributes,
     { array } = position,
     ease = (a, b, x) => {
@@ -73,12 +74,15 @@ export function setBackStone(geometry, sea) {
       }
       return drift((lo + hi) / 2, age)[1];
     },
-    was = [];
+    // Each point that moves: its place in the list, and its x and z there.
+    moved = [];
   for (let i = 0; i < array.length; i += 3) {
+    if (i % 6000 === 0) yield;
     const [x, y, z] = [array[i], array[i + 1], array[i + 2]],
       a = own(x, z, FORM.across),
       t = own(x, z, FORM.along),
       h = y - sea;
+    let [nx, nz] = [x, z];
     if (a > -6.6 && a < 6 && t > -7 && t < 4 && h > -2.5 && h < 3.6) {
       const out =
         3.2 *
@@ -87,28 +91,31 @@ export function setBackStone(geometry, sea) {
         (1 - ease(4.8, 6, a)) *
         (1 - ease(1.6, 3.6, h));
       if (out > 0.01) {
-        was.push([i, x, z]);
-        array[i] += out * FORM.along[0];
-        array[i + 2] += out * FORM.along[1];
+        nx = Math.fround(nx + out * FORM.along[0]);
+        nz = Math.fround(nz + out * FORM.along[1]);
       }
     }
-    if (a < -7 || a > 4.6 || t < -4 || t > 6 || h < 1 || h > 14) continue;
-    // Clear of the sheet across the lip, and of the eye's way to its right end beside it.
-    const clear =
-        a > -3.7 ? water(a, h) - 0.45 : -3.05 - (3.7 + a) * 0.14 + 1.6 * (1 - ease(6.9, 8.2, h)),
-      back = Math.max(t - clear, 0) * ease(-6.3, -5.7, a) * (1 - ease(4, 4.6, a)) * ease(1, 2, h);
-    if (back < 0.01) continue;
-    was.push([i, array[i], array[i + 2]]);
-    array[i] -= back * FORM.along[0];
-    array[i + 2] -= back * FORM.along[1];
+    if (a >= -7 && a <= 4.6 && t >= -4 && t <= 6 && h >= 1 && h <= 14) {
+      // Clear of the sheet across the lip, and of the eye's way to its right end beside it.
+      const clear =
+          a > -3.7 ? water(a, h) - 0.45 : -3.05 - (3.7 + a) * 0.14 + 1.6 * (1 - ease(6.9, 8.2, h)),
+        back = Math.max(t - clear, 0) * ease(-6.3, -5.7, a) * (1 - ease(4, 4.6, a)) * ease(1, 2, h);
+      if (back >= 0.01) {
+        nx = Math.fround(nx - back * FORM.along[0]);
+        nz = Math.fround(nz - back * FORM.along[1]);
+      }
+    }
+    if (nx !== x || nz !== z) moved.push([i, x, z, nx, nz]);
   }
-  position.needsUpdate = true;
-  const undo = () => {
-    for (const [i, x, z] of was.reverse()) [array[i], array[i + 2]] = [x, z];
+  const put = (from) => {
+    for (const point of moved)
+      [array[point[0]], array[point[0] + 2]] = [point[from], point[from + 1]];
     position.needsUpdate = true;
   };
-  undo.moved = was.length;
-  return undo;
+  return () => {
+    put(3);
+    return () => put(1);
+  };
 }
 
 // A soft noise in two directions, 0 to 1, for shapes made once.
@@ -140,7 +147,8 @@ export const BLOCKS = Object.freeze({
   // The stack stands in the open sun; these stand by the browner, wet cliff: their light's share.
   dim: Object.freeze([0.31, 0.29, 0.27]),
 });
-export function lipBlocks(rock, sea) {
+// In steps (film-water.js paced()).
+export function* lipBlockSteps(rock, sea) {
   const { position, normal, uv } = rock.attributes,
     index = rock.index.array,
     { from: low, size, stones } = BLOCKS,
@@ -151,6 +159,7 @@ export function lipBlocks(rock, sea) {
     place = new Map(),
     face = [];
   for (let i = 0; i < index.length; i += 3) {
+    if (i % 3000 === 0) yield;
     const corners = [index[i], index[i + 1], index[i + 2]];
     if (!corners.every(inside)) continue;
     for (const k of corners) {
@@ -165,11 +174,12 @@ export function lipBlocks(rock, sea) {
     normals = new Float32Array(points.length),
     uvs = new uv.array.constructor(count * stones.length * 2),
     faces = [];
-  stones.forEach(([a, t, foot, across, up, turn], n) => {
+  for (const [n, [a, t, foot, across, up, turn]] of stones.entries()) {
     const [cos, sin] = [Math.cos(turn), Math.sin(turn)],
       turned = (x, z) => [x * cos + z * sin, z * cos - x * sin],
       [ox, , oz] = toWorld(a, t, 0);
     for (const [from, own] of place) {
+      if (own % 1000 === 0) yield;
       const to = own + n * count,
         [x, z] = turned((position.getX(from) - cx) * across, (position.getZ(from) - cz) * across),
         [nx, nz] = turned(normal.getX(from) / across, normal.getZ(from) / across),
@@ -180,7 +190,7 @@ export function lipBlocks(rock, sea) {
       uvs.set([uv.array[from * 2], uv.array[from * 2 + 1]], to * 2);
     }
     for (const k of face) faces.push(k + n * count);
-  });
+  }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(points, 3));
   geometry.setAttribute("normal", new BufferAttribute(normals, 3));
@@ -198,7 +208,8 @@ const made = (attributes, index) => {
 };
 // The whole fall in one mesh, its layers back to front. aCourse: b, the seconds since the lip,
 // the layer's place in time, its cover; aLight: its light. rise: from the form's heights to the page's.
-export function fallsGeometryFilm(rise = 0, shape = FALLS_FILM) {
+// In steps (film-water.js paced()).
+export function* fallsSteps(rise = 0, shape = FALLS_FILM) {
   const [columns, rows] = shape.grid,
     position = [],
     normal = [],
@@ -214,9 +225,11 @@ export function fallsGeometryFilm(rise = 0, shape = FALLS_FILM) {
       b = (i) => mix(FORM.lo, FORM.hi, i / columns),
       get = (i, j) =>
         points[Math.min(Math.max(i, 0), columns) * (rows + 1) + Math.min(Math.max(j, 0), rows)];
+    yield;
     for (let i = 0; i <= columns; i++)
       for (let j = 0; j <= rows; j++) points.push(flight(b(i), age(j), push));
-    for (let i = 0; i <= columns; i++)
+    for (let i = 0; i <= columns; i++) {
+      if (i % 16 === 0) yield;
       for (let j = 0; j <= rows; j++) {
         const u = get(i + 1, j).map((v, k) => v - get(i - 1, j)[k]),
           w = get(i, j + 1).map((v, k) => v - get(i, j - 1)[k]),
@@ -233,6 +246,7 @@ export function fallsGeometryFilm(rise = 0, shape = FALLS_FILM) {
           d = a + rows + 1;
         index.push(a, d, d + 1, a, d + 1, a + 1);
       }
+    }
   }
   return made(
     { position: [position, 3], normal: [normal, 3], aCourse: [course, 4], aLight: [light, 1] },

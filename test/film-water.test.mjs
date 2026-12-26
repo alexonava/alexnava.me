@@ -7,6 +7,7 @@ import { BufferAttribute, BufferGeometry, Matrix4, Mesh, Object3D, Texture, Vect
 import {
   BAY,
   createFilmWater,
+  createWaterPasses,
   FILM_WATER,
   filmSeaFragment,
   loadFilmWater,
@@ -17,7 +18,7 @@ import {
   windWaves,
 } from "../src/scene/film-water.js";
 import {
-  drainGeometry,
+  drainSteps,
   drainsAt,
   RUNOFF,
   SPLASH,
@@ -25,16 +26,16 @@ import {
   strikesAt,
 } from "../src/scene/film-splash.js";
 import { DRAIN, SHEET } from "../src/scene/film-splash-sheet.js";
-import { BEACH, beachFloor, beachGeometry, fromBeach, readBeach } from "../src/scene/film-beach.js";
+import { BEACH, beachFloor, beachSteps, fromBeach, readBeach } from "../src/scene/film-beach.js";
 import {
   BLOCKS,
   discharge,
-  fallsGeometryFilm,
+  fallsSteps,
   flight,
   footGeometry,
   landingLeap,
-  lipBlocks,
-  setBackStone,
+  lipBlockSteps,
+  setBackSteps,
   wideLip,
 } from "../src/scene/film-falls.js";
 import { FORM } from "../src/scene/film-falls-form.js";
@@ -50,6 +51,7 @@ import {
   SEA,
 } from "../src/scene/ocean.js";
 import { RIVER_LINE, riverAt } from "../src/scene/terrain-build.js";
+import { drain } from "./support/steps.mjs";
 
 const lib = {
     MIST_UNIFORMS: {},
@@ -207,12 +209,16 @@ test("the running water takes only the stone its picture shows", () => {
     "normal",
     new BufferAttribute(new Float32Array(Array(6).fill([0, 0, 1]).flat()), 3),
   );
-  const own = drainGeometry(rock, new Matrix4(), 0, "hero");
+  const own = drain(drainSteps(rock, new Matrix4(), 0, "hero"));
   assert.deepEqual([own.attributes.position.count, own.index.count], [3, 3]);
   assert.deepEqual([...own.attributes.normal.array.slice(0, 3)], [0, 0, 1]);
   const away = new Matrix4().makeTranslation(0, 500, 0);
   rock.matrixWorld.copy(away);
-  assert.equal(drainGeometry(rock, new Matrix4(), 0, "hero"), null, "nothing in sight, no mesh");
+  assert.equal(
+    drain(drainSteps(rock, new Matrix4(), 0, "hero")),
+    null,
+    "nothing in sight, no mesh",
+  );
 });
 
 const beach = async () => {
@@ -221,7 +227,7 @@ const beach = async () => {
 };
 test("the beach lies in the bay's head, faces up and runs on under the sea", async () => {
   const shape = await beach(),
-    geometry = beachGeometry(shape, SEA.level),
+    geometry = drain(beachSteps(shape, SEA.level)),
     { position, normal } = geometry.attributes,
     known = [...shape.heights].filter(Number.isFinite);
   assert.ok(known.length > 1000 && known.length < 65536);
@@ -239,7 +245,7 @@ test("the beach lies in the bay's head, faces up and runs on under the sea", asy
 });
 
 test("the falls leave the whole slanted lip and land in the pool the sand holds", async () => {
-  const geometry = fallsGeometryFilm(7.5),
+  const geometry = drain(fallsSteps(7.5)),
     { position, normal, aCourse } = geometry.attributes,
     wide = FORM.wet[1] - FORM.wet[0];
   assert.ok(wide > 8, `${wide} feet of falling water`);
@@ -278,7 +284,7 @@ const inFlow = (x, z) =>
 test("broken stone stands at the lip and the pool's far wall, clear of the falling water", async () => {
   const file = await readFile(path.join(folder, "rock-side.bin")),
     rock = await unpackFilmRock(file.buffer.slice(file.byteOffset, file.byteOffset + file.length)),
-    stones = lipBlocks(rock, SEA.level),
+    stones = drain(lipBlockSteps(rock, SEA.level)),
     { position, normal, uv } = stones.attributes;
   assert.equal(position.count % BLOCKS.stones.length, 0);
   assert.ok(position.count <= 65535 && stones.index.array.every((i) => i < position.count));
@@ -319,8 +325,10 @@ test("the cliff clears the falls for as long as they stand, and gets every point
   geometry.setAttribute("position", new BufferAttribute(new Float32Array(points), 3));
   const { array } = geometry.attributes.position,
     before = array.slice(),
-    undo = setBackStone(geometry, SEA.level);
-  assert.ok(undo.moved > 0);
+    setBack = drain(setBackSteps(geometry, SEA.level));
+  assert.deepEqual(array, before, "nothing moves before the cut");
+  const undo = setBack();
+  assert.notDeepEqual(array, before);
   for (let i = 0; i < array.length; i += 3) {
     const [a, t] = inFlow(before[i], before[i + 2]),
       [, now] = inFlow(array[i], array[i + 2]),
@@ -395,11 +403,7 @@ test("the river's skin keeps the ground's own points and knows the river on each
   );
   geometry.setIndex([3, 4, 5, 0, 1, 2]);
   geometry.userData.riverBedIndexCount = 3;
-  const steps = plainSteps({ geometry, riverAt, water: () => -0.25 });
-  let step;
-  do step = steps.next();
-  while (!step.done);
-  const { attributes, index } = step.value;
+  const { attributes, index } = drain(plainSteps({ geometry, riverAt, water: () => -0.25 }));
   assert.deepEqual([...index.array], [0, 1, 2], "far ground is left out, the river's cap kept");
   assert.equal(attributes.position.getX(0), geometry.attributes.position.getX(0));
   assert.ok(Math.abs(attributes.aFlow.getZ(0) - 0.7) < 1e-6);
@@ -434,7 +438,7 @@ test("the river runs whole over the slanted lip in the river's own frame", () =>
   falls.dispose();
 });
 
-function rig({ load, tier = "high", uniforms = {} } = {}) {
+function rig({ load, tier = "high", uniforms = {}, passes, frame = null, land = null } = {}) {
   const freed = [],
     parent = new Object3D(),
     stand = new Mesh(),
@@ -471,7 +475,8 @@ function rig({ load, tier = "high", uniforms = {} } = {}) {
     stand,
     curtain,
     rendering,
-    frame: null,
+    frame,
+    land,
     load: async (options) => {
       calls++;
       if (load) return load(options);
@@ -483,13 +488,16 @@ function rig({ load, tier = "high", uniforms = {} } = {}) {
         }),
       );
     },
-    passes: () => ({
-      textures: {},
-      pairs: {},
-      bake() {},
-      update: () => false,
-      dispose: () => freed.push("passes"),
-    }),
+    passes:
+      passes ??
+      (() => ({
+        textures: {},
+        pairs: {},
+        parts: () => [],
+        bake: () => ({ parts: [], *steps() {}, dispose() {} }),
+        update: () => false,
+        dispose: () => freed.push("passes"),
+      })),
   });
   return { owner, parent, stand, rendering, curtain, freed, calls: () => calls };
 }
@@ -563,6 +571,219 @@ test("the water's programs link before it lands, and what comes later waits for 
   owner.take({ revealed: true, cut: true });
   assert.equal(block.visible, true);
   owner.dispose();
+});
+
+// The film's water on a card that only takes notes, with its real passes, beach and stone: a frame
+// passes when the test says so, and each reading of the clock takes half a millisecond.
+async function watched({ early = [] } = {}) {
+  const shape = await beach(),
+    frames = [],
+    prepared = new Set(),
+    drawn = [],
+    linking = [],
+    coast = new Object3D(),
+    key = ({ vertexShader, fragmentShader }) => `${vertexShader}\n${fragmentShader}`,
+    [x, z] = RIVER_LINE[Math.floor(RIVER_LINE.length / 2)],
+    ground = new Mesh(new BufferGeometry()),
+    // A field across the river, a little of it the river's own surface.
+    n = 60,
+    at = (i, j) => [x + (i - n / 2) * 0.5, z + (j - n / 2) * 0.5],
+    grid = Array.from({ length: n * n }, (_, k) => at(Math.floor(k / n), k % n)),
+    index = [];
+  for (let i = 0; i + 1 < n; i++)
+    for (let j = 0; j + 1 < n; j++) index.push(i * n + j, i * n + j + 1, (i + 1) * n + j);
+  const put = (name, size, of) =>
+    ground.geometry.setAttribute(
+      name,
+      new BufferAttribute(new Float32Array(grid.flatMap(([a, b]) => of(a, b))), size),
+    );
+  put("position", 3, (a, b) => [a, -b, 0]);
+  put("normal", 3, () => [0, 0, 1]);
+  put("slateRiverSurface", 2, (a, b) => [Number(riverAt(a, b).r < 1), 0.5]);
+  ground.geometry.setIndex(index);
+  ground.geometry.userData.riverBedIndexCount = index.length / 2;
+  const land = {
+      ground,
+      geometry: ground.geometry,
+      riverAt,
+      water: () => -0.25,
+      foot: { x: 0, z: 0 },
+    },
+    r = rig({
+      uniforms: { coastStudy: { value: 1 }, seaKey: { value: { y: 0.3 } } },
+      frame: (run) => frames.push(run),
+      passes: createWaterPasses,
+      land,
+      load: async () => {
+        const maps = Object.fromEntries(
+          FILM_WATER.files.map((name) => [name, new Texture({ width: 64, height: 64 })]),
+        );
+        maps.shore = beachFloor(shape);
+        maps.shore.userData.shape = shape;
+        return maps;
+      },
+    }),
+    { renderer } = r.rendering;
+  coast.add(r.stand);
+  for (const name of early) coast.add(await stone(name));
+  Object.assign(renderer, {
+    extensions: { has: () => true },
+    properties: { get: () => ({}) },
+    state: { bindTexture() {}, unbindTexture() {} },
+    shadowMap: { autoUpdate: true },
+    info: { autoReset: true },
+    getContext: () => ({ generateMipmap() {} }),
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    setRenderTarget: (into) => (renderer.into = into),
+    render: (scene) =>
+      drawn.push({
+        frame: count,
+        into: renderer.into,
+        material: scene.children[0].material,
+        ready: prepared.has(key(scene.children[0].material)),
+      }),
+  });
+  r.rendering.compilePrograms = async (_, part) => {
+    part.traverse(({ material }) => {
+      prepared.add(key(material));
+      linking.push(material);
+    });
+    return true;
+  };
+  let count = 0,
+    now = 0;
+  const clock = performance.now,
+    // Frames until `done`, with whatever each of them started.
+    play = async (done, most = 4000) => {
+      performance.now = () => (now += 0.5);
+      try {
+        for (const from = count; !done(); count++) {
+          assert.ok(count - from < most, "it ends");
+          await settle(2);
+          for (const run of frames.splice(0)) run(0);
+          await settle(2);
+        }
+      } finally {
+        performance.now = clock;
+      }
+    };
+  return { ...r, coast, drawn, prepared, linking, key, play, frame: () => count };
+}
+const stone = async (name) => {
+  const file = await readFile(path.join(folder, `rock-${name}.bin`)),
+    rock = new Mesh(
+      await unpackFilmRock(file.buffer.slice(file.byteOffset, file.byteOffset + file.length)),
+      { uniforms: {}, vertexShader: "", fragmentShader: "void main(){float hs=vW.y-vSeaY;}" },
+    );
+  rock.name = `film-rock-${name}`;
+  return rock;
+};
+
+test("each pass of the water draws one picture, with a program that was linked for it", async () => {
+  const w = await watched();
+  w.owner.setActive(true);
+  w.owner.take({ revealed: true });
+  await w.play(() => w.owner.status === "ready");
+  // The maps made once: one a frame, none in the frame of another.
+  assert.ok(w.drawn.length >= 20, `${w.drawn.length} maps`);
+  assert.equal(new Set(w.drawn.map(({ frame }) => frame)).size, w.drawn.length, "one a frame");
+  const baked = w.drawn.length;
+  w.owner.take({ revealed: true, cut: true });
+  assert.equal(w.owner.status, "landed");
+  const [sea] = w.parent.children;
+  sea.onBeforeRender();
+  assert.ok(w.drawn.length > baked, "the sea draws its passes");
+  for (const { into, material, ready } of w.drawn) {
+    const [name] = material.fragmentShader.match(/uniform sampler2D [^;]*/);
+    assert.ok(ready, `drawn before it was linked: ${name}`);
+    // Chrome compiles a program that writes several pictures again, inside its first draw.
+    assert.ok(!into.isWebGLMultipleRenderTargets && !Array.isArray(into.texture), name);
+    assert.equal(material.fragmentShader.match(/\bout vec4 \w+;/g).length, 1, name);
+  }
+  // And every part of the sea itself.
+  for (const { name, material } of [sea, ...sea.children])
+    assert.ok(w.prepared.has(w.key(material)), `${name} was never linked`);
+  for (const { name, geometry } of [sea, ...sea.children])
+    assert.ok(geometry.boundingSphere, `${name} is measured before it is shown`);
+  w.owner.dispose();
+});
+
+test("the water is built a few steps a frame, and stone that comes late is too", async () => {
+  // A step is short by its count: how many points of the stone, the sand or the ground it reads.
+  const steps = (work) => {
+      let count = 1;
+      while (!work.next().done) count++;
+      return count;
+    },
+    side = await stone("side"),
+    points = side.geometry.attributes.position.count,
+    shape = await beach();
+  assert.ok(steps(drainSteps(side, new Matrix4(), SEA.level, "side")) > points / 1000);
+  assert.ok(steps(lipBlockSteps(side.geometry, SEA.level)) > points / 1000);
+  assert.ok(steps(setBackSteps(side.geometry, SEA.level)) >= points / 2000);
+  assert.ok(steps(beachSteps(shape, SEA.level)) > (2 * shape.size) / 16);
+  const w = await watched({ early: ["hero"] }),
+    { geometry } = w.stand.parent.children[1];
+  w.owner.setActive(true);
+  w.owner.take({ revealed: true });
+  await w.play(() => w.drawn.length > 20);
+  await w.play(() => w.linking.some(({ name }) => name === "FilmSea"));
+  const start = w.drawn.at(-1).frame;
+  // (The clock moves half a millisecond a reading, a step reads it once.)
+  assert.ok(FILM_WATER.sliceMs <= 4, "a slice leaves most of a frame to the page");
+  const most = FILM_WATER.sliceMs * 2;
+  const least = steps(
+    drainSteps({ geometry, matrixWorld: new Matrix4() }, new Matrix4(), 0, "hero"),
+  );
+  assert.ok(w.frame() - start > least / most, `${w.frame() - start} frames`);
+  await w.play(() => w.owner.status === "ready");
+  w.owner.take({ revealed: true, cut: true });
+  const [sea] = w.parent.children,
+    before = sea.children.length;
+  w.coast.add(side);
+  w.owner.take({ revealed: true, cut: true });
+  assert.equal(sea.children.length, before, "nothing is built inside the draw that asked");
+  const asked = w.frame();
+  await w.play(() => sea.getObjectByName("FilmLipBlock"));
+  assert.ok(w.frame() - asked > points / 1000 / most, `${w.frame() - asked} frames`);
+  // Half built or not linked, none of it shows; and it waits for a cut.
+  const late = sea.children.slice(before);
+  assert.deepEqual(
+    late.map(({ name, visible }) => [name, visible]),
+    [
+      ["FilmRunoff", false],
+      ["FilmLipBlock", false],
+    ],
+  );
+  await w.play(() => late.every(({ material }) => w.linking.includes(material)));
+  await settle();
+  w.owner.take({ revealed: true });
+  assert.ok(late.every(({ visible }) => !visible));
+  w.owner.take({ revealed: true, cut: true });
+  assert.ok(late.every(({ visible }) => visible));
+  w.owner.dispose();
+});
+
+test("the water let go half way leaves nothing behind", async () => {
+  for (const stop of [3, 30, 45, 60, 120]) {
+    const w = await watched();
+    w.owner.setActive(true);
+    w.owner.take({ revealed: true });
+    await w.play(() => w.frame() >= stop);
+    const drawn = w.drawn.length,
+      targets = new Set(w.drawn.map(({ into }) => into)),
+      freed = new Set();
+    for (const into of targets) into.addEventListener("dispose", () => freed.add(into));
+    w.owner.dispose();
+    const linked = w.linking.length;
+    let more = 20;
+    await w.play(() => more-- < 0);
+    assert.equal(w.drawn.length, drawn, `nothing more is drawn after ${stop} frames`);
+    assert.equal(w.linking.length, linked, "nor linked");
+    assert.equal(freed.size, targets.size);
+    assert.equal(w.parent.children.length, 0);
+  }
 });
 
 test("the words' long shade draws in by degrees where the film's sea stands, and comes back", async () => {

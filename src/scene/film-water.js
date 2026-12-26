@@ -14,14 +14,10 @@ import {
   NoColorSpace,
   OneFactor,
   OneMinusSrcAlphaFactor,
-  OrthographicCamera,
   RGBAFormat,
   RGFormat,
-  RawShaderMaterial,
   RedFormat,
   RepeatWrapping,
-  GLSL3,
-  Scene,
   ShaderMaterial,
   SrcAlphaFactor,
   Texture,
@@ -29,17 +25,17 @@ import {
   Vector3,
   Vector4,
   WebGLArrayRenderTarget,
-  WebGLMultipleRenderTargets,
   WebGLRenderTarget,
   ZeroFactor,
 } from "three";
+import { createBake, createSheet } from "./film-bake.js";
 import { RIVER, RIVER_BAKE } from "./film-river.js";
 import { createPlain, glsl, plainSteps, plainTiles, vec } from "./film-plain.js";
 import {
   beachColour,
   beachFloor,
   beachFragment,
-  beachGeometry,
+  beachSteps,
   beachVertex,
   poolGlsl,
   BEACH,
@@ -66,22 +62,22 @@ import {
   RUNOFF,
   createSplashes,
   drainFragment,
-  drainGeometry,
+  drainSteps,
   drainVertex,
   drainsAt,
   splashMaps,
 } from "./film-splash.js";
 import { createLeap, LEAP } from "./film-drops.js";
 import {
-  fallsGeometryFilm,
+  fallsSteps,
   footFragment,
   footGeometry,
   footVertex,
   landingGlsl,
   landingLeap,
   BLOCKS,
-  lipBlocks,
-  setBackStone,
+  lipBlockSteps,
+  setBackSteps,
   wetStoneFragment,
   wetStoneVertex,
   wideFallFragment,
@@ -165,6 +161,8 @@ export const FILM_WATER = Object.freeze({
   timeoutMs: 30000,
   // How long its programs may take to link before it lands without them.
   linkMs: 60000,
+  // How long its own building may hold a frame before it waits for the next.
+  sliceMs: 3,
   maxBytes: 640 * 1024,
   grid: Object.freeze([336, 264]),
   files: Object.freeze([
@@ -272,20 +270,18 @@ export function seaGrid([columns, rows] = FILM_WATER.grid) {
   return geometry;
 }
 
-const SCREEN = `in vec3 position;out vec2 vUv;void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}`;
 const HEAD = `precision highp float;precision highp sampler2D;in vec2 vUv;`;
 
-// One patch of the wind's sea: how far each place moves (x, up, z), then its slope, the
+// One patch of the wind's sea: how far each place moves (x, up, z), or its slope, the
 // slope's square (so a far pixel knows how rough the water under it is) and how far the
-// surface gathers there.
-const windFragment = (patch) => {
+// surface gathers there. (One picture a shader: film-bake.js.)
+const windFragment = (patch, move) => {
   const a =
       Math.atan2(SWELL[0][3] * TZ + SWELL[0][4] * NZ, SWELL[0][3] * TX + SWELL[0][4] * NX) +
       patch.turn * RAD,
     [c, s] = [Math.cos(a), Math.sin(a)];
   return `${HEAD}
-layout(location=0) out vec4 oMove;layout(location=1) out vec4 oSlope;
-uniform sampler2D wWaves;uniform float wRow;
+out vec4 o;uniform sampler2D wWaves;uniform float wRow;
 void main(){
 vec3 m=vec3(0.);vec2 g=vec2(0.);vec3 j=vec3(0.);
 for(int i=0;i<${WIND.waves};i++){vec4 w=texelFetch(wWaves,ivec2(i,int(wRow)),0);
@@ -293,9 +289,7 @@ float t=6.2831853*dot(w.xy,vUv)+w.w,k=${glsl((2 * Math.PI) / patch.width)}*lengt
 vec2 d=mat2(${glsl(c)},${glsl(s)},${glsl(-s)},${glsl(c)})*normalize(w.xy);
 m+=vec3(-d.x*S,C,-d.y*S)*w.z;g-=d*k*w.z*S;j-=vec3(d*d,d.x*d.y)*k*w.z*C;}
 j*=${glsl(patch.chop)};m.xz*=${glsl(patch.chop)};
-float J=(1.+j.x)*(1.+j.y)-j.z*j.z;
-g/=max(1.+j.xy,.4);
-oMove=vec4(m,1.);oSlope=vec4(g,dot(g,g),J);}`;
+${move ? "o=vec4(m,1.);" : "float J=(1.+j.x)*(1.+j.y)-j.z*j.z;g/=max(1.+j.xy,.4);o=vec4(g,dot(g,g),J);"}}`;
 };
 // The patch a place at p (world x, z) falls on, turned as its waves are.
 const patchUv = (patch, p) => {
@@ -309,13 +303,33 @@ const patchUv = (patch, p) => {
 // How many of the bay's pictures back each place looks for the foam that has come to it.
 const TRAIL = 14;
 // The bay at this instant, from the two pictures about it: each moved along with its waves
-// to the instant between, so a breaking front slides on and never fades across.
-const bayFragment = () => {
+// to the instant between, so a breaking front slides on and never fades across. Its three pictures:
+// a, the level, the fronts' trace and the bed; b, the flow; c, the slope and how high it stood.
+// The level and the trace cost the most and two of the three hold them: "trace" works them out once.
+const bayFragment = (picture) => {
   const { box, columns, rows, level, speed, floor, rate } = BAY,
-    [, , along, out] = box;
+    [, , along, out] = box,
+    known = "vec4 known=texelFetch(wTrace,ivec2(gl_FragCoord.xy),0);",
+    // How steeply the water climbs.
+    climb = `float e1=at(p+vec2(1.,0.),go,f,i),e2=at(p-vec2(1.,0.),go,f,i),e3=at(p+vec2(0.,1.),go,f,i),e4=at(p-vec2(0.,1.),go,f,i);
+vec2 grad=vec2(e1-e2,e3-e4)*.5;`,
+    own = {
+      trace: `vec3 drawn=bed<2.2?traced(p,wFrame):vec3(0.);
+o=vec4(at(p,go,f,i),drawn.zxy);`,
+      a: `${known}
+o=vec4(known.xyz,bed);`,
+      // (Toward where it runs: a front.)
+      b: `${climb}
+vec2 u=mix(flow(p,i),flow(p,i+1.),f),way=vec2(-u.y,u.x);float pace=length(way);
+float front=max(-dot(grad,way/max(pace,.05)),0.)*smoothstep(.6,2.2,pace);
+o=vec4(${glsl(TX)}*u.x-${glsl(NX)}*u.y,${glsl(TZ)}*u.x-${glsl(NZ)}*u.y,front,pace);`,
+      // How high the water has stood here of late, falling as it drains.
+      c: `${known}${climb}
+float high=known.x;for(int k=0;k<${TRAIL};k++){float j=floor(wFrame-.5-float(k));high=max(high,plain(wLevel,p,j)*${glsl(level[1])}-${glsl(level[0] * level[1])}-(float(k)+.5)*${glsl(0.42 / rate)});}
+o=vec4(${vec([NX, NZ])}*grad.x+${vec([TX, TZ])}*grad.y,high,known.w);`,
+    }[picture];
   return `${HEAD}
-layout(location=0) out vec4 oA;layout(location=1) out vec4 oB;layout(location=2) out vec4 oC;
-uniform sampler2D wLevel,wInshore,wAlong,wFloor;uniform float wFrame;
+out vec4 o;uniform sampler2D wLevel,wInshore,wAlong,wFloor,wTrace;uniform float wFrame;
 // A smooth cubic read of a picture's cell: 8-bit steps never show in a mirror.
 vec4 cell(vec2 p,float f){p=clamp(p,vec2(1.5),vec2(${glsl(out - 1.5)},${glsl(along - 1.5)}));f=mod(f,${glsl(columns * rows)});
 return vec4(p+vec2(mod(f,${glsl(columns)}),floor(f/${glsl(columns)}))*vec2(${glsl(out)},${glsl(along)}),0.,0.);}
@@ -334,18 +348,7 @@ vec2 p=vUv*${vec([out, along])};float i=floor(wFrame),f=wFrame-i;
 float bed=texture(wFloor,vUv).r*${glsl(floor[1])}${floor[0] < 0 ? "-" : "+"}${glsl(Math.abs(floor[0]))};
 // Waves run in toward the shore (n falls), as fast as the water is deep.
 float run=sqrt(32.2*clamp(-bed,.6,12.))/${glsl(rate)};vec2 go=vec2(-run,.15*run);
-float e=at(p,go,f,i),e1=at(p+vec2(1.,0.),go,f,i),e2=at(p-vec2(1.,0.),go,f,i),e3=at(p+vec2(0.,1.),go,f,i),e4=at(p-vec2(0.,1.),go,f,i);
-vec2 u=mix(flow(p,i),flow(p,i+1.),f);
-vec2 slip=vec2(-u.y,u.x)/${glsl(rate)};
-// How steeply the water climbs toward where it runs.
-vec2 grad=vec2(e1-e2,e3-e4)*.5,way=vec2(-u.y,u.x);float pace=length(way);
-float front=max(-dot(grad,way/max(pace,.05)),0.)*smoothstep(.6,2.2,pace);
-vec3 drawn=bed<2.2?traced(p,wFrame):vec3(0.);
-oA=vec4(e,drawn.z,drawn.x,bed);
-oB=vec4(${glsl(TX)}*u.x-${glsl(NX)}*u.y,${glsl(TZ)}*u.x-${glsl(NZ)}*u.y,front,pace);
-// How high the water has stood here of late, falling as it drains.
-float high=e;for(int k=0;k<${TRAIL};k++){float j=floor(wFrame-.5-float(k));high=max(high,plain(wLevel,p,j)*${glsl(level[1])}-${glsl(level[0] * level[1])}-(float(k)+.5)*${glsl(0.42 / rate)});}
-oC=vec4(${vec([NX, NZ])}*grad.x+${vec([TX, TZ])}*grad.y,high,drawn.y);}`;
+${own}}`;
 };
 
 // The foam's map: its rank (a cover A whitens the A highest share), its relief as a slope, its height.
@@ -778,46 +781,25 @@ function releaseMaps(maps) {
 // The water's own passes on the card: the wind's patches and the bay at the sea clock's
 // instant, drawn before the sea is, and the foam's map once.
 export function createWaterPasses(renderer, maps) {
-  const scene = new Scene(),
-    lens = new OrthographicCamera(-1, 1, 1, -1, 0, 1),
-    triangle = new BufferGeometry(),
+  const sheet = createSheet(renderer),
     target = (
       width,
       height,
-      count,
       { type = HalfFloatType, format = RGBAFormat, repeat = true, anisotropy = 8 } = {},
     ) => {
-      const options = {
-          type,
-          format,
-          depthBuffer: false,
-          generateMipmaps: true,
-          minFilter: LinearMipmapLinearFilter,
-          magFilter: LinearFilter,
-        },
-        made =
-          count > 1
-            ? new WebGLMultipleRenderTargets(width, height, count, options)
-            : new WebGLRenderTarget(width, height, options);
-      for (const map of [made.texture].flat()) {
-        map.type = type;
-        map.format = format;
-        map.colorSpace = NoColorSpace;
-        map.generateMipmaps = true;
-        map.minFilter = LinearMipmapLinearFilter;
-        map.magFilter = LinearFilter;
-        map.anisotropy = anisotropy;
-        if (repeat) map.wrapS = map.wrapT = RepeatWrapping;
-      }
+      const made = new WebGLRenderTarget(width, height, {
+        type,
+        format,
+        depthBuffer: false,
+        generateMipmaps: true,
+        minFilter: LinearMipmapLinearFilter,
+        magFilter: LinearFilter,
+        anisotropy,
+      });
+      made.texture.colorSpace = NoColorSpace;
+      if (repeat) made.texture.wrapS = made.texture.wrapT = RepeatWrapping;
       return made;
     };
-  triangle.setAttribute(
-    "position",
-    new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3),
-  );
-  const sheet = new Mesh(triangle);
-  sheet.frustumCulled = false;
-  scene.add(sheet);
   const waves = WIND.patches.map((patch, i) => windWaves(patch, WIND.waves, i + 11)),
     data = new Float32Array(WIND.waves * waves.length * 4),
     table = new DataTexture(data, WIND.waves, waves.length, RGBAFormat, FloatType);
@@ -825,46 +807,57 @@ export function createWaterPasses(renderer, maps) {
   waves.forEach((list, row) =>
     list.forEach(({ n, height }, i) => data.set([...n, height, 0], (row * WIND.waves + i) * 4)),
   );
-  const pass = (fragmentShader, uniforms) =>
-      new RawShaderMaterial({
-        glslVersion: GLSL3,
-        vertexShader: SCREEN,
-        fragmentShader,
-        uniforms,
-        depthTest: false,
-        depthWrite: false,
+  const wind = (row, move) => ({
+      target: target(WIND.size, WIND.size),
+      material: sheet.material(windFragment(WIND.patches[row], move), {
+        wWaves: { value: table },
+        wRow: { value: row },
       }),
-    wind = WIND.patches.map((patch, row) => ({
-      target: target(WIND.size, WIND.size, 2),
-      material: pass(windFragment(patch), { wWaves: { value: table }, wRow: { value: row } }),
-    })),
-    bay = {
-      target: target(BAY.box[3] * 2, BAY.box[2] * 2, 3, { repeat: false, anisotropy: 4 }),
-      material: pass(bayFragment(), {
-        wLevel: { value: maps.level },
-        wFronts: { value: null },
-        wClock: { value: 0 },
-        wInshore: { value: maps.inshore },
-        wAlong: { value: maps.along },
-        wFloor: { value: maps.floor },
-        wFrame: { value: 0 },
-      }),
-    },
-    foam = target(512, 512, 1, { type: UnsignedByteType }),
+    }),
+    foam = target(512, 512, { type: UnsignedByteType }),
     froth = new WebGLArrayRenderTarget(FROTH.size, FROTH.size, FROTH.ages + 1),
-    fronts = target(...FROTH.map, 1, { repeat: false, anisotropy: 1 }),
+    fronts = target(...FROTH.map, { repeat: false, anisotropy: 1 }),
     tick = { value: 0 },
+    seen = {
+      wLevel: { value: maps.level },
+      wFronts: { value: fronts.texture },
+      wClock: { value: 0 },
+      wInshore: { value: maps.inshore },
+      wAlong: { value: maps.along },
+      wFloor: { value: maps.floor },
+      wFrame: { value: 0 },
+    },
+    bayMap = () => target(BAY.box[3] * 2, BAY.box[2] * 2, { repeat: false, anisotropy: 4 }),
+    // (Read by the next two alone, a texel at a time.)
+    trace = bayMap(),
+    bay = (picture, target = bayMap()) => ({
+      target,
+      material: sheet.material(bayFragment(picture), seen),
+    }),
     // The beach's run-up at this instant; with no beach (a test's own maps) there is none.
     ground = maps.shore?.userData.shape,
-    shore = ground && {
-      target: target(BEACH.size, BEACH.size, 2, { repeat: false, anisotropy: 1 }),
-      material: pass(shoreFragment(), {
-        wWash: { value: maps["beach-wash"] },
-        wDry: { value: maps["beach-dry"] },
-        wGround: { value: maps.shore },
-        wSide: { value: ground.size },
-        wTime: { value: 0 },
-      }),
+    wash = ground && {
+      wWash: { value: maps["beach-wash"] },
+      wDry: { value: maps["beach-dry"] },
+      wGround: { value: maps.shore },
+      wSide: { value: ground.size },
+      wTime: { value: 0 },
+    },
+    shore = (told) => ({
+      target: target(BEACH.size, BEACH.size, { repeat: false, anisotropy: 1 }),
+      material: sheet.material(shoreFragment(told), wash),
+    }),
+    // What each instant is drawn into, by the name the sea's shader has for it.
+    live = {
+      wMoveA: wind(0, true),
+      wSlopeA: wind(0, false),
+      wMoveB: wind(1, true),
+      wSlopeB: wind(1, false),
+      wSlopeC: wind(2, false),
+      wBayA: bay("a"),
+      wBayB: bay("b"),
+      wBayC: bay("c"),
+      ...(ground ? { wShore: shore(false), wDrying: shore(true) } : {}),
     },
     pairs = {};
   Object.assign(froth.texture, {
@@ -876,75 +869,26 @@ export function createWaterPasses(renderer, maps) {
     anisotropy: 8,
     colorSpace: NoColorSpace,
   });
-  fronts.texture.generateMipmaps = false;
-  fronts.texture.minFilter = LinearFilter;
-  bay.material.uniforms.wFronts.value = fronts.texture;
-  const draw = (into, material, layer = 0) => {
-    sheet.material = material;
-    renderer.setRenderTarget(into, layer);
-    renderer.render(scene, lens);
-  };
-  // Draws into the water's own targets and hands the renderer back as it was.
-  const within = (work) => {
-    const into = renderer.getRenderTarget(),
-      face = renderer.getActiveCubeFace(),
-      level = renderer.getActiveMipmapLevel(),
-      { autoUpdate } = renderer.shadowMap,
-      { autoClear } = renderer,
-      reset = renderer.info.autoReset;
-    renderer.shadowMap.autoUpdate = false;
-    renderer.autoClear = false;
-    renderer.info.autoReset = false;
-    try {
-      work();
-    } finally {
-      renderer.setRenderTarget(into, face, level);
-      renderer.shadowMap.autoUpdate = autoUpdate;
-      renderer.autoClear = autoClear;
-      renderer.info.autoReset = reset;
-    }
-  };
-  let last = null;
-  return {
-    textures: {
-      wMoveA: wind[0].target.texture[0],
-      wSlopeA: wind[0].target.texture[1],
-      wMoveB: wind[1].target.texture[0],
-      wSlopeB: wind[1].target.texture[1],
-      wSlopeC: wind[2].target.texture[1],
-      wBayA: bay.target.texture[0],
-      wBayB: bay.target.texture[1],
-      wBayC: bay.target.texture[2],
-      wFoam: foam.texture,
-      wFroth: froth.texture,
-      wFronts: fronts.texture,
-      wShore: shore ? shore.target.texture[0] : null,
-      wDrying: shore ? shore.target.texture[1] : null,
-    },
-    pairs,
-    tick,
-    // What update() draws with, to link ahead.
-    parts: () =>
-      [...wind, bay, ...(shore ? [shore] : [])].map(({ material }) => new Mesh(triangle, material)),
-    // The maps made once: the foam's, and those that come as two grey planes.
-    bake() {
-      const material = pass(FOAM, { wTile: { value: maps.foam } }),
-        pair = pass(PAIR, { wTile: { value: null } }),
-        slopes = pass(PAIR_SLOPES, { wTile: { value: null }, wTilt: { value: new Vector3() } });
-      within(() => {
-        draw(foam, material);
-        const age = pass(FROTH_LAYER, { wTile: { value: maps.froth }, wLayer: { value: 0 } }),
-          lines = pass(FRONTS, { wTile: { value: maps.fronts } });
-        for (let k = 0; k < FROTH.ages; k++) {
-          age.uniforms.wLayer.value = k;
-          draw(froth, age, k);
-        }
-        const crest = pass(FROTH_CREST, { wTile: { value: maps.crest } });
-        draw(froth, crest, FROTH.ages);
-        crest.dispose();
-        draw(fronts, lines);
-        age.dispose();
-        lines.dispose();
+  for (const { texture } of [fronts, trace]) {
+    texture.generateMipmaps = false;
+    texture.minFilter = LinearFilter;
+  }
+  seen.wTrace = { value: trace.texture };
+  // The maps made once: the foam's, and those that come as grey planes.
+  const draws = [
+    { into: foam, fragment: FOAM, uniforms: { wTile: { value: maps.foam } } },
+    ...Array.from({ length: FROTH.ages }, (_, k) => ({
+      into: froth,
+      layer: k,
+      fragment: FROTH_LAYER,
+      uniforms: { wTile: { value: maps.froth }, wLayer: { value: k } },
+    })),
+    {
+      into: froth,
+      layer: FROTH.ages,
+      fragment: FROTH_CREST,
+      uniforms: { wTile: { value: maps.crest } },
+      then() {
         // (three.js r160 shrinks no layered target by itself.)
         const gl = renderer.getContext(),
           held = renderer.properties.get(froth.texture).__webglTexture;
@@ -952,33 +896,57 @@ export function createWaterPasses(renderer, maps) {
         renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, held);
         gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
         renderer.state.unbindTexture();
-        for (const name of FILM_WATER.pairs) {
-          const { width, height } = maps[name].image,
-            // The sand is lit by its relief's own stored slopes.
-            sloped = BEACH.sloped[name],
-            [full, squared, paired] = sloped ?? [1, false, true],
-            made = sloped ? slopes : pair;
-          pairs[name] = target(width, paired ? height / 2 : height, 1, {
-            type: UnsignedByteType,
-            format: sloped ? RGBAFormat : RGFormat,
-            repeat: paired,
-          });
-          slopes.uniforms.wTilt.value.set(full, Number(squared), Number(paired));
-          made.uniforms.wTile.value = maps[name];
-          draw(pairs[name], made);
-        }
-        // The river's picture becomes three maps.
-        for (const [name, size] of Object.entries(maps.river ? RIVER.maps : {})) {
-          const cut = pass(RIVER_BAKE[name], { wTile: { value: maps.river } });
-          pairs[name] = target(...size, 1, { type: UnsignedByteType, repeat: false });
-          draw(pairs[name], cut);
-          cut.dispose();
-        }
-      });
-      material.dispose();
-      pair.dispose();
-      slopes.dispose();
+      },
     },
+    { into: fronts, fragment: FRONTS, uniforms: { wTile: { value: maps.fronts } } },
+  ];
+  for (const name of FILM_WATER.pairs) {
+    const { width, height } = maps[name].image,
+      // The sand is lit by its relief's own stored slopes.
+      sloped = BEACH.sloped[name],
+      [full, squared, paired] = sloped ?? [1, false, true];
+    pairs[name] = target(width, paired ? height / 2 : height, {
+      type: UnsignedByteType,
+      format: sloped ? RGBAFormat : RGFormat,
+      repeat: paired,
+    });
+    draws.push({
+      into: pairs[name],
+      fragment: sloped ? PAIR_SLOPES : PAIR,
+      uniforms: {
+        wTile: { value: maps[name] },
+        ...(sloped ? { wTilt: { value: new Vector3(full, Number(squared), Number(paired)) } } : {}),
+      },
+    });
+  }
+  // The river's picture becomes three maps.
+  for (const [name, size] of Object.entries(maps.river ? RIVER.maps : {})) {
+    pairs[name] = target(...size, { type: UnsignedByteType, repeat: false });
+    draws.push({
+      into: pairs[name],
+      fragment: RIVER_BAKE[name],
+      uniforms: { wTile: { value: maps.river } },
+    });
+  }
+  const passes = [bay("trace", trace), ...Object.values(live)];
+  let last = null;
+  return {
+    textures: {
+      wShore: null,
+      wDrying: null,
+      ...Object.fromEntries(
+        Object.entries(live).map(([name, { target }]) => [name, target.texture]),
+      ),
+      wFoam: foam.texture,
+      wFroth: froth.texture,
+      wFronts: fronts.texture,
+    },
+    pairs,
+    tick,
+    // What update() draws with, to link ahead.
+    parts: () => passes.map(({ material }) => sheet.part(material)),
+    // The maps made once, and the caller's own (film-bake.js createBake()).
+    bake: (more = []) => createBake(sheet, [...draws, ...more]),
     // time: the sea clock's; quick: the finest ripples' own pace on it.
     update(time, quick = 1) {
       if (time === last) return false;
@@ -992,18 +960,16 @@ export function createWaterPasses(renderer, maps) {
       });
       table.needsUpdate = true;
       const at = ((time % BAY.loop) + BAY.loop) % BAY.loop;
-      bay.material.uniforms.wFrame.value = at * BAY.rate;
-      bay.material.uniforms.wClock.value = tick.value = at;
-      if (shore) shore.material.uniforms.wTime.value = at;
-      within(() => {
-        for (const { target: into, material } of wind) draw(into, material);
-        draw(bay.target, bay.material);
-        if (shore) draw(shore.target, shore.material);
+      seen.wFrame.value = at * BAY.rate;
+      seen.wClock.value = tick.value = at;
+      if (wash) wash.wTime.value = at;
+      sheet.within(() => {
+        for (const { target: into, material } of passes) sheet.draw(into, material);
       });
       return true;
     },
     dispose() {
-      for (const { target: into, material } of [...wind, bay, ...(shore ? [shore] : [])]) {
+      for (const { target: into, material } of passes) {
         into.dispose();
         material.dispose();
       }
@@ -1012,7 +978,7 @@ export function createWaterPasses(renderer, maps) {
       fronts.dispose();
       for (const map of Object.values(pairs)) map.dispose();
       table.dispose();
-      triangle.dispose();
+      sheet.dispose();
     },
   };
 }
@@ -1036,6 +1002,28 @@ export function swellAt(time, out = SWELL.map(() => new Vector4())) {
     ),
   );
   return out;
+}
+
+// Runs a job made of short steps (a generator), a few milliseconds of it a frame. next: ends with the
+// next frame; wanted: false once nobody wants it. Returns the job's own result, or null when dropped.
+export async function paced(steps, { next, wanted, now = () => performance.now() }) {
+  for (;;) {
+    await next();
+    if (!wanted()) return null;
+    const until = now() + FILM_WATER.sliceMs;
+    do {
+      const { done, value } = steps.next();
+      if (done) return value;
+    } while (now() < until);
+  }
+}
+
+// The same job at once, for the rare one a cut cannot wait for.
+function whole(steps) {
+  let step;
+  do step = steps.next();
+  while (!step.done);
+  return step.value;
 }
 
 // The falls' own form stands on heights over the page's origin; the coast's frame lies this far over it.
@@ -1074,7 +1062,8 @@ export function createFilmWater({
     last = null,
     eased = 0,
     sea = null,
-    fitStone = () => {},
+    fitStone = null,
+    fitting = false,
     fitCliff = () => {},
     standCliff = () => {},
     looked = 0;
@@ -1094,24 +1083,38 @@ export function createFilmWater({
   swap(stand, () => kept && !shown());
   // The page's falls too, whole: the river's last run, the sheet and the splash.
   if (curtain) swap(curtain.mesh, () => !shown());
+  const next = () => (frame ? new Promise((done) => frame(done)) : null),
+    wanted = () => !disposed;
   // Its programs link beside the page's frames, one part a frame, never in the draw of the cut that
   // shows them: all at once they held the first coast shot still for seconds.
-  async function link(parts) {
+  // valid: false once they are not wanted, so nothing freed is compiled again.
+  async function link(parts, valid = wanted) {
     const { renderer, compilePrograms, camera, homeScene, composer } = rendering ?? {};
     if (!compilePrograms || !renderer.extensions?.has?.("KHR_parallel_shader_compile")) return;
-    const valid = () => !disposed,
-      waits = [];
+    const waits = [],
+      // A program's first use asks the card for its uniforms and waits for the answer: asked here,
+      // a program at a time, the cut need not wait for all of them.
+      ask =
+        ({ material }) =>
+        (linkedNow) => {
+          if (linkedNow && valid())
+            renderer.properties?.get(material).currentProgram?.getUniforms?.();
+        };
     for (const part of parts) {
       // (Never from inside a draw, where take() may be called: compiling there ends that draw's lights.)
-      await (frame ? new Promise((next) => frame(next)) : null);
-      if (disposed) return;
+      await next();
+      if (!valid()) return;
       const previous = renderer.getRenderTarget(),
         // This part alone, not what hangs on it.
         alone = { traverse: (visit) => visit(part), traverseVisible() {} };
       try {
         // Against the composer's target, whose program keys the scene's own pass uses.
         renderer.setRenderTarget(composer?.readBuffer ?? null);
-        waits.push(compilePrograms(renderer, alone, camera, homeScene, valid, FILM_WATER.linkMs));
+        waits.push(
+          compilePrograms(renderer, alone, camera, homeScene, valid, FILM_WATER.linkMs).then(
+            ask(part),
+          ),
+        );
       } finally {
         renderer.setRenderTarget(previous);
       }
@@ -1124,7 +1127,13 @@ export function createFilmWater({
     swap(part, () => !waiting.has(part) && when());
     if (status === "ready" || landed) link([part]).then(() => linked.add(part));
   };
-  function build({ passes, maps, skin, tiles, splashes }) {
+  // The whole of it, in steps (paced()): nothing stands in the scene before the last.
+  function* build({ passes, maps, skin, tiles, splashes }) {
+    // three.js measures a mesh as it first sorts it: here, not on the cut that shows it.
+    const measured = (geometry) => {
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      return geometry;
+    };
     const own = {
         ...uniforms,
         ...Object.fromEntries(
@@ -1153,7 +1162,7 @@ export function createFilmWater({
         fragmentShader: filmSeaFragment(lent),
         extensions: { derivatives: true },
       }),
-      mesh = new Mesh(seaGrid(), material),
+      mesh = new Mesh(measured(seaGrid()), material),
       relight = light(material, own);
     mesh.name = "film-sea";
     mesh.frustumCulled = false;
@@ -1204,11 +1213,15 @@ export function createFilmWater({
     const drains = new Map();
     // Small ones of the film's own stones lie along the foot of the pool's far wall.
     let block = null;
-    const fitBlock = () => {
+    let blockOf = null;
+    function* fitBlock() {
       const rock = curtain && stand.parent?.getObjectByName(BLOCKS.mesh);
-      if (!rock?.geometry || block?.userData.rock === rock) return;
-      const geometry = lipBlocks(rock.geometry, lent.level);
+      if (!rock?.geometry || blockOf === rock) return;
+      const geometry = yield* lipBlockSteps(rock.geometry, lent.level);
+      blockOf = rock;
       if (!geometry) return;
+      measured(geometry);
+      yield;
       block?.geometry.dispose();
       block?.material.dispose();
       block?.removeFromParent();
@@ -1232,25 +1245,27 @@ export function createFilmWater({
         }),
       );
       block.name = "FilmLipBlock";
-      block.userData.rock = rock;
       block.onBeforeRender = rock.onBeforeRender;
       // The low sun's picture sees the cliff from behind, as the owner chose it.
       whenLinked(block, () => own.seaKey.value.y > 0.16);
       mesh.add(block);
-    };
-    fitStone = () => {
+    }
+    // One stone at a time, each put in place whole. (Nothing to fit takes one step.)
+    fitStone = function* () {
       for (const [name, stone] of Object.entries(RUNOFF.stones)) {
         const rock = stand.parent?.getObjectByName(stone.mesh),
           was = drains.get(name);
         if (!rock?.geometry || was?.rock === rock) continue;
         rock.updateWorldMatrix(true, false);
-        was?.part.geometry.dispose();
-        was?.part.material.dispose();
-        was?.part.removeFromParent();
+        const geometry = yield* drainSteps(rock, stand.parent.matrixWorld, lent.level, name);
+        was?.part?.geometry.dispose();
+        was?.part?.material.dispose();
+        was?.part?.removeFromParent();
         waiting.delete(was?.part);
-        drains.delete(name);
-        const geometry = drainGeometry(rock, stand.parent.matrixWorld, lent.level, name);
+        drains.set(name, { rock, part: null });
         if (!geometry) continue;
+        measured(geometry);
+        yield;
         const runs = [new Vector4(-1), new Vector4(-1)],
           part = veil(
             "FilmRunoff",
@@ -1267,10 +1282,13 @@ export function createFilmWater({
         };
         whenLinked(part);
         drains.set(name, { rock, part });
+        yield;
       }
-      fitBlock();
+      yield* fitBlock();
     };
-    fitStone();
+    yield;
+    yield* fitStone();
+    yield;
     // The river, on the ground's own points (film-plain.js): in the coast's shots alone, but for
     // its last run over the lip, which takes the place of the page's own everywhere.
     if (skin) {
@@ -1283,17 +1301,19 @@ export function createFilmWater({
             own,
             glsl: lent,
             land,
-            tiles,
+            tiles: tiles.textures,
             light,
             lip: lipAt,
           });
           part.matrix.copy(over.matrix);
           part.renderOrder = order;
+          measured(geometry);
           if (over === ground) swap(part, () => own.coastStudy.value > 0.5);
           mesh.add(part);
         };
       ground.updateMatrix();
       lay("FilmPlain", skin, ground, 0.6);
+      yield;
       if (curtain) {
         const [x, z] = lipAt;
         const last = wideLip(curtain.start, { lip: [x, z], riverAt: land.riverAt }, RISE),
@@ -1303,7 +1323,7 @@ export function createFilmWater({
         over.setAttribute("position", last.attributes.position);
         over.setIndex(last.userData.over);
         const screen = new Mesh(
-          over,
+          measured(over),
           new MeshBasicMaterial({ colorWrite: false, side: DoubleSide }),
         );
         screen.name = "FilmLipDepth";
@@ -1312,6 +1332,7 @@ export function createFilmWater({
         screen.matrix.copy(curtain.mesh.matrix);
         screen.renderOrder = 0.63;
         mesh.add(screen);
+        yield;
       }
     }
     const pairs = Object.fromEntries(
@@ -1319,7 +1340,7 @@ export function createFilmWater({
     );
     if (maps.shore) {
       const sand = new Mesh(
-        beachGeometry(maps.shore.userData.shape, lent.level),
+        measured(yield* beachSteps(maps.shore.userData.shape, lent.level)),
         new ShaderMaterial({
           name: "FilmBeach",
           uniforms: {
@@ -1338,6 +1359,7 @@ export function createFilmWater({
       sand.renderOrder = stand.renderOrder;
       sand.onBeforeRender = light(sand.material, sand.material.uniforms);
       mesh.add(sand);
+      yield;
     }
     if (curtain) {
       const cliff = stand.parent?.getObjectByName("estate-cliff");
@@ -1352,25 +1374,29 @@ export function createFilmWater({
         );
         // The cliff changes only as the water lands; the page's stone may come later still, with
         // points of its own.
-        let fitted = null;
+        let fitted = null,
+          ready = cliff.geometry,
+          setBack = yield* setBackSteps(ready, lent.level);
         fitCliff = () => {
           if (fitted === cliff.geometry) return;
           fitted = wet.geometry = cliff.geometry;
-          standCliff = setBackStone(fitted, lent.level);
+          if (ready !== fitted) setBack = whole(setBackSteps((ready = fitted), lent.level));
+          standCliff = setBack();
           rendering?.invalidateShadows?.();
         };
       }
       veil(
         "FilmFalls",
-        fallsGeometryFilm(RISE),
+        measured(yield* fallsSteps(RISE)),
         { wFalls: pairs.falls ?? { value: null } },
         wideFallVertex(lent),
         wideFallFragment(lent),
         0.65,
       );
+      yield;
       veil(
         "FilmSplash",
-        footGeometry(),
+        measured(footGeometry()),
         { wSplash: pairs.splash ?? { value: null } },
         footVertex(lent, poolGlsl(BAY.box)),
         footFragment(lent),
@@ -1385,6 +1411,7 @@ export function createFilmWater({
           ...landingLeap(LEAP.line),
         }),
       );
+      yield;
     }
     mesh.add(
       ...createSplashes({
@@ -1397,6 +1424,7 @@ export function createFilmWater({
         maps: splashes,
       }),
     );
+    for (const { geometry } of mesh.children) measured(geometry);
     return mesh;
   }
   function start() {
@@ -1416,19 +1444,33 @@ export function createFilmWater({
     return load({ signal: abort.signal, loadImage, held: kept })
       .then(async (maps) => {
         if (live()) held = {};
-        const passes = makePasses(rendering.renderer, maps),
+        const { renderer } = rendering,
+          passes = makePasses(renderer, maps),
+          splashes = splashMaps(maps.burst, maps.drain),
+          tiles = land ? plainTiles(maps.plain) : null,
+          bake = passes.bake([...splashes.draws, ...(tiles?.draws ?? [])]),
           drop = () => {
-            passes.dispose();
+            bake.dispose();
+            for (const made of [passes, splashes, tiles]) made?.dispose();
             releaseMaps(maps);
           };
-        for (const map of Object.values(maps)) {
+        try {
+          // The passes' programs link while the pictures go to the card, one of each a frame.
+          const linked = link([...bake.parts, ...passes.parts()], live);
+          for (const map of Object.values(maps)) {
+            if (!live()) return drop();
+            renderer.initTexture?.(map);
+            await next();
+          }
+          await linked;
+          // Then each map made once is drawn in a frame of its own.
+          for (const steps = bake.steps(); live() && !steps.next().done;) await next();
           if (!live()) return drop();
-          rendering.renderer.initTexture?.(map);
-          if (frame) await new Promise((next) => frame(next));
+        } catch (error) {
+          drop();
+          throw error;
         }
-        if (!live()) return drop();
-        passes.bake();
-        const splashes = splashMaps(rendering.renderer, maps.burst, maps.drain);
+        bake.dispose();
         for (const name of [
           "foam",
           "river",
@@ -1437,30 +1479,19 @@ export function createFilmWater({
           "fronts",
           "burst",
           "drain",
+          ...(land ? ["plain"] : []),
           ...FILM_WATER.pairs,
         ]) {
           maps[name].dispose();
           maps[name].image?.close?.();
           delete maps[name];
         }
-        owned = { maps, passes, splashes };
-        if (land) {
-          owned.tiles = plainTiles(rendering.renderer, maps.plain);
-          maps.plain.dispose();
-          maps.plain.image?.close?.();
-          delete maps.plain;
-          for (const steps = plainSteps(land); ;) {
-            const { done, value } = steps.next();
-            if (done) {
-              owned.skin = value;
-              break;
-            }
-            if (frame) await new Promise((next) => frame(next));
-            if (disposed) return;
-          }
-        }
-        sea = build(owned);
-        await link([sea, ...sea.children, ...(passes.parts?.() ?? [])]);
+        owned = { maps, passes, splashes, tiles };
+        if (land) owned.skin = await paced(plainSteps(land), { next, wanted });
+        const made = disposed ? null : await paced(build(owned), { next, wanted });
+        if (!made) return;
+        sea = made;
+        await link([sea, ...sea.children]);
         if (disposed) return;
         waiting.clear();
         status = "ready";
@@ -1514,7 +1545,16 @@ export function createFilmWater({
       if ((landed || status === "ready") && !disposed) {
         if (landed) fitCliff();
         // (The film's stone may land after the water.)
-        if (cut || jumped || ++looked % 30 === 0) fitStone();
+        if (!fitting && (cut || jumped || ++looked % 30 === 0)) {
+          fitting = true;
+          paced(fitStone(), { next, wanted })
+            .catch((error) => {
+              globalThis.BabelSite?.sceneDebug && console.warn("film water", error);
+            })
+            .finally(() => {
+              fitting = false;
+            });
+        }
         if (unseen && linked.size) {
           for (const part of linked) waiting.delete(part);
           linked.clear();
@@ -1566,7 +1606,7 @@ export function createFilmWater({
       if (owned) {
         owned.passes.dispose();
         owned.splashes?.dispose();
-        for (const tile of owned.tiles ?? []) tile.dispose();
+        owned.tiles?.dispose();
         if (!sea) owned.skin?.dispose();
         releaseMaps(owned.maps);
       }

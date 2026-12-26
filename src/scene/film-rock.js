@@ -8,7 +8,7 @@ import {
   ShaderMaterial,
   Texture,
 } from "three";
-import { packLight, packsBlocks } from "./film-pack.js";
+import { inSlices, packLight, packsBlocks } from "./film-pack.js";
 
 // The film's five sea stacks (?film=rock): two meshes cut from our own sculpt, and the
 // light that leaves the full sculpt for the lens, path-traced and laid on them, once
@@ -25,6 +25,8 @@ const NAMES = ["rock-hero", "rock-side"],
 export const FILM_ROCK = Object.freeze({
   timeoutMs: 30000,
   linkMs: 60000,
+  // How long unpacking one mesh may hold a frame (the two unpack side by side).
+  sliceMs: 2,
   maxBytes: Object.freeze({
     mesh: 560 * 1024,
     light: 1900 * 1024,
@@ -64,8 +66,8 @@ export const FILM_ROCK = Object.freeze({
 
 // The mesh file (docs/ASSETS.md): a 40-byte header ("CRK1", points, faces, unpacked
 // bytes, the box's corners), then one raw deflate stream of byte planes: indices counted
-// back from the highest used so far, then x, y, z, u and v as differences.
-export async function unpackFilmRock(buffer) {
+// back from the highest used so far, then x, y, z, u and v as differences. wait, now: inSlices().
+export async function unpackFilmRock(buffer, { wait = async () => {}, now } = {}) {
   const view = new DataView(buffer);
   if (buffer.byteLength < 40 || view.getUint32(0, true) !== 0x314b5243)
     throw new Error("Film rock header");
@@ -80,23 +82,33 @@ export async function unpackFilmRock(buffer) {
       .pipeThrough(new DecompressionStream("deflate-raw")),
     raw = new Uint8Array(await new Response(stream).arrayBuffer());
   if (raw.length !== size) throw new Error("Film rock stream");
+  const { sliceMs } = FILM_ROCK;
+  return inSlices(unpack(raw, points, faces, box), { wait, now, sliceMs });
+}
+
+// How many points or corners a step takes.
+const STEP = 2000;
+function* unpack(raw, points, faces, box) {
   let at = 0;
-  const plane = (count, take) => {
-    for (let i = 0; i < count; i++) take(i, raw[at + i] | (raw[at + count + i] << 8));
+  function* plane(count, take) {
+    for (let i = 0; i < count; i++) {
+      take(i, raw[at + i] | (raw[at + count + i] << 8));
+      if (i % STEP === STEP - 1) yield;
+    }
     at += count * 2;
-  };
+  }
   const index = new Uint16Array(faces * 3),
     position = new Float32Array(points * 3),
     uv = new Uint16Array(points * 2);
   let next = 0;
-  plane(index.length, (i, code) => {
+  yield* plane(index.length, (i, code) => {
     index[i] = next - code;
     if (!code) next++;
   });
   for (let axis = 0; axis < 5; axis++) {
     let value = 0;
     const span = (box[axis + 3] - box[axis]) / 65535;
-    plane(points, (i, code) => {
+    yield* plane(points, (i, code) => {
       value = (value + ((code >> 1) ^ -(code & 1))) & 65535;
       if (axis < 3) position[i * 3 + axis] = box[axis] + value * span;
       else uv[i * 2 + axis - 3] = value;
@@ -104,7 +116,10 @@ export async function unpackFilmRock(buffer) {
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(position, 3));
-  geometry.setAttribute("normal", new BufferAttribute(placeNormals(position, index), 3, true));
+  geometry.setAttribute(
+    "normal",
+    new BufferAttribute(yield* placeNormals(position, index), 3, true),
+  );
   geometry.setAttribute("uv", new BufferAttribute(uv, 2, true));
   geometry.setIndex(new BufferAttribute(index, 1));
   geometry.computeBoundingSphere();
@@ -113,7 +128,7 @@ export async function unpackFilmRock(buffer) {
 
 // Smooth normals over each place, summed across the charts' seams (the maps hold the
 // stone's own relief; these only tell how nearly edge-on a face stands to the lens).
-function placeNormals(position, index) {
+function* placeNormals(position, index) {
   const sum = new Float32Array(position.length),
     packed = new Int8Array(position.length),
     places = new Map(),
@@ -122,8 +137,10 @@ function placeNormals(position, index) {
     const key = `${position[i * 3]},${position[i * 3 + 1]},${position[i * 3 + 2]}`;
     if (!places.has(key)) places.set(key, i);
     first[i] = places.get(key);
+    if (i % STEP === STEP - 1) yield;
   }
   for (let t = 0; t < index.length; t += 3) {
+    if (t % (STEP * 3) === 0) yield;
     const [a, b, c] = [index[t] * 3, index[t + 1] * 3, index[t + 2] * 3],
       ux = position[b] - position[a],
       uy = position[b + 1] - position[a + 1],
@@ -142,6 +159,7 @@ function placeNormals(position, index) {
     const at = first[i] * 3,
       length = Math.hypot(sum[at], sum[at + 1], sum[at + 2]) || 1;
     for (let k = 0; k < 3; k++) packed[i * 3 + k] = Math.round((sum[at + k] / length) * 127);
+    if (i % STEP === STEP - 1) yield;
   }
   return packed;
 }
@@ -240,13 +258,15 @@ const lightMaps = (maps) => ({
 const closeAll = (images) => images.forEach((image) => image?.close?.());
 // Everything the stacks need, or nothing: a part that fails fails the whole load.
 // loadImage: the coast's bounded picture loader (coast-detail.js), lent by the owner: a
-// lazy chunk that imported it would split it from the terrain's. blocks, wait: see packLight().
+// lazy chunk that imported it would split it from the terrain's. blocks, wait: see packLight();
+// rest: the same wait while the files still come, for the meshes.
 export async function loadFilmRock({
   signal,
   fetcher,
   loadImage,
   blocks = false,
   wait = async () => {},
+  rest = async () => {},
   pack = packLight,
 } = {}) {
   const { maxBytes } = FILM_ROCK,
@@ -264,8 +284,8 @@ export async function loadFilmRock({
         settled([
           late(
             made,
-            bytes(urls[`${name}.bin`], { ...options, maxBytes: maxBytes.mesh }).then(
-              unpackFilmRock,
+            bytes(urls[`${name}.bin`], { ...options, maxBytes: maxBytes.mesh }).then((file) =>
+              unpackFilmRock(file, { wait: rest }),
             ),
           ),
           ...LIGHTS.flatMap((light) => [
@@ -428,7 +448,7 @@ vSlateClip=gl_Position;
       wanted = spare(() => pending === current && !disposed),
       // The time limit is the network's: a page in the background may pack for minutes.
       wait = () => (clearTimeout(timer), wanted());
-    return load({ signal: abort.signal, loadImage, blocks, wait })
+    return load({ signal: abort.signal, loadImage, blocks, wait, rest: wanted })
       .then(async (rock) => {
         try {
           await send([...rock.stones.flatMap(({ maps }) => Object.values(maps)), rock.shore], wait);
