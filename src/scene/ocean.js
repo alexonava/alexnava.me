@@ -728,11 +728,17 @@ function lighting(rendering, material, uniforms) {
     target = new Vector3(),
     tone = (out, light, color = light.color) =>
       out.set(color.r, color.g, color.b).multiplyScalar(light.intensity);
-  material.envMap = uniforms.envMap.value = rendering?.homeScene?.environment ?? null;
+  // Always the scene's own: a part built while the context was lost, with no sky to mirror,
+  // would else link for none, and link again in the cut that first shows it.
+  Object.defineProperty(material, "envMap", {
+    configurable: true,
+    enumerable: true,
+    get: () => rendering?.homeScene?.environment ?? null,
+  });
+  uniforms.envMap.value = material.envMap;
   return () => {
-    const env = rendering?.homeScene?.environment ?? null;
-    if (material.envMap !== env) {
-      material.envMap = env;
+    const env = material.envMap;
+    if (uniforms.envMap.value !== env) {
       uniforms.envMap.value = env;
       material.needsUpdate = true;
     }

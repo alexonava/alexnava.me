@@ -250,7 +250,12 @@ test("the sea reads raw light intensities and applies its subdued custom 1/pi no
     hemisphere: { color: new Color(0xffffff), groundColor: new Color(0x000000), intensity: 0.6 },
   };
   view.homeScene.environment = { isTexture: true };
+  // A link before the first draw is for the sky as it is then, not as the part was built with (a
+  // lost context has none).
+  assert.ok(material.envMap === view.homeScene.environment);
+  const { version } = material;
   mesh.onBeforeRender();
+  assert.ok(material.version > version, "its uniforms take the new sky");
   const u = material.uniforms;
   assert.deepEqual(u.seaKey.value.toArray(), [0, 1, 0]);
   assert.deepEqual(u.seaKeyColor.value.toArray(), [2, 2, 2]);
