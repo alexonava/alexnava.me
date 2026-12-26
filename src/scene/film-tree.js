@@ -401,6 +401,7 @@ export function createFilmTree({
   link = async () => true,
   frame = globalThis.requestAnimationFrame,
   onError,
+  onLost = () => {},
 }) {
   const sets = {},
     asked = {},
@@ -416,9 +417,12 @@ export function createFilmTree({
     abort = null,
     // How often the mesh all four shots share failed to come.
     meshFailed = 0,
-    retired = false,
+    // Lost contexts so far, whether one is lost now, and how many there were as a piece began.
+    losses = 0,
+    away = false,
+    began = 0,
     disposed = false;
-  const gone = () => retired || disposed;
+  const gone = () => disposed || away || began !== losses;
   async function nextFrame() {
     if (frame) await new Promise((next) => frame(next));
     if (gone()) throw new Error("Film tree called off");
@@ -479,7 +483,9 @@ export function createFilmTree({
     sets[shot] = { still, stillHue, stillGlow, light, hue, glow };
   }
   async function piece(shot) {
-    if (gone() || (!mesh && meshFailed >= FILM_TREE.tries)) return;
+    if (disposed || (!mesh && meshFailed >= FILM_TREE.tries)) return;
+    began = losses;
+    if (away) throw new Error("Film tree called off");
     const stop = (abort = new AbortController()),
       timer = setTimeout(() => stop.abort(), FILM_TREE.timeoutMs);
     try {
@@ -488,7 +494,7 @@ export function createFilmTree({
         try {
           await takeMesh(stop.signal, nextFrame);
         } catch (error) {
-          meshFailed++;
+          if (!gone()) meshFailed++;
           throw error;
         }
       }
@@ -508,20 +514,46 @@ export function createFilmTree({
   // sends the maps ahead.
   function part() {
     if (lib.shots.some((shot) => !sets[shot])) return;
-    parted = mapsOf(host.material);
-    for (const map of parted) map.dispose();
-    host.geometry.dispose();
+    parted = unload();
   }
-  // The decoded pictures are gone once the card has them, so a lost context cannot be filled
-  // again: the page's tree, which three.js restores, takes over for good.
+  function unload() {
+    const maps = mapsOf(host.material);
+    for (const map of maps) map.dispose();
+    host.geometry.dispose();
+    return maps;
+  }
+  function letGo() {
+    restore();
+    mesh?.removeFromParent();
+    mesh?.geometry.dispose();
+    free([mirror, ...Object.values(sets).flatMap(Object.values)]);
+    mesh = mirror = null;
+    // Nor may a program's link send one of them to the card again.
+    for (const { uniforms } of materials)
+      for (const uniform of Object.values(uniforms))
+        if (uniform.value?.isTexture) uniform.value = null;
+    parted = [];
+  }
+  // The decoded pictures are gone once the card has them, so what a lost context held cannot be
+  // sent again: the page's tree, which three.js restores, stands until near() has asked for the
+  // pieces once more.
   const canvas = renderer.domElement,
     lost = () => {
-      restore();
-      parted = [];
-      retired = true;
+      losses++;
+      away = true;
       abort?.abort();
-    };
+      letGo();
+      for (const shot of Object.keys(sets)) {
+        delete sets[shot];
+        asked[shot] = 0;
+      }
+      onLost();
+      // part() may let the page's tree go in the next context: this one's copy goes with it.
+      if (host) unload();
+    },
+    found = () => (away = false);
   canvas?.addEventListener?.("webglcontextlost", lost);
+  canvas?.addEventListener?.("webglcontextrestored", found);
   return {
     get shown() {
       return current;
@@ -536,21 +568,24 @@ export function createFilmTree({
     },
     near(shots) {
       for (const shot of shots) {
-        if (gone() || !lib.shots.includes(shot) || sets[shot] || pending.has(shot)) continue;
+        if (disposed || away || !lib.shots.includes(shot) || sets[shot] || pending.has(shot))
+          continue;
         if ((asked[shot] ?? 0) >= FILM_TREE.tries || (!mesh && meshFailed >= FILM_TREE.tries))
           continue;
         asked[shot] = (asked[shot] ?? 0) + 1;
         pending.add(shot);
         Promise.resolve(turn(() => piece(shot), true))
           .catch((error) => {
-            if (!gone()) onError?.(error, shot);
+            // One a lost context broke off is no failure.
+            if (gone()) asked[shot]--;
+            else onError?.(error, shot);
           })
           .finally(() => pending.delete(shot));
       }
     },
     show(shot, tree, fill = null) {
       const own = tree?.root.getObjectByName("meshy-tree") ?? null,
-        set = own && mesh && !gone() ? sets[shot] : null;
+        set = own && mesh && !disposed ? sets[shot] : null;
       if (host && host !== own) {
         restore();
         mesh?.removeFromParent();
@@ -624,11 +659,9 @@ export function createFilmTree({
       disposed = true;
       abort?.abort();
       canvas?.removeEventListener?.("webglcontextlost", lost);
-      restore();
-      mesh?.removeFromParent();
-      mesh?.geometry.dispose();
+      canvas?.removeEventListener?.("webglcontextrestored", found);
+      letGo();
       materials.forEach((entry) => entry.dispose());
-      free([mirror, ...Object.values(sets).flatMap(Object.values)]);
     },
   };
 }

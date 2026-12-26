@@ -1057,12 +1057,14 @@ export function createFilmWater({
   passes: makePasses = createWaterPasses,
   turn = (job) => job(),
   frame = globalThis.requestAnimationFrame,
+  // Tries that failed before a lost context: they count.
+  failures = 0,
 } = {}) {
   let active = false,
     revealed = false,
     disposed = false,
     landed = false,
-    tries = 0,
+    tries = failures,
     pending = null,
     // What a try that failed did bring, for the second.
     held = {},
@@ -1536,6 +1538,9 @@ export function createFilmWater({
   return {
     get status() {
       return status;
+    },
+    get failures() {
+      return owned ? 0 : tries - Number(Boolean(pending));
     },
     get mesh() {
       return sea;

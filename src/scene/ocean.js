@@ -895,14 +895,19 @@ ${NOISE_GLSL}`,
   // It waits, as the film's stacks do, for the opening's end and for the page's own stone,
   // which its wet stone lies on.
   let filmed = null,
+    // Which asking for it counts: one before a lost context does not.
+    asked = 0,
+    // How often its files failed so far.
+    failures = 0,
     active = false,
     disposed = false;
   const fetchWater = () => {
     // Data saver may have come on while the opening ran.
     if (!filmWanted("water", lib, rendering)) return;
+    const asking = ++asked;
     void import("./film-water.js")
       .then(({ createFilmWater }) => {
-        if (disposed) return;
+        if (disposed || asking !== asked) return;
         filmed = createFilmWater({
           uniforms,
           glsl: filmSeaParts(material.fragmentShader, sea, film),
@@ -915,6 +920,7 @@ ${NOISE_GLSL}`,
           tide: FILM_TIDE.uniforms,
           loadImage: loadCoastImage,
           turn: lib.filmSwitch.filmTurn,
+          failures,
           light: (own, ownUniforms) => lighting(rendering, own, ownUniforms),
         });
         filmed.setActive(active);
@@ -931,6 +937,33 @@ ${NOISE_GLSL}`,
           lib.filmSwitch.openingOver(rendering?.renderer?.domElement?.parentNode),
       )
     : null;
+  // Most of the water's maps are drawn once, so a lost context empties them for good. Both waters
+  // go with it. The page's own comes back first, under the title card (rendering.js refill()), or
+  // on a cut if it is slow; the film's then loads and lands beside it as it first did.
+  const canvas = rendering?.renderer?.domElement;
+  let emptied = false;
+  const drain = () => {
+      WATER_ON.value = 0;
+      for (const map of Object.values(WATER_MAPS)) map.value = null;
+    },
+    lose = () => {
+      failures = filmed?.failures ?? failures;
+      filmed?.dispose();
+      filmed = null;
+      emptied = water.lose() || emptied;
+      // Its shape is laid anew too: let go now, it is still the old context's own.
+      beach.mesh.geometry.dispose();
+      drain();
+    },
+    refill = () => {
+      const back = water.refill();
+      if (emptied)
+        rendering.refill?.(back.then(() => rendering.refilling && water.take({ running: false })));
+      emptied = false;
+      if (asked && !filmed && failures < 2) fetchWater();
+    };
+  canvas?.addEventListener?.("webglcontextlost", lose);
+  canvas?.addEventListener?.("webglcontextrestored", refill);
   return {
     mesh,
     material,
@@ -953,10 +986,11 @@ ${NOISE_GLSL}`,
     },
     dispose() {
       disposed = true;
+      canvas?.removeEventListener?.("webglcontextlost", lose);
+      canvas?.removeEventListener?.("webglcontextrestored", refill);
       callOff?.();
       filmed?.dispose();
-      WATER_ON.value = 0;
-      for (const map of Object.values(WATER_MAPS)) map.value = null;
+      drain();
       water.dispose();
       beach.dispose();
       splashes.dispose();

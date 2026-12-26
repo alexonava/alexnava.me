@@ -954,7 +954,10 @@ test("the scene still names the measures and the mark the line follows", async (
   assert.match(index, /warmShaders\("watch"\);/);
   assert.match(index, /warmShaders\("tree", replacement\.root\);/);
   assert.match(index, /markScene\("reveal"\);/);
-  assert.match(index, /container\?\.classList\.toggle\("is-ready", sceneShown\);/);
+  assert.match(
+    index,
+    /container\?\.classList\.toggle\("is-ready", sceneShown && !rendering\.refilling\);/,
+  );
   assert.match(marks, /timing\?\.mark\?\.\(`babel:\$\{name\}`/);
   assert.match(marks, /timing\?\.measure\?\.\(`babel:\$\{name\}`/);
 });
