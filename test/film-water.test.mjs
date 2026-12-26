@@ -3,7 +3,19 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { BufferAttribute, BufferGeometry, Matrix4, Mesh, Object3D, Texture, Vector4 } from "three";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  DoubleSide,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  Raycaster,
+  Texture,
+  Vector3,
+  Vector4,
+} from "three";
 import {
   BAY,
   createFilmWater,
@@ -51,6 +63,7 @@ import {
   SEA,
 } from "../src/scene/ocean.js";
 import { RIVER_LINE, riverAt } from "../src/scene/terrain-build.js";
+import { coastStone } from "./support/coast-stone.mjs";
 import { drain } from "./support/steps.mjs";
 
 const lib = {
@@ -342,6 +355,45 @@ test("the cliff clears the falls for as long as they stand, and gets every point
   assert.deepEqual(array, before);
 });
 
+test("the water covers the cliff's whole lip, from stone to stone, and falls before no stone", async () => {
+  const stone = await coastStone("high");
+  drain(setBackSteps(stone, SEA.level))();
+  const cliff = new Mesh(stone, new MeshBasicMaterial({ side: DoubleSide })),
+    ray = new Raycaster(),
+    first = (from, way) => {
+      ray.set(new Vector3(...from), new Vector3(...way));
+      return ray.intersectObject(cliff)[0]?.point ?? null;
+    },
+    // From the falls' own heights to the page's (film-water.js RISE).
+    rise = 7.5,
+    brink = FORM.top + rise,
+    // The rock `up` feet up the flow from the brink at b, and `aside` feet past it.
+    under = (b, up, aside = 0) => {
+      const [x, , z] = flight(b, 0),
+        [px, pz] = [0, 1].map((k) => [x, z][k] - up * FORM.along[k] + aside * FORM.across[k]);
+      return first([px, brink + 9, pz], [0, -1, 0])?.y ?? -Infinity;
+    };
+  for (let b = FORM.wet[0]; b <= FORM.wet[1]; b += 0.25) {
+    if (discharge(b) > 0.005) assert.ok(under(b, 0.6) < brink, `dry rock on the lip at ${b}`);
+    for (let age = 0.05; age < FORM.fall; age += 0.1) {
+      const [x, y, z] = flight(b, age),
+        met = first([x, y + rise, z], [FORM.along[0], 0, FORM.along[1]]);
+      assert.ok(!met || Math.hypot(met.x - x, met.z - z) > 20, `stone before the sheet at ${b}`);
+    }
+  }
+  // Past either end the rock behind the rim stands out of the water: no notch is left without any.
+  for (const [b, side] of [
+    [FORM.wet[0], -1],
+    [FORM.wet[1], 1],
+  ])
+    for (const aside of [0.5, 1, 2])
+      assert.ok(
+        Math.max(...[0.6, 1.6, 2.6].map((up) => under(b, up, side * aside))) > brink,
+        `an open notch ${aside} ft beyond ${b}`,
+      );
+  stone.dispose();
+});
+
 test("the stone reads the water's level from the bay's own square", () => {
   assert.deepEqual([...FILM_TIDE.box], [...BAY.box]);
   assert.equal(
@@ -453,9 +505,14 @@ function rig({ load, tier = "high", uniforms = {}, passes, frame = null, land = 
     },
     curtain = {
       mesh: new Mesh(),
+      // What hangs on the river's last run (ocean.js createFalls()): water, and the stone about it.
+      ...Object.fromEntries(
+        ["curtain", "splash", "river", "shelf", "banks"].map((name) => [name, new Mesh()]),
+      ),
       start: (w) => [w, 0, 0],
       sheet: [0, 0, 1, 0],
     };
+  curtain.mesh.add(curtain.curtain, curtain.splash, curtain.river, curtain.shelf, curtain.banks);
   let calls = 0;
   const owner = createFilmWater({
     uniforms,
@@ -502,6 +559,21 @@ function rig({ load, tier = "high", uniforms = {}, passes, frame = null, land = 
   return { owner, parent, stand, rendering, curtain, freed, calls: () => calls };
 }
 
+// The meshes three.js would draw of an object, as its projectObject() goes down it.
+const drawn = (object) =>
+  object.visible
+    ? [
+        ...(object.isMesh && object.material.visible ? [object] : []),
+        ...object.children.flatMap(drawn),
+      ]
+    : [];
+// Whether the page's own falling and running water is drawn whole, in part or not at all.
+const pageFalls = ({ curtain: { mesh, curtain, splash, river } }) => {
+  const seen = drawn(mesh),
+    n = [mesh, curtain, splash, river].filter((part) => seen.includes(part)).length;
+  return n === 4 ? "whole" : n ? "part" : "none";
+};
+
 test("the water loads after the opening, lands on a cut, and gives way on lighter tiers", async () => {
   const r = rig();
   r.owner.setActive(true);
@@ -517,15 +589,18 @@ test("the water loads after the opening, lands on a cut, and gives way on lighte
   assert.equal(r.owner.status, "landed");
   const [sea] = r.parent.children;
   // Its sea and falls stand in the place of the page's own, never beside them.
-  const three = () => [sea.visible, r.stand.visible, r.curtain.mesh.visible];
-  assert.deepEqual(three(), [true, false, false]);
+  const three = () => [sea.visible, r.stand.visible, pageFalls(r)];
+  assert.deepEqual(three(), [true, false, "none"]);
+  // The plateau's slabs and the river's banks hang on that river, and are stone: they stay.
+  assert.deepEqual(drawn(r.curtain.mesh), [r.curtain.shelf, r.curtain.banks]);
   r.rendering.tier = "balanced";
-  assert.deepEqual(three(), [false, true, true]);
+  assert.deepEqual(three(), [false, true, "whole"]);
+  assert.equal(drawn(r.curtain.mesh).length, 6);
   r.rendering.tier = "high";
   assert.equal(sea.visible, true);
   r.owner.dispose();
   assert.equal(r.parent.children.length, 0);
-  assert.deepEqual([r.stand.visible, r.curtain.mesh.visible], [true, true]);
+  assert.deepEqual([r.stand.visible, pageFalls(r)], [true, "whole"]);
   assert.deepEqual([...r.freed].sort(), [...FILM_WATER.files, "passes"].sort());
 });
 

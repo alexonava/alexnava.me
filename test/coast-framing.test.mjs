@@ -51,6 +51,19 @@ import {
   assertCoastObservation,
 } from "./support/preferred-coast-signatures.mjs";
 import { coastStone } from "./support/coast-stone.mjs";
+import { lipBlockSteps, setBackSteps } from "../src/scene/film-falls.js";
+import { unpackFilmRock } from "../src/scene/film-rock.js";
+
+const drain = (steps) => {
+    for (;;) {
+      const { done, value } = steps.next();
+      if (done) return value;
+    }
+  },
+  filmStone = (name) => {
+    const file = readFileSync(new URL(`../images/film/${name}.bin`, import.meta.url));
+    return unpackFilmRock(file.buffer.slice(file.byteOffset, file.byteOffset + file.length));
+  };
 
 // Actual page layout measurements for phones, with short/full desktop boxes.
 const layouts = [
@@ -666,8 +679,13 @@ for (const tier of ["high", "balanced"])
 
 // The lead's ruling of 2026-12-24: the water's landing stays in view. The delivered stone's rim stands before it, and
 // the river's banks, whose picture lifts them on the card: here each point of them stands as high as it could.
-for (const tier of ["high", "balanced"])
-  test(`${tier} The falls shows at least 90 % of the line the water lands on and 85 % of its right half, past stone and banks, from 3 s to its end`, async () => {
+// The full-detail water (?film=water) lands on the same line, with stones of its own at its foot.
+for (const [tier, film] of [
+  ["high", false],
+  ["balanced", false],
+  ["high", true],
+])
+  test(`${tier} The falls shows at least 90 % of the line the water lands on and 85 % of its right half, past stone and banks${film ? " and the film's own blocks" : ""}, from 3 s to its end`, async () => {
     const channel = riverChannel(filmHeight(() => 0, true)),
       stone = await coastStone(tier),
       material = new MeshBasicMaterial({ side: 2 }),
@@ -708,7 +726,14 @@ for (const tier of ["high", "balanced"])
       p.setY(i, p.getY(i) + COAST_RIVER.height[0] + COAST_RIVER.height[1]);
     banks.geometry.computeBoundingSphere();
     assert.ok(p.count > 1000);
-    estate.add(cliff, banks, watch, tree, falls.mesh);
+    const solids = [cliff, banks];
+    if (film) {
+      drain(setBackSteps(stone, SEA.level))();
+      solids.push(
+        new Mesh(drain(lipBlockSteps(await filmStone("rock-side"), SEA.level)), material),
+      );
+    }
+    estate.add(...solids, watch, tree, falls.mesh);
     DIRECTED_SHOTS.tree.push(shot);
     try {
       for (const [kind, root] of [
@@ -738,7 +763,7 @@ for (const tier of ["high", "balanced"])
                 return false;
               ray.set(camera.position, world.sub(camera.position).normalize());
               ray.far = far - 0.05;
-              return !ray.intersectObjects([cliff, banks], false).length;
+              return !ray.intersectObjects(solids, false).length;
             }),
             // Toward the river's right bank: the owner's red lines (lower b).
             right = sights.slice(0, 31),
@@ -757,8 +782,7 @@ for (const tier of ["high", "balanced"])
       DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
       controller.dispose();
       falls.dispose();
-      stone.dispose();
-      banks.geometry.dispose();
+      for (const { geometry } of solids) geometry.dispose();
       watch.geometry.dispose();
       tree.geometry.dispose();
       material.dispose();

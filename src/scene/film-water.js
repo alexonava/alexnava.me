@@ -1081,8 +1081,15 @@ export function createFilmWater({
         set() {},
       });
   swap(stand, () => kept && !shown());
-  // The page's falls too, whole: the river's last run, the sheet and the splash.
-  if (curtain) swap(curtain.mesh, () => !shown());
+  // The page's falls too: the river's last run, its skin, the sheet and the splash. Not the plateau's slabs
+  // and the river's banks, which hang on the run: they are stone, and this water runs between them. So the
+  // run leaves by its material, which takes nothing that hangs on it along.
+  if (curtain)
+    for (const part of [
+      curtain.mesh.material,
+      ...[curtain.curtain, curtain.splash, curtain.river].filter(Boolean),
+    ])
+      swap(part, () => !shown());
   const next = () => (frame ? new Promise((done) => frame(done)) : null),
     wanted = () => !disposed;
   // Its programs link beside the page's frames, one part a frame, never in the draw of the cut that

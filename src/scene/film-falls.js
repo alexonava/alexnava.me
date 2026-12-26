@@ -46,13 +46,12 @@ export const FALLS_FILM = Object.freeze({
   lip: Object.freeze([48, 14]),
 });
 
-// The coast's stone leaves the whole lip and the whole landing free: the block at the river's right
-// bank stood before the lip's right end, and a few stones stood in the falling sheet. While the
-// film's falls stand, those points of the cliff move back along the flow (1.6 ft at most), keeping
-// their own light. And the foot of the wall behind the pool, which met the water in one straight line,
-// stands out in lumps. No other point moves. sea: the still sea's height in the mesh. Worked out in
-// steps, ahead of the cut that shows it (film-water.js paced()); returns the way to move them, which
-// returns the way to put them back.
+// The coast's stone leaves the whole lip and the whole landing free but for a few points at the lip's two
+// ends. While the film's falls stand, those points of the cliff move back along the flow (half a foot at
+// most), keeping their own light. And the foot of the wall behind the pool, which met the water in one
+// straight line, stands out in lumps (2.1 ft at most). No other point moves. sea: the still sea's height in
+// the mesh. Worked out in steps, ahead of the cut that shows it (film-water.js paced()); returns the way to
+// move them, which returns the way to put them back.
 export function* setBackSteps(geometry, sea) {
   const { position } = geometry.attributes,
     { array } = position,
@@ -135,11 +134,12 @@ export const BLOCKS = Object.freeze({
   // That stack's corner in its mesh, and its size.
   from: Object.freeze([167, -14, 90.4]),
   size: Object.freeze([15.7, 12.5, 13.2]),
-  // Each stone's place: a, t, its foot's height over the sea; its scale across and up; its turn.
+  // Each stone's place: a, t, its foot's height over the sea; its scale across and up; its turn. (The second
+  // stands back from the fall's right strands: before them it hid where they land from The falls.)
   stones: Object.freeze(
     [
       [-4.9, -4, -1.3, 0.24, 0.32, 2.3],
-      [-3, -2, -1.5, 0.3, 0.29, 0.4],
+      [-2.5, -2.5, -1.5, 0.3, 0.29, 0.4],
       [0.9, 0.9, -1.4, 0.23, 0.31, 1.7],
       [2.9, 2.2, -1.3, 0.15, 0.22, 5],
     ].map((stone) => Object.freeze(stone)),
