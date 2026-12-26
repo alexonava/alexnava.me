@@ -1227,8 +1227,9 @@ async function warmupHarness({ shown = true, storm = null, outcome = "ready" } =
     measureScene() {},
     qualityDebug: {},
     rendering: {
-      compileShaders(timeout, scope) {
+      compileShaders(timeout, scope, casters) {
         const compile = {
+          casters,
           shown: integration.hillSilhouette.mesh.visible,
           scope,
           ground: context.environmentRoot.visible,
@@ -2003,10 +2004,10 @@ test("what stands on the ground is drawn ahead once its programs have linked, on
   await warm();
   assert.deepEqual(calls.at(-1), ["off"], "not with its maps still loading");
   h.context.groundMapsReady = true;
-  const late = new Mesh(undefined, new MeshBasicMaterial());
+  const late = mesh("late");
   root.add(late);
   await warm();
-  assert.deepEqual(calls.slice(-2), [[""], "ground"]);
+  assert.deepEqual(calls.slice(-2), [["late"], "ground"]);
   // The page's own tree, on no layer at all under the film's, is never drawn; it may be again.
   const under = mesh("under");
   under.layers.disableAll();
@@ -2031,10 +2032,15 @@ test("what stands on the ground is drawn ahead once its programs have linked, on
     ],
     "the sky as it is drawn now, and all that stands on the ground",
   );
+  const shadows = [];
+  late.visible = false;
+  h.compiles.at(-1).casters.traverseVisible(({ name }) => name && shadows.push(name));
+  late.visible = true;
+  assert.deepEqual(shadows, ["tree", "off", "lantern", "late", "under"], "hidden ones too");
   h.compiles.at(-1).finish(true);
   await flush();
   await flush();
-  assert.deepEqual(calls, [["tree", "off", "lantern", "", "under"], "ground"]);
+  assert.deepEqual(calls, [["tree", "off", "lantern", "late", "under"], "ground"]);
   h.context.canvasShown = false;
   h.linkAgain();
   assert.equal(h.tasks.length, 0, "before the reveal the opening prepares itself again");

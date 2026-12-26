@@ -255,7 +255,7 @@ draws; index.js `linkAgain()` links the sky and what stands on the ground for th
 warm-up of its own, and draws that ahead again if The watch hides it, and night-environment.js
 holds the capture's background program anew, so no later cut links a program. What the
 terrain and the shore had prepared for their cut is prepared anew (`settleRoots()`'s `valid()`),
-and the time an early link of the ground gave its driver no longer counts.
+film stacks that wait for theirs link once more (film-rock.js), and the time an early link of the ground gave its driver no longer counts.
 
 Shader readiness follows the retained Three program wrappers and their cleared
 handle fields on destruction. It polls asynchronous completion before link status;

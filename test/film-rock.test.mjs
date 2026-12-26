@@ -381,6 +381,40 @@ test("the stacks wait for their program to link before they can land", async () 
   r.owner.dispose();
 });
 
+test("stacks that wait for their cut link once more after a lost context", async () => {
+  const links = [],
+    renderer = {
+      extensions: { has: () => true },
+      getRenderTarget: () => null,
+      setRenderTarget() {},
+      initTexture() {},
+      properties: {},
+    },
+    r = rig({
+      rendering: {
+        renderer,
+        compilePrograms: (_, batch, camera, scene, valid) => {
+          assert.deepEqual([batch.children.length, valid()], [2, true]);
+          return new Promise((resolve) => links.push(resolve));
+        },
+      },
+    });
+  r.owner.setActive(true);
+  await settle();
+  links[0](true);
+  await settle();
+  // The renderer makes a new store as its context comes back.
+  renderer.properties = {};
+  assert.equal(r.owner.take({ cut: true }), false, "their programs went with the old one");
+  assert.equal(r.owner.take({ cut: true }), false);
+  assert.equal(links.length, 2, "linked again once");
+  links[1](true);
+  await settle();
+  assert.equal(r.owner.take({ cut: true }), true);
+  assert.equal(r.parent.children.length, 2);
+  r.owner.dispose();
+});
+
 test("a load that fails is tried once more, then the page's stacks stand for good", async () => {
   const r = rig({ load: () => Promise.reject(new Error("offline")) });
   r.owner.setActive(true);

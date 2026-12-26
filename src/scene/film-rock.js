@@ -402,7 +402,9 @@ export function createFilmRock({
     stones = [],
     pageMaps = null,
     packing = false,
-    swapped = false;
+    swapped = false,
+    // Where the stones' programs are kept: a lost context takes them with it.
+    programs = null;
   const blocks = packsBlocks(rendering?.renderer),
     // A slice of work a frame, for as long as somebody wants it.
     spare = (wanted) => async () => {
@@ -466,6 +468,7 @@ vSlateClip=gl_Position;
     if (!compilePrograms || !renderer.extensions?.has?.("KHR_parallel_shader_compile")) return;
     const batch = new Group().add(...built),
       previous = renderer.getRenderTarget();
+    programs = renderer.properties;
     let linked = null;
     try {
       // Against the composer's target, whose program keys the scene's own pass uses.
@@ -562,7 +565,16 @@ vSlateClip=gl_Position;
       }
       packPage();
       const unseen = !(mood.value > 0.5) || cut || jumped;
-      if (landed || disposed || !active || !owned || !unseen) return false;
+      if (landed || disposed || !active || !owned || pending) return false;
+      // The context they linked in has gone: once more, so the cut that shows them links nothing.
+      if (programs && programs !== rendering.renderer.properties) {
+        const current = (pending = { abort: new AbortController() });
+        void link(stones, () => pending === current && !disposed)
+          .catch(() => {})
+          .then(() => pending === current && (pending = null));
+        return false;
+      }
+      if (!unseen) return false;
       meshes.push(...stones.splice(0));
       parent.add(...meshes);
       landed = true;

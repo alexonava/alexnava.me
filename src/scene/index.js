@@ -991,6 +991,9 @@ const GROUND_WAIT_S = 6;
           const revealed = canvasShown || openingBackgroundStarted;
           const bolt = revealed ? (storm?.unstruck ?? null) : null;
           const visible = environmentRoot.visible;
+          // The shadows' programs also for what still waits unseen for its cut (the rocks, whose
+          // own link a lost context may have taken).
+          const casters = { traverseVisible: (visit) => environmentRoot.traverse(visit) };
           const links = [];
           try {
             environmentRoot.visible = false;
@@ -999,7 +1002,7 @@ const GROUND_WAIT_S = 6;
             if (bolt) links.push(rendering.compileShaders(2000, bolt, null, canvasShown));
             links.push(
               revealed
-                ? rendering.compileShaders(2000, environmentRoot, environmentRoot, canvasShown)
+                ? rendering.compileShaders(2000, environmentRoot, casters, canvasShown)
                 : rendering.compileShaders(),
             );
           } finally {
