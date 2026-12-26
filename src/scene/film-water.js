@@ -380,7 +380,9 @@ float shoreOwns(vec2 q,float depth){q=smoothstep(vec2(0.),vec2(.06,.02),q)*(1.-s
 // How far a front of the bay rears here (x), and leans (y), for how steeply it climbs.
 vec2 bayRear(float front){return clamp(vec2(smoothstep(.08,.36,front)*2.2,smoothstep(.16,.42,front)*1.8),0.,1.);}
 // The heap a front pushes before it, with the froth's own lumps on it (feet).
-float heapAt(vec4 roll,vec2 q){if(roll.w<=0.)return 0.;vec2 u=q/${glsl(FROTH.tile)};float near=exp(-roll.x/7.);return roll.w*(.52+2.1*near*(textureLod(wFroth,vec3(u,0.),3.4).z*.8-.25)+.35*near*(textureLod(wFroth,vec3(u*1.7+.37,0.),3.4).z*.8-.25));}
+float heapAt(vec4 roll,vec2 q){if(roll.w<=0.)return 0.;vec2 u=q/${glsl(FROTH.tile)};float near=exp(-roll.x/7.);near*=clamp(.85+1.7*frothLump(q/7.7+3.),.15,1.6);
+// (Broad lumps and small by turns: of one size they stood along the crest as a row of knobs.)
+float lump=mix(textureLod(wFroth,vec3(u,0.),3.4).z,textureLod(wFroth,vec3(u*.43+.21,0.),2.6).z,smoothstep(-.14,.16,frothLump(q/9.1+17.)));return roll.w*(.52+2.1*near*(lump*.8-.25)+.35*near*(textureLod(wFroth,vec3(u*1.7+.37,0.),3.4).z*.8-.25));}
 // slope: the open sea's alone (the bay's own comes from its pictures, by the pixel).
 // rowsWide: 1 where the grid's rows stand wider apart than that heap: it would climb them in even teeth, and lies lower.
 float rowsWide=0.;
@@ -480,7 +482,8 @@ float d=seaCoast(P.xz),z=-d,b=slateBehindText();
 vec2 uv=bayAt(vP);float in_=bayShare(uv),own=0.,run=99.,finger=0.,blunt=1.,sandy=0.;
 vec4 A=vec4(0.,0.,0.,-30.),B=vec4(0.),C=vec4(0.),S=vec4(0.,0.,99.,-30.);vec2 bs=vec2(0.);vec3 sandAt=vec3(0.,1.,0.);
 if(in_>0.){A=texture2D(wBayA,uv);B=texture2D(wBayB,uv);C=texture2D(wBayC,uv);bs=C.xy*(1.+bayRear(B.z).x*${glsl(BREAK.bay)});}
-float gulf=0.,eta=P.y-vSeaY,depth=mix(30.,max(A.x-A.w,0.),in_);
+// (bank: where the sand falls away steeply under it, as beside the falls' pool.)
+float gulf=0.,bank=0.,eta=P.y-vSeaY,depth=mix(30.,max(A.x-A.w,0.),in_);
 // Over the beach the water is the run-up's own sheet, on the sand.
 if(in_>0.&&wBeach.z>0.){vec2 q=shoreUv(vP);if(all(greaterThan(q,vec2(0.)))&&all(lessThan(q,vec2(1.)))){
 S=texture2D(wShore,q);own=shoreOwns(q,S.x);{vec2 k=min(q,1.-q)+.10*vec2(seaNoise(vP/3.7+5.)-.5,seaNoise(vP/3.7+51.)-.5);k=smoothstep(vec2(.02),vec2(.24),k);sandy=k.x*k.y;}
@@ -500,7 +503,7 @@ run-=finger*max(1.7+2.6*frothLump(a_/1.9+5.)+1.2*frothLump(a_/.6),0.);
 if(run<0.&&own>.5)discard;}
 vec2 g=vec2(max(n1.x,-.05)+n1.w-max(n2.x,-.05)-n2.w,max(n3.x,-.05)+n3.w-max(n4.x,-.05)-n4.w)*${glsl(256 / 3 / 48)};
 bs=mix(bs,${vec([TX, TZ])}*g.x+${vec([NX, NZ])}*g.y,own);depth=mix(depth,max(S.x,0.),own);
-sandAt=normalize(vec3(0.,1.,0.)-${vec([TX, 0, TZ])}*(n1.w-n2.w)*${glsl(256 / 3 / 48)}-${vec([NX, 0, NZ])}*(n3.w-n4.w)*${glsl(256 / 3 / 48)});}}}
+sandAt=normalize(vec3(0.,1.,0.)-${vec([TX, 0, TZ])}*(n1.w-n2.w)*${glsl(256 / 3 / 48)}-${vec([NX, 0, NZ])}*(n3.w-n4.w)*${glsl(256 / 3 / 48)});bank=own*smoothstep(.21,.40,length(sandAt.xz)/sandAt.y);}}}
 // (A cliff's shadow bends over the heaving water: no ruled line lies on it. The thin sheet on the sand takes the sand's.)
 if(z<70.){vec2 heave=vec2(0.);if(in_>0.)heave=in_*smoothstep(.15,.9,depth)*(7.*vec2(seaNoise(vP/7.9+3.)-.5,seaNoise(vP/7.9+53.)-.5)+2.4*vec2(seaNoise(vP/2.1+17.)-.5,seaNoise(vP/2.1+71.)-.5));seaSun=seaShadow(P+vec3(heave.x,0.,heave.y),sandAt);}
 // Slicks: the breeze lies on the water in broad, wandering patches.
@@ -629,7 +632,8 @@ float life=max(lifeB,old);
 float murk=0.;if(sandy>0.&&depth<3.2){float beat_=front.y*smoothstep(-1.4,.3,front.x)*exp(-max(front.z,0.)/2.6),stir=clamp(.10+1.5*beat_+.8*lifeB+.5*own*S.y,0.,1.)*(.8+.6*frothLump(sn/1.9+seaTime*.1)+.4*frothLump(sn/.62));
 murk=sandy*mix(1.,.45,smoothstep(.1,.24,seaKey.y))*(1.-smoothstep(1.5,3.2,depth))*(1.-exp(-5.*stir*max(depth-.05,0.)/max(E.y,.2)));
 if(murk>.004){float keep=seaSun;seaSun=0.;vec3 sk=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));seaSun=keep;vec3 even=frothLit(vec4(0.,.8,.05,1.),vec3(0.,1.,0.),seaKey,seaKeyColor*seaSun/SEA_PI,sk);
-vec2 q=sn-rollWay*1.35*eta;float air=.52+.8*beat_+1.1*frothLump(q/.83+vec2(3.,seaTime*.5))+.9*frothLump(q/.29+vec2(seaTime*.7,9.))+.6*frothLump(q/.11);
+// (A face that has not broken has no roller's way: it climbs from the sea.)
+vec2 q=sn-(dot(rollWay,rollWay)>0.?rollWay:vec2(0.,-1.))*1.35*eta;float air=.52+.8*beat_+1.1*frothLump(q/.83+vec2(3.,seaTime*.5))+.9*frothLump(q/.29+vec2(seaTime*.7,9.))+.6*frothLump(q/.11);
 vec3 mud=mix(vec3(.30,.245,.185),vec3(.56,.51,.445),clamp(air,0.,1.));c=mix(c,frothText(frothLit(vec4(0.,.8,.05,1.),normalize(vec3(-gw.x,1.3,-gw.y)),seaKey,seaKeyColor*seaSun/SEA_PI,sk)*mud,even,1.)+refl*.45+glit*.25,murk);}}
 // (Laid from above, foam would be drawn out into a fence down the steep front of a sheet: there it lies along the slope.)
 {float k=1.35*own;sn.y+=k*eta;ds_.y+=k*dUp.x;dt_.y+=k*dUp.y;}
@@ -648,6 +652,8 @@ for(int k=0;k<4;k++)n+=s4[k].z;carried=sum.xy/max(sum.z,1e-4);tear=(1.-smoothste
 lent=1.-smoothstep(.35,.75,n);}
 float lifeF=max(life,fresh*lifeR*(1.-ride)),lifeK=mix(lifeF,lifeR,ride);
 // Behind the roller: sheets and lace, carried on the water they lie on.
+// (Over the beach it lies along the steep face before that has broken, too: from above it would be combed into upright lines.)
+float up_=1.35*(max(own,sandy)-own);vec2 lie=sn+vec2(0.,up_*eta),dl_=ds_+vec2(0.,up_*dUp.x),dm_=dt_+vec2(0.,up_*dUp.y);
 vec4 f=vec4(0.,1.,0.,0.);vec2 bumps=vec2(0.);float cover=${laceCover("lifeF")};
 if(ride<1.&&lifeF>.03){
 if(land.x>.03){f.y=0.;vec2 go_=vec2(dot(land.zw,${vec([TX, TZ])}),dot(land.zw,${vec([NX, NZ])}))*3.4;for(int i=0;i<2;i++){float x=seaTime/2.6+.5*float(i),j=floor(x),h=x-j,m=1.-abs(2.*h-1.);vec2 g2;f+=m*laceAt(sn-go_*(h-.5)*2.6+vec2(7.3,3.1)*(j+.5*float(i)),ds_,dt_,cover,g2);bumps+=m*g2;}}
@@ -657,9 +663,9 @@ else{
 vec2 e=vec2(3.,0.),q=vec2(1.)/vec2(textureSize(wBayA,0));vec4 g0=vec4(textureLod(wBayA,uv+e.xy*q,1.5).z-textureLod(wBayA,uv-e.xy*q,1.5).z,textureLod(wBayC,uv+e.xy*q,1.5).w-textureLod(wBayC,uv-e.xy*q,1.5).w,textureLod(wBayA,uv+e.yx*q,1.5).z-textureLod(wBayA,uv-e.yx*q,1.5).z,textureLod(wBayC,uv+e.yx*q,1.5).w-textureLod(wBayC,uv-e.yx*q,1.5).w)/3.;
 // (On the sand the front came to a halt: there the froth's frame is always wound, and would draw it out into a fence.)
 float wound=in_>0.?max(max(smoothstep(.46-.32*own,.58-.30*own,length(g0)),lent),smoothstep(.08,.5,tear)):0.;
-if(wound<1.)f=laceAt(sn-carried,ds_,dt_,cover,bumps);
+if(wound<1.)f=laceAt(lie-carried,dl_,dm_,cover,bumps);
 // (By the current of a stride about: from one place to the next it may turn, and would comb the lace too.)
-if(wound>0.){vec4 f2=vec4(0.);vec2 b2=vec2(0.),go_=textureLod(wBayB,uv,3.).xy;go_=vec2(dot(go_,${vec([TX, TZ])}),dot(go_,${vec([NX, NZ])}));go_*=min(1.,4./max(length(go_),.01));for(int i=0;i<2;i++){float x=seaTime/2.4+.5*float(i),j=floor(x),h=x-j,m=1.-abs(2.*h-1.);vec2 g2;f2+=m*laceAt(sn-go_*(h-.5)*1.3+vec2(5.1,8.7)*(j+.5*float(i)),ds_,dt_,cover,g2);b2+=m*g2;}f=mix(f,f2,wound);bumps=mix(bumps,b2,wound);}}
+if(wound>0.){vec4 f2=vec4(0.);vec2 b2=vec2(0.),go_=textureLod(wBayB,uv,3.).xy;go_=vec2(dot(go_,${vec([TX, TZ])}),dot(go_,${vec([NX, NZ])}));go_*=min(1.,4./max(length(go_),.01));for(int i=0;i<2;i++){float x=seaTime/2.4+.5*float(i),j=floor(x),h=x-j,m=1.-abs(2.*h-1.);vec2 g2;f2+=m*laceAt(lie-go_*(h-.5)*1.3+vec2(5.1,8.7)*(j+.5*float(i)),dl_,dm_,cover,g2);b2+=m*g2;}f=mix(f,f2,wound);bumps=mix(bumps,b2,wound);}}
 }
 foamed=f.x;f.w=1.;float grain=1.;
 // The roller: froth simulated for its first two seconds.
@@ -675,7 +681,7 @@ foamed=mix(foamed,on,ride);f=mix(f,r,ride);bumps*=1.-ride;}
 {float lip=smoothstep(-.30,-.02,front.x)*(1.-smoothstep(.12,.5,front.x))*smoothstep(.03,.2,front.y)*(1.-smoothstep(.22,.5,front.y))*wade;foamed=max(foamed,lip*.85*smoothstep(-.22,.12,frothLump(sn/.8)+.25*front.y));}
 ${stone ? "foamed*=mix(1.,smoothstep(0.,.9,se),filmShoreOn*coastStudy);" : ""}
 // (What rides on the sheet thins out before its edge, and is torn there.)
-if(own>0.)foamed*=(1.-.6*finger*own)*mix(1.,smoothstep(-.1,1.,(run/blunt-.25-.9*frothLump(sn/.9+21.)-.5*frothLump(sn/.31))/1.5),own);
+if(own>0.)foamed*=(1.-.6*finger*own)*mix(1.,smoothstep(-.1,1.,(run/max(blunt,.6*bank)-.25-.9*frothLump(sn/.9+21.)-.5*frothLump(sn/.31))/1.5),own);
 // The water's slope under it, with the heap's own.
 vec2 hg=vec2(0.);if(front.w>0.){vec2 q=sn-come;float h0=heapAt(front,q),e=max(.16,px*1.5),r=min(h0/max(front.w,1e-3),1.6);
 hg=vec2(heapAt(front,q+vec2(e,0.))-h0,heapAt(front,q+vec2(0.,e))-h0)/e-rollWay*wade*r*(heapShape(front.x+.2,front.y)-heapShape(front.x-.2,front.y))/.4;hg*=min(1.,1.3/max(length(hg),1e-3));}
@@ -696,7 +702,8 @@ if(own>.5){
 float climb=smoothstep(-.05,.06,S.z),patch_=frothLump(sn/2.6+9.),wide_=(.10+.55*smoothstep(-.18,.34,patch_))*(.6+.7*climb)+.9*px,bead=.5+.75*frothLump(sn/.52+5.)+.8*frothLump(sn/.21)+.45*frothLump(sn/.10+7.);
 // (It ends within a pixel, not at one; and a sheet that only drains leaves a few shreds of it, never an outline.)
 float t_=(1.-smoothstep(.25*wide_,wide_,run))*smoothstep(.30,.72,bead+.5*patch_+.30*climb+.3*S.y)*(1.-.85*finger)*smoothstep(0.,1.4,run/max(px,1e-3))*mix(.75*smoothstep(-.02,.30,patch_),1.,climb)*(1.-.9*gulf)*mix(1.,smoothstep(-.12,.42,frothLump(sn/1.35+17.)+.3*climb),.85);
-c*=1.-.20*exp(-run/.5)*(1.-foamed);float keep=seaSun;seaSun=0.;vec3 sk=seaLight(vec3(0.,1.,0.),0.);seaSun=keep;
+// (Down a steep bank no wave runs out, so none lays a line of bubbles there: it would lie as a row of white dashes.)
+t_*=1.-bank;c*=1.-.20*exp(-run/.5)*(1.-foamed)*(1.-bank);float keep=seaSun;seaSun=0.;vec3 sk=seaLight(vec3(0.,1.,0.),0.);seaSun=keep;
 vec4 thin_=vec4(0.,.62+.5*bead,.02,1.);if(t_>.01){vec2 g2;vec4 l_=laceAt(sn*1.9+vec2(3.,7.),ds_*1.9,dt_*1.9,.62+.2*patch_,g2);t_*=smoothstep(.10,.75,l_.x+.25*(bead-.5));thin_.y*=l_.y;}vec3 bub=frothText(frothLit(thin_,vec3(0.,1.,0.),seaKey,seaKeyColor*seaSun/SEA_PI,sk),frothLit(vec4(0.,.8,.05,1.),vec3(0.,1.,0.),seaKey,seaKeyColor*seaSun/SEA_PI,sk),1.);
 c=mix(c,bub,t_*.8*(1.-foamed));foamed=max(foamed,t_*.8);}
 ${finish.replace(
