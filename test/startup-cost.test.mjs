@@ -1902,15 +1902,33 @@ test("the page's warm-ups spread their uploads once it shows, and only then", as
     assert.equal(ready, true);
     assert.deepEqual(spread, spreads);
   }
-  // The rocks' own.
-  const rocks = /compile: (\(objects\) => rendering\.compileShaders\([^)]*\))/.exec(index)?.[1];
-  assert.ok(rocks);
-  for (const shown of [false, true]) {
-    const compile = new Function("canvasShown", "rendering", `return ${rocks}`)(shown, {
-      compileShaders: (...args) => args,
-    });
-    assert.deepEqual(compile("rocks"), [2000, "rocks", "rocks", shown]);
-  }
+  // The rocks' own, with what stands on the ground shown for its lights and casters.
+  const start = index.indexOf("compile(objects) {"),
+    rocks = index.slice(start, index.indexOf("contacts: groundContacts", start));
+  assert.ok(start > 0);
+  for (const shown of [false, true])
+    for (const fails of [false, true]) {
+      const environmentRoot = { visible: shown },
+        { compile } = new Function(
+          "canvasShown",
+          "rendering",
+          "environmentRoot",
+          `return { ${rocks} };`,
+        )(
+          shown,
+          {
+            compileShaders(...args) {
+              assert.equal(environmentRoot.visible, true);
+              if (fails) throw new Error("refused");
+              return args;
+            },
+          },
+          environmentRoot,
+        );
+      if (fails) assert.throws(() => compile("rocks"), /refused/);
+      else assert.deepEqual(compile("rocks"), [2000, "rocks", "rocks", shown]);
+      assert.equal(environmentRoot.visible, shown, "handed back");
+    }
 });
 
 test("a warm-up is not ready before its maps are up", async () => {

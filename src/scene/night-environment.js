@@ -110,6 +110,7 @@ export function createNightEnvironment(
     capture = null,
     target = null,
     filter = null,
+    clear = null,
     status = "none",
     ms = 0,
     linking = null,
@@ -306,11 +307,15 @@ export function createNightEnvironment(
       await nextTask();
       if (!current(ticket)) return null;
       consumed = true;
+      // Held from here on: each capture makes and frees a material of its own for the cube's
+      // background, and without another holding its program it would link inside every cut.
+      dropClear();
+      clear = background;
       return attempt(prefilter);
     } finally {
       const free = () => {
         probe?.dispose();
-        background?.dispose();
+        if (background !== clear) background?.dispose();
         if (!consumed) prefilter?.dispose();
       };
       // A compileAsync-only adapter can still be polling these materials.
@@ -344,6 +349,10 @@ export function createNightEnvironment(
   function dropFilter() {
     filter?.dispose();
     filter = null;
+  }
+  function dropClear() {
+    clear?.dispose();
+    clear = null;
   }
   function attempt(prepared = null) {
     if (disposed || contextLost()) {
@@ -415,6 +424,7 @@ export function createNightEnvironment(
       cancelPreparation();
       preparing = null;
       dropFilter();
+      dropClear();
       target?.dispose();
       target = null;
       release();
@@ -431,6 +441,7 @@ export function createNightEnvironment(
       generation += 1;
       cancelPreparation();
       dropFilter();
+      dropClear();
       target?.dispose();
       target = null;
       release();

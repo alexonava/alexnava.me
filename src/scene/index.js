@@ -749,7 +749,16 @@ const GROUND_WAIT_S = 6;
         terrain: () => filmScene.ready,
         tier: assetTier,
         anisotropy: chooseAnisotropy(6),
-        compile: (objects) => rendering.compileShaders(2000, objects, objects, canvasShown),
+        // They stand on the ground, with its lights and beside its casters, which The watch hides.
+        compile(objects) {
+          const { visible } = environmentRoot;
+          environmentRoot.visible = true;
+          try {
+            return rendering.compileShaders(2000, objects, objects, canvasShown);
+          } finally {
+            environmentRoot.visible = visible;
+          }
+        },
         contacts: groundContacts.slateContacts.value,
         textGuard: groundContacts,
         onStatus: (status) => {

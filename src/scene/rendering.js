@@ -275,12 +275,16 @@ export function createSceneRendering({
   // Three's color compile does not prepare the separate shadow-depth programs.
   // Borrow only the caster geometry; these probes never draw or enter the live
   // graph. Keep the depth materials until disposal so their program leases hold
-  // the warmed variants for WebGLShadowMap's first use. Of root's casters (the scene's).
+  // the warmed variants for WebGLShadowMap's first use. Of root's casters, with the scene's:
+  // one material draws every plain caster, and an instanced one that joins has it look up the
+  // programs of all that follow.
   function prepareShadowPrograms(valid, timeoutMs, root = homeScene) {
     if (!renderer.shadowMap.enabled || !sunLight.castShadow) return Promise.resolve(true);
-    const probes = new Group();
-    root.traverseVisible((object) => {
-      if (!object.castShadow || !object.isMesh) return;
+    const probes = new Group(),
+      known = new Set();
+    const probeCaster = (object) => {
+      if (!object.castShadow || !object.isMesh || known.has(object)) return;
+      known.add(object);
       for (const source of [object.material].flat()) {
         if (!source || source.visible === false) continue;
         let material = object.customDepthMaterial;
@@ -317,8 +321,28 @@ export function createSceneRendering({
           probe[key] = object[key];
         probes.add(probe);
       }
-    });
-    return compilePrograms(renderer, probes, sunLight.shadow.camera, homeScene, valid, timeoutMs);
+    };
+    root.traverseVisible(probeCaster);
+    if (root !== homeScene) homeScene.traverseVisible(probeCaster);
+    // Three keys these programs too by the scene's fog and lights, though they read neither: it
+    // draws shadows with no fog, and with the lights of the frame before, so a cut from the sky
+    // (The watch), which hides the lantern's, looks for them without it. A key that misses links
+    // the program again inside the cut, and waits there for all the card has been given.
+    const lights = [];
+    homeScene.traverse((object) => object.isLight && object.visible && lights.push(object));
+    const sky = lights.filter((light) => !light.isPointLight);
+    return Promise.all(
+      (sky.length < lights.length ? [lights, sky] : [lights]).map((lit) =>
+        compilePrograms(
+          renderer,
+          probes,
+          sunLight.shadow.camera,
+          { isScene: true, fog: null, traverseVisible: (visit) => lit.forEach(visit) },
+          valid,
+          timeoutMs,
+        ),
+      ),
+    ).then((ready) => ready.every(Boolean));
   }
 
   const rendering = {
