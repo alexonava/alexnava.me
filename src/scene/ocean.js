@@ -25,13 +25,13 @@ import { coastRockStub, createCoastRock } from "./coast-rock.js";
 import { createSplashes } from "./coast-splash.js";
 import {
   COAST_SHELF,
-  coastBankGeometry,
+  coastBankSteps,
   coastRiverBox,
   coastRiverFragment,
-  coastRiverGeometry,
+  coastRiverSteps,
   coastRiverVertex,
   coastShelfFragment,
-  coastShelfGeometry,
+  coastShelfSteps,
   coastShelfVertex,
 } from "./coast-river.js";
 import { createCoastWater } from "./coast-water.js";
@@ -50,6 +50,7 @@ import {
   wetStoneGlsl,
 } from "./falls-flow.js";
 import { SEA_WAVES, waveMotion } from "./sea-waves.js";
+import { drain } from "./steps.js";
 
 // The sea beyond the fault. Only terrain-build.js imports this module, so it
 // ships in the terrain's lazy chunk and lands with the film terrain
@@ -813,6 +814,7 @@ ${NOISE_GLSL}`,
     tier: rendering?.assetTier ?? rendering?.tier ?? "high",
     renderer: rendering?.renderer,
     compile: rendering?.compilePrograms,
+    prepare: ({ beach: heights }) => beach.raise(heights),
     apply({ maps, beach: heights }) {
       for (const [name, map] of Object.entries(maps)) WATER_MAPS[name].value = map;
       beach.lay(heights);
@@ -950,14 +952,20 @@ vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;
   mesh.castShadow = mesh.receiveShadow = false;
   mesh.renderOrder = 0.55;
   mesh.onBeforeRender = lighting(rendering, material, uniforms);
+  // Raised while it waits for the cut that lays it, or by that cut.
+  let raised = null;
+  const raise = (heights) => (raised ??= beachGeometry(heights, sea.level));
   return {
     mesh,
+    raise,
     lay(heights) {
       mesh.geometry.dispose();
-      mesh.geometry = beachGeometry(heights, sea.level);
+      mesh.geometry = raise(heights);
+      raised = null;
     },
     dispose() {
       mesh.removeFromParent();
+      raised?.dispose();
       mesh.geometry.dispose();
       material.dispose();
     },
@@ -1407,6 +1415,7 @@ vSlateClip=gl_Position;
   mesh.onBeforeRender = update;
   const rock = createCoastRock({
     tier,
+    renderer: rendering?.renderer,
     apply({ geometry, maps }) {
       mesh.geometry.dispose();
       mesh.geometry = withSeam(geometry);
@@ -1420,6 +1429,7 @@ vSlateClip=gl_Position;
   let detailMap = null;
   const detail = createCoastDetail({
     tier: rendering?.assetTier ?? rendering?.tier ?? "high",
+    renderer: rendering?.renderer,
     apply(texture) {
       detailMap = uniforms.coastDetail.value = texture;
       uniforms.coastDetailOn.value = 1;
@@ -1442,6 +1452,7 @@ vSlateClip=gl_Position;
   });
   const albedo = createCoastAlbedo({
     tier: rendering?.assetTier ?? rendering?.tier ?? "high",
+    renderer: rendering?.renderer,
     apply(texture) {
       uniforms.coastAlbedo.value = texture;
       uniforms.coastAlbedoOn.value = 1;
@@ -2189,8 +2200,9 @@ const FALLING = {
 
 // The falls for a scene (drop: riverFalls()), lit as the sea is, and dispose(): the river's last run to
 // the lip (mesh), and on it the falling sheet and the splash at its foot, which wait for their pictures
-// (WATER_MAPS). plunge ([x, z, radius]), sheet, outline: fallsFrame().
-export function createFalls({
+// (WATER_MAPS). plunge ([x, z, radius]), sheet, outline: fallsFrame(). `terrain`: the ground it will land
+// on, where that is known; its river and its slabs are laid on it as they are made.
+export function* fallsSteps({
   lib,
   clock,
   rendering,
@@ -2200,6 +2212,7 @@ export function createFalls({
   flow = null,
   river = null,
   scan = null,
+  terrain = null,
 } = {}) {
   const { start, plunge, sheet, outline } = fallsFrame(drop, height, falls),
     uniforms = sharedUniforms(lib, clock),
@@ -2230,6 +2243,7 @@ gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;
     extensions: { derivatives: true },
   });
   mesh.name = "estate-falls";
+  yield;
   const curtain = part("EstateFallsSheet", fallsFlowGeometry(SEA.level), 0.65, {
     ...FALLING,
     vertexShader: `uniform float seaTime,waterOn;
@@ -2265,6 +2279,7 @@ gl_FragColor=vec4(c*(white+glass),white+glass);
   });
   curtain.name = "estate-falls-sheet";
   curtain.frustumCulled = false;
+  yield;
   const splash = part("EstateFallsSplash", fallsFootGeometry(tier), 0.7, {
     ...FALLING,
     vertexShader: `uniform float seaTime,waterOn;
@@ -2295,18 +2310,19 @@ gl_FragColor=vec4(c*a,a);
   });
   splash.name = "estate-falls-splash";
   splash.frustumCulled = false;
+  yield;
   // The river up from the lip in the coast's own shots (coast-river.js), over the ground's and the run's.
   uniforms.riverFlow = uniforms.fallsFlow;
-  const layRiver = (terrain = null) =>
-      coastRiverGeometry(
-        terrain,
+  const riverSteps = (ground) =>
+      coastRiverSteps(
+        ground,
         mesh.geometry,
         river.riverAt,
         coastRiverBox(river.riverPoint, river.from),
       ),
     skin =
       river &&
-      part("EstateRiver", layRiver(), 0.62, {
+      part("EstateRiver", yield* riverSteps(terrain), 0.62, {
         transparent: true,
         depthWrite: false,
         // Its colour laid over the ground's; the depth layer the ground stamped stays.
@@ -2332,12 +2348,13 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
         extensions: { derivatives: true },
       });
   mesh.add(curtain, splash);
+  yield;
   // The plateau's broken stone about the river: its slabs over the ground as far as the soil, before the
   // coast's own stone (createCliff()) lies over their seaward edge; then its banks, before the water.
   for (const name of ["coastAlbedo", "coastAlbedoOn", "coastDetail", "coastDetailOn"])
     uniforms[name] = scan?.[name] ?? { value: name.endsWith("On") ? 0 : null };
-  const layShelf = (terrain = null) =>
-      coastShelfGeometry(terrain, river.riverAt, coastDistance, COAST_SHELF.land),
+  const shelfSteps = (ground) =>
+      coastShelfSteps(ground, river.riverAt, coastDistance, COAST_SHELF.land),
     stone = river && {
       blending: CustomBlending,
       blendSrc: SrcAlphaFactor,
@@ -2364,7 +2381,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
     },
     shelf =
       river &&
-      part("EstateShelf", layShelf(), 0.05, {
+      part("EstateShelf", yield* shelfSteps(terrain), 0.05, {
         ...stone,
         depthWrite: false,
         polygonOffset: true,
@@ -2375,7 +2392,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
       river &&
       part(
         "EstateRiverBanks",
-        coastBankGeometry(
+        yield* coastBankSteps(
           river.riverPoint,
           (x, z) => height.water?.(x, z) ?? height(x, z),
           coastDistance,
@@ -2391,6 +2408,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
     // Their stone stands where the picture puts it, not where the sheet lies.
     banks.frustumCulled = false;
     mesh.add(shelf, banks, skin);
+    skin.userData.terrain = terrain;
   }
   return {
     mesh,
@@ -2403,14 +2421,15 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
     river: skin,
     shelf,
     banks,
-    // Lays the river on the ground that has just landed (terrain-build.js landShore()).
-    layRiver(terrain) {
-      if (!skin || skin.userData.terrain === terrain) return;
+    // Lays the river on the ground that has just landed (terrain-build.js landShore()), if it
+    // was not made on it.
+    layRiver(ground) {
+      if (!skin || skin.userData.terrain === ground) return;
       skin.geometry.dispose();
-      skin.geometry = layRiver(terrain);
+      skin.geometry = drain(riverSteps(ground));
       shelf.geometry.dispose();
-      shelf.geometry = layShelf(terrain);
-      skin.userData.terrain = terrain;
+      shelf.geometry = drain(shelfSteps(ground));
+      skin.userData.terrain = ground;
     },
     dispose() {
       for (const object of [splash, curtain, ...(skin ? [skin, banks, shelf] : []), mesh]) {
@@ -2421,3 +2440,4 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
     },
   };
 }
+export const createFalls = (options) => drain(fallsSteps(options));

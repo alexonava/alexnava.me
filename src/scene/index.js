@@ -591,6 +591,8 @@ const GROUND_WAIT_S = 6;
       // Set once the shader warm-up exists: a ground program that changes before
       // the reveal links through compileAsync instead of blocking the first draw.
       let warmGround = null;
+      let groundMapsReady = false;
+      let drawingAhead = Promise.resolve(); // drawGroundAhead()'s turns
       // The name and intro, and the footer (Contact and, while it shows them,
       // the email and LinkedIn), on the canvas, in its UV (y up), where
       // the ground's water eases off (mud-ground.js SLATE_WATER.text), and
@@ -643,7 +645,11 @@ const GROUND_WAIT_S = 6;
             invalidateContent();
           },
           onDetailStatus(status) {
-            if (status.status === "ready") qualityState.holdSampling();
+            if (status.status === "ready") {
+              qualityState.holdSampling();
+              groundMapsReady = true;
+              void drawingAhead.then(linkGroundAhead);
+            }
             if (qualityDebug) qualityDebug.ground = status;
           },
           onDetailChange({
@@ -984,11 +990,39 @@ const GROUND_WAIT_S = 6;
           shaderWarmup.warm(subject, (ready) => {
             measureScene(`shaders:${label}`, start);
             if (qualityDebug) (qualityDebug.shaders ||= {})[label] = ready ? "ready" : "unwarmed";
+            if (ready) drawGroundAhead(sceneNow() - start);
             rendering.invalidateShadows();
             invalidateContent();
             resolve(ready);
           }),
         );
+      }
+      // The watch hides all that stands on the ground, and its cut shows it: each mesh is drawn
+      // once out of sight before then, as soon as its programs have linked.
+      const drawnAhead = new WeakSet();
+      function drawGroundAhead(linkMs) {
+        const hidden = () =>
+          canvasShown && !environmentRoot.visible && !runtimeDisposed && webglContextAvailable;
+        drawingAhead = drawingAhead
+          .then(() => {
+            const meshes = [];
+            if (!hidden()) return;
+            for (const child of environmentRoot.children)
+              child.traverseVisible((object) => {
+                if (!object.material || drawnAhead.has(object)) return;
+                drawnAhead.add(object);
+                meshes.push(object);
+              });
+            return meshes.length && filmScene.drawAhead(meshes, { linkMs, valid: hidden });
+          })
+          .catch(() => {})
+          .then(linkGroundAhead);
+      }
+      // Then the ground's own shaded program, the longest link, starts beside its terrain's build,
+      // once its maps are final. (An opening on the tree links it itself, opening-presentation.js.)
+      function linkGroundAhead() {
+        if (groundMapsReady && canvasShown && !environmentRoot.visible && !runtimeDisposed)
+          filmScene.prelinkGround();
       }
       // Grass that joins after The watch's opening links before the cut that shows it.
       if (opening.view !== "tree")

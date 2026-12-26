@@ -928,3 +928,40 @@ test("the film's ground reports when it has landed, or that it never will", asyn
     ground.material.dispose();
   }
 });
+
+test("what is drawn ahead leaves the driver its own time after a slow link first", async () => {
+  const drawn = [],
+    rendering = { setFilmTreatment() {} },
+    ground = new Mesh(new BoxGeometry(), new MeshStandardMaterial()),
+    controller = createFilmScene({
+      ground,
+      groundHeight: () => 0,
+      skyMaterial: { uniforms: { sunColor: { value: new Color() } } },
+      rendering,
+      atmosphere: { setFilmTreatment() {} },
+      loadTerrain: async () => ({
+        driverWait: (ms) => (ms > 800 ? ms / 4 : 0),
+        drawAhead: (...args) => drawn.push(args),
+      }),
+    }),
+    valid = () => true,
+    timer = globalThis.setTimeout,
+    held = [];
+  try {
+    await controller.drawAhead(["quick"], { linkMs: 100, valid });
+    assert.deepEqual(drawn, [[rendering, ["quick"], { valid }]]);
+    globalThis.setTimeout = (task, ms) => held.push([task, ms]);
+    const slow = controller.drawAhead(["slow"], { linkMs: 2000, valid });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(drawn.length, 1);
+    assert.deepEqual(held[0].slice(1), [500]);
+    held[0][0]();
+    await slow;
+    assert.deepEqual(drawn[1][1], ["slow"]);
+  } finally {
+    globalThis.setTimeout = timer;
+    controller.dispose();
+    ground.geometry.dispose();
+    ground.material.dispose();
+  }
+});

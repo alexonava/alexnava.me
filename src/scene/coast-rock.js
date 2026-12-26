@@ -10,6 +10,7 @@ import {
 } from "three";
 import { loadCoastImage } from "./coast-detail.js";
 import { COAST_STAND_IN } from "./coast-stand-in.js";
+import { stage } from "./steps.js";
 
 // The coast's stone: the five stacks, the cliff and its shelf as one mesh, cut
 // from a fine sculpt, with the light that leaves the full sculpt for the lens
@@ -198,7 +199,7 @@ export async function loadCoastRock(tier, { signal, fetcher } = {}) {
 // lands whole on an unseen tour cut, as the coast's maps do. A load that fails is
 // tried once more. Until it is here the fault's shots stay out of the tour
 // (terrain-build.js landShots()), and if it never comes they stay out for good.
-export function createCoastRock({ tier = "high", apply, load = loadCoastRock } = {}) {
+export function createCoastRock({ tier = "high", renderer, apply, load = loadCoastRock } = {}) {
   let active = false,
     revealed = false,
     disposed = false,
@@ -218,6 +219,7 @@ export function createCoastRock({ tier = "high", apply, load = loadCoastRock } =
         (rock) => {
           if (pending !== current || disposed) return release(rock);
           owned = rock;
+          void stage(renderer, Object.values(rock.maps ?? {}), () => owned === rock);
         },
         () => {},
       )

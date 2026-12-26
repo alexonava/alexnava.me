@@ -352,3 +352,117 @@ test("planes still waiting when the water is let go are never drawn", async () =
   assert.equal(renderer.drawn.length, 1);
   assert.ok(renderer.restored());
 });
+
+test("the plane program's compile reaches the press from the sea through each owner, and a failed load frees it", async () => {
+  // The owner hands its load the renderer and the compile it was given.
+  let given = null;
+  const compile = async () => true,
+    renderer = planeRenderer(),
+    owner = createCoastWater({
+      renderer,
+      compile,
+      apply() {},
+      load: (tier, options) => ((given = options), new Promise(() => {})),
+    });
+  owner.setActive(true);
+  owner.take({ revealed: true });
+  assert.equal(given.compile, compile);
+  assert.equal(given.renderer, renderer);
+  owner.dispose();
+  // The load links the press with it before a picture is here, and frees the press if none comes.
+  const compiled = [];
+  await assert.rejects(
+    loadCoastWater("high", {
+      renderer,
+      compile: async (_renderer, scene) => {
+        const triangle = scene.children[0],
+          record = { freed: 0 };
+        triangle.material.addEventListener("dispose", () => record.freed++);
+        compiled.push(record);
+        return true;
+      },
+      raise: () => {},
+      fetcher: async () => {
+        await settle();
+        return new Response("", { status: 404 });
+      },
+    }),
+  );
+  await settle();
+  assert.deepEqual(compiled, [{ freed: 1 }], "linked once, then let go");
+  // The sea lends the scene's own.
+  const asked = [],
+    fetched = globalThis.fetch;
+  globalThis.fetch = () => new Promise(() => {});
+  const sea = createSea({
+    lib,
+    clock,
+    rendering: {
+      homeScene: new Scene(),
+      lights: {},
+      renderer: planeRenderer(),
+      compilePrograms: async (_renderer, scene) => asked.push(scene),
+    },
+  });
+  try {
+    sea.setActive(true);
+    sea.take({ revealed: true });
+    await settle();
+    assert.equal(asked.length, 1);
+  } finally {
+    sea.dispose();
+    globalThis.fetch = fetched;
+  }
+});
+
+test("the coast's pictures go to the card one an idle moment while they wait for their cut", async () => {
+  const idles = [],
+    previous = globalThis.requestIdleCallback,
+    sent = [],
+    next = async () => {
+      idles.shift()?.();
+      await settle();
+    };
+  globalThis.requestIdleCallback = (task) => idles.push(task);
+  const maps = Object.fromEntries(
+    ["sand", "flow", "lay", "slabs"].map((name) => [
+      name,
+      { name, isRenderTargetTexture: name === "flow" },
+    ]),
+  );
+  const water = createCoastWater({
+    renderer: { initTexture: (map) => sent.push(map.name) },
+    prepare: (water) => sent.push(water.maps === maps && "beach"),
+    apply() {},
+    load: async () => ({ maps, dispose() {} }),
+  });
+  try {
+    water.setActive(true);
+    water.take({ revealed: true });
+    await settle();
+    assert.equal(water.ready, true, "a cut need not wait for them");
+    assert.deepEqual(sent, [], "none in the task that lands the load");
+    await next();
+    assert.deepEqual(sent.splice(0), ["beach"], "the beach's own shape first");
+    await next();
+    assert.deepEqual(sent, ["sand"]);
+    await next();
+    assert.deepEqual(sent, ["sand", "lay"], "what was drawn there is there already");
+    water.dispose();
+    await next();
+    assert.deepEqual(sent, ["sand", "lay"], "none once it is let go");
+  } finally {
+    if (previous) globalThis.requestIdleCallback = previous;
+    else delete globalThis.requestIdleCallback;
+  }
+  // The stone and its two fine maps do the same, by the sea's own renderer.
+  const ocean = flat(readFileSync(new URL("../src/scene/ocean.js", import.meta.url), "utf8"));
+  assert.match(ocean, /prepare: \(\{ beach: heights \}\) => beach\.raise\(heights\),/);
+  assert.match(
+    ocean,
+    /raise = \(heights\) => \(raised \?\?= beachGeometry\(heights, sea\.level\)\);/,
+  );
+  assert.match(ocean, /mesh\.geometry = raise\(heights\); raised = null;/);
+  for (const make of ["createCoastRock", "createCoastDetail", "createCoastAlbedo"])
+    assert.match(ocean, new RegExp(`${make}\\(\\{[^}]*?renderer: rendering\\?\\.renderer,`));
+});

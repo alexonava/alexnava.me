@@ -219,6 +219,7 @@ export function createSceneRendering({
   // cut never uploads mid-crossfade; uploaded maps only rebind. While the page shows
   // (`spread`) each new map takes a frame of its own, for one large picture holds a slow
   // processor for most of a frame: then a promise of the last, else all at once.
+  let uploads = null;
   function uploadTextures(objects = homeScene, spread = false, valid = () => true) {
     if (typeof renderer.initTexture !== "function") return true;
     const materials = new Set(),
@@ -239,28 +240,30 @@ export function createSceneRendering({
       maps.forEach((map) => renderer.initTexture(map));
       return true;
     }
-    for (const map of maps)
-      if (renderer.properties?.get(map).__version === map.version) maps.delete(map);
     // A map let go while it waits is never uploaded again.
-    const drop = ({ target }) => maps.delete(target);
+    const drop = ({ target }) => take(target),
+      take = (map) => {
+        map.removeEventListener("dispose", drop);
+        return maps.delete(map);
+      },
+      known = (map) => renderer.properties?.get(map).__version === map.version;
     maps.forEach((map) => map.addEventListener("dispose", drop));
-    return new Promise((resolve) => {
-      const nextFrame = globalThis.requestAnimationFrame ?? ((task) => setTimeout(task, 16));
-      (function step() {
-        const [map] = valid() ? maps : [];
-        if (!map) {
-          maps.forEach((rest) => rest.removeEventListener("dispose", drop));
-          return resolve(true);
-        }
+    const nextFrame = globalThis.requestAnimationFrame ?? ((task) => setTimeout(task, 16));
+    // Calls that overlap take turns: one picture a frame between them all.
+    const turn = uploads;
+    return (uploads = new Promise((resolve) => {
+      function step() {
+        for (const map of maps) if (!valid() || known(map)) take(map);
+        const [map] = maps;
+        if (!map) return resolve(true);
         nextFrame(() => {
-          if (maps.delete(map) && valid()) {
-            map.removeEventListener("dispose", drop);
-            renderer.initTexture(map);
-          }
+          if (take(map) && valid()) renderer.initTexture(map);
           step();
         });
-      })();
-    });
+      }
+      if (turn) turn.then(step);
+      else step();
+    }));
   }
 
   // Three's color compile does not prepare the separate shadow-depth programs.

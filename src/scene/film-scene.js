@@ -64,7 +64,7 @@ export function createFilmScene({
     get failed() {
       return failed;
     },
-    // The tree opening's ground maps are final: its shaded program starts linking now
+    // The ground's maps are final: its shaded program starts linking now
     // (terrain-build.js prelinkSlateGround()), beside the terrain's build.
     prelinkGround() {
       if (disposed || !active || settled || prelink) return;
@@ -73,6 +73,14 @@ export function createFilmScene({
           disposed || settled ? null : (prelinkSlateGround?.(ground, rendering) ?? null),
         )
         .catch(() => null);
+    },
+    // Each of these meshes drawn once out of sight (draw-ahead.js, in the terrain's chunk), when
+    // the driver has had its time after a link of `linkMs` (terrain-build.js driverWait()).
+    async drawAhead(meshes, { linkMs = 0, valid }) {
+      const { drawAhead, driverWait } = await loadTerrain();
+      const wait = driverWait?.(linkMs);
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+      return drawAhead?.(rendering, meshes, { valid });
     },
     async prepareOpening(frame) {
       const height = await pending;
@@ -88,7 +96,7 @@ export function createFilmScene({
         // unseen. Ready publishes the prepared sampler for parallel rock loads;
         // its delegated height follows the visible ground until that commit.
         pending ||= loadTerrain()
-          .then(async ({ createEarthGeometry, settleRoots }) => {
+          .then(async ({ createEarthGeometry, prepareShore, settleRoots }) => {
             if (disposed) return;
             const built = await createEarthGeometry(
               groundHeight,
@@ -108,7 +116,7 @@ export function createFilmScene({
             terrain = built;
             // The sea (ocean.js, in the terrain's chunk) borrows the entry's shared GLSL and
             // uniforms, and adds the fault's own shots to the tree's list while it stands.
-            settled = settleRoots?.(terrain, ground, rendering, groundHeight, invalidate, tour, {
+            const lib = {
               SLATE_TEXT_GUARD,
               MIST_PARS,
               MIST_UNIFORMS,
@@ -131,6 +139,20 @@ export function createFilmScene({
               estatePathDistance,
               rockKeepouts,
               originalGeometry,
+            };
+            // A page that shows builds the shore a part at a time.
+            const shore = await prepareShore?.(
+              terrain,
+              ground,
+              rendering,
+              groundHeight,
+              lib,
+              () => disposed,
+            );
+            if (disposed) return;
+            settled = settleRoots?.(terrain, ground, rendering, groundHeight, invalidate, tour, {
+              ...lib,
+              shore,
               active,
             });
             // Its own link has taken the prelinked program from Three's cache.

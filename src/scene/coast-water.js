@@ -22,6 +22,7 @@ import {
 import { readBeach, TILT } from "./coast-beach.js";
 import { loadCoastImage } from "./coast-detail.js";
 import { raiseSeaWaves, seaWaveTexture } from "./sea-waves.js";
+import { idle, stage } from "./steps.js";
 
 // The coast's water: the picture of the falls and of the splash at their foot, the waves thrown up
 // by the stacks (coast-splash.js), the foam, the beach's sand and shape, and the sea's own waves (raised in script). None of it is part of the
@@ -199,13 +200,6 @@ export function createPlanePress(renderer, compile = null) {
   };
 }
 
-const idle = (host = globalThis) =>
-  new Promise((resolve) =>
-    host.requestIdleCallback
-      ? host.requestIdleCallback(resolve, { timeout: 100 })
-      : host.setTimeout(resolve, 0),
-  );
-
 // Draws the grey planes into maps of their own, one in each idle moment, once their program
 // has linked; none once `signal` stops them.
 export async function layPlanes(renderer, images, press = createPlanePress(renderer), signal) {
@@ -324,6 +318,7 @@ export function createCoastWater({
   tier = "high",
   renderer,
   compile,
+  prepare = null,
   apply,
   load = loadCoastWater,
 } = {}) {
@@ -346,6 +341,11 @@ export function createCoastWater({
         (water) => {
           if (pending !== current || disposed) return water.dispose();
           owned = water;
+          // What the cut would have to make or send is ready before it, a piece an idle moment.
+          const waits = () => owned === water;
+          void idle()
+            .then(() => waits() && !landed && prepare?.(water))
+            .then(() => stage(renderer, Object.values(water.maps ?? {}), waits));
         },
         (error) => {
           globalThis.BabelSite?.sceneDebug && console.warn("coast water", error);

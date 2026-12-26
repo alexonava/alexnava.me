@@ -11,7 +11,7 @@ import {
   coastPace,
   coastShot,
   createCliff,
-  createFalls,
+  fallsSteps,
   createSea,
   FALLS,
   SPRAY_FIT,
@@ -30,6 +30,11 @@ import {
   slateShoreEdits,
   COAST_GOLD,
 } from "./ocean.js";
+import { drawAhead } from "./draw-ahead.js";
+import { drain, idle } from "./steps.js";
+
+// index.js draws what stands on the ground ahead too (film-scene.js drawAhead()).
+export { drawAhead };
 
 // A lazy chunk: the film terrain with its foothills, the knoll under the tree
 // and its root shading, the puddles and their drips, the tufts, the litter and
@@ -4456,11 +4461,14 @@ export function withChainShown(object, run) {
   }
 }
 
-// A tree opening links the slate's shaded program (its "+root" key: the scene's longest link,
-// seconds on a first visit) on a detached stand-in as soon as the ground's maps and the scene's
-// lights are final, so it links beside the terrain's build rather than after it. settleRoots()
+// The slate's shaded program (its "+root" key) is the scene's longest link, seconds on a first
+// visit. It links on a detached stand-in as soon as the ground's maps and the scene's lights are
+// final (in a tree opening, and behind The watch once what stands on the ground has been drawn
+// ahead), so it links beside the terrain's build rather than after it. settleRoots()
 // then takes the same program from Three's cache; release() frees the stand-in once it has.
 // Null where the ground takes no root shading or programs cannot link in parallel.
+// PRELINKS keeps when that link ran, for the driver's own compile after it (driverWait()).
+const PRELINKS = new WeakMap();
 export function prelinkSlateGround(ground, rendering) {
   const renderer = rendering?.renderer,
     material = ground?.material;
@@ -4493,7 +4501,8 @@ export function prelinkSlateGround(ground, rendering) {
     }),
   );
   let live = true;
-  const previous = renderer.getRenderTarget?.() ?? null;
+  const previous = renderer.getRenderTarget?.() ?? null,
+    run = { key, began: performance.now(), ended: null };
   try {
     renderer.setRenderTarget?.(rendering.composer?.readBuffer ?? null);
     withChainShown(ground, () =>
@@ -4503,8 +4512,13 @@ export function prelinkSlateGround(ground, rendering) {
         rendering.camera,
         rendering.homeScene,
         () => live && !renderer.getContext?.()?.isContextLost?.(),
+        LINK_WAIT_MS,
       ),
+    )?.then?.(
+      (ready) => ready === true && (run.ended = performance.now()),
+      () => {},
     );
+    PRELINKS.set(material, run);
   } catch {
     // The terrain's own link (settleRoots()) remains.
   } finally {
@@ -4518,6 +4532,49 @@ export function prelinkSlateGround(ground, rendering) {
     },
   };
 }
+
+// The shore for settleRoots() (its `lib.shore`): the sea, the cliffs and the falls (ocean.js), with the river laid
+// on this terrain, a part a step; and what they share with the ground, the coast's albedo and detail maps
+// (createCliff() lends them), which the slate's shading reads by the fault.
+export function* shoreSteps(terrain, ground, rendering, groundHeight, lib) {
+  const coastRock = {
+      coastStudy: lib?.COAST_MOOD ?? { value: 0 },
+      coastAlbedo: { value: null },
+      coastAlbedoOn: { value: 0 },
+      coastDetail: { value: null },
+      coastDetailOn: { value: 0 },
+    },
+    parts = [],
+    shore = { coastRock, falls: null, parts };
+  if (!lib || !rendering?.homeScene || !ground.parent) return shore;
+  const clock = dripClock(SEA_TIME, motionHeld(), () => coastPace(lib.COAST_MOOD)),
+    // The river pours off the cliff where it meets the fault (ocean.js riverFalls()).
+    drop = riverFalls(RIVER_LINE),
+    falls =
+      drop &&
+      (yield* fallsSteps({
+        lib,
+        clock,
+        rendering,
+        drop,
+        height: terrain.userData.riverCoastHeight ?? filmHeight(groundHeight, true),
+        flow: RIPPLE_TIME,
+        river: { riverAt, riverPoint, from: RAPIDS_AT.s },
+        scan: coastRock,
+        terrain,
+      }));
+  yield;
+  parts.push(createSea({ lib, clock, rendering, plunge: falls?.plunge, sheet: falls?.sheet }));
+  yield;
+  parts.push(createCliff({ lib, clock, rendering, groundMaterial: ground.material, drop }));
+  if (falls) parts.push((shore.falls = falls));
+  // Settling the ground (settleRoots()) is a step of its own.
+  yield;
+  return shore;
+}
+// The same in the page's own slices, for a page that shows must not wait for it all at once; nothing once cancelled.
+export const prepareShore = (terrain, ground, rendering, groundHeight, lib, cancelled) =>
+  inPageSlices(shoreSteps(terrain, ground, rendering, groundHeight, lib), rendering, cancelled);
 
 // Prepare the film terrain's tufts, shore and shading, then land them together
 // over film-scene.js's borrowed geometry. The returned sampler's ready promise
@@ -4554,15 +4611,16 @@ export function settleRoots(
     landHeight = filmHeight(groundHeight, true),
     originalGeometry = lib?.originalGeometry ?? ground.geometry;
   const coastHeight = terrain.userData.riverCoastHeight ?? landHeight;
-  // The shelf's bindings for the coast's albedo and detail maps (ocean.js lends them).
+  // The sea, the cliffs and the falls (ocean.js) meet the terrain's fault: their
+  // programs link with the slate's shading (link()) and they land with it
+  // (commit(), unseen), the far plain stopping at the fault then
+  // (hill-silhouette.js OPEN_SEA); all of it goes with the terrain.
+  const {
+    coastRock,
+    falls,
+    parts: shore,
+  } = lib?.shore ?? drain(shoreSteps(terrain, ground, rendering, groundHeight, lib));
   const previousRock = material.userData.coastRockUniforms,
-    coastRock = {
-      coastStudy: lib?.COAST_MOOD ?? { value: 0 },
-      coastAlbedo: { value: null },
-      coastAlbedoOn: { value: 0 },
-      coastDetail: { value: null },
-      coastDetailOn: { value: 0 },
-    },
     shadeGround = (shader) => shadeSlateGround(shader, coastRock);
   material.userData.coastRockUniforms = coastRock;
   // The walk follows the visible surface and fault. Asynchronous rock builds
@@ -4732,40 +4790,6 @@ export function settleRoots(
         : stale.material.dispose(),
     );
   };
-  // The sea, the cliffs and the falls (ocean.js) meet the terrain's fault: their
-  // programs link with the slate's shading (link()) and they land with it
-  // (commit(), unseen), the far plain stopping at the fault then
-  // (hill-silhouette.js OPEN_SEA); all of it goes with the terrain.
-  const seaClock = dripClock(SEA_TIME, motionHeld(), pace),
-    drop = riverFalls(RIVER_LINE),
-    seaside = lib && rendering?.homeScene && ground.parent;
-  // The river pours off the cliff where it meets the fault (ocean.js riverFalls()).
-  const falls =
-    seaside && drop
-      ? createFalls({
-          lib,
-          clock: seaClock,
-          rendering,
-          drop,
-          height: coastHeight,
-          flow: RIPPLE_TIME,
-          river: { riverAt, riverPoint, from: RAPIDS_AT.s },
-          scan: coastRock,
-        })
-      : null;
-  const shore = seaside
-    ? [
-        createSea({ lib, clock: seaClock, rendering, plunge: falls?.plunge, sheet: falls?.sheet }),
-        createCliff({
-          lib,
-          clock: seaClock,
-          rendering,
-          groundMaterial: material,
-          drop,
-        }),
-        ...(falls ? [falls] : []),
-      ]
-    : [];
   // The fault's own shots (ocean.js COAST_SHOTS) join the tree's list, and
   // with it the tour, while the sea stands.
   const coastShots =
@@ -4916,25 +4940,41 @@ export function settleRoots(
     const began = performance.now();
     probe = stand;
     linking = true;
-    // The shore's programs link beside the stand-in's, before the shore lands.
-    const waiting = shore.filter(({ mesh }) => !mesh.parent).map(({ mesh }) => mesh),
-      batch = waiting.length ? new Group().add(stand, ...waiting) : stand;
+    // The shore's programs link beside the stand-in's, before the shore lands: two at a time in
+    // idle moments, for handing over the dozen at once holds a slow processor's frame.
+    const waiting = [];
+    for (const { mesh } of shore)
+      if (!mesh.parent) mesh.traverse((object) => object.material && waiting.push(object));
     // The poll waits up to LINK_WAIT_MS of visible time: accepting a link still compiling
     // would leave the rest of the compile to the switch's draw, which blocks for it.
-    const previous = renderer.getRenderTarget?.() ?? null;
-    let pending = null;
-    try {
-      renderer.setRenderTarget?.(rendering.composer?.readBuffer ?? null);
-      pending = withChainShown(ground, () =>
-        rendering.compilePrograms(renderer, batch, rendering.camera, scene, valid, LINK_WAIT_MS),
-      );
-    } catch {
-      pending = null;
-    } finally {
-      renderer.setRenderTarget?.(previous);
-      if (batch !== stand) batch.remove(...batch.children);
-    }
-    stand.userData.settled = Promise.resolve(pending).catch(() => {});
+    const submit = (meshes) => {
+      const previous = renderer.getRenderTarget?.() ?? null,
+        batch = meshes[1]
+          ? { traverse: (visit) => meshes.forEach(visit), traverseVisible() {} }
+          : meshes[0];
+      try {
+        renderer.setRenderTarget?.(rendering.composer?.readBuffer ?? null);
+        return withChainShown(ground, () =>
+          rendering.compilePrograms(renderer, batch, rendering.camera, scene, valid, LINK_WAIT_MS),
+        );
+      } catch {
+        return null;
+      } finally {
+        renderer.setRenderTarget?.(previous);
+      }
+    };
+    const atOnce = hiddenOpening(),
+      first = Promise.resolve(submit(atOnce ? [stand, ...waiting] : [stand]));
+    const rest = async () => {
+      const links = [first];
+      for (let i = 0; i < waiting.length; i += 2) {
+        await idle();
+        if (!valid()) break;
+        links.push(submit(waiting.slice(i, i + 2)));
+      }
+      await Promise.all(links);
+    };
+    stand.userData.settled = (atOnce || !waiting.length ? first : rest()).catch(() => {});
     // A link still pending after LINK_WAIT_MS is left to the switch's draw.
     const land = () => {
       if (probe !== stand) return;
@@ -4945,11 +4985,29 @@ export function settleRoots(
       }
       linked = state;
     };
+    // Then what lands is drawn once out of sight, a mesh at a time, while the cut can wait for it.
+    const draw = () => {
+      if (typeof renderer.render !== "function" || hiddenOpening()) return land();
+      const late = cutDeadline(began);
+      drawAhead(rendering, [stand, ...waiting], {
+        parent: ground.parent,
+        valid: () => valid() && !landed && performance.now() < late,
+      })
+        .catch(() => {})
+        .then(land);
+    };
     stand.userData.settled.then(() => {
       const now = performance.now(),
-        wait = driverWait(now - began, cutDeadline(began) - now);
-      if (wait) setTimeout(land, wait);
-      else land();
+        left = cutDeadline(began) - now,
+        early = PRELINKS.get(material),
+        ended = early?.ended ?? now;
+      // A ground linked ahead (prelinkSlateGround()) has its driver at work since that link's end.
+      const wait = Math.max(
+        driverWait(now - began, left),
+        early?.key === key ? driverWait(ended - early.began, left) - (now - ended) : 0,
+      );
+      if (wait > 0) setTimeout(draw, wait);
+      else draw();
     });
   }
   function afterRender() {
@@ -4959,7 +5017,8 @@ export function settleRoots(
   function commit() {
     ground.geometry = terrain;
     landed = true;
-    if (!tuftsSettled && growth?.geometry.attributes.position) {
+    // The wet plain's own grass leaves the tufts undrawn (`bare`, above): nothing to settle then.
+    if (!tuftsSettled && !growth?.userData.bare && growth?.geometry.attributes.position) {
       settleTufts(growth, liftAt);
       tuftsSettled = true;
     }
@@ -5231,13 +5290,13 @@ export function terrainSurface(groundHeight, EARTH = { width: 384, subdivisions:
 // The cap is appended after the bed index range and shares its material/draw.
 function* riverSurfaceSteps(geometry, sample, landHeight, EARTH) {
   const channel = riverChannel(landHeight),
-    arrays = Object.fromEntries(
-      Object.entries(geometry.attributes).map(([name, attribute]) => [
-        name,
-        { size: attribute.itemSize, data: Array.from(attribute.array) },
-      ]),
-    ),
-    p = arrays.position.data,
+    arrays = {};
+  yield;
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    arrays[name] = { size: attribute.itemSize, data: Array.from(attribute.array) };
+    yield;
+  }
+  const p = arrays.position.data,
     normal = new Vector3();
   let indices = Array.from(geometry.index.array);
   const key = (a, b) => (a < b ? `${a}:${b}` : `${b}:${a}`);
@@ -5612,6 +5671,8 @@ function* riverSurfaceSteps(geometry, sample, landHeight, EARTH) {
         ]) {
           strip(tri);
         }
+        // A row is clipped in parts: near the estate each square costs several cuts.
+        if (k % 4 === 3) yield;
       }
     previous = current;
     yield;
@@ -5863,6 +5924,7 @@ function* earthSteps(groundHeight, EARTH) {
       point(at, x, z, y);
       shade(at, rootShade(dx, dz, raised && rootBermExcess(x, z, sample)));
       occlusion.set(rootOcclusion(x, z), at * 3);
+      if (k % 32 === 0) yield;
     }
     yield;
   }
@@ -6050,6 +6112,24 @@ function inSlices(
   );
 }
 
+// A build for the scene's ground: at full pace for a hidden opening that waits on it and
+// under the canvas's fade-in, in idle time else.
+function inPageSlices(steps, rendering, cancelled) {
+  const fade = fading(rendering, false),
+    opening = () =>
+      rendering.openingPreparing === true &&
+      !rendering.renderer?.domElement?.parentNode?.classList?.contains("is-ready");
+  return inSlices(
+    steps,
+    () => opening() || fade(),
+    cancelled,
+    () => {
+      if (opening()) rendering.openingProgress = (rendering.openingProgress ?? 0) + 1;
+    },
+    () => (opening() ? 4 : 12),
+  );
+}
+
 // The coast's stone (coast-rock.js) lies over the ground along the fault. Under it the bed sinks
 // `under`, so the plain's finer detail never rises through the slabs, and it comes back up by
 // `back` [from, wholly by] in from the fault, where the stone's own inner edge dips beneath it:
@@ -6147,30 +6227,13 @@ export function createEarthGeometry(
     prepareOnly && rendering?.homeScene
       ? preparedEarthSteps(groundHeight, EARTH)
       : earthSteps(groundHeight, EARTH);
-  if (!rendering) {
-    for (;;) {
-      const next = steps.next();
-      if (next.done) return next.value;
-    }
-  }
+  if (!rendering) return drain(steps);
   // Fetched beside the build, so it is here when the build ends.
   const shape = prepareOnly
     ? loadPlainShape(rendering.assetTier ?? rendering.tier ?? "high")
     : null;
   const allowed = unseen(rendering, tour);
-  const fade = fading(rendering, false),
-    opening = () =>
-      rendering.openingPreparing === true &&
-      !rendering.renderer?.domElement?.parentNode?.classList?.contains("is-ready");
-  return inSlices(
-    steps,
-    () => opening() || fade(),
-    cancelled,
-    () => {
-      if (opening()) rendering.openingProgress = (rendering.openingProgress ?? 0) + 1;
-    },
-    () => (opening() ? 4 : 12),
-  )
+  return inPageSlices(steps, rendering, cancelled)
     .then(async (geometry) => {
       if (geometry && shape) {
         liftPlain(geometry, await shape.lift);

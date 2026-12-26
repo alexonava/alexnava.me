@@ -12,7 +12,7 @@ import {
   coastShelfGeometry,
 } from "../src/scene/coast-river.js";
 import { COAST_WATER } from "../src/scene/coast-water.js";
-import { createFalls, riverFalls } from "../src/scene/ocean.js";
+import { createFalls, fallsSteps, riverFalls } from "../src/scene/ocean.js";
 import { filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
 import { flat } from "./support/code.mjs";
 
@@ -202,5 +202,33 @@ test("the shelf and the banks belong to the fault's own shots, under the water, 
   banks.geometry.addEventListener("dispose", () => freed++);
   falls.dispose();
   assert.equal(freed, 5);
+  terrain.dispose();
+});
+
+test("the falls come in short steps on the ground they will land on, so the cut that lands them lays nothing", () => {
+  const terrain = ground(200, 100),
+    options = { lib, clock, drop, height, river },
+    steps = fallsSteps({ ...options, terrain });
+  let falls,
+    count = 0;
+  while (!falls) {
+    const next = steps.next();
+    if (next.done) falls = next.value;
+    else count++;
+  }
+  // Its parts, and the ground's triangles, the river's and the slabs', a stretch at a time.
+  assert.ok(count >= 5 + 2 * Math.ceil(terrain.index.count / 3 / 1024), `${count} steps`);
+  const later = createFalls(options);
+  later.layRiver(terrain);
+  for (const part of ["river", "shelf"]) {
+    const { geometry } = falls[part];
+    assert.ok(geometry.index.count > 0, part);
+    assert.deepEqual(geometry.index.array, later[part].geometry.index.array);
+    for (const [name, { array }] of Object.entries(geometry.attributes))
+      assert.deepEqual(array, later[part].geometry.attributes[name].array, `${part} ${name}`);
+    geometry.addEventListener("dispose", () => assert.fail("laid again"));
+  }
+  falls.layRiver(terrain);
+  later.dispose();
   terrain.dispose();
 });

@@ -6,6 +6,7 @@ import {
   SRGBColorSpace,
   Texture,
 } from "three";
+import { stage } from "./steps.js";
 
 // Imported only by the lazy coastal owner. This URL never enters the entry's
 // material manifest; one small data map serves every live startup tier.
@@ -107,6 +108,7 @@ function createCoastMaterial({
   settings,
   colorSpace,
   tier = "high",
+  renderer,
   anisotropy = 4,
   apply,
   reset,
@@ -196,6 +198,7 @@ function createCoastMaterial({
             texture.anisotropy = anisotropy;
             texture.needsUpdate = true;
             cached = { texture, image };
+            void stage(renderer, [texture], () => cached?.texture === texture);
           } catch {
             texture?.dispose();
             image?.close?.();
