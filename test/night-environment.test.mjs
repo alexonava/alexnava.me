@@ -645,7 +645,7 @@ test("context loss retires the old environment before a fresh GPU generation can
   lost = false;
   const restored = environment.restore();
   assert.notEqual(restored, original);
-  assert.notEqual(meshes[0].geometry, meshes[1].geometry);
+  assert.ok(meshes[0].geometry !== meshes[1].geometry);
   assert.equal(events.length, 3, "restoring cannot dispose old-context objects");
   assert.equal(borrowedDisposals, 0);
   environment.dispose();

@@ -53,6 +53,7 @@ import {
   STONE_MOOD,
   STONE_TEXT,
 } from "../src/scene/film-light.js";
+import { sameValues } from "./support/same.mjs";
 
 const asset = () => {
   const scene = new Group();
@@ -160,7 +161,7 @@ for (const tier of ["high", "balanced"])
       geometry.computeBoundingBox();
       assert.ok(Math.abs(geometry.boundingBox.min.y) < 1e-5);
       assert.ok(Math.abs(geometry.boundingBox.max.y - 22) < 1e-4);
-      assert.deepEqual([...original.array], before);
+      sameValues([...original.array], before);
       replacement.dispose();
     },
   );
@@ -973,7 +974,7 @@ test("the lantern is an iron post lantern with glass, candle and flame, authored
   // lantern, so the tree owns its geometry and material too.
   const streak = lantern.getObjectByName("lantern-streak");
   assert.ok(streak?.isMesh, "the flame streak hangs from the lantern's practical");
-  assert.equal(streak.parent, tree.light);
+  assert.ok(streak.parent === tree.light);
   assert.ok(geometries.has(streak.geometry) && materials.has(streak.material));
   assert.equal(tree.dispose(), true);
   assert.equal(

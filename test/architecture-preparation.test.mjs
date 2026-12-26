@@ -3,6 +3,7 @@ import test from "node:test";
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from "three";
 import { createTreeArchitecture, prepareArchitecture } from "../src/scene/architecture.js";
 import { glbAsset, modelBytes } from "./support/glb.mjs";
+import { sameValues } from "./support/same.mjs";
 
 await import("../src/scene/architecture-prepare.js");
 
@@ -43,9 +44,9 @@ function assertSameGeometry(actual, expected) {
       name,
     );
     assert.equal(actual.attributes[name].normalized, expected.attributes[name].normalized, name);
-    assert.deepEqual(bytes(actual.attributes[name]), bytes(expected.attributes[name]), name);
+    sameValues(bytes(actual.attributes[name]), bytes(expected.attributes[name]), name);
   }
-  assert.deepEqual(bytes(actual.index), bytes(expected.index));
+  sameValues(bytes(actual.index), bytes(expected.index));
   assert.deepEqual(actual.boundingBox, expected.boundingBox);
   assert.deepEqual(actual.boundingSphere, expected.boundingSphere);
 }
@@ -74,12 +75,12 @@ for (const tier of ["high", "balanced"]) {
       assertSameGeometry(actualMesh.geometry, expectedMesh.geometry);
       assert.equal(actualMesh.material.emissiveIntensity, expectedMesh.material.emissiveIntensity);
     }
-    assert.deepEqual(
+    sameValues(
       bytes(original.attributes.position),
       originalPosition,
       "source positions remain compact and unchanged",
     );
-    assert.deepEqual(
+    sameValues(
       bytes(original.attributes.normal),
       originalNormal,
       "source normals remain unchanged",

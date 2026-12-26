@@ -56,6 +56,7 @@ import {
 } from "../src/scene/terrain-build.js";
 import { glbAsset, modelBytes } from "./support/glb.mjs";
 import { drain, scatterBanks, scatterLitter } from "./support/steps.mjs";
+import { sameValues } from "./support/same.mjs";
 
 const helpers = {
   createCinematicCamera,
@@ -307,10 +308,10 @@ test("loose grit and pebbles keep their placements and random stream while varie
     const p = seated.attributes.position,
       old = reference.attributes.position;
     assert.equal(p.count, old.count);
-    assert.deepEqual(seated.index.array, reference.index.array);
+    sameValues(seated.index.array, reference.index.array);
     assert.deepEqual(seated.userData.foreground.pieces, reference.userData.foreground.pieces);
     for (const name of ["normal", "color", "aGrass", "aForeground", "aForegroundRange"])
-      assert.deepEqual(seated.attributes[name].array, reference.attributes[name].array, name);
+      sameValues(seated.attributes[name].array, reference.attributes[name].array, name);
     const exposure = [];
     for (const piece of seated.userData.foreground.pieces) {
       const ids = new Set(seated.index.array.slice(piece.first, piece.first + piece.count));
@@ -383,7 +384,7 @@ test("legacy fine grit uses the same burial helper while hero stones, clods, lea
     assert.deepEqual(seated.userData, reference.userData);
     assert.equal(p.count, old.count);
     for (const name of ["normal", "color", "aGrass"])
-      assert.deepEqual(seated.attributes[name].array, reference.attributes[name].array, name);
+      sameValues(seated.attributes[name].array, reference.attributes[name].array, name);
     let changed = 0,
       min = Infinity,
       max = -Infinity;
@@ -624,7 +625,7 @@ test("hidden opening preparation publishes its whole finite move cohort before t
       assert.equal(field.state.pendingChunks, 0);
       assert.ok(field.state.visibleBatches <= 12);
     }
-    assert.deepEqual(
+    sameValues(
       field.group.children.map((mesh) => mesh.geometry),
       geometries,
     );
@@ -1038,7 +1039,7 @@ for (const tier of ["high", "balanced"])
       let freed = 0;
       for (const mesh of plain) {
         assert.ok(mesh, "settled before the reveal");
-        assert.equal(mesh.parent, root, "shown in every shot, not under the growth");
+        assert.ok(mesh.parent === root, "shown in every shot, not under the growth");
         mesh.geometry.addEventListener("dispose", () => freed++);
       }
       // Through the opening move nothing else joins the scene, and the growth's own blades stay undrawn.
@@ -1065,7 +1066,7 @@ for (const tier of ["high", "balanced"])
       assert.ok(invalidations > 0);
       film.dispose();
       opener.dispose();
-      assert.equal(ground.geometry, original, "the borrowed ground is restored");
+      assert.ok(ground.geometry === original, "the borrowed ground is restored");
       assert.equal(freed, 2, "terrain disposal frees the stones and the grass once");
     } finally {
       DIRECTED_SHOTS.tree.splice(treeShots);

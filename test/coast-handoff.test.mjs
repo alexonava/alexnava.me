@@ -131,7 +131,7 @@ test("the coastal owner frees its own stub once and never the borrowed ground", 
   owner.setActive(false);
   owner.setActive(true);
   owner.setActive(false);
-  assert.equal(owner.mesh.geometry, stub);
+  assert.ok(owner.mesh.geometry === stub);
   assert.equal(stubFreed(), 0);
   owner.dispose();
   assert.equal(stubFreed(), 1);
@@ -168,7 +168,7 @@ test("actual prepared terrain lands its shore on a cut, caches withdrawal and fr
       ...lib,
       originalGeometry: original,
     });
-    assert.equal(ground.geometry, original);
+    assert.ok(ground.geometry === original);
     assert.equal(
       root.getObjectByName("estate-cliff"),
       undefined,
@@ -180,14 +180,13 @@ test("actual prepared terrain lands its shore on a cut, caches withdrawal and fr
     const shore = root.getObjectByName("estate-cliff"),
       freed = disposalCount(shore.geometry);
     height.setActive(false);
-    assert.equal(ground.geometry, original);
+    assert.ok(ground.geometry === original);
     assert.equal(root.getObjectByName("estate-cliff"), undefined);
     assert.equal(freed(), 0);
     height.setActive(true);
     await frame();
-    assert.equal(
-      root.getObjectByName("estate-cliff"),
-      shore,
+    assert.ok(
+      root.getObjectByName("estate-cliff") === shore,
       "reactivation reuses the same complete shore owner",
     );
     terrain.dispose();
@@ -195,7 +194,7 @@ test("actual prepared terrain lands its shore on a cut, caches withdrawal and fr
     await frame();
     assert.equal(freed(), 1);
     assert.equal(root.getObjectByName("estate-cliff"), undefined);
-    assert.equal(ground.geometry, original);
+    assert.ok(ground.geometry === original);
     assert.equal(originalFreed() + materialFreed(), 0);
   } finally {
     terrain?.dispose();

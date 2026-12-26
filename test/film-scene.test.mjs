@@ -33,6 +33,7 @@ import * as filmLight from "../src/scene/film-light.js";
 import { rockKeepouts } from "../src/scene/rock-scatter.js";
 import { createSceneEnvironment } from "../src/scene/environment.js";
 import { source } from "./support/code.mjs";
+import { sameValues } from "./support/same.mjs";
 
 const { COAST_MOOD, GRASS_MOOD, GROWTH_SHOT } = filmLight;
 
@@ -54,16 +55,16 @@ test("film scene restores geometry, lighting and sky before disposal and tolerat
   controller.setActive(true);
   await controller.ready;
   const terrain = ground.geometry;
-  assert.notEqual(terrain, original);
+  assert.ok(terrain !== original);
   let disposed = 0;
   terrain.addEventListener("dispose", () => {
     disposed++;
-    assert.equal(ground.geometry, original);
+    assert.ok(ground.geometry === original);
   });
   controller.setActive(false);
   assert.equal(skyMaterial.uniforms.sunColor.value.getHex(), 0xffaa00);
   controller.setActive(true);
-  assert.equal(ground.geometry, terrain);
+  assert.ok(ground.geometry === terrain);
   controller.dispose();
   controller.dispose();
   assert.equal(disposed, 1);
@@ -385,12 +386,12 @@ test("prepared estate growth yields through generation, normals and bounds with 
     const direct = createEstateGroundDetail(groundHeight);
     try {
       for (const name of ["position", "normal", "color", "aGrass"])
-        assert.deepEqual(
+        sameValues(
           detail.mesh.geometry.attributes[name].array,
           direct.mesh.geometry.attributes[name].array,
           name,
         );
-      assert.deepEqual(detail.mesh.geometry.index.array, direct.mesh.geometry.index.array);
+      sameValues(detail.mesh.geometry.index.array, direct.mesh.geometry.index.array);
       assert.deepEqual(detail.mesh.geometry.boundingSphere, direct.mesh.geometry.boundingSphere);
       detail.setActive(true);
       direct.setActive(true);
@@ -424,16 +425,15 @@ test("environment prepares once while detached and activates the ready grass at 
     assert.equal(environment.root.children.length, 0);
     environment.setFilmTreatment(true);
     assert.equal(environment.root.children.length, 1);
-    assert.equal(
-      environment.root.children[0],
-      prepared.mesh,
+    assert.ok(
+      environment.root.children[0] === prepared.mesh,
       "activation reuses the prepared geometry",
     );
     assert.equal(prepared.mesh.geometry.drawRange.count, 58590);
     assert.equal(prepared.mesh.visible, true);
     environment.setFilmTreatment(false);
     environment.setFilmTreatment(true);
-    assert.equal(environment.root.children[0], prepared.mesh);
+    assert.ok(environment.root.children[0] === prepared.mesh);
     let freed = 0;
     prepared.mesh.geometry.addEventListener("dispose", () => freed++);
     environment.dispose();
@@ -460,8 +460,8 @@ test("hurried grass leaves idle time for timer tasks, and finishing it is immedi
     globalThis.requestIdleCallback = () => asked++;
     const detail = await hurried;
     assert.equal(asked, 0);
-    assert.equal(detail, await ready);
-    assert.equal(environment.root.children[0], detail.mesh);
+    assert.ok(detail === (await ready));
+    assert.ok(environment.root.children[0] === detail.mesh);
     environment.finishFilmDetail();
     assert.equal(environment.root.children.length, 1, "nothing is left to finish");
   } finally {
@@ -481,7 +481,7 @@ test("hurried grass leaves idle time for timer tasks, and finishing it is immedi
     const [mesh] = cut.root.children;
     assert.ok(mesh, "the cut's own frame has the grass");
     for (const name of ["position", "normal", "color", "aGrass"])
-      assert.deepEqual(
+      sameValues(
         mesh.geometry.attributes[name].array,
         direct.mesh.geometry.attributes[name].array,
         name,
@@ -489,7 +489,7 @@ test("hurried grass leaves idle time for timer tasks, and finishing it is immedi
     let freed = 0;
     mesh.geometry.addEventListener("dispose", () => freed++);
     await late.flush();
-    assert.equal((await ready).mesh, mesh, "the sliced build hands over the same grass");
+    assert.ok((await ready).mesh === mesh, "the sliced build hands over the same grass");
     assert.equal(cut.root.children.length, 1);
     assert.equal(freed, 0);
     cut.dispose();
@@ -552,7 +552,7 @@ test("the film's ground lands only once its grass stands, and a teardown meanwhi
     // Off and on again meanwhile, the unshaded terrain never shows.
     controller.setActive(false);
     controller.setActive(true);
-    assert.equal(ground.geometry, original);
+    assert.ok(ground.geometry === original);
     if (torn) controller.dispose();
     grown(null);
     for (let n = 0; n < 4; n++) await tick();
@@ -591,7 +591,7 @@ test("pending grass activation and disposal never duplicate or leak the detached
       const result = await ready;
       assert.equal(result === null, cancel);
       assert.equal(environment.root.children.length, cancel ? 0 : 1);
-      if (!cancel) assert.equal(environment.root.children[0].geometry, geometry);
+      if (!cancel) assert.ok(environment.root.children[0].geometry === geometry);
       environment.dispose();
       assert.equal(freed, 1);
     } finally {
@@ -642,7 +642,7 @@ test("estate growth is seeded, terrain-seated and clear of both footprints and t
   const p = a.mesh.geometry.attributes.position,
     q = b.mesh.geometry.attributes.position,
     grass = a.mesh.geometry.attributes.aGrass;
-  assert.deepEqual(p.array, q.array);
+  sameValues(p.array, q.array);
   assert.equal(a.mesh.geometry.userData.bladeVertices, BLADE_VERTICES);
   assert.equal(p.count % BLADE_VERTICES, 0);
   const blades = p.count / BLADE_VERTICES;
@@ -803,7 +803,7 @@ test("ground-detail quality changes trim a shared geometry and restore original 
   assert.equal(mesh.geometry.drawRange.count % 6, 0);
   assert.equal(mesh.visible, true);
   detail.applyQuality(profile);
-  assert.deepEqual(mesh.geometry.attributes.position.array, original);
+  sameValues(mesh.geometry.attributes.position.array, original);
   assert.equal(mesh.visible, true);
   detail.setActive(false);
   assert.equal(mesh.visible, false);

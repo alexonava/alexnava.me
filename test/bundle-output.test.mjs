@@ -25,6 +25,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ARCHITECTURE_ASSET_BUDGETS } from "../src/scene/architecture-assets.js";
+import { sameValues } from "./support/same.mjs";
 
 const execFileP = promisify(execFile);
 
@@ -444,7 +445,7 @@ for (const [file, budget, owner] of [
       url = `/images/materials/${published}`;
     assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
     assert.ok(bytes.length <= budget, "each compact map stays within its streaming limit");
-    assert.deepEqual(await readFile(path.join(distDir, "images", "materials", published)), bytes);
+    sameValues(await readFile(path.join(distDir, "images", "materials", published)), bytes);
     const { loaded, lazy } = await sceneScripts(),
       chunk = lazy.find((name) => name.startsWith(owner));
     assert.ok(chunk);
@@ -535,7 +536,7 @@ test("fonts publish only under hashed names, which the stylesheet and the preloa
       /\.woff2$/,
       `.${createHash("sha256").update(bytes).digest("hex").slice(0, 8)}.woff2`,
     );
-    assert.deepEqual(await readFile(path.join(distDir, "fonts", hashedName)), bytes, hashedName);
+    sameValues(await readFile(path.join(distDir, "fonts", hashedName)), bytes, hashedName);
     hashed.push(`/fonts/${hashedName}`);
   }
   assert.deepEqual(published.sort(), hashed.map((url) => url.slice("/fonts/".length)).sort());
@@ -755,7 +756,7 @@ test("early tree and lantern model revisions change only their UI manifest entri
       withLantern.name,
       "later assets stay out of the UI manifest",
     );
-    assert.deepEqual(await readFile(sourcePath), sourceBefore, "the tracked model must not change");
+    sameValues(await readFile(sourcePath), sourceBefore, "the tracked model must not change");
   } finally {
     assert.equal(path.dirname(path.resolve(fixture)), scratchRoot);
     await rm(fixture, { recursive: true, force: true });
@@ -787,10 +788,7 @@ test("models and the plain's pictures are deferred: the scene entry names all co
       const name = `${role}-${tier}.glb`;
       const source = await readFile(path.join(projectRoot, "images", "architecture", name));
       const published = hashed(source, name);
-      assert.deepEqual(
-        await readFile(path.join(distDir, "images", "architecture", published)),
-        source,
-      );
+      sameValues(await readFile(path.join(distDir, "images", "architecture", published)), source);
       assert.ok(loaded.get(entry).includes(`/images/architecture/${published}`), published);
       assert.equal(
         app.includes(`/images/architecture/${published}`),
@@ -809,10 +807,7 @@ test("models and the plain's pictures are deferred: the scene entry names all co
       if (shape) assert.equal(source.readUInt16BE(0), 0x1f8b, file);
       else assert.equal(source.toString("ascii", 8, 12), "WEBP");
       const published = hashed(source, file);
-      assert.deepEqual(
-        await readFile(path.join(distDir, "images", "materials", published)),
-        source,
-      );
+      sameValues(await readFile(path.join(distDir, "images", "materials", published)), source);
       const owner = shape ? terrain : loaded.get(entry);
       assert.ok(owner.includes(`/images/materials/${published}`), published);
       assert.ok(!app.includes(published), published);

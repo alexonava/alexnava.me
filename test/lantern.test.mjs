@@ -25,6 +25,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
 import { createLanternFlame, FLAME, IRON, lanternDraught } from "../src/scene/lantern-flame.js";
+import { sameValues } from "./support/same.mjs";
 
 const near = (actual, expected) =>
   assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} != ${expected}`);
@@ -118,7 +119,7 @@ test("lantern normalization preserves shape, UVs, authored PBR and borrowed text
   near(lantern.luminousCenter.y, 0.43 * 2.48);
   assert.deepEqual(mesh.geometry.attributes.uv.array, uv);
   assert.deepEqual(source.geometry.attributes.position.array, vertices);
-  assert.notEqual(mesh.geometry, source.geometry);
+  assert.ok(mesh.geometry !== source.geometry);
   assert.notEqual(mesh.material, source.material);
   assert.deepEqual(mesh.material.color, materialBefore.color);
   assert.equal(mesh.material.roughness, materialBefore.roughness);
@@ -149,11 +150,11 @@ test("staged lantern waits for tree and cut, preserves anchor and light count, a
   mount.setTree(f.tree);
   await mount.ready;
   assert.equal(mount.take({ revealed: true, running: true }), false);
-  assert.deepEqual(parent.children, fallback);
+  sameValues(parent.children, fallback);
   assert.equal(mount.take({ revealed: true, running: true, cut: true }), true);
   assert.equal(mount.take({ cut: true }), false);
   assert.equal(parent.getObjectByName("lantern-frame"), undefined);
-  assert.equal(parent.getObjectByName("tree-lantern-light"), light);
+  assert.ok(parent.getObjectByName("tree-lantern-light") === light);
   let lights = 0;
   f.tree.root.traverse((o) => {
     if (o.isLight) lights++;
@@ -169,7 +170,9 @@ test("staged lantern waits for tree and cut, preserves anchor and light count, a
   f.scale.setActive(true);
   near(light.position.y, 0.43 * 2.48);
   release();
-  assert.deepEqual(new Set(parent.children), new Set(fallback));
+  const back = new Set(parent.children);
+  assert.equal(back.size, new Set(fallback).size);
+  assert.ok(fallback.every((mesh) => back.has(mesh)));
   assert.deepEqual(light.position, lightPosition);
   assert.deepEqual(events, [true, false]);
   assert.equal(mount.committed, false);
@@ -517,7 +520,7 @@ test("flame v5 keeps the pinned hooks, leaves the iron to its path-traced maps a
   assert.match(shader.fragmentShader, /uniform float lanternBloom/);
   assert.doesNotMatch(shader.fragmentShader, /USE_SHADOWMAP/);
   assert.doesNotMatch(shader.fragmentShader, /texture2D/, "reuse Three's one emission mask tap");
-  assert.equal(f.mesh.geometry, initial.geometry);
+  assert.ok(f.mesh.geometry === initial.geometry);
   assert.deepEqual(f.mesh.geometry.attributes.position.array, positions);
   assert.equal(f.mesh.material, f.material, "a box has no globe: no glass group");
   assert.equal(f.material.map, initial.map);
@@ -665,13 +668,13 @@ test("both delivered lantern tiers split exactly their 840 globe triangles and r
             FLAME.globe.radius,
         );
     }
-    assert.deepEqual(triangles(index.array), triangles(before));
+    sameValues(triangles(index.array), triangles(before));
     // The flame stands on the wick inside the globe, below the authored light.
     approx(lantern.luminousCenter.y, 0.7146, 1e-3);
     assert.ok(FLAME.center < lantern.luminousCenter.y && lantern.luminousCenter.y < FLAME.top);
     assert.equal(glass.transparent, true);
     flame.dispose();
-    assert.deepEqual(index.array, before);
+    sameValues(index.array, before);
     assert.equal(mesh.geometry.groups.length, 0);
     assert.equal(mesh.material, material);
     lantern.dispose();

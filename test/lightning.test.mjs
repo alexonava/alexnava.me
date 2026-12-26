@@ -308,7 +308,7 @@ test("the bolt asks for its program ahead of its first strike only, where the ti
   const strike = [{ at: 1, u: 0.7, v: 0.6, bolt: true, strength: 1 }];
   const rig = lightningRig({ forceAt: strike });
   rig.step(0.2);
-  assert.equal(rig.lightning.unstruck, rig.bolt);
+  assert.ok(rig.lightning.unstruck === rig.bolt);
   rig.step(1);
   assert.equal(rig.lightning.unstruck, null, "it has drawn: it keeps that program");
   rig.lightning.dispose();

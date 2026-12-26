@@ -165,7 +165,7 @@ test("the live gate stages the watch and requests only the selected tree and lan
   const [tree] = complete(h);
   await flush();
   assert.equal(h.treeReady.length, 1);
-  assert.equal(h.treeReady[0].asset, tree);
+  assert.ok(h.treeReady[0].asset === tree);
   assert.equal(h.treeReady[0].context.tier, "high");
   assert.equal(h.watchReady.length, 0, "the watch commits only once its stage settles");
   stage(h).resolve();
@@ -360,7 +360,7 @@ test("stale high-quality parses that land first cannot replace or free a newer b
   assert.equal(h.watchReady.length, 1);
   assert.equal(h.watchReady[0].context.tier, "balanced");
   assert.equal(h.treeReady.length, 1);
-  assert.equal(h.treeReady[0].asset, current[0]);
+  assert.ok(h.treeReady[0].asset === current[0]);
   h.controller.dispose();
   current.forEach((parsed) => assertReleased(parsed));
   stale.forEach((parsed) => assertReleased(parsed));

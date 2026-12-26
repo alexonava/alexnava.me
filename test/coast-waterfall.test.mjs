@@ -25,6 +25,7 @@ import {
 import { filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
 import { flat } from "./support/code.mjs";
 import { coastStone } from "./support/coast-stone.mjs";
+import { sameValues } from "./support/same.mjs";
 
 // Use the live dune sampler and the actual river/fault intersection, rather
 // than a flat substitute: the water must start under the delivered notch's
@@ -215,7 +216,7 @@ test("the sheet and the splash wait for their pictures, read them at the pixel's
   ]) {
     const falls = createFalls({ lib, clock, drop, height, rendering: { tier } }),
       { mesh, curtain, splash } = falls;
-    assert.deepEqual(mesh.children, [curtain, splash]);
+    sameValues(mesh.children, [curtain, splash]);
     for (const part of [curtain, splash]) {
       const { material } = part;
       assert.ok(flat(material.vertexShader).includes("*waterOn;"), "nothing drawn before them");

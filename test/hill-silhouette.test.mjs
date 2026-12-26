@@ -379,11 +379,11 @@ test("the film swaps the ring for the ranges and gives it back, and frees both",
     { geometry, material } = hill.mesh;
   hill.setFilmTreatment(true);
   const film = { geometry: hill.mesh.geometry, material: hill.mesh.material };
-  assert.notEqual(film.geometry, geometry);
+  assert.ok(film.geometry !== geometry);
   assert.equal(hill.mesh.frustumCulled, false, "it surrounds the camera");
   assert.equal(hill.mesh.renderOrder, RANGES.renderOrder);
   hill.setFilmTreatment(false);
-  assert.equal(hill.mesh.geometry, geometry);
+  assert.ok(hill.mesh.geometry === geometry);
   assert.equal(hill.mesh.material, material);
   assert.equal(hill.mesh.frustumCulled, true);
   assert.equal(hill.mesh.renderOrder, 0);

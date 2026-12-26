@@ -71,6 +71,7 @@ import {
 import { RAPIDS_AT, RIVER_LINE, riverAt, riverPoint } from "../src/scene/terrain-build.js";
 import { coastStone } from "./support/coast-stone.mjs";
 import { drain } from "./support/steps.mjs";
+import { otherValues, sameValues } from "./support/same.mjs";
 
 const lib = {
     MIST_UNIFORMS: {},
@@ -353,9 +354,9 @@ test("the cliff clears the falls for as long as they stand, and gets every point
   const { array } = geometry.attributes.position,
     before = array.slice(),
     setBack = drain(setBackSteps(geometry, SEA.level));
-  assert.deepEqual(array, before, "nothing moves before the cut");
+  sameValues(array, before, "nothing moves before the cut");
   const undo = setBack();
-  assert.notDeepEqual(array, before);
+  otherValues(array, before);
   for (let i = 0; i < array.length; i += 3) {
     const [a, t] = inFlow(before[i], before[i + 2]),
       [, now] = inFlow(array[i], array[i + 2]),
@@ -369,7 +370,7 @@ test("the cliff clears the falls for as long as they stand, and gets every point
       assert.ok(h < 3.7 || (a < -3.9 && h > 7.9 && h < 12.8), `${a}, ${t}, ${h} came forward`);
   }
   undo();
-  assert.deepEqual(array, before);
+  sameValues(array, before);
 });
 
 test("the water covers the cliff's whole lip, from stone to stone, and falls before no stone", async () => {
@@ -655,7 +656,7 @@ test("the water loads after the opening, lands on a cut, and gives way on lighte
   const three = () => [sea.visible, r.stand.visible, pageFalls(r)];
   assert.deepEqual(three(), [true, false, "none"]);
   // The plateau's slabs and the river's banks hang on that river, and are stone: they stay.
-  assert.deepEqual(drawn(r.curtain.mesh), [r.curtain.shelf, r.curtain.banks]);
+  sameValues(drawn(r.curtain.mesh), [r.curtain.shelf, r.curtain.banks]);
   r.rendering.tier = "balanced";
   assert.deepEqual(three(), [false, true, "whole"]);
   assert.equal(drawn(r.curtain.mesh).length, 6);
@@ -711,7 +712,7 @@ test("over the fault no block of the page's lip stands up through the film's wat
   r.owner.take({ cut: true });
   assert.equal(r.owner.status, "landed");
   assert.deepEqual(raised(falls), [false, false]);
-  assert.deepEqual(drawn(falls.mesh), [falls.shelf, falls.banks], "the banks themselves stay");
+  sameValues(drawn(falls.mesh), [falls.shelf, falls.banks], "the banks themselves stay");
   r.rendering.tier = "balanced";
   assert.deepEqual(raised(falls), [true, true], "and they come back with the page's water");
   r.rendering.tier = "high";

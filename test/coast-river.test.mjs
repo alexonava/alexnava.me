@@ -30,6 +30,7 @@ import {
   riverPoint as course,
 } from "../src/scene/terrain-build.js";
 import { flat } from "./support/code.mjs";
+import { sameValues } from "./support/same.mjs";
 
 const context = { window: { BabelSite: {} } };
 vm.runInNewContext(
@@ -179,7 +180,7 @@ test("the river is drawn in the fault's own shots alone, leaves the depth layer,
     skin = falls.river,
     { material } = skin,
     terrain = ground(200, 100);
-  assert.equal(skin.parent, falls.mesh);
+  assert.ok(skin.parent === falls.mesh);
   assert.ok(skin.renderOrder > falls.mesh.renderOrder);
   assert.ok(skin.renderOrder < falls.curtain.renderOrder, "the falling sheet lies over it");
   assert.ok(flat(material.vertexShader).includes("*step(.5,coastStudy*waterOn)"));
@@ -193,7 +194,7 @@ test("the river is drawn in the fault's own shots alone, leaves the depth layer,
   assert.ok(laid instanceof BufferGeometry && laid.index.count > 0);
   laid.addEventListener("dispose", () => freed++);
   falls.layRiver(terrain);
-  assert.equal(skin.geometry, laid, "the same ground is not laid twice");
+  assert.ok(skin.geometry === laid, "the same ground is not laid twice");
   material.addEventListener("dispose", () => freed++);
   falls.dispose();
   assert.equal(freed, 3);
@@ -273,7 +274,7 @@ test("the shelf and the banks belong to the fault's own shots, under the water, 
   assert.ok(shelf.renderOrder < banks.renderOrder && banks.renderOrder < falls.river.renderOrder);
   let freed = 0;
   for (const mesh of [shelf, banks]) {
-    assert.equal(mesh.parent, falls.mesh);
+    assert.ok(mesh.parent === falls.mesh);
     assert.ok(flat(mesh.material.vertexShader).includes("*step(.5,coastStudy*waterOn)"));
     // Drawn with the opaque things, before the water; the depth layer in the alpha stays the ground's.
     assert.equal(mesh.material.transparent, false);
@@ -308,9 +309,9 @@ test("the falls come in short steps on the ground they will land on, so the cut 
   for (const part of ["river", "shelf"]) {
     const { geometry } = falls[part];
     assert.ok(geometry.index.count > 0, part);
-    assert.deepEqual(geometry.index.array, later[part].geometry.index.array);
+    sameValues(geometry.index.array, later[part].geometry.index.array);
     for (const [name, { array }] of Object.entries(geometry.attributes))
-      assert.deepEqual(array, later[part].geometry.attributes[name].array, `${part} ${name}`);
+      sameValues(array, later[part].geometry.attributes[name].array, `${part} ${name}`);
     geometry.addEventListener("dispose", () => assert.fail("laid again"));
   }
   falls.layRiver(terrain);

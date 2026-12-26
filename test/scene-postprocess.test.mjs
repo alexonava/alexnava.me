@@ -126,7 +126,7 @@ test("postprocess pipeline creates render, bloom, grading, and vignette-grain pa
 
   assert.equal(pipeline.composer.passes.length, 4);
   assert.equal(pipeline.composer.passes[0], pipeline.passes.render);
-  assert.equal(pipeline.composer.passes[1], pipeline.passes.bloom);
+  assert.ok(pipeline.composer.passes[1] === pipeline.passes.bloom);
   assert.equal(pipeline.composer.passes[2], pipeline.passes.grading);
   assert.equal(pipeline.composer.passes[3], pipeline.passes.vignetteGrain);
   assert.equal(pipeline.passes.bloom.strength, 0.18);
@@ -194,7 +194,7 @@ test("balanced tier builds no bloom while keeping grading, vignette, and grain",
   // profile turns it on (index.js builds with high's and applies the startup tier's).
   const high = createPipeline(balanced, { bloom: true });
   assert.equal(high.passes.bloom.enabled, false);
-  assert.equal(high.composer.passes[1], high.passes.bloom);
+  assert.ok(high.composer.passes[1] === high.passes.bloom);
   high.setQualityProfile({ ...balanced, postprocessBloom: true });
   assert.equal(high.passes.bloom.enabled, true);
   high.dispose();

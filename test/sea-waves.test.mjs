@@ -10,6 +10,7 @@ import {
   seaWaveSteps,
   waveMotion,
 } from "../src/scene/sea-waves.js";
+import { sameValues } from "./support/same.mjs";
 
 const map = seaWaveMap();
 
@@ -17,7 +18,7 @@ test("the wave map: unit slope inside its range, the same at every build, and no
   const { size, data } = map,
     again = seaWaveMap().data;
   assert.equal(data.length, size * size * 4);
-  assert.deepEqual(data, again);
+  sameValues(data, again);
   const sums = [0, 0, 0, 0];
   let square = 0,
     ends = 0;

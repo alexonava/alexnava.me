@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { transform } from "esbuild";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
+import { sameValues } from "./support/same.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -526,7 +527,8 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
     const lfSource = sourceCss.toString("utf8").replace(/\r\n?/g, "\n");
     const lf = await buildCss(lfSource);
     const crlf = await buildCss(lfSource.replace(/\n/g, "\r\n"));
-    assert.deepEqual(crlf, lf, "LF and CRLF checkouts must publish identical CSS bytes and URLs");
+    assert.equal(crlf.name, lf.name, "LF and CRLF checkouts must publish identical CSS URLs");
+    sameValues(crlf.bytes, lf.bytes, "LF and CRLF checkouts must publish identical CSS bytes");
     assert.ok(!crlf.bytes.includes(13), "emitted CSS must contain only LF line endings");
     // The stylesheet's asset URLs, its fonts and the opening's paper, name hashed copies.
     const font = "instrument-sans-variable";
@@ -581,7 +583,7 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
       publishedHtml,
       "a syntax error must leave the last successful page available",
     );
-    assert.deepEqual(
+    sameValues(
       await readFile(path.join(fixture, "dist", "css", edited.name)),
       edited.bytes,
       "a syntax error must leave the last successful assets available",
@@ -598,7 +600,7 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
       publishedHtml,
       "a missing copied input must also preserve the last successful page",
     );
-    assert.deepEqual(
+    sameValues(
       await readFile(path.join(projectRoot, "styles.css")),
       sourceCss,
       "the tracked stylesheet must not be modified by this regression test",

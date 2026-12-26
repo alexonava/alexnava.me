@@ -38,6 +38,7 @@ import {
 } from "../src/scene/directed-shots.js";
 import { createCameraTour, TOUR_ORDER } from "../src/scene/camera-tour.js";
 import { COAST_SHOTS, coastShot } from "../src/scene/ocean.js";
+import { sameValues } from "./support/same.mjs";
 
 const coastalTourOrder = TOUR_ORDER.flatMap((name) => [
   name,
@@ -1571,7 +1572,8 @@ test("measurement and fit generators expose many bounded steps without changing 
     count++;
   }
   assert.ok(count > 64, `${count} triangle batches`);
-  assert.deepEqual(result, measured);
+  sameValues(result.points, measured.points);
+  assert.deepEqual({ ...result, points: 0 }, { ...measured, points: 0 });
   const area = cinematicSafeArea(1440, 900),
     fit = fitShot(measured, shot, area, 1440, 900),
     fitting = fitShotSteps(measured, shot, area, 1440, 900);
