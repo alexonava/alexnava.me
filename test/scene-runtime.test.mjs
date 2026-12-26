@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
 import {
+  cardMark,
   createDeferredQualityStep,
   createPixelRatioWatcher,
   createRefreshEstimator,
@@ -133,6 +134,85 @@ function createFrameHarness() {
     },
   };
 }
+
+test("a frame that is not ready waits for a later vsync and reads as one long frame", () => {
+  const frames = createFrameHarness();
+  const updates = [];
+  let ready = true;
+  const scheduler = createSceneFrameScheduler({
+    cancelFrame: frames.cancelFrame,
+    onUpdate(frame) {
+      updates.push(frame);
+    },
+    readyToDraw: () => ready,
+    requestFrame: frames.requestFrame,
+  });
+  scheduler.start();
+  frames.step(0);
+  frames.step(16);
+  assert.equal(updates.length, 2);
+  ready = false;
+  frames.step(32);
+  frames.step(48);
+  assert.equal(updates.length, 2, "no draw while it waits");
+  assert.equal(frames.pending, 1, "and the page is asked again on the next vsync");
+  ready = true;
+  frames.step(64);
+  assert.equal(updates.length, 3);
+  const last = updates.at(-1);
+  for (const key of ["deltaSeconds", "sampleDeltaSeconds"])
+    assert.ok(Math.abs(last[key] - 0.048) < 1e-9, `${key} ${last[key]}`);
+  assert.ok(Math.abs(last.elapsedSeconds - 0.064) < 1e-9, "no scene time is lost");
+  // A still scene's one frame waits too, and is not lost.
+  ready = false;
+  scheduler.setReducedMotion(true);
+  frames.step(80);
+  assert.equal(updates.length, 3);
+  ready = true;
+  frames.step(96);
+  assert.equal(updates.length, 4);
+  assert.equal(frames.pending, 0);
+  scheduler.dispose();
+});
+
+test("a mark says when the card has caught up, without waiting for it, or that its time is over", (t) => {
+  let now = 0,
+    made = 0,
+    lost = false;
+  t.mock.method(performance, "now", () => now);
+  const calls = [],
+    done = new Set(),
+    gl = {
+      SIGNALED: 7,
+      SYNC_GPU_COMMANDS_COMPLETE: 1,
+      SYNC_STATUS: 2,
+      fenceSync: () => (calls.push("mark"), { id: ++made }),
+      flush: () => calls.push("flush"),
+      isContextLost: () => lost,
+      getSyncParameter: (mark) => (done.has(mark.id) ? 7 : 3),
+      deleteSync: () => calls.push("free"),
+    };
+  const caughtUp = cardMark(gl, 60);
+  assert.deepEqual(calls.splice(0), ["mark", "flush"], "handed over at once, or never reached");
+  now = 59;
+  assert.equal(caughtUp(), false);
+  done.add(1);
+  assert.equal(caughtUp(), true);
+  assert.equal(caughtUp(), true);
+  assert.deepEqual(calls.splice(0), ["free"], "once");
+  // A card that stays behind, and a context that goes.
+  const slow = cardMark(gl, 60);
+  now += 59;
+  assert.equal(slow(), false);
+  now += 1;
+  assert.equal(slow(), true);
+  const gone = cardMark(gl, 60);
+  lost = true;
+  assert.equal(gone(), true);
+  // WebGL1 has no fences, and a lost context makes none.
+  assert.equal(cardMark({}, 60)(), true);
+  assert.equal(cardMark({ fenceSync: () => null }, 60)(), true);
+});
 
 test("touch frame stride keeps render delta while sampling each rAF interval", () => {
   const frames = createFrameHarness();

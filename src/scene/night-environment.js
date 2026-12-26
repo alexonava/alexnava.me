@@ -339,12 +339,27 @@ export function createNightEnvironment(
       if (prefilter._pingPongRenderTarget) {
         prefilter._pingPongRenderTarget.dispose();
         filter = prefilter;
+        if (!clear) holdClear();
       }
     } finally {
       if (prefilter !== filter) prefilter.dispose();
     }
     status = "ready";
     ms = (globalThis.performance?.now?.() ?? 0) - start;
+  }
+  // Without the preparation's own (prepareCapture()), as after a lost context, the background's
+  // program is held from here, linked behind the frame.
+  function holdClear() {
+    const previous = renderer.getRenderTarget?.() ?? null;
+    clear = new MeshBasicMaterial({ side: BackSide, depthWrite: false, depthTest: false });
+    try {
+      renderer.setRenderTarget(target);
+      renderer.compile(new Mesh(filter._lodPlanes[0], clear), new PerspectiveCamera());
+    } catch {
+      // The next capture links it in its own draw instead.
+    } finally {
+      renderer.setRenderTarget?.(previous);
+    }
   }
   function dropFilter() {
     filter?.dispose();

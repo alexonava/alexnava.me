@@ -607,8 +607,10 @@ test("the film's environment, the ground's text guard and the flame's bloom are 
 
 test("a cut's quality step leaves the canvas its size for that frame and takes the new one in the next", () => {
   // index.js's own lines, run over a registry that only notes what it is told.
-  const apply = between("let ratioDue = 0;", "const sceneRoot = new Group();"),
+  const apply = between("let ratioDue = 0,", "const sceneRoot = new Group();"),
     land = between("if (adaptiveProfile) applyActiveQualityProfile(", "lanternMount.take("),
+    drawn = between("if (ratioDue) cutDrawn", "if (perfReadout)"),
+    marks = [],
     calls = [],
     debug = [];
   let canvas = 1.25;
@@ -618,13 +620,13 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
     },
     scene = new Function(
       ...["state", "window", "qualityState", "renderer", "subsystemRegistry", "assetTier"],
-      ...["updateSceneDebug", "canvasShown", "retireOpening"],
-      `${apply}; return { apply: applyActiveQualityProfile, frame(adaptiveProfile, transition) { ${land} } };`,
+      ...["updateSceneDebug", "canvasShown", "retireOpening", "cardMark", "CUT_WAIT_MS"],
+      `${apply}; return { apply: applyActiveQualityProfile, ready: () => cutDrawn(), frame(adaptiveProfile, transition) { ${land} ${drawn} } };`,
     )(
       { profile: { name: "first" } },
       { devicePixelRatio: 2 },
       { resolveDprCap: (profile) => profile.cap },
-      { getPixelRatio: () => canvas },
+      { getPixelRatio: () => canvas, getContext: () => "gl" },
       {
         applyQuality(profile, { pixelRatio }) {
           calls.push(["profile", profile.name]);
@@ -636,13 +638,27 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
       ({ pixelRatio }) => debug.push(pixelRatio),
       true,
       () => {},
+      (gl, limit) => {
+        const mark = { gl, limit, done: false };
+        marks.push(mark);
+        return () => mark.done;
+      },
+      60,
     ),
     cut = { cut: true },
     after = { cut: false },
     taken = () => calls.splice(0);
+  assert.equal(scene.ready(), true);
   scene.frame({ name: "a", cap: 1 }, cut);
   assert.deepEqual(taken(), [["profile", "a"]], "its lights and samples on the cut, not its size");
+  // The next frame, which resizes, waits for the cut's own to be drawn.
+  assert.match(index, /readyToDraw: \(\) => cutDrawn\(\),/);
+  assert.deepEqual(marks, [{ gl: "gl", limit: 60, done: false }]);
+  assert.equal(scene.ready(), false);
+  marks[0].done = true;
+  assert.equal(scene.ready(), true);
   scene.frame(null, after);
+  assert.equal(marks.length, 1, "no other frame waits");
   assert.deepEqual(taken(), [["size", 1]], "the size alone a frame later");
   scene.frame(null, after);
   assert.deepEqual(taken(), [], "once");

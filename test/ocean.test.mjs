@@ -1387,24 +1387,30 @@ test("a shore let go before the ground settles with it is freed, whole or part w
   for (let i = 0; i < 400 && !freed.length; i++) await new Promise((next) => setTimeout(next, 5));
   assert.ok(given && !settled);
   assert.deepEqual(freed.sort(), ["estate-cliff", "estate-falls", "estate-sea"]);
-  // Part way: every whole part made by then.
+  // Part way: every whole part made by then, the falls first, then the sea and the cliff.
   const other = createEarthGeometry(() => 0),
-    steps = shoreSteps(other, ground, rendering, () => 0, lib),
     { dispose } = BufferGeometry.prototype;
   let count = 0;
   for (const _ of shoreSteps(other, ground, rendering, () => 0, lib)) count++;
-  for (let i = 0; i < count; i++) steps.next();
-  let geometries = 0;
-  BufferGeometry.prototype.dispose = function () {
-    geometries++;
-    dispose.call(this);
-  };
-  try {
-    steps.return();
-  } finally {
-    BufferGeometry.prototype.dispose = dispose;
-  }
-  assert.ok(geometries >= 3, `${geometries} geometries freed`);
+  const geometries = [2, 1, 0].map((left) => {
+    const steps = shoreSteps(other, ground, rendering, () => 0, lib);
+    for (let i = 0; i < count - left; i++) steps.next();
+    const gone = new Set();
+    BufferGeometry.prototype.dispose = function () {
+      gone.add(this);
+      dispose.call(this);
+    };
+    try {
+      steps.return();
+    } finally {
+      BufferGeometry.prototype.dispose = dispose;
+    }
+    return gone.size;
+  });
+  assert.ok(
+    0 < geometries[0] && geometries[0] < geometries[1] && geometries[1] < geometries[2],
+    `${geometries} geometries freed`,
+  );
   other.dispose();
 });
 

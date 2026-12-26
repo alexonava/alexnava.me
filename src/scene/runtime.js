@@ -95,6 +95,9 @@ export function createRefreshEstimator() {
  * adopted it caps at baseRate like targetFrameRate. A late vsync re-phases the
  * cadence instead of drawing twice in a row, and the governor's sample reads a
  * met cadence as one base-rate frame.
+ *
+ * While readyToDraw() is false a frame waits, and the next vsync asks again: the wait reads as
+ * one long frame, to the scene and to the governor.
  */
 export function createSceneFrameScheduler({
   cancelFrame = globalThis.cancelAnimationFrame?.bind(globalThis),
@@ -104,6 +107,7 @@ export function createSceneFrameScheduler({
   maxDeltaSeconds = 0.1,
   now = () => globalThis.performance?.now?.() ?? 0,
   onUpdate,
+  readyToDraw = () => true,
   reducedMotion = false,
   requestFrame = globalThis.requestAnimationFrame?.bind(globalThis),
   targetFrameRate = 0,
@@ -176,6 +180,7 @@ export function createSceneFrameScheduler({
       resetTiming();
       return;
     }
+    if (!readyToDraw()) return schedule();
 
     const safeTimestamp = Number.isFinite(timestamp) ? timestamp : now();
     const sampleDeltaSeconds =
@@ -308,6 +313,26 @@ export function createSceneFrameScheduler({
       schedule();
     },
     update,
+  };
+}
+
+// Marks the end of what the card has been given so far. The answer, asked as often as wanted and
+// never waited for, says whether the card has come that far; after `limit` ms it is always yes.
+export function cardMark(gl, limit) {
+  const from = performance.now();
+  let mark = gl?.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (mark) gl.flush();
+  return () => {
+    if (
+      mark &&
+      !gl.isContextLost() &&
+      gl.getSyncParameter(mark, gl.SYNC_STATUS) !== gl.SIGNALED &&
+      performance.now() - from < limit
+    )
+      return false;
+    if (mark) gl.deleteSync(mark);
+    mark = null;
+    return true;
   };
 }
 

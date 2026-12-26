@@ -92,6 +92,7 @@ import { createPerfReadout } from "./perf-readout.js";
 import { createSceneRendering } from "./rendering.js";
 import { createShotLevels } from "./shot-levels.js";
 import {
+  cardMark,
   createDeferredQualityStep,
   createPixelRatioWatcher,
   createSceneFrameScheduler,
@@ -134,6 +135,8 @@ const OPENING_FRAME_MS = 40;
 // before): a slow browser stayed on The watch's clouds far too long (the owner's note of
 // 2026-11-02, his pick of a 6 s cap).
 const GROUND_WAIT_S = 6;
+// How long the frame after a cut waits for the card before it takes the canvas's new size.
+const CUT_WAIT_MS = 60;
 
 (() => {
   const site = (window.BabelSite = window.BabelSite || {});
@@ -394,10 +397,14 @@ const GROUND_WAIT_S = 6;
         const cap = Math.min(maximum, state.profile.anisotropy.max);
         return Math.max(1, Math.min(renderer.capabilities.getMaxAnisotropy(), cap));
       }
-      // A new canvas size waits until the card has drawn all it was given, 20 to 60 ms on a slow
-      // laptop, so on a `cut`, which also lands the ground and draws the new shot, the canvas
-      // keeps its size and takes the new one a frame later, under the kept frame still.
-      let ratioDue = 0;
+      // A new canvas size holds the page until the browser has handed on all it was given, 20 to
+      // 90 ms on a slow laptop, whose card is frames behind. So on a `cut`, which also lands the
+      // ground and draws the new shot, the canvas keeps its size, and the next frame, under the kept
+      // one still, takes the new one: once the card has caught up, or CUT_WAIT_MS later (cutDrawn),
+      // when little is left to wait for. The page is free meanwhile, and what the card is behind
+      // with still shows.
+      let ratioDue = 0,
+        cutDrawn = () => true;
       function applyActiveQualityProfile(profile, reason = "runtime", cut = false) {
         state.profile = profile;
         const due = Math.min(
@@ -1862,6 +1869,7 @@ const GROUND_WAIT_S = 6;
           }
         }
         visitorHold?.frameRendered();
+        if (ratioDue) cutDrawn = cardMark(renderer.getContext(), CUT_WAIT_MS);
         if (perfReadout) {
           const level = qualityState.governor.getLevel();
           perfReadout.frame(timestamp, {
@@ -1929,6 +1937,7 @@ const GROUND_WAIT_S = 6;
           return !document.hidden && sceneVisible && webglContextAvailable && !sceneFailed;
         },
         onUpdate: updateSceneFrame,
+        readyToDraw: () => cutDrawn(),
         reducedMotion,
         targetFrameRate: 60,
       });
