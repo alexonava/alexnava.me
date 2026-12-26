@@ -299,6 +299,8 @@ test("static headers separate immutable fingerprints from revalidated stable ass
     "/images/materials/coast-water-:part.:hash.webp",
     "/images/materials/coast-water-:shape.:hash.bin",
     "/images/materials/cloud-:plate.:hash.webp",
+    "/images/film/:name.:hash.bin",
+    "/images/film/:name.:hash.webp",
   ]) {
     assert.match(
       headers,
@@ -394,7 +396,7 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
   }
 
   // The build publishes the architecture models, the wet plain's and the coast's maps, the sky's
-  // plates, the ranges' strips and the opening's paper only as name.HASH.ext (isFingerprintedSource),
+  // plates, the ranges' strips, the film's files and the opening's paper only as name.HASH.ext (isFingerprintedSource),
   // which are immutable; any other image would keep a revalidated plain URL. The old slate's maps it
   // publishes under no name at all, so no rule is kept for them.
   let fingerprintable = 0;
@@ -414,10 +416,12 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
     assert.equal(cacheControl(hashed), published ? immutable : revalidated, hashed);
     assert.equal(headersFor(hashed).get("x-content-type-options"), "nosniff", hashed);
   }
+  // The film's own files change with its parts (film-rock and film-tree tests).
+  const film = (await readdir(path.join(images, "film"))).length;
   assert.equal(
-    fingerprintable,
+    fingerprintable - film,
     72,
-    "8 models, 7 slate maps, optional soil roughness, the plain's 12 pictures and 3 shape files, 2 optional coast maps, 10 files of the coast's stone, 15 of its water, 10 sky plates, 2 range strips and 2 paper maps",
+    "8 models, 7 slate maps, optional soil roughness, the plain's 12 pictures and 3 shape files, 2 optional coast maps, 10 files of the coast's stone, 15 of its water, 10 sky plates, 2 range strips and 2 paper maps beside the film's files",
   );
 });
 

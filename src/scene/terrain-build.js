@@ -4667,6 +4667,10 @@ export function settleRoots(
       });
     if (active && landed && coastShots.length && !shotList.includes(coastShots[0]) && landShots())
       tour?.prepareNext?.();
+    if (shore[1]?.film && globalThis.BabelSite?.sceneDebug)
+      globalThis.BabelSite.sceneDebug.filmRock = shore[1].film;
+    if (shore[0]?.film && globalThis.BabelSite?.sceneDebug)
+      globalThis.BabelSite.sceneDebug.filmWater = shore[0].film;
     const sun = rendering.lights?.sun;
     if (sun?.target)
       keyWorld
@@ -4735,16 +4739,38 @@ export function settleRoots(
           scan: coastRock,
         })
       : null;
+  // (The sea asks for the cliff while the list is still being made.)
+  let cliff = null;
   const shore = seaside
     ? [
-        createSea({ lib, clock: seaClock, rendering, plunge: falls?.plunge, sheet: falls?.sheet }),
-        createCliff({
+        createSea({
+          lib,
+          clock: seaClock,
+          rendering,
+          plunge: falls?.plunge,
+          sheet: falls?.sheet,
+          curtain: falls,
+          // The ground and its river, for the film's wet shore (film-plain.js).
+          land: {
+            ground,
+            geometry: terrain,
+            riverAt,
+            water: terrain.userData.riverWater,
+            tree: TREE_FOOTING,
+            foot: LANTERN_FOOT,
+            level: film(LANTERN_FOOT.x, LANTERN_FOOT.z) + PUDDLE_MIRROR.water,
+            lantern,
+            run: () => cliff?.river,
+            stoneHere: () => Boolean(cliff?.ready),
+          },
+        }),
+        (cliff = createCliff({
           lib,
           clock: seaClock,
           rendering,
           groundMaterial: material,
           drop,
-        }),
+        })),
         ...(falls ? [falls] : []),
       ]
     : [];

@@ -174,11 +174,12 @@ test("scene bundle stays under the deferred-payload budget", async () => {
   );
 });
 
-test("model and task preparation, optional effects, the lite ground's noise, October's lightning and the walk are the only lazy chunks, and Three.js ships once", async () => {
+test("model and task preparation, optional effects, the lite ground's noise, October's lightning, the walk and the film level's tree are the only lazy chunks, and Three.js ships once", async () => {
   const { entry, loaded, lazy } = await sceneScripts();
   assert.deepEqual(lazy.map((name) => name.replace(/\.[a-f0-9]{8}\.js$/, "")).sort(), [
     "scene.architecture-prepare",
     "scene.cloud-plate",
+    "scene.film-tree",
     "scene.lantern-flame",
     "scene.lightning",
     "scene.noise-map",
@@ -287,6 +288,19 @@ test("the walk is a lazy chunk under 16 kB that imports nothing, fetched only on
   );
   const kb = (await stat(path.join(scriptsDir, walkName))).size / 1024;
   assert.ok(kb < 16, `the walk is ${kb.toFixed(1)} kB; budget is 16 kB`);
+});
+
+test("the film level's tree is a small lazy chunk that imports only Three.js", async () => {
+  const { lazy } = await sceneScripts();
+  const filmName = lazy.find((name) => name.startsWith("scene.film-tree."));
+  assert.ok(filmName, "the film tree has its own hashed lazy chunk");
+  const film = await readFile(path.join(scriptsDir, filmName), "utf8");
+  // The breeze and the tone arrive as arguments (film-tree.js createFilmTree()).
+  const { static: imports, dynamic } = chunkImports(film);
+  assert.ok(imports.length <= 1 && imports.every((name) => name.includes("scene.shared.")));
+  assert.deepEqual(dynamic, []);
+  const kb = (await stat(path.join(scriptsDir, filmName))).size / 1024;
+  assert.ok(kb < 12, `the film tree's chunk is ${kb.toFixed(1)} kB; budget is 12 kB`);
 });
 
 test("the UI names exactly the scene entry's static chunks and every opening's lazy ones for modulepreload", async () => {
@@ -445,6 +459,31 @@ for (const [file, budget, owner] of [
     const app = await readFile(await findHashedScript("app"), "utf8");
     assert.equal(app.includes(opening ? url : file.slice(0, -5)), opening);
   });
+
+test("the film's files are named only in their own part's lazy chunk, behind the switch", async () => {
+  const scripts = await readdir(scriptsDir),
+    published = await readdir(path.join(distDir, "images", "film")),
+    owners = [];
+  for (const part of ["rock", "water", "tree"]) {
+    // The terrain's chunk imports the rock's and the water's, one step past what the entry itself imports.
+    const owner = scripts.filter((name) => name.startsWith(`scene.film-${part}.`)),
+      own = published.filter((name) => (/^(?:rock|water)(?=-)/.exec(name)?.[0] ?? "tree") === part);
+    assert.equal(owner.length, 1, part);
+    owners.push(...owner);
+    const text = await readFile(path.join(scriptsDir, owner[0]), "utf8");
+    assert.deepEqual(chunkImports(text).dynamic, []);
+    assert.ok(own.length > 0, part);
+    assert.deepEqual(
+      [...new Set(text.match(/(?<=\/images\/film\/)[\w.-]+/g))]
+        .filter((name) => /\.[a-f0-9]{8}\./.test(name))
+        .sort(),
+      own.sort(),
+      part,
+    );
+  }
+  for (const name of scripts.filter((name) => !owners.includes(name)))
+    assert.doesNotMatch(await readFile(path.join(scriptsDir, name), "utf8"), /images\/film/, name);
+});
 
 test("dist/images publishes fingerprinted sources only under their hashed names", async () => {
   async function files(directory, prefix = "") {

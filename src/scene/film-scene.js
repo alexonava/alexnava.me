@@ -1,3 +1,4 @@
+import { filmSwitch } from "./film-switch.js";
 import { DIRECTED_SHOTS, measureShot, measureShotSteps } from "./directed-shots.js";
 import { EARTH } from "./filmic-earth.js";
 import { MIST_PARS, MIST_UNIFORMS } from "./drifting-mist.js";
@@ -9,6 +10,7 @@ import {
   HIGHLIGHT_GLSL,
   HIGHLIGHT_UNIFORM,
   HORIZON_AIR_UNIFORM,
+  TEXT_NEAR,
 } from "./film-light.js";
 import { OPEN_SEA, RANGE_MIST } from "./hill-silhouette.js";
 import { SLATE_TEXT_GUARD } from "./mud-ground.js";
@@ -116,6 +118,7 @@ export function createFilmScene({
               MIST_UNIFORMS,
               FLASH_GROUND,
               COAST_MOOD,
+              TEXT_NEAR,
               HORIZON_AIR_UNIFORM,
               HIGHLIGHT_GLSL,
               HIGHLIGHT_UNIFORM,
@@ -135,6 +138,7 @@ export function createFilmScene({
               estatePathDistance,
               rockKeepouts,
               originalGeometry,
+              filmSwitch,
               active,
             });
             // Its own link has taken the prelinked program from Three's cache.

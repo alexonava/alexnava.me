@@ -138,6 +138,67 @@ They are made in the private archive, `Assets/Film standard 20261222/rock/coast/
 
 They are made in the private archive: the falls and the splash in `Assets/Film standard 20261222/film/falls-flow/source` from a simulated fall, the waves at the stacks in `film/water/elements/splash/site` (`pack-site.py`, then `gen.py`, which writes `SPLASH_SHEET` into [coast-splash.js](../src/scene/coast-splash.js)) from strikes simulated drop by drop, packed for the page by `water/splash-site/pack.py`, which draws each strike's late water out into falling veils, the river before the falls in `water/river-site` (`bed.py`, `light.py`, `flow.py`, `cover.py`, `pack.py`: a broken limestone bed between banks of the same slabs, the shots' sun on it, the current solved over it and the foam it makes; `slabs.py`: the plateau's square, broken by the same rule), the beach and the foam in `Assets/Film standard 20261222/film/beach/source`. Greyscale pictures are data (`NoColorSpace`); where two planes stand one above the other the page draws them into one map. A new set keeps the names and sizes, and `FORM` (falls-flow.js) and `BEACH` (coast-beach.js) restate its layout.
 
+## The film's sea stacks
+
+`images/film/`, own artwork behind `?film=rock` ([film-rock.js](../src/scene/film-rock.js)); without the switch nothing here is requested. The five stacks are cut from one sculpt of several million triangles. `hero` is the pair in the middle of The broken coast and the block at its foot, `side` the other three and the small block before it.
+
+| File                       |   Bytes | Size             |
+| -------------------------- | ------: | ---------------- |
+| `rock-hero.bin`            | 501,419 | 57,487 triangles |
+| `rock-side.bin`            | 385,722 | 45,716 triangles |
+| `rock-hero-coast.webp`     | 947,964 | 2048, grey       |
+| `rock-hero-coast-hue.webp` | 123,712 | 1024             |
+| `rock-hero-day.webp`       | 908,156 | 2048, grey       |
+| `rock-hero-day-hue.webp`   |  66,538 | 1024             |
+| `rock-side-coast.webp`     | 909,872 | 2048, grey       |
+| `rock-side-coast-hue.webp` | 120,288 | 1024             |
+| `rock-side-day.webp`       | 831,282 | 2048, grey       |
+| `rock-side-day-hue.webp`   |  69,896 | 1024             |
+| `rock-shore.webp`          |  55,868 | 1024×768         |
+
+Together 4,920,717 bytes, fetched once the opening is over (`afterOpening()`, [film-switch.js](../src/scene/film-switch.js)) and on the high tier alone (`filmFits()`). Half-size copies of the pictures exist only in the private archive (`film/rock/out` and `film/rock/foot10/out`), since no visitor would fetch them.
+
+A `.bin` holds one mesh: a 40-byte header (`CRK1`, points, faces, unpacked bytes, the box's two corners as floats), then one raw deflate stream of byte planes: triangle indices counted back from the highest used so far, then x, y, z, u and v as 16-bit differences.
+
+A light map stores the light leaving the full sculpt toward the lens, path-traced in Blender, not a surface colour: the page lights this stone with nothing else. It is two pictures. The grey one holds how much light: a stored value s is linear light 0.15·s²/(1−s²) (`FILM_ROCK.knee`), kept in one channel. The `-hue` one, half its size, holds the square root of the light's colour over its strongest channel; the shader takes only its proportions. Apart they keep a crest one pixel wide in the sun its true colour, where one lossy colour picture halved the colour's detail and drew false red and green rims. `coast` is The broken coast's sun and `day` the 14° sun of The falls and Over the fault, there the bake of the sky alone and the bake of the sun alone, each with its own gain, added. A change to either shot's sun or camera, or to the sculpt, needs a new bake.
+
+On the card each stone has three maps, made from its four pictures by [film-pack.js](../src/scene/film-pack.js): both greys as the two channels of one map, and each hue as green and blue over red, all block-compressed (`RED_GREEN_RGTC2_Format`, one byte a texel) with their smaller copies, or plain two-channel maps on a card without `EXT_texture_compression_rgtc`. On high that is 16 MiB for both stones with 3 MiB for the shore, where the pictures as they come would take 45.7. Once the stacks stand, the coast's own stone sheets are packed the same way, 24 MiB to 9, for the cliff still needs them.
+
+`rock-shore.webp` is the distance from the stone's waterline with the sea half a foot under its mean (red), at it (green) and half a foot over (blue), for the torn foam and the dark water where the two meet (`FILM_SHORE`, `filmLapGlsl()` in [ocean.js](../src/scene/ocean.js)). It is lossless.
+
+## The film's water
+
+`images/film/`, own artwork behind `?film=water` ([film-water.js](../src/scene/film-water.js)); without the switch nothing here is requested. One channel each and linear data unless named otherwise; two planes stand one above the other.
+
+| File                      |   Bytes | Size      | Tier | Holds                                                                                       |
+| ------------------------- | ------: | --------- | ---- | ------------------------------------------------------------------------------------------- |
+| `water-level.webp`        | 135,496 | 1872×1536 | high | The bay's water level: 96 moments, a quarter of a second apart                              |
+| `water-inshore.webp`      | 100,142 | 1872×1536 | high | How fast it runs in toward the cliff                                                        |
+| `water-along.webp`        | 104,968 | 1872×1536 | high | How fast it runs along the cliff                                                            |
+| `water-floor.webp`        |   5,144 | 312×384   | high | The bed, for depth and for where the water meets rock                                       |
+| `water-froth.webp`        | 130,288 | 2048×768  | high | The rolling front's froth, tiling, at four ages: thickness, the sun on it, height           |
+| `water-crest.webp`        |  32,266 | 512×768   | high | That froth close to, tiling: the sun on its torn lumps, and how much sky its hollows see    |
+| `water-fronts.webp`       |  83,090 | 624×1664  | high | Where each breaking front rolls: how far behind its lip, how long ago it broke              |
+| `water-foam.webp`         |  83,124 | 512×1024  | high | White water, tiling, two planes: which of it whitens first, and its height                  |
+| `water-plain.webp`        | 164,920 | 512×2048  | high | Four tiles, one above another: sand, where water lies first, stones, which stone            |
+| `water-beach.bin`         |  14,556 | deflated  | high | The beach's heights, a quarter of a unit apart, deflated (`readBeach()`)                    |
+| `water-beach-sand.webp`   |  22,060 | 1024×1024 | high | The dry sand's colour (RGB, sRGB)                                                           |
+| `water-beach-ground.webp` |  43,172 | 1024×1024 | high | Its relief, and where stones lie                                                            |
+| `water-beach-lay.webp`    |   5,762 | 256×256   | high | How thick pebbles and shell grit lie                                                        |
+| `water-beach-grit.webp`   |  86,282 | 512×1024  | high | Pebbles, tiling, two planes: height, and a number for each stone                            |
+| `water-beach-grain.webp`  |  44,306 | 256×512   | high | Sand, tiling, two planes: grain and speckle                                                 |
+| `water-bay-sand.webp`     |   2,510 | 156×192   | high | How far the beach's sand runs out over the bay's stone                                      |
+| `water-beach-wash.webp`   |  97,738 | 1152×1536 | high | The run-up on the beach, 96 moments, two planes: depth, white water                         |
+| `water-beach-dry.webp`    |  13,576 | 576×384   | high | Seconds since each place was last wet, 24 moments                                           |
+| `water-falls.webp`        | 381,064 | 2304×2048 | high | The falls' water at six ages of its fall, two planes: cover and light, a 5.12-second loop   |
+| `water-splash.webp`       |  32,386 | 1024×1024 | high | Water thrown up where they land, 32 moments, two planes: cover and light                    |
+| `water-burst.webp`        | 239,992 | 1536×2470 | high | Three strikes on stone in pictures: how much light the water stops; its motion, sun and sky |
+| `water-drain.webp`        |  59,882 | 1248×1248 | high | What runs off the stacks afterwards: how much, how wet, when it comes, for how long         |
+| `water-river.webp`        | 129,784 | 1152×2048 | high | The river's last run: bed, its sun, height, standing waves, white water, time to the lip    |
+| `water-river-foam.webp`   |  61,610 | 256×1024  | high | The river's white water, tiling, two planes: which of it whitens first, and its light       |
+
+Together 2,074,118 bytes, fetched on the high tier alone after the reveal. The bay's five maps and the beach's run-up and drying come from one run of a shallow-water solver over the page's own bay, stacks and beach (`BAY`: 192 by 156 units, a 24-second loop fed by `SWELL`; `BEACH`: 48 units square, on the same clock): a change to the cliffs, the stacks, the beach or the swell needs a new run. The falls' pictures belong to the measured shape in [film-falls-form.js](../src/scene/film-falls-form.js), which one script writes with them. The wind's waves are not files: the card sums them each frame (`WIND`). The strikes on the rocks were simulated drop by drop, lit by the coast's own sun and drawn from its lens ([film-splash.js](../src/scene/film-splash.js); [film-splash-sheet.js](../src/scene/film-splash-sheet.js) says where each picture lies); the card adds the loose drops itself ([film-drops.js](../src/scene/film-drops.js)). The broken stone beside the falls is the film rock's own `rock-side.bin` set down again, small (`lipBlocks()` in [film-falls.js](../src/scene/film-falls.js)), so it needs `film=rock` too and downloads nothing. The river's picture belongs to its course and lip as they stand ([film-river.js](../src/scene/film-river.js)). Maps of two planes become two-channel mipmapped maps on the card once, and `water-beach-ground.webp`, `-grain` and `-grit` keep their slopes and the lost slopes' spread beside the height (`BEACH.sloped`), `water-plain.webp` two 512px ones, a slope, a height and a rank each ([film-plain.js](../src/scene/film-plain.js) `plainTiles()`).
+
 ## The sky's plates
 
 `images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` is lit by the sun The watch shows, `moon` from the shared key's direction (the code keeps the night's name) for every shot without a sun of its own, and `close-up`, `root-and-lantern` and `broken-coast` by each shot's own sun. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.
@@ -185,6 +246,43 @@ Each strip covers azimuths 117° to 361.4° (measured from +x toward +z) and alt
 The strip is requested once, straight after the reveal, through the sky plates' own loader ([cloud-plate.js](../src/scene/cloud-plate.js) `loadCloudPlateTexture`) with the limits above and an 8 s deadline. It never holds the opening. It lands whole on a tour cut or in a still picture and fades in over 1.8 s anywhere else; until then, and if it fails, clean sky stands there. The haze in the picture was made against the evening's sky at the horizon; the shader turns it seven tenths of the way (`RANGES.tint`) to the sky the page draws at each pixel, on every tier, so the land never reads more orange than the air about it on a phone.
 
 To swap a strip, replace its file under the same name. If its size, arc or packing changes, change `RANGES` with it, and rewrite `test/support/ranges-skyline.json` (each file's SHA-256, its columns and its skyline), which the framing tests project; `test/hill-silhouette.test.mjs` fails while the record and the files differ.
+
+## Film tree
+
+`images/film/`, the film level's tree: requested only with `?film=tree` (or `all`) in the address, by the film's one rule ([film-switch.js](../src/scene/film-switch.js), [film-tree.js](../src/scene/film-tree.js)). Every file is fingerprinted by the build.
+
+| File               |     Bytes | Holds                                                                                 |
+| ------------------ | --------: | ------------------------------------------------------------------------------------- |
+| `tree.bin`         |   922,381 | the mesh: 110,264 points, 139,880 triangles                                           |
+| `close-c.webp`     |   239,556 | Close-up: baked colour, 2048×2048                                                     |
+| `close-d.webp`     |    60,080 | Close-up: the still, colour, 1560×1160                                                |
+| `close-s.webp`     |   601,304 | Close-up: the still, brightness, 3120×2320                                            |
+| `close-y.webp`     | 1,603,994 | Close-up: baked brightness, 4096×4096                                                 |
+| `portrait-c.webp`  |   188,266 | Portrait: baked colour, 1536×1536                                                     |
+| `portrait-d.webp`  |    27,834 | Portrait: the still, colour, 852×772                                                  |
+| `portrait-s.webp`  |   245,524 | Portrait: the still, brightness, 1704×1545                                            |
+| `portrait-y.webp`  |   907,980 | Portrait: baked brightness, 3072×3072                                                 |
+| `root-c.webp`      |   121,284 | Root and lantern: baked colour, 1536×1536                                             |
+| `root-d.webp`      |    48,206 | Root and lantern: the still, colour, 1385×965                                         |
+| `root-f.webp`      |    53,392 | Root and lantern: baked, the flame's light, 1024×1024                                 |
+| `root-g.webp`      |    37,002 | Root and lantern: the still, the flame's light, 1385×965                              |
+| `root-s.webp`      |   514,648 | Root and lantern: the still, brightness, 2770×1930                                    |
+| `root-y.webp`      |   814,044 | Root and lantern: baked brightness, 3072×3072                                         |
+| `tree-mirror.webp` |    94,394 | what the wet plain mirrors in Portrait, Lantern study and Root and lantern, 1024×1024 |
+| `study-c.webp`     |   100,108 | Lantern study: baked colour, 1536×1536                                                |
+| `study-d.webp`     |    82,562 | Lantern study: the still, colour, 2250×815                                            |
+| `study-f.webp`     |    38,294 | Lantern study: baked, the flame's light, 1024×1024                                    |
+| `study-g.webp`     |    66,940 | Lantern study: the still, the flame's light, 2250×815                                 |
+| `study-s.webp`     |   727,502 | Lantern study: the still, brightness, 4500×1630                                       |
+| `study-y.webp`     |   501,380 | Lantern study: baked brightness, 3072×3072                                            |
+
+- **The file.** `FT02`, the point, triangle and shot counts (uint32), then one raw-deflated run of byte planes: x, y, z (int16, 32767 for the master's 27.709 height), u and v (uint16, from the top), each the zigzagged difference from the point before, low bytes then high; one byte a point for each of the four shots (`FILM_TREE_SHOTS`, film-switch.js), how far it shows that shot's still; then each corner as the zigzag of (next unseen point − corner) in three planes. `decodeFilmTree()` refuses anything else.
+- **The still.** `NAME-s.webp` is the shot's wood itself, path-traced from the full sculpt (12.6 million points) through the shot's own lens at the middle of its move, two pixels to a 1920-wide screen's one (Portrait three): the square root of its brightness over `top`; `NAME-d.webp`, half the size, holds its red and blue shares between `red` and `blue`. `lens` is the way from a place on the wood, in tree heights, to the picture. What the page's film passes blur is put back into it beforehand, so the page shows the still's own contrast.
+- **The baked light.** `NAME-y.webp` and `NAME-c.webp` hold the same light on the same scale laid on the mesh, only for wood the still's lens could not see; the rest is left plain and costs little. `NAME-g.webp` and `NAME-f.webp`, where a shot has them, are the flame's light alone, in the still and on the mesh, in the colour `flame`. `FILM_TREE_PICTURES` holds the numbers, printed by the script that makes the files.
+- **Cost.** At most 9 MB in all (`FILM_TREE.budget`, held by [film-tree.test.mjs](../test/film-tree.test.mjs)) and about 141 MiB of maps on the graphics card with their smaller copies; the page tree's 44 MiB leave it once all four shots stand.
+- **The mirror.** `tree-mirror.webp` is the plain's own mirror sheet (`plain-mirror.webp`, same planes, same scale) with this tree in place of the page's: each shot's tree drawn from its lens mirrored in the water. `film/tree/source/round14` holds the steps: `bake-mirror.mjs` (draws it in a built page), then `pack-mirror.py`.
+- **The thin branches.** In Close-up the wood under about 0.6 units through is darkened to the target's brown and the big right bough keeps more of its own detail (`round14`: `thick.py`, `mkthin.py`, which makes `pictures3.py` from round 13's `pictures2.py`).
+- **Remaking them.** `film/tree/source/round12` and `round13` (kept with the full mesh outside this repository) hold the steps: `hybrid3.py` (the sculpt: two of them, the approved bark kept only where it is finished, so each crown limb is one wood; `knob.py` then gives the Close-up's upper knob its finished approved bark back), `low.sh` and `atlas.sh` (cut, charts, atlas; `low3.py` moves a finished cut to a corrected sculpt), `weights.py` and `stump.py` (what the still covers), `still.sh` and `bakes2.sh` (the light, in Blender on the processor), then `build2.sh` or, for the two crown shots alone, `chain5.sh` and `pics5.sh` (pictures, this folder and `FILM_TREE_PICTURES`). It needs about three hours and keeps what is done, so it can be stopped and started again.
 
 ## The opening's paper
 

@@ -745,6 +745,37 @@ test("the far plain gives way to the sea over the fault's own bearing, off until
     "./coast-detail.js",
     "./coast-stand-in.js",
   ]);
+  assert.deepEqual(imports("src/scene/film-switch.js"), []);
+  assert.deepEqual(imports("src/scene/film-rock.js"), ["three", "./film-pack.js"]);
+  assert.deepEqual(imports("src/scene/film-pack.js"), ["three"]);
+  assert.deepEqual(imports("src/scene/film-water.js"), [
+    "three",
+    "./film-river.js",
+    "./film-plain.js",
+    "./film-beach.js",
+    "./film-froth.js",
+    "./film-splash.js",
+    "./film-drops.js",
+    "./film-falls.js",
+  ]);
+  assert.deepEqual(imports("src/scene/film-drops.js"), ["three", "./film-plain.js"]);
+  assert.deepEqual(imports("src/scene/film-splash.js"), [
+    "three",
+    "./film-drops.js",
+    "./film-plain.js",
+    "./film-splash-sheet.js",
+  ]);
+  assert.deepEqual(imports("src/scene/film-splash-sheet.js"), []);
+  assert.deepEqual(imports("src/scene/film-froth.js"), ["./film-plain.js"]);
+  assert.deepEqual(imports("src/scene/film-river.js"), []);
+  assert.deepEqual(imports("src/scene/film-beach.js"), ["three", "./film-plain.js"]);
+  assert.deepEqual(imports("src/scene/film-falls.js"), [
+    "three",
+    "./film-falls-form.js",
+    "./film-plain.js",
+  ]);
+  assert.deepEqual(imports("src/scene/film-falls-form.js"), []);
+  assert.deepEqual(imports("src/scene/film-plain.js"), ["three", "./film-river.js"]);
   assert.deepEqual(imports("src/scene/coast-detail.js"), ["three"]);
 });
 

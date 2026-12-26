@@ -183,6 +183,10 @@ export const LANTERN_MOOD = { value: 1 };
 // Only the fault's three studies refine the shore response. The protected
 // lantern opening, other tree views and walk keep the established path at zero.
 export const COAST_MOOD = { value: 0 };
+// Where the film's own water has landed (film-water.js) its coast shots end the text's long shade
+// (postprocess.js TEXT_KNEE.reach) at its near reach (1; 0: elsewhere): white water beside the
+// words may be white, behind them it is held as everything is.
+export const TEXT_NEAR = { value: 0 };
 
 // The calendar months (1-12) the lightning comes in (lightning.js LIGHTNING.months): index.js
 // fetches that chunk in no other.
