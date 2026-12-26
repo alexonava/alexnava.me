@@ -12,7 +12,6 @@ import {
   MeshBasicMaterial,
   OneFactor,
   PerspectiveCamera,
-  Points,
   SrcAlphaFactor,
   ZeroFactor,
 } from "three";
@@ -27,7 +26,7 @@ import {
 import { RANGE_MIST, RANGE_MIST_SHAPE, TERRAIN_EDGE } from "../src/scene/hill-silhouette.js";
 import { foothillHeight } from "../src/scene/terrain-build.js";
 import { createSlateContacts, TERRAIN_BASE } from "../src/scene/mud-ground.js";
-import { MIST_KEEP, MIST_PARS, MIST_UNIFORMS, mistOn } from "../src/scene/drifting-mist.js";
+import { MIST_AIR, MIST_PARS, MIST_UNIFORMS, mistOn } from "../src/scene/drifting-mist.js";
 import { coastDistance } from "../src/scene/ocean.js";
 import { flat, source } from "./support/code.mjs";
 
@@ -155,12 +154,15 @@ test("far fires draw in front of the ranges and behind every nearer surface", ()
   assert.match(material.vertexShader, /min\(1\.,320\.0\/length\(e\)\)/);
 });
 
-test("the fires are one depth-tested Points draw of added light that keeps the depth layer, no light and no texture", () => {
+test("the fires are one depth-tested draw of added light that keeps the depth layer, no light and no texture", () => {
   const parent = new Group(),
     fires = createFarFires({ parent, profile: { tier: "high" } });
   assert.equal(parent.children.length, 1);
   const points = parent.children[0];
-  assert.ok(points instanceof Points);
+  // Squares, never GL points: Windows builds a point's geometry shader inside its first draw,
+  // which held the first frame that showed the fires for over 200 ms.
+  assert.ok(points instanceof Mesh && !points.isPoints);
+  assert.doesNotMatch(points.material.vertexShader + points.material.fragmentShader, /gl_Point/);
   assert.equal(points.name, "far-fires");
   let lights = 0;
   parent.traverse((object) => (lights += object.isLight ? 1 : 0));
@@ -206,13 +208,13 @@ test("the fires' cores stay under the bloom's threshold, and the air reddens and
   // Core and halo at the flicker's crest reach at most `peak`, and with the air
   // behind them at most `edge`, under the threshold: over the measured air the
   // ceiling is `peak` itself (edge - peak is that air), and where a lit bank of
-  // the drifting mist lifts the air further (mistOver over the plain's own air), or the
+  // the drifting mist lifts the air further (over the plain's own air), or the
   // ranges' feet stand behind it (`land`, from eye level up), the ceiling drops with it.
   assert.ok(peak + MEASURED_AIR < 0.9 && edge < 0.9);
   assert.ok(edge - peak >= MEASURED_AIR - 1e-9 && air < MEASURED_AIR && land > MEASURED_AIR);
   assert.match(
     vertexShader,
-    /float peak=dot\(vCore\+vHalo,vec3\(\.2126,\.7152,\.0722\)\)\*1\.22;\s*vec3 behind=vec3\(mix\(0\.2,0\.45,smoothstep\(-\.01,0\.,slope\)\)\);\s*float room=min\(0\.55,0\.85-dot\(mistOver\(behind,cameraPosition\+e\),vec3\(\.2126,\.7152,\.0722\)\)\);\s*float cap=min\(1\.,max\(room,0\.\)\/max\(peak,1e-4\)\)\*f\*veil;\s*vCore\*=cap;\s*vHalo\*=cap;/,
+    /float peak=dot\(vCore\+vHalo,vec3\(\.2126,\.7152,\.0722\)\)\*1\.22;\s*vec3 behind=vec3\(mix\(0\.2,0\.45,smoothstep\(-\.01,0\.,slope\)\)\);\s*float room=min\(0\.55,0\.85-dot\(behind\*air\.a\+air\.rgb,vec3\(\.2126,\.7152,\.0722\)\)\);\s*float cap=min\(1\.,max\(room,0\.\)\/max\(peak,1e-4\)\)\*f\*veil;\s*vCore\*=cap;\s*vHalo\*=cap;/,
   );
   // The owner's brighter pick (2026-10-09): bigger, hotter cores and halos.
   assert.deepEqual([FAR_FIRES.light.core, FAR_FIRES.light.halo, peak], [3.8, 0.6, 0.55]);
@@ -244,17 +246,28 @@ test("the drifting mist veils each fire as it veils the plain there, through its
   assert.ok(mistOn);
   const fires = createFarFires({ parent: new Group() }),
     { vertexShader } = fires.root.material;
-  // The mist's own functions (drifting-mist.js), not a copy: mistKeep reads what
-  // mistOver keeps of any colour at the fire, so it marches the same banks.
-  assert.ok(vertexShader.includes(MIST_PARS + MIST_KEEP));
+  // The mist's own march (drifting-mist.js), not a copy of it: the same text, giving what it adds
+  // and keeps apart, so it marches the same banks.
+  assert.ok(vertexShader.includes(MIST_PARS + MIST_AIR));
+  const body = (text, from, to) => text.split(from)[1].split(to)[0],
+    soft = /vec3 mistOver\(vec3 c,vec3 world\)\{return mistMarch\(c,world,(.+)\);\}/.exec(
+      MIST_PARS,
+    )[1],
+    march = body(MIST_PARS, "vec3 mistMarch(vec3 c,vec3 world,float soft){", "return mix("),
+    veil = /return mix\(c,c\*keep\+glow,([\d.]+)\);\}/.exec(MIST_PARS)[1];
+  assert.ok(march.split("return c;").length > 3 && march.includes("for(int i=0;i<4;i++)"));
   assert.equal(
-    MIST_KEEP,
-    "float mistKeep(vec3 world){return mistOver(vec3(1.),world).g-mistOver(vec3(0.),world).g;}",
+    MIST_AIR,
+    `vec4 mistAir(vec3 world){float soft=${soft};${march.replaceAll("return c;", "return vec4(0.,0.,0.,1.);")}return vec4(glow,keep-1.)*${veil}+vec4(0.,0.,0.,1.);}`,
   );
+  // Marched once: the program with three marches held a first visit's frame while it was built.
+  const main = vertexShader.split("void main(){")[1];
+  assert.equal(main.split("mistAir(").length, 2);
+  assert.doesNotMatch(main, /mist(Over|March)\(/);
   // Half its depth (haze.drift): a bank still dims a fire inside it, by up to 30%,
   // while the far plain's standing mist leaves the owner's brighter fires bright.
   assert.equal(FAR_FIRES.haze.drift, 0.5);
-  assert.ok(vertexShader.includes("float veil=mix(1.,mistKeep(cameraPosition+e),0.5);"));
+  assert.ok(vertexShader.includes("float veil=mix(1.,air.a,0.5);"));
   // At the fire's eased reach (where it stands against the ranges), on its core,
   // halo and the settlement's glow alike.
   assert.ok(vertexShader.includes("*keep*veil;"));
@@ -294,11 +307,11 @@ test("the fires breathe on the scene clock and hold for pauses and reduced motio
 test("balanced draws fewer fires, with no pools and a smaller halo", () => {
   const fires = createFarFires({ parent: new Group(), profile: { tier: "balanced" } }),
     { geometry } = fires.root;
-  assert.equal(geometry.drawRange.count, farFireCount(fires.fires, "balanced"));
+  assert.equal(geometry.instanceCount, farFireCount(fires.fires, "balanced"));
   assert.equal(fires.uniforms.uPool.value, 0);
   assert.equal(fires.uniforms.uHalo.value, FAR_FIRES.balanced.halo);
   fires.applyQuality({ tier: "high" }, { pixelRatio: 1.5 });
-  assert.equal(geometry.drawRange.count, fires.fires.length);
+  assert.equal(geometry.instanceCount, fires.fires.length);
   assert.equal(fires.uniforms.uPool.value, FAR_FIRES.light.pool);
   assert.equal(fires.uniforms.uPixelRatio.value, 1.5);
   fires.resize({ height: 900 });
