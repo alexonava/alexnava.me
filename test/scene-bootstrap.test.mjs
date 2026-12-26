@@ -162,7 +162,7 @@ test("models and maps keep the startup tier, and quality samples only revealed f
   // at the reveal), stands in for a step queued on the outgoing shot.
   assert.match(
     index,
-    /if \(canvasShown && shotKey !== enteredShot && \(transition\.cut \|\| enteredShot === null\)\) \{ enteredShot = shotKey; shotProfile = shotLevels\.enter\(shotKey, \{ nowMs, profile: state\.profile \}\); \} const adaptiveProfile = shotProfile \?\? queuedProfile; if \(adaptiveProfile\) applyActiveQualityProfile\(adaptiveProfile, "adaptive"\);/,
+    /if \(canvasShown && shotKey !== enteredShot && \(transition\.cut \|\| enteredShot === null\)\) \{ enteredShot = shotKey; shotProfile = shotLevels\.enter\(shotKey, \{ nowMs, profile: state\.profile \}\); \} const adaptiveProfile = shotProfile \?\? queuedProfile; if \(adaptiveProfile\) applyActiveQualityProfile\(adaptiveProfile, "adaptive", transition\.cut\); else if \(ratioDue\) \{/,
   );
   assert.match(index, /if \(transition\.capture\) qualityState\.skipSamples\?\.\(3\);/);
 });
@@ -403,13 +403,13 @@ test("the tour fits its next shot in idle slices and refits after a resize, a fo
   assert.match(request, /loadPreparationTasks\(\)\s*\.then\(/);
   assert.match(
     request,
-    /queueTourShot\(cinematic, subject, angle, \(\) => runtimeDisposed \? null : \[viewport\.width, viewport\.height, cameraTour\?\.transition \?\? TOUR_IDLE\]\)/,
+    /queueTourShot\(cinematic, subject, angle, \(\) => runtimeDisposed \? null : \[viewport\.width, viewport\.height, cameraTour\?\.transition \?\? TOUR_IDLE, tourCutIn\]\)/,
   );
   assert.match(request, /\.catch\(\(\) => \{\}\);/);
   // Idle work retains its timer fallback on browsers without requestIdleCallback.
   assert.match(
     preparation,
-    /host\.requestIdleCallback \? host\.requestIdleCallback\(task, \{ timeout: 1500 \}\) : host\.setTimeout\(task, 50\);/,
+    /if \(!host\.requestIdleCallback\) return host\.setTimeout\(step, 50\);/,
   );
   // One chain at a time, on the latest request; a slot that lands on a
   // hidden page, capture or crossfade waits for the next one.
@@ -419,11 +419,11 @@ test("the tour fits its next shot in idle slices and refits after a resize, a fo
   );
   assert.match(
     preparation,
-    /const current = job\.frame\(\); if \(!current\) \{ tourPreparations\.delete\(camera\); return; \}/,
+    /const current = job\.frame\(\); tourPreparations\.delete\(camera\); if \(!current\) return;/,
   );
   assert.match(
     preparation,
-    /host\.document\?\.hidden \|\| transition\.capture \|\| transition\.progress < 1 \|\| camera\.prepare\(\.\.\.job\.shot, width, height, createCameraPreparation\) === "pending"\) idle\(step\); else tourPreparations\.delete\(camera\);/,
+    /host\.document\?\.hidden \|\| transition\.capture \|\| transition\.progress < 1 \|\| \(slice\(\) === "pending" && \(!\(cutIn < 1\) \|\| slice\(\) === "pending"\)\)\) \{ tourPreparations\.set\(camera, job\); soon\(\); \}/,
   );
   assert.match(index, /createCameraTour\(\{[^}]*prepare: prepareTourShot \}\)/);
   assert.match(
@@ -603,4 +603,67 @@ test("the film's environment, the ground's text guard and the flame's bloom are 
     index,
     /qualityDebug\.environment = \{ status, ms: Math\.round\(ms \* 10\) \/ 10 \};/,
   );
+});
+
+test("a cut's quality step leaves the canvas its size for that frame and takes the new one in the next", () => {
+  // index.js's own lines, run over a registry that only notes what it is told.
+  const apply = between("let ratioDue = 0;", "const sceneRoot = new Group();"),
+    land = between("if (adaptiveProfile) applyActiveQualityProfile(", "lanternMount.take("),
+    calls = [],
+    debug = [];
+  let canvas = 1.25;
+  const set = (ratio) => {
+      if (ratio !== canvas) calls.push(["size", ratio]);
+      canvas = ratio;
+    },
+    scene = new Function(
+      ...["state", "window", "qualityState", "renderer", "subsystemRegistry", "assetTier"],
+      ...["updateSceneDebug", "canvasShown", "retireOpening"],
+      `${apply}; return { apply: applyActiveQualityProfile, frame(adaptiveProfile, transition) { ${land} } };`,
+    )(
+      { profile: { name: "first" } },
+      { devicePixelRatio: 2 },
+      { resolveDprCap: (profile) => profile.cap },
+      { getPixelRatio: () => canvas },
+      {
+        applyQuality(profile, { pixelRatio }) {
+          calls.push(["profile", profile.name]);
+          set(pixelRatio);
+        },
+        setPixelRatio: set,
+      },
+      "high",
+      ({ pixelRatio }) => debug.push(pixelRatio),
+      true,
+      () => {},
+    ),
+    cut = { cut: true },
+    after = { cut: false },
+    taken = () => calls.splice(0);
+  scene.frame({ name: "a", cap: 1 }, cut);
+  assert.deepEqual(taken(), [["profile", "a"]], "its lights and samples on the cut, not its size");
+  scene.frame(null, after);
+  assert.deepEqual(taken(), [["size", 1]], "the size alone a frame later");
+  scene.frame(null, after);
+  assert.deepEqual(taken(), [], "once");
+  assert.deepEqual(debug.splice(0), [1.25, 1], "a check reads the size the canvas has");
+  // A cut that changes no size owes nothing.
+  scene.frame({ name: "b", cap: 1 }, cut);
+  scene.frame(null, after);
+  assert.deepEqual(taken(), [["profile", "b"]]);
+  // Off a cut (tour=0) both at once, as a resize does, which also settles a size still due.
+  scene.frame({ name: "c", cap: 0.85 }, after);
+  assert.deepEqual(taken(), [
+    ["profile", "c"],
+    ["size", 0.85],
+  ]);
+  scene.frame({ name: "d", cap: 1.25 }, cut);
+  scene.apply({ name: "d", cap: 1.25 }, "resize");
+  assert.deepEqual(taken(), [
+    ["profile", "d"],
+    ["profile", "d"],
+    ["size", 1.25],
+  ]);
+  scene.frame(null, after);
+  assert.deepEqual(taken(), []);
 });

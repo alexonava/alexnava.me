@@ -265,12 +265,21 @@ ${MIST_GROUND}
 `
   : "";
 
-// The share of a light at `world` that comes through the mist to the lens (the far
-// fires, far-fires.js): what mistOver keeps of any colour there, read off mistOver
-// itself, so it marches the same banks through the same density. After MIST_PARS.
-export const MIST_KEEP = mistOn
-  ? "float mistKeep(vec3 world){return mistOver(vec3(1.),world).g-mistOver(vec3(0.),world).g;}"
-  : "float mistKeep(vec3 world){return 1.;}";
+// What the mist does to any light at `world` on its way to the lens (the far fires,
+// far-fires.js): what it adds (rgb) and the share it keeps (a), so that mistOver(c, world) is
+// c * a + rgb. It is mistMarch()'s own text, marched once: a vertex shader that held the march
+// three times over held a first visit's frame while the driver built it. After MIST_PARS.
+const MARCH = "vec3 mistMarch(vec3 c,vec3 world,float soft){",
+  MARCHED = `return mix(c,c*keep+glow,${g(M.veil)});}`;
+export const MIST_AIR = mistOn
+  ? `vec4 mistAir(vec3 world){float soft=${MIST_SOFT};${MIST_PARS.slice(
+      MIST_PARS.indexOf(MARCH) + MARCH.length,
+      MIST_PARS.indexOf(MARCHED),
+    ).replaceAll(
+      "return c;",
+      "return vec4(0.,0.,0.,1.);",
+    )}return vec4(glow,keep-1.)*${g(M.veil)}+vec4(0.,0.,0.,1.);}`
+  : "vec4 mistAir(vec3 world){return vec4(0.,0.,0.,1.);}";
 
 // The ranges ride on the camera (hill-silhouette.js): their mist is gathered along
 // their view ray `dir` out to MIST_DRIFT.ranges, or to the plain where it meets it,

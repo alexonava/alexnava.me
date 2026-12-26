@@ -109,6 +109,8 @@ export function createNightEnvironment(
     shell = shellOpacity,
     capture = null,
     target = null,
+    filter = null,
+    clear = null,
     status = "none",
     ms = 0,
     linking = null,
@@ -305,11 +307,15 @@ export function createNightEnvironment(
       await nextTask();
       if (!current(ticket)) return null;
       consumed = true;
+      // Held from here on: each capture makes and frees a material of its own for the cube's
+      // background, and without another holding its program it would link inside every cut.
+      dropClear();
+      clear = background;
       return attempt(prefilter);
     } finally {
       const free = () => {
         probe?.dispose();
-        background?.dispose();
+        if (background !== clear) background?.dispose();
         if (!consumed) prefilter?.dispose();
       };
       // A compileAsync-only adapter can still be polling these materials.
@@ -321,16 +327,32 @@ export function createNightEnvironment(
   function draw(prepared = null) {
     const start = globalThis.performance?.now?.() ?? 0;
     const { scene } = captureScene(),
-      prefilter = prepared ?? createGenerator();
+      prefilter = prepared ?? filter ?? createGenerator();
+    if (prefilter !== filter) dropFilter();
     try {
       const next = prefilter.fromScene(scene, 0, 0.1, 100);
       target?.dispose();
       target = next;
+      // The generator stays for the next cut's draw: its blur program would otherwise link
+      // again inside each one, which a first visit's driver takes over 20 ms for. Its working
+      // target (6 MB) is freed; Three allocates it again on its next use.
+      if (prefilter._pingPongRenderTarget) {
+        prefilter._pingPongRenderTarget.dispose();
+        filter = prefilter;
+      }
     } finally {
-      prefilter.dispose();
+      if (prefilter !== filter) prefilter.dispose();
     }
     status = "ready";
     ms = (globalThis.performance?.now?.() ?? 0) - start;
+  }
+  function dropFilter() {
+    filter?.dispose();
+    filter = null;
+  }
+  function dropClear() {
+    clear?.dispose();
+    clear = null;
   }
   function attempt(prepared = null) {
     if (disposed || contextLost()) {
@@ -341,6 +363,7 @@ export function createNightEnvironment(
       draw(prepared);
     } catch {
       status = "failed";
+      dropFilter();
       target?.dispose();
       target = null;
     }
@@ -400,6 +423,8 @@ export function createNightEnvironment(
       generation += 1;
       cancelPreparation();
       preparing = null;
+      dropFilter();
+      dropClear();
       target?.dispose();
       target = null;
       release();
@@ -415,6 +440,8 @@ export function createNightEnvironment(
       disposed = true;
       generation += 1;
       cancelPreparation();
+      dropFilter();
+      dropClear();
       target?.dispose();
       target = null;
       release();

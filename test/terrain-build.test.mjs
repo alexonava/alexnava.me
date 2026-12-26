@@ -86,6 +86,7 @@ import {
   POOL_FIELD,
   PUDDLE_MIRROR,
   LINK_WAIT_MS,
+  driverWait,
   prelinkSlateGround,
   PUDDLE_ZONES,
   reliefNoise,
@@ -1894,6 +1895,8 @@ test("the plain's stones and grass land together, and only on a cut", async () =
     tour = { running: true, transition: { cut: false } };
   let invalidations = 0;
   r.terrain.userData.plainShape = { props: Promise.resolve(plainProps("-balanced")) };
+  const blades = Float32Array.from(r.tufts.mesh.geometry.attributes.position.array),
+    placeholder = (r.ground.geometry = new BoxGeometry());
   try {
     settleRoots(r.terrain, r.ground, r.rendering, r.base, () => invalidations++, tour);
     const shown = () => PLAIN_MESHES.filter((name) => r.root.getObjectByName(name)).length;
@@ -1902,8 +1905,12 @@ test("the plain's stones and grass land together, and only on a cut", async () =
     assert.equal(invalidations, 0);
     tour.transition.cut = true;
     await clock.step();
+    assert.equal(shown(), 0, "nor over the placeholder ground");
+    r.links[0].finish();
+    await clock.step(4);
+    assert.ok(r.ground.geometry === r.terrain);
     assert.equal(shown(), 2, "both in one step");
-    assert.equal(invalidations, 1, "one still frame for both");
+    assert.equal(invalidations, 2, "one still frame for the ground, one for both");
     for (const name of PLAIN_MESHES) {
       const { position, normal, color, aGrass } = r.root.getObjectByName(name).geometry.attributes;
       assert.ok(position.count > 0);
@@ -1911,7 +1918,12 @@ test("the plain's stones and grass land together, and only on a cut", async () =
         assert.equal(attribute.count, position.count);
       assert.ok(position.array.every(Number.isFinite) && normal.array.every(Number.isFinite));
     }
+    // They leave the growth's own blades undrawn, so the cut that lands the ground does not work
+    // through them for nothing: a freeze of its own on a slow processor.
+    assert.equal(r.tufts.mesh.userData.bare, true);
+    assert.ok(blades.every((v, i) => v === r.tufts.mesh.geometry.attributes.position.array[i]));
   } finally {
+    placeholder.dispose();
     r.terrain.dispose();
     r.tufts.dispose();
     r.material.dispose();
@@ -2138,6 +2150,107 @@ test("the shaded ground switches early in the canvas's fade-in, on a still frame
     else delete globalThis.getComputedStyle;
   }
 });
+
+test("a slow link's program waits for the driver's own compile before a cut may draw it", async () => {
+  assert.equal(driverWait(NaN), 0);
+  assert.equal(driverWait(300), 0, "a program the driver kept waits for nothing");
+  assert.equal(driverWait(5000), 1250);
+  assert.equal(driverWait(11000), 1000, "never past the link's own wait");
+  assert.equal(driverWait(LINK_WAIT_MS + 50), 0);
+  assert.equal(driverWait(5000, 400), 400, "nor past the tour's own wait for the ground");
+  assert.equal(driverWait(5000, -400), 0);
+  for (const [shownBefore, waits] of [
+    [0, 1250],
+    [6000, 500],
+    [6500, 0],
+    [60000, 1250],
+  ])
+    await waitsForDriver(shownBefore, waits);
+});
+
+test("a ground linked ahead of its terrain leaves the driver its time from that link's end", async () => {
+  const r = linkRig({ revealed: true }),
+    clock = frames(),
+    { now } = performance,
+    { setTimeout: timer } = globalThis,
+    held = [];
+  let at = now.call(performance);
+  performance.now = () => at;
+  performance.clearMarks("babel:reveal");
+  performance.mark("babel:reveal", { startTime: at });
+  try {
+    const early = prelinkSlateGround(r.ground, r.rendering);
+    at += 4000;
+    r.links[0].finish();
+    await clock.step();
+    // The terrain comes 200 ms later, and its own link is the kept program's.
+    at += 200;
+    settleRoots(r.terrain, r.ground, r.rendering, r.base, () => {}, {
+      running: true,
+      transition: { cut: true },
+    });
+    early.release();
+    globalThis.setTimeout = (task, ms, ...rest) =>
+      Math.abs(ms - 800) < 1 ? held.push(task) : timer(task, ms, ...rest);
+    r.links[1].finish();
+    await clock.step(3);
+    assert.equal(held.length, 1, "a quarter of the 4 s, less the 200 ms gone");
+    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3", "the cut waits");
+    held[0]();
+    await clock.step(2);
+    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3+root");
+  } finally {
+    performance.clearMarks("babel:reveal");
+    globalThis.setTimeout = timer;
+    performance.now = now;
+    r.terrain.dispose();
+    r.tufts.dispose();
+    r.material.dispose();
+    clock.restore();
+  }
+});
+
+// A link of 5 s begun `shownBefore` ms after the reveal waits `waits` ms more.
+async function waitsForDriver(shownBefore, waits) {
+  const r = linkRig({ revealed: true }),
+    clock = frames(),
+    tour = { running: true, transition: { cut: true } },
+    { now } = performance,
+    { setTimeout: timer } = globalThis,
+    held = [];
+  let at = now.call(performance);
+  // (A page younger than the reveal's age: the mark cannot lie before it.)
+  at += shownBefore;
+  performance.now = () => at;
+  performance.clearMarks("babel:reveal");
+  performance.mark("babel:reveal", { startTime: at - shownBefore });
+  try {
+    settleRoots(r.terrain, r.ground, r.rendering, r.base, () => {}, tour);
+    at += 5000;
+    globalThis.setTimeout = (task, ms, ...rest) =>
+      waits && Math.abs(ms - waits) < 1 ? held.push(task) : timer(task, ms, ...rest);
+    r.links[0].finish();
+    await clock.step(3);
+    if (!waits) {
+      assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3+root");
+      return;
+    }
+    assert.equal(held.length, 1);
+    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3", "the cut waits");
+    assert.equal(r.links.length, 1, "and nothing links again meanwhile");
+    held[0]();
+    await clock.step(2);
+    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3+root");
+  } finally {
+    performance.clearMarks("babel:reveal");
+    globalThis.setTimeout = timer;
+    performance.now = now;
+    r.terrain.dispose();
+    r.tufts.dispose();
+    r.material.dispose();
+    clock.restore();
+  }
+}
 
 test("root shader preparation retires lost generations and relinks after context restoration", async () => {
   for (const phase of ["lost", "restored between polls", "linked before restoration"]) {

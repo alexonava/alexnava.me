@@ -759,7 +759,7 @@ export function createLightning({
     },
     applyQuality(next = {}, { pixelRatio: ratio } = {}) {
       if (disposed) return false;
-      if (Number.isFinite(ratio)) pixelRatio = ratio;
+      controller.setPixelRatio(ratio);
       const nextTier = next.tier === "balanced" ? "balanced" : "high";
       if (nextTier !== tier) {
         tier = nextTier;
@@ -769,9 +769,12 @@ export function createLightning({
       }
       return true;
     },
+    setPixelRatio(ratio) {
+      if (Number.isFinite(ratio)) pixelRatio = ratio;
+    },
     resize({ width, height, pixelRatio: ratio } = {}) {
       if (disposed) return false;
-      if (Number.isFinite(ratio)) pixelRatio = ratio;
+      controller.setPixelRatio(ratio);
       if (width > 0 && height > 0) size = [width, height];
       return true;
     },

@@ -22,6 +22,7 @@ import {
 import { readBeach, TILT } from "./coast-beach.js";
 import { loadCoastImage } from "./coast-detail.js";
 import { raiseSeaWaves, seaWaveTexture } from "./sea-waves.js";
+import { idle, stage } from "./steps.js";
 
 // The coast's water: the picture of the falls and of the splash at their foot, the waves thrown up
 // by the stacks (coast-splash.js), the foam, the beach's sand and shape, and the sea's own waves (raised in script). None of it is part of the
@@ -98,10 +99,15 @@ if(scale.x<0.){ivec2 a=p+ivec2(0,plan.z),h=ivec2(0,plan.y);o=vec4(texelFetch(til
 o=vec4(texelFetch(tile,p,0).r,plan.z>0?texelFetch(tile,p+ivec2(0,plan.z),0).r:0.,0.,1.);
 if(scale.x>0.){vec2 d=vec2(at(p+ivec2(1,0))-at(p-ivec2(1,0)),at(p+ivec2(0,1))-at(p-ivec2(0,1)))*vec2(plan.xy)*.5;o.ba=clamp((128.+127.*d/scale.x)/255.,.004,1.);}}`;
 
-// Draws the grey planes into maps of their own; hands the renderer back as it was.
-export function layPlanes(renderer, images) {
-  const made = {},
-    triangle = new BufferGeometry(),
+// How long the planes wait for their program to link; past it the first draw links it.
+const LAY_LINK_MS = 5000;
+
+// The one small program that lays the planes, linked from the start against such a target
+// by `compile`, shader-programs.js's compilePrograms(), which the rendering lends (linked
+// settles once it is, or in LAY_LINK_MS), so that no draw waits for it. lay() draws one
+// plane's map and hands the renderer back as it was.
+export function createPlanePress(renderer, compile = null) {
+  const triangle = new BufferGeometry(),
     material = new RawShaderMaterial({
       glslVersion: GLSL3,
       vertexShader: "in vec3 position;void main(){gl_Position=vec4(position,1.);}",
@@ -112,21 +118,38 @@ export function layPlanes(renderer, images) {
     }),
     sheet = new Mesh(triangle, material),
     scene = new Scene().add(sheet),
-    lens = new OrthographicCamera(-1, 1, 1, -1, 0, 1),
-    into = renderer.getRenderTarget(),
-    { autoClear } = renderer,
-    shadows = renderer.shadowMap.autoUpdate,
-    counts = renderer.info.autoReset;
+    lens = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   triangle.setAttribute(
     "position",
     new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3),
   );
   sheet.frustumCulled = false;
-  renderer.shadowMap.autoUpdate = renderer.autoClear = renderer.info.autoReset = false;
-  try {
-    for (const [name, plane] of Object.entries(PLANES)) {
-      const image = images[plane.from ?? name],
+  function link() {
+    const into = renderer.getRenderTarget(),
+      target = new WebGLRenderTarget(1, 1, { depthBuffer: false });
+    try {
+      renderer.setRenderTarget(target);
+      return compile(renderer, scene, lens, null, () => true, LAY_LINK_MS);
+    } finally {
+      renderer.setRenderTarget(into);
+      target.dispose();
+    }
+  }
+  // The load starts inside a draw (terrain-build.js beforeRender()), where Three cannot
+  // compile: in a moment of its own instead.
+  const linked = Promise.resolve()
+    .then(() => (compile ? link() : false))
+    .catch(() => false);
+  return {
+    linked,
+    lay(name, images) {
+      const plane = PLANES[name],
+        image = images[plane.from ?? name],
         height = image.height / plane.planes,
+        into = renderer.getRenderTarget(),
+        { autoClear } = renderer,
+        shadows = renderer.shadowMap.autoUpdate,
+        counts = renderer.info.autoReset,
         target = new WebGLRenderTarget(image.width, height, {
           type: UnsignedByteType,
           format: plane.slope || plane.from || plane.four === 0 ? RGBAFormat : RGFormat,
@@ -151,18 +174,48 @@ export function layPlanes(renderer, images) {
         plane.four !== undefined ? -1 : (plane.full ?? 0),
         plane.clamp ? 2 : plane.square ? 1 : 0,
       ];
-      renderer.setRenderTarget(target);
-      renderer.render(scene, lens);
-      tile.dispose();
-      made[name] = target;
+      renderer.shadowMap.autoUpdate = renderer.autoClear = renderer.info.autoReset = false;
+      try {
+        renderer.setRenderTarget(target);
+        renderer.render(scene, lens);
+      } catch (error) {
+        target.dispose();
+        throw error;
+      } finally {
+        renderer.setRenderTarget(into);
+        renderer.autoClear = autoClear;
+        renderer.shadowMap.autoUpdate = shadows;
+        renderer.info.autoReset = counts;
+        tile.dispose();
+      }
+      return target;
+    },
+    // The program is let go once it has linked: letting go of one still compiling waits for it.
+    dispose() {
+      linked.then(() => {
+        triangle.dispose();
+        material.dispose();
+      });
+    },
+  };
+}
+
+// Draws the grey planes into maps of their own, one in each idle moment, once their program
+// has linked; none once `signal` stops them.
+export async function layPlanes(renderer, images, press = createPlanePress(renderer), signal) {
+  const made = {};
+  try {
+    await press.linked;
+    for (const name of Object.keys(PLANES)) {
+      await idle();
+      if (signal?.aborted) throw new Error("Coast water stopped");
+      made[name] = press.lay(name, images);
     }
+  } catch (error) {
+    for (const target of Object.values(made)) target.dispose();
+    throw error;
   } finally {
-    renderer.setRenderTarget(into);
-    renderer.autoClear = autoClear;
-    renderer.shadowMap.autoUpdate = shadows;
-    renderer.info.autoReset = counts;
-    triangle.dispose();
-    material.dispose();
+    press.dispose();
   }
   return made;
 }
@@ -199,11 +252,14 @@ export async function loadCoastWater(
     signal,
     fetcher = globalThis.fetch,
     renderer,
+    compile,
     lay = layPlanes,
     raise = raiseSeaWaves,
     decode,
   } = {},
 ) {
+  // Links while the pictures load.
+  const press = lay === layPlanes ? createPlanePress(renderer, compile) : null;
   const url = urls[tier] ?? urls.balanced,
     later = (address, options) => fetcher(address, { ...options, priority: "low" }),
     names = Object.keys(FILES).filter((name) => name !== "beach"),
@@ -225,9 +281,12 @@ export async function loadCoastWater(
           ...(decode ? { decode } : {}),
         }),
       ),
-    ]),
+    ]).catch((error) => {
+      press?.dispose();
+      throw error;
+    }),
     images = Object.fromEntries(names.map((name, i) => [name, pictures[i]])),
-    targets = lay(renderer, images),
+    targets = await lay(renderer, images, press, signal),
     maps = {
       waves: seaWaveTexture(waves),
       sand: picture(images.sand, { colorSpace: SRGBColorSpace }),
@@ -255,7 +314,14 @@ export async function loadCoastWater(
 // The water's owner. A load that fails is tried once more; after that the coast keeps its plain
 // sea. ready: it is here (the next cut lands it) or never will be, so the fault's shots need
 // wait no longer (terrain-build.js landShots()).
-export function createCoastWater({ tier = "high", renderer, apply, load = loadCoastWater } = {}) {
+export function createCoastWater({
+  tier = "high",
+  renderer,
+  compile,
+  prepare = null,
+  apply,
+  load = loadCoastWater,
+} = {}) {
   let active = false,
     revealed = false,
     disposed = false,
@@ -270,11 +336,18 @@ export function createCoastWater({ tier = "high", renderer, apply, load = loadCo
     const abort = new AbortController(),
       timer = setTimeout(() => abort.abort(), COAST_WATER.timeoutMs),
       current = (pending = { abort });
-    load(tier, { signal: abort.signal, renderer })
+    load(tier, { signal: abort.signal, renderer, compile })
       .then(
         (water) => {
           if (pending !== current || disposed) return water.dispose();
           owned = water;
+          // What the cut would have to make or send is ready before it, a piece an idle moment.
+          const waits = () => owned === water;
+          idle()
+            .then(() => waits() && !landed && prepare?.(water))
+            .then(() => stage(renderer, Object.values(water.maps ?? {}), waits))
+            // What failed here the cut makes or sends itself.
+            .catch(() => {});
         },
         (error) => {
           globalThis.BabelSite?.sceneDebug && console.warn("coast water", error);

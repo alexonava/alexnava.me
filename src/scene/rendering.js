@@ -216,15 +216,17 @@ export function createSceneRendering({
   let disposeResult = null;
 
   // Uploads the scope's visible maps before a shot first shows its subject, so a
-  // cut never uploads mid-crossfade; uploaded maps only rebind.
-  function uploadTextures(objects = homeScene) {
-    if (typeof renderer.initTexture !== "function") return;
-    const materials = new Set();
+  // cut never uploads mid-crossfade; uploaded maps only rebind. While the page shows
+  // (`spread`) each new map takes a frame of its own, for one large picture holds a slow
+  // processor for most of a frame: then a promise of the last, else all at once.
+  let uploads = null;
+  function uploadTextures(objects = homeScene, spread = false, valid = () => true) {
+    if (typeof renderer.initTexture !== "function") return true;
+    const materials = new Set(),
+      maps = new Set();
     const upload = (value) => {
       const image = value?.isTexture && !value.isRenderTargetTexture ? value.image : null;
-      if (image && image.complete !== false) {
-        renderer.initTexture(value);
-      }
+      if (image && image.complete !== false) maps.add(value);
     };
     objects.traverseVisible((object) => {
       // On no layer at all it is never drawn (the page's tree under the film's, film-tree.js).
@@ -236,17 +238,55 @@ export function createSceneRendering({
         Object.values(material.uniforms ?? {}).forEach((uniform) => upload(uniform?.value));
       }
     });
+    if (!spread) {
+      maps.forEach((map) => renderer.initTexture(map));
+      return true;
+    }
+    // A map let go while it waits is never uploaded again.
+    const drop = ({ target }) => take(target),
+      take = (map) => {
+        map.removeEventListener("dispose", drop);
+        return maps.delete(map);
+      },
+      known = (map) => renderer.properties?.get(map).__version === map.version;
+    maps.forEach((map) => map.addEventListener("dispose", drop));
+    const nextFrame = globalThis.requestAnimationFrame ?? ((task) => setTimeout(task, 16));
+    // Calls that overlap take turns: one picture a frame between them all.
+    const turn = uploads;
+    return (uploads = new Promise((resolve) => {
+      function step() {
+        for (const map of maps) if (!valid() || known(map)) take(map);
+        const [map] = maps;
+        if (!map) return resolve(true);
+        nextFrame(() => {
+          // A picture the card refuses waits for the draw that needs it; the next ones, and
+          // every later call, still get their turn.
+          try {
+            if (take(map) && valid()) renderer.initTexture(map);
+          } catch (error) {
+            globalThis.BabelSite?.sceneDebug && console.warn("texture upload", error);
+          }
+          step();
+        });
+      }
+      if (turn) turn.then(step);
+      else step();
+    }));
   }
 
   // Three's color compile does not prepare the separate shadow-depth programs.
   // Borrow only the caster geometry; these probes never draw or enter the live
   // graph. Keep the depth materials until disposal so their program leases hold
-  // the warmed variants for WebGLShadowMap's first use. Of root's casters (the scene's).
+  // the warmed variants for WebGLShadowMap's first use. Of root's casters, with the scene's:
+  // one material draws every plain caster, and an instanced one that joins has it look up the
+  // programs of all that follow.
   function prepareShadowPrograms(valid, timeoutMs, root = homeScene) {
     if (!renderer.shadowMap.enabled || !sunLight.castShadow) return Promise.resolve(true);
-    const probes = new Group();
-    root.traverseVisible((object) => {
-      if (!object.castShadow || !object.isMesh) return;
+    const probes = new Group(),
+      known = new Set();
+    const probeCaster = (object) => {
+      if (!object.castShadow || !object.isMesh || known.has(object)) return;
+      known.add(object);
       for (const source of [object.material].flat()) {
         if (!source || source.visible === false) continue;
         let material = object.customDepthMaterial;
@@ -283,8 +323,28 @@ export function createSceneRendering({
           probe[key] = object[key];
         probes.add(probe);
       }
-    });
-    return compilePrograms(renderer, probes, sunLight.shadow.camera, homeScene, valid, timeoutMs);
+    };
+    root.traverseVisible(probeCaster);
+    if (root !== homeScene) homeScene.traverseVisible(probeCaster);
+    // Three keys these programs too by the scene's fog and lights, though they read neither: it
+    // draws shadows with no fog, and with the lights of the frame before, so a cut from the sky
+    // (The watch), which hides the lantern's, looks for them without it. A key that misses links
+    // the program again inside the cut, and waits there for all the card has been given.
+    const lights = [];
+    homeScene.traverse((object) => object.isLight && object.visible && lights.push(object));
+    const sky = lights.filter((light) => !light.isPointLight);
+    return Promise.all(
+      (sky.length < lights.length ? [lights, sky] : [lights]).map((lit) =>
+        compilePrograms(
+          renderer,
+          probes,
+          sunLight.shadow.camera,
+          { isScene: true, fog: null, traverseVisible: (visit) => lit.forEach(visit) },
+          valid,
+          timeoutMs,
+        ),
+      ),
+    ).then((ready) => ready.every(Boolean));
   }
 
   const rendering = {
@@ -465,21 +525,25 @@ export function createSceneRendering({
     // maps are prepared either way. Always settles: true once linked, false if
     // skipped, rejected or still pending after timeoutMs. Shadow depths are prepared for
     // shadowRoot's casters: the scene's for a whole-scene link, none for a scoped one
-    // unless named (the rocks name their own).
+    // unless named (the rocks name their own). `spread`: the page shows, so the maps go up
+    // one a frame, and the result waits for them too.
     compileShaders(
       timeoutMs = 2000,
       objects = homeScene,
       shadowRoot = objects === homeScene ? homeScene : null,
+      spread = false,
     ) {
       if (disposed || renderer.getContext?.()?.isContextLost?.()) return Promise.resolve(false);
       const postprocessReady = postprocessPipeline.compile?.();
-      uploadTextures(objects);
-      if (typeof renderer.compile !== "function") return Promise.resolve(false);
-      if (renderer.extensions?.has?.("KHR_parallel_shader_compile") !== true)
-        return Promise.resolve(false);
-      const previousTarget = renderer.getRenderTarget?.() ?? null;
       const generation = compileGeneration;
       const valid = () => !disposed && generation === compileGeneration;
+      const uploaded = uploadTextures(objects, spread, valid);
+      if (
+        typeof renderer.compile !== "function" ||
+        renderer.extensions?.has?.("KHR_parallel_shader_compile") !== true
+      )
+        return Promise.resolve(uploaded).then(() => false);
+      const previousTarget = renderer.getRenderTarget?.() ?? null;
       let pending;
       let shadows;
       try {
@@ -493,7 +557,7 @@ export function createSceneRendering({
       }
       return new Promise((resolve) => {
         const timer = setTimeout(() => resolve(false), timeoutMs);
-        Promise.all([pending, postprocessReady, shadows])
+        Promise.all([pending, postprocessReady, shadows, uploaded])
           .then(
             (results) => results.every((ready) => ready !== false),
             () => false,
@@ -530,14 +594,17 @@ export function createSceneRendering({
         sunLight.shadow.mapSize.height = nextProfile.shadows.mapSize;
         sunLight.shadow.needsUpdate = true;
       }
-      if (Number.isFinite(pixelRatio)) {
-        renderer.setPixelRatio(pixelRatio);
-        // EffectComposer captured the renderer's construction-time ratio of 1;
-        // its targets and passes now follow the canvas in device pixels.
-        composer.setPixelRatio?.(pixelRatio);
-      }
+      rendering.setPixelRatio(pixelRatio);
       postprocessPipeline.setQualityProfile(nextProfile);
       return true;
+    },
+    // The canvas's own size alone: a cut's quality step takes it a frame later (index.js).
+    setPixelRatio(pixelRatio) {
+      if (disposed || !Number.isFinite(pixelRatio)) return;
+      renderer.setPixelRatio(pixelRatio);
+      // EffectComposer captured the renderer's construction-time ratio of 1;
+      // its targets and passes now follow the canvas in device pixels.
+      composer.setPixelRatio?.(pixelRatio);
     },
     dispose() {
       if (disposed) return false;

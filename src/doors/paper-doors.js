@@ -86,6 +86,12 @@ export const OPENING = Object.freeze({
 export const EASE = Object.freeze([0.65, 0, 0.35, 1]);
 const GRID = [28, 36];
 const PAD = 72;
+// The fibres' wander, the slow noise that bends each layer (half of all the sheet's noise),
+// never changes: it is worked out once per size (layWander()) into two maps, a texel each
+// `step` CSS px and at most `bytes` in all, which every frame of the opening then reads. An
+// integrated card drew the whole sheet in 27 ms a frame, holding the scene's own frames
+// behind it as the doors opened.
+const WANDER = Object.freeze({ step: 4, bytes: 4.5 * 1024 * 1024, from: PAD + 8 });
 
 const glsl = (v) => `vec3(${v.map((n) => n.toFixed(4)).join(", ")})`;
 const moonDir = PAPER.moonDir.map((v) => v / Math.hypot(...PAPER.moonDir));
@@ -163,6 +169,9 @@ uniform float uGap;
 uniform float uVel;
 uniform float uDefocus;
 uniform float uSeed;
+uniform highp sampler2D uWanderA;
+uniform highp sampler2D uWanderB;
+uniform vec2 uWanderSpan;
 out vec4 outColor;
 
 const vec3 ALBEDO = ${glsl(PAPER.albedo)};
@@ -249,9 +258,12 @@ void main() {
   float soft = smoothstep(0.0, 6.0, uDefocus);
   float cloud = mix(fbm(p / 26.0 + 2.0) * 0.6 + fbm(p / 75.0 + 8.0) * 0.4, 0.5, soft);
   float fibre = 0.0;
+  vec2 laidAt = (p + ${WANDER.from.toFixed(1)}) / uWanderSpan;
+  vec4 laidA = textureLod(uWanderA, laidAt, 0.0), laidB = textureLod(uWanderB, laidAt, 0.0);
+  vec2 bent[4] = vec2[4](laidA.xy, laidA.zw, laidB.xy, laidB.zw);
   for (int k = 0; k < 4; k++) {
     float fk = float(k);
-    vec2 pw = p + 70.0 * (vec2(fbm(p / 340.0 + fk * 3.1), fbm(p / 340.0 + fk * 5.7)) - 0.5);
+    vec2 pw = p + 70.0 * bent[k];
     float ang = 0.35 + 1.13 * fk + 0.5 * (vnoise(pw / 420.0 + fk) - 0.5);
     vec2 dir = vec2(cos(ang), sin(ang));
     vec2 q = vec2(dot(pw, dir), dot(pw, vec2(-dir.y, dir.x)));
@@ -283,9 +295,10 @@ void main() {
     albedo *= mix(vec3(1.0), tone, bark);
     thick += 0.8 * bark;
   }
-  // The lamp's pool falls away toward the window's edges.
+  // The lamp's pool falls away toward the window's edges, whole from 295px in (240 + 55).
   float edgeDist = min(min(p.x, uView.x - p.x), min(p.y, uView.y - p.y));
-  float worn = edgeDist + (fbm(p / 48.0 + 21.0) - 0.5) * 110.0;
+  float worn = edgeDist;
+  if (edgeDist < 295.0) worn += (fbm(p / 48.0 + 21.0) - 0.5) * 110.0;
   albedo *= 1.0 - ${PAPER.edge.toFixed(2)} * 0.7 * (1.0 - smoothstep(0.0, 240.0, worn));
   albedo = mix(albedo, CORE, lip * 0.75);
 
@@ -343,10 +356,111 @@ function program(gl) {
   gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERTEX));
   gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
   gl.linkProgram(prog);
+  return prog;
+}
+
+// Waits for a program's link, which runs beside whatever is done before this asks.
+function linked(gl, prog) {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
     throw new Error(`paper doors program: ${gl.getProgramInfoLog(prog)}`);
   }
-  return prog;
+}
+
+// The maps' size for a window of [width, height] CSS px: [columns, rows, CSS px a texel].
+// They reach past the sheet's own margin (PAD) by a texel's filter.
+export function wanderSize([width, height]) {
+  const w = width + 2 * WANDER.from,
+    h = height + 2 * WANDER.from,
+    step = Math.max(WANDER.step, Math.sqrt((w * h * 16) / WANDER.bytes));
+  return [Math.floor(w / step), Math.floor(h / step), step];
+}
+
+// The shader's hash() at a lattice point, in its own single precision.
+function hash(x, y) {
+  const f = Math.fround,
+    part = (v) => f(v - Math.floor(v)),
+    a = part(f(x * f(0.1031))),
+    b = part(f(y * f(0.1031))),
+    c = f(33.33),
+    d = f(f(f(a * f(b + c)) + f(b * f(a + c))) + f(a * f(a + c)));
+  return part(f(f(f(a + d) + f(b + d)) * f(a + d)));
+}
+
+// The four fibre layers' wander, two layers a map, each a pair of the shader's fbm() at
+// p / 340 less a half. Its lattice is coarse, so its points are hashed once each.
+export function layWander([cols, rows, step]) {
+  const maps = [new Float32Array(cols * rows * 4), new Float32Array(cols * rows * 4)];
+  for (let part = 0; part < 8; part++) {
+    const map = maps[part >> 2],
+      offset = (part >> 1) * (part % 2 ? 5.7 : 3.1);
+    // Each octave turns and doubles the last, as fbm()'s matrix does.
+    let x0 = (step / 2 - WANDER.from) / 340 + offset,
+      y0 = x0,
+      ux = step / 340,
+      uy = 0,
+      weight = 0.5 / 0.9375;
+    for (let octave = 0; octave < 4; octave++) {
+      const w = ux * (cols - 1),
+        t = uy * (cols - 1),
+        h = ux * (rows - 1),
+        k = uy * (rows - 1),
+        left = Math.floor(x0 + Math.min(0, w) + Math.min(0, -k)) - 1,
+        top = Math.floor(y0 + Math.min(0, t) + Math.min(0, h)) - 1,
+        wide = Math.floor(x0 + Math.max(0, w) + Math.max(0, -k)) + 3 - left,
+        tall = Math.floor(y0 + Math.max(0, t) + Math.max(0, h)) + 3 - top,
+        lattice = new Float32Array(wide * tall);
+      for (let i = 0; i < lattice.length; i++)
+        lattice[i] = hash(left + (i % wide), top + Math.floor(i / wide));
+      for (let row = 0, at = part % 4; row < rows; row++) {
+        let x = x0 - uy * row - left,
+          y = y0 + ux * row - top;
+        for (let col = 0; col < cols; col++, at += 4, x += ux, y += uy) {
+          const i = x | 0,
+            j = y | 0,
+            fx = x - i,
+            fy = y - j,
+            sx = fx * fx * (3 - 2 * fx),
+            sy = fy * fy * (3 - 2 * fy),
+            cell = j * wide + i,
+            a = lattice[cell],
+            c = lattice[cell + wide],
+            above = a + (lattice[cell + 1] - a) * sx,
+            below = c + (lattice[cell + wide + 1] - c) * sx;
+          map[at] += weight * (above + (below - above) * sy);
+        }
+      }
+      [x0, y0] = [1.6 * x0 - 1.2 * y0 + 17, 1.2 * x0 + 1.6 * y0 + 17];
+      [ux, uy] = [1.6 * ux - 1.2 * uy, 1.2 * ux + 1.6 * uy];
+      weight /= 2;
+    }
+  }
+  for (const map of maps) for (let i = 0; i < map.length; i++) map[i] -= 0.5;
+  return maps;
+}
+
+// Keeps the wander's maps on texture units 2 and 3 for the window's size; returns the CSS
+// px they span.
+function wanderMaps(gl) {
+  const textures = [gl.createTexture(), gl.createTexture()];
+  let laid = "";
+  return (view) => {
+    const size = wanderSize(view),
+      [cols, rows, step] = size;
+    if (laid !== String(size)) {
+      layWander(size).forEach((map, i) => {
+        gl.activeTexture(gl.TEXTURE2 + i);
+        gl.bindTexture(gl.TEXTURE_2D, textures[i]);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, cols, rows, 0, gl.RGBA, gl.FLOAT, map);
+        for (const key of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER])
+          gl.texParameteri(gl.TEXTURE_2D, key, gl.LINEAR);
+        for (const key of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+          gl.texParameteri(gl.TEXTURE_2D, key, gl.CLAMP_TO_EDGE);
+      });
+      gl.activeTexture(gl.TEXTURE0);
+      laid = String(size);
+    }
+    return [cols * step, rows * step];
+  };
 }
 
 async function texture(gl, url) {
@@ -443,7 +557,11 @@ export async function createPaperDoors(
     preserveDrawingBuffer: false,
   });
   if (!gl) return null;
-  const prog = program(gl);
+  const prog = program(gl),
+    wander = wanderMaps(gl);
+  // The noise takes less time than the link it is worked out beside.
+  wander(size);
+  linked(gl, prog);
   const [height, detail] = await Promise.all([texture(gl, urls.height), texture(gl, urls.detail)]);
 
   const uniforms = {};
@@ -481,6 +599,8 @@ export async function createPaperDoors(
   gl.useProgram(prog);
   gl.uniform1i(uniforms.uHeight, 0);
   gl.uniform1i(uniforms.uDetail, 1);
+  gl.uniform1i(uniforms.uWanderA, 2);
+  gl.uniform1i(uniforms.uWanderB, 3);
   gl.uniform1fv(uniforms.uTear, TEAR);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -506,6 +626,7 @@ export async function createPaperDoors(
     scale = nextRatio;
     canvas.width = Math.round(view[0] * scale);
     canvas.height = Math.round(view[1] * scale);
+    if (!lost && !disposed) gl.uniform2f(uniforms.uWanderSpan, ...wander(view));
   }
 
   function draw() {

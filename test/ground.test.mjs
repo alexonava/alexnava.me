@@ -226,20 +226,21 @@ test("the rock scatter waits for the reveal, film, tree and tier, loads its chun
     );
   }
   // The link is queued, then the instances land on a tour cut.
+  assert.equal(rocks.take({ cut: false, running: true, nowMs: 0 }), false);
   assert.equal(
-    rocks.take({ cut: false, running: true, nowMs: 0 }),
+    rocks.take({ cut: false, running: true, nowMs: 1000 }),
     false,
     "queued, not yet linked",
   );
   await tick();
   assert.equal(
-    rocks.take({ cut: false, running: true, nowMs: 16 }),
+    rocks.take({ cut: false, running: true, nowMs: 1016 }),
     false,
     "linked, waiting for a cut",
   );
   assert.equal(root.visible, false);
   assert.deepEqual(rocks.footprints, [], "no solids for the walk until they show");
-  assert.equal(rocks.take({ cut: true, running: true, nowMs: 32 }), true);
+  assert.equal(rocks.take({ cut: true, running: true, nowMs: 1032 }), true);
   assert.equal(rocks.committed, true);
   assert.equal(root.visible, true);
   assert.ok(

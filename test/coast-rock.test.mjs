@@ -170,3 +170,73 @@ test("the stub links the program with the mesh's own attributes", () => {
   assert.equal(stub.attributes.uv.normalized, true);
   stub.dispose();
 });
+
+test("while the stone waits for its cut its pictures are sent and its shape worked out, a piece an idle moment", async () => {
+  const idles = [],
+    previous = globalThis.requestIdleCallback,
+    realNow = performance.now;
+  globalThis.requestIdleCallback = (task) => idles.push(task);
+  // Every step of the working out takes 3 ms.
+  let clock = 0;
+  performance.now = () => clock;
+  const next = async () => {
+    idles.shift()?.();
+    await settle();
+  };
+  try {
+    for (const end of ["whole", "cut", "gone", "refused"]) {
+      const stone = rock(),
+        done = [];
+      function* steps() {
+        for (let i = 0; i < 6; i++) {
+          clock += 3;
+          done.push(i);
+          yield;
+        }
+      }
+      const owner = createCoastRock({
+        renderer: {
+          initTexture() {
+            done.push("map");
+            if (end === "refused") throw new Error("lost");
+          },
+        },
+        prepare: (given) => (given.seam = steps()),
+        apply: ({ seam }) => {
+          done.push("cut");
+          while (!seam.next().done);
+        },
+        load: async () => stone,
+      });
+      owner.setActive(true);
+      owner.take({ revealed: true });
+      await settle();
+      assert.deepEqual(done, [], "none in the task that lands the load");
+      for (let i = 0; i < (end === "refused" ? 1 : 4); i++) await next();
+      assert.deepEqual(done, end === "refused" ? ["map"] : ["map", "map", "map", "map"]);
+      done.length = 0;
+      await next();
+      assert.deepEqual(done, [0, 1], "a slice ends at 4 ms");
+      if (end === "gone") {
+        owner.dispose();
+        while (idles.length) await next();
+        assert.deepEqual(done, [0, 1]);
+        continue;
+      }
+      if (end !== "cut") while (idles.length) await next();
+      assert.equal(owner.take({ cut: true }), true);
+      assert.deepEqual(
+        done,
+        end === "cut" ? [0, 1, "cut", 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, "cut"],
+        "the cut works out only what is left",
+      );
+      while (idles.length) await next();
+      assert.equal(done.length, 7);
+      owner.dispose();
+    }
+  } finally {
+    performance.now = realNow;
+    if (previous) globalThis.requestIdleCallback = previous;
+    else delete globalThis.requestIdleCallback;
+  }
+});

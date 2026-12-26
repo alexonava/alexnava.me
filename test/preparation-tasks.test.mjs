@@ -347,3 +347,91 @@ test("the lazy tour queue keeps the latest shot, waits for a capture/hidden page
   assert.equal(calls.length, 1);
   assert.equal(environment.queue.size, 0);
 });
+
+// A page with frames but no idle moment: its requests wait for good, as a busy laptop's do for a
+// whole shot. frame() draws one; idle() is the moment that comes after all.
+function busyHost() {
+  const frames = new Map(),
+    idles = new Map();
+  let serial = 0;
+  const take = (queue) => {
+    const tasks = [...queue.values()];
+    queue.clear();
+    for (const task of tasks) task();
+  };
+  return {
+    frames,
+    idles,
+    document: { hidden: false },
+    requestAnimationFrame: (task) => (frames.set(++serial, task), serial),
+    cancelAnimationFrame: (id) => frames.delete(id),
+    requestIdleCallback: (task) => (idles.set(++serial, task), serial),
+    cancelIdleCallback: (id) => idles.delete(id),
+    frame: () => take(frames),
+    idle: () => take(idles),
+  };
+}
+
+test("a page with no idle moment fits its next shot in its frames, and one that idles leaves them alone", () => {
+  const host = busyHost();
+  let slices = 0,
+    left = 12,
+    cutIn = 4;
+  const camera = { prepare: () => (slices++, --left > 0 ? "pending" : "ready") },
+    transition = { capture: false, progress: 1 },
+    pending = () => [host.frames.size, host.idles.size];
+  queueTourShot(camera, "tree", 1, () => [1440, 900, transition, cutIn], host);
+  host.frame();
+  assert.equal(slices, 0, "an idle moment has a whole frame to come first");
+  host.frame();
+  assert.equal(slices, 1);
+  host.frame();
+  host.frame();
+  assert.equal(slices, 3, "then a slice a frame");
+  assert.deepEqual(pending(), [1, 1], "one request of each kind stands, never more");
+  // The page idles again: its frames are left alone.
+  host.idle();
+  assert.equal(slices, 4);
+  assert.deepEqual(pending(), [1, 1]);
+  host.frame();
+  assert.equal(slices, 4);
+  host.idle();
+  assert.equal(slices, 5);
+  // The last second before the cut takes two slices a frame.
+  cutIn = 0.9;
+  host.frame();
+  host.frame();
+  assert.equal(slices, 7);
+  host.frame();
+  assert.equal(slices, 9);
+  // A capture and the dissolve after it are left alone, and it goes on past them.
+  transition.capture = true;
+  host.frame();
+  transition.capture = false;
+  transition.progress = 0.5;
+  host.frame();
+  assert.equal(slices, 9);
+  transition.progress = 1;
+  host.frame();
+  host.frame();
+  assert.equal(slices, 12, "and it stops at the answer");
+  assert.deepEqual(pending(), [0, 0]);
+});
+
+test("a shot that cannot be measured leaves the tour's queue free for the next", () => {
+  const host = busyHost(),
+    asked = [],
+    camera = {
+      prepare(subject, angle) {
+        asked.push(angle);
+        if (angle === 1) throw new Error("Empty cinematic subject");
+        return "ready";
+      },
+    },
+    frame = () => [1440, 900, { capture: false, progress: 1 }, 5];
+  queueTourShot(camera, "tree", 1, frame, host);
+  assert.throws(() => host.idle(), /Empty/);
+  queueTourShot(camera, "tree", 2, frame, host);
+  host.idle();
+  assert.deepEqual(asked, [1, 2]);
+});

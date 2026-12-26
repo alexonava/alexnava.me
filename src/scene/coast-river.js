@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry } from "three";
 import { SEA_WAVES, waveMotion } from "./sea-waves.js";
+import { drain } from "./steps.js";
 
 // The river's last run in the coast's own shots, cut into the plateau's broken limestone. Its water is
 // one skin laid on the ground's own triangles and on the falls' run to the lip (ocean.js
@@ -118,14 +119,17 @@ export const LAND_EVENING = Object.freeze({
   glow: 0.3,
 });
 
+// How much of the ground's index a step reads: a few ms on a slow processor.
+const STRETCH = 3 * 1024;
+
 const f = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(+v.toFixed(6))),
   vec = (v) => `vec${v.length}(${v.map(f).join(",")})`;
 
 // The skin's points: the ground's own triangles within reach (`terrain`, whose plane is x, -z)
 // and the falls' run (`run`, in the world's axes). aRiver: feet up the course from the picture's
 // start, feet across it, whether this is the water's own surface, and how far the point has gone
-// over the lip (0 to 1). aWay: the way up the course (x, z).
-export function coastRiverGeometry(terrain, run, riverAt, box, shape = COAST_RIVER) {
+// over the lip (0 to 1). aWay: the way up the course (x, z). A stretch of the ground a step.
+export function* coastRiverSteps(terrain, run, riverAt, box, shape = COAST_RIVER) {
   const position = [],
     normal = [],
     river = [],
@@ -163,6 +167,7 @@ export function coastRiverGeometry(terrain, run, riverAt, box, shape = COAST_RIV
       out = (v) =>
         p[v * 3] < box[0] || p[v * 3] > box[1] || -p[v * 3 + 1] < box[2] || -p[v * 3 + 1] > box[3];
     for (let i = 0; i < ids.length; i += 3) {
+      if (i % STRETCH === 0) yield;
       const tri = [ids[i], ids[i + 1], ids[i + 2]];
       if (tri.some(out)) continue;
       const own = tri.map(take);
@@ -190,9 +195,10 @@ export function coastRiverGeometry(terrain, run, riverAt, box, shape = COAST_RIV
   geometry.setIndex(index);
   return geometry;
 }
+export const coastRiverGeometry = (...args) => drain(coastRiverSteps(...args));
 // The banks as a sheet of cells over the course, bank to bank, at the water's own height (`level`(x, z)):
 // their stone stands up out of the picture (coastShelfVertex()). aRiver.z: 1, a bank; aRiver.w: feet in from the fault.
-export function coastBankGeometry(
+export function* coastBankSteps(
   riverPoint,
   level,
   seaward,
@@ -225,6 +231,7 @@ export function coastBankGeometry(
     return [(bx - ax) / l, (bz - az) / l];
   };
   for (let j = 0, v = 0; j <= columns; j++) {
+    if (j % 16 === 15) yield;
     const u = shape.lip + (j / columns) * (reach - shape.lip),
       [x, z] = riverPoint(shape.start + u),
       [dx, dz] = way(shape.start + u),
@@ -245,8 +252,9 @@ export function coastBankGeometry(
   geometry.setIndex(index);
   return geometry;
 }
+export const coastBankGeometry = (...args) => drain(coastBankSteps(...args));
 // The plateau's slabs, on the ground's own triangles between the fault and the soil, beside the river.
-export function coastShelfGeometry(
+export function* coastShelfSteps(
   terrain,
   riverAt,
   seaward,
@@ -285,6 +293,7 @@ export function coastShelfGeometry(
         -p[v * 3 + 1] < land[2] ||
         -p[v * 3 + 1] > land[3];
     for (let i = 0; i < bed; i += 3) {
+      if (i % STRETCH === 0) yield;
       if (out(ids[i]) || out(ids[i + 1]) || out(ids[i + 2])) continue;
       const own = [take(ids[i]), take(ids[i + 1]), take(ids[i + 2])];
       if (own.every((v) => v.sea > far) || own.every((v) => v.sea < 2)) continue;
@@ -303,6 +312,7 @@ export function coastShelfGeometry(
   geometry.setIndex(index);
   return geometry;
 }
+export const coastShelfGeometry = (...args) => drain(coastShelfSteps(...args));
 // The land the skin may take, in the world's x and z: about the course from the lip up its reach.
 export function coastRiverBox(riverPoint, from, shape = COAST_RIVER) {
   const box = [Infinity, -Infinity, Infinity, -Infinity];

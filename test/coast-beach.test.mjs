@@ -13,6 +13,7 @@ import {
 import {
   COAST_WATER,
   createCoastWater,
+  createPlanePress,
   layPlanes,
   loadCoastWater,
 } from "../src/scene/coast-water.js";
@@ -232,25 +233,283 @@ test("one load fetches every part at low priority, within its limits, and frees 
   assert.ok(slabs <= 44 * 1024);
 });
 
-test("drawing the grey planes hands the renderer back as it was, even when it fails", () => {
-  const before = { target: "the page's" };
-  let target = before.target;
-  const renderer = {
-      autoClear: true,
-      shadowMap: { autoUpdate: true },
-      info: { autoReset: true },
-      getRenderTarget: () => target,
-      setRenderTarget: (next) => (target = next),
-      render() {
-        throw new Error("lost");
-      },
+// A renderer that only keeps its state and counts what is drawn.
+function planeRenderer(render = () => {}) {
+  const before = { page: "target" };
+  let target = before;
+  return {
+    before,
+    drawn: [],
+    autoClear: true,
+    shadowMap: { autoUpdate: true },
+    info: { autoReset: true },
+    getRenderTarget: () => target,
+    setRenderTarget: (next) => (target = next),
+    render(scene, lens) {
+      this.drawn.push(target);
+      render(scene, lens);
     },
-    image = { width: 8, height: 8 };
-  assert.throws(
-    () =>
-      layPlanes(renderer, { flow: image, foot: image, foam: image, grit: image, ground: image }),
+    restored() {
+      return (
+        target === before &&
+        this.autoClear &&
+        this.shadowMap.autoUpdate &&
+        this.info.autoReset === true
+      );
+    },
+  };
+}
+const planeImages = () =>
+  Object.fromEntries(
+    ["flow", "foot", "foam", "grit", "ground", "river"].map((name) => [
+      name,
+      { width: 8, height: 16 },
+    ]),
+  );
+
+test("the grey planes' program links before the first is drawn, and each is drawn on its own", async () => {
+  let finish;
+  const renderer = planeRenderer(),
+    linkedInto = [],
+    press = createPlanePress(renderer, () => {
+      linkedInto.push(renderer.getRenderTarget());
+      return new Promise((resolve) => (finish = resolve));
+    });
+  assert.equal(linkedInto.length, 0, "never inside the draw that starts the load");
+  await Promise.resolve();
+  assert.equal(linkedInto.length, 1, "but right after it, before a picture is here");
+  assert.ok(linkedInto[0].isWebGLRenderTarget, "against a target, whose program the draws use");
+  assert.ok(renderer.restored());
+  const laid = layPlanes(renderer, planeImages(), press);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(renderer.drawn.length, 0, "no draw waits for the link");
+  finish(true);
+  await press.linked;
+  // One in each idle moment: other work comes between them.
+  let between = 0,
+    last = 0;
+  while (renderer.drawn.length < 7) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(renderer.drawn.length - last <= 1, "one plane a step");
+    if (renderer.drawn.length > last) between++;
+    last = renderer.drawn.length;
+    assert.ok(renderer.restored());
+  }
+  assert.equal(between, 7);
+  assert.deepEqual(Object.keys(await laid), [
+    "flow",
+    "foot",
+    "foam",
+    "grit",
+    "ground",
+    "river",
+    "riverRun",
+  ]);
+});
+
+test("a link that fails, throws or cannot start still lays every plane", async () => {
+  for (const compile of [
+    null,
+    async () => false,
+    () => Promise.reject(new Error("driver")),
+    () => {
+      throw new Error("no compile");
+    },
+  ]) {
+    const renderer = planeRenderer(),
+      made = await layPlanes(renderer, planeImages(), createPlanePress(renderer, compile));
+    assert.equal(Object.keys(made).length, 7);
+    assert.ok(renderer.restored());
+  }
+});
+
+test("drawing the grey planes hands the renderer back as it was, even when it fails", async () => {
+  let draws = 0;
+  const freed = [],
+    renderer = planeRenderer(() => {
+      renderer.drawn.at(-1).addEventListener("dispose", () => freed.push(draws));
+      if (++draws === 3) throw new Error("lost");
+    });
+  await assert.rejects(
+    layPlanes(
+      renderer,
+      planeImages(),
+      createPlanePress(renderer, async () => true),
+    ),
     /lost/,
   );
-  assert.equal(target, before.target);
-  assert.ok(renderer.autoClear && renderer.shadowMap.autoUpdate && renderer.info.autoReset);
+  assert.ok(renderer.restored());
+  assert.equal(freed.length, 3, "the maps already made are freed");
+});
+
+test("planes still waiting when the water is let go are never drawn", async () => {
+  const stop = new AbortController(),
+    renderer = planeRenderer(() => stop.abort());
+  await assert.rejects(
+    layPlanes(renderer, planeImages(), createPlanePress(renderer), stop.signal),
+    /Coast water stopped/,
+  );
+  assert.equal(renderer.drawn.length, 1);
+  assert.ok(renderer.restored());
+});
+
+test("the plane program's compile reaches the press from the sea through each owner, and a failed load frees it", async () => {
+  // The owner hands its load the renderer and the compile it was given.
+  let given = null;
+  const compile = async () => true,
+    renderer = planeRenderer(),
+    owner = createCoastWater({
+      renderer,
+      compile,
+      apply() {},
+      load: (tier, options) => ((given = options), new Promise(() => {})),
+    });
+  owner.setActive(true);
+  owner.take({ revealed: true });
+  assert.equal(given.compile, compile);
+  assert.equal(given.renderer, renderer);
+  owner.dispose();
+  // The load links the press with it before a picture is here, and frees the press if none comes.
+  const compiled = [];
+  await assert.rejects(
+    loadCoastWater("high", {
+      renderer,
+      compile: async (_renderer, scene) => {
+        const triangle = scene.children[0],
+          record = { freed: 0 };
+        triangle.material.addEventListener("dispose", () => record.freed++);
+        compiled.push(record);
+        return true;
+      },
+      raise: () => {},
+      fetcher: async () => {
+        await settle();
+        return new Response("", { status: 404 });
+      },
+    }),
+  );
+  await settle();
+  assert.deepEqual(compiled, [{ freed: 1 }], "linked once, then let go");
+  // The sea lends the scene's own.
+  const asked = [],
+    fetched = globalThis.fetch;
+  globalThis.fetch = () => new Promise(() => {});
+  const sea = createSea({
+    lib,
+    clock,
+    rendering: {
+      homeScene: new Scene(),
+      lights: {},
+      renderer: planeRenderer(),
+      compilePrograms: async (_renderer, scene) => asked.push(scene),
+    },
+  });
+  try {
+    sea.setActive(true);
+    sea.take({ revealed: true });
+    await settle();
+    assert.equal(asked.length, 1);
+  } finally {
+    sea.dispose();
+    globalThis.fetch = fetched;
+  }
+});
+
+test("the coast's pictures go to the card one an idle moment while they wait for their cut", async () => {
+  const idles = [],
+    previous = globalThis.requestIdleCallback,
+    sent = [],
+    next = async () => {
+      idles.shift()?.();
+      await settle();
+    };
+  globalThis.requestIdleCallback = (task) => idles.push(task);
+  const maps = Object.fromEntries(
+    ["sand", "flow", "lay", "slabs"].map((name) => [
+      name,
+      { name, isRenderTargetTexture: name === "flow" },
+    ]),
+  );
+  const water = createCoastWater({
+    renderer: { initTexture: (map) => sent.push(map.name) },
+    prepare: (water) => sent.push(water.maps === maps && "beach"),
+    apply() {},
+    load: async () => ({ maps, dispose() {} }),
+  });
+  try {
+    water.setActive(true);
+    water.take({ revealed: true });
+    await settle();
+    assert.equal(water.ready, true, "a cut need not wait for them");
+    assert.deepEqual(sent, [], "none in the task that lands the load");
+    await next();
+    assert.deepEqual(sent.splice(0), ["beach"], "the beach's own shape first");
+    await next();
+    assert.deepEqual(sent, ["sand"]);
+    await next();
+    assert.deepEqual(sent, ["sand", "lay"], "what was drawn there is there already");
+    water.dispose();
+    await next();
+    assert.deepEqual(sent, ["sand", "lay"], "none once it is let go");
+  } finally {
+    if (previous) globalThis.requestIdleCallback = previous;
+    else delete globalThis.requestIdleCallback;
+  }
+  // The stone and its two fine maps do the same, by the sea's own renderer.
+  const ocean = flat(readFileSync(new URL("../src/scene/ocean.js", import.meta.url), "utf8"));
+  assert.match(ocean, /prepare: \(\{ beach: heights \}\) => beach\.raise\(heights\),/);
+  assert.match(
+    ocean,
+    /raise = \(heights\) => \(raised \?\?= beachGeometry\(heights, sea\.level\)\);/,
+  );
+  assert.match(ocean, /mesh\.geometry = raise\(heights\); raised = null;/);
+  for (const make of ["createCoastRock", "createCoastDetail", "createCoastAlbedo"])
+    assert.match(ocean, new RegExp(`${make}\\(\\{[^}]*?renderer: rendering\\?\\.renderer,`));
+});
+
+test("water that lands before its idle moment has nothing prepared after it, and a failed piece is left to the cut", async () => {
+  const idles = [],
+    previous = globalThis.requestIdleCallback;
+  globalThis.requestIdleCallback = (task) => idles.push(task);
+  const run = async () => {
+    while (idles.length) {
+      idles.shift()();
+      await settle();
+    }
+  };
+  try {
+    for (const early of [true, false]) {
+      let prepared = 0,
+        applied = 0;
+      const sent = [],
+        water = createCoastWater({
+          renderer: {
+            initTexture(map) {
+              sent.push(map.name);
+              throw new Error("lost");
+            },
+          },
+          prepare() {
+            prepared++;
+            if (!early) throw new Error("no memory");
+          },
+          apply: () => applied++,
+          load: async () => ({ maps: { sand: { name: "sand" } }, dispose() {} }),
+        });
+      water.setActive(true);
+      water.take({ revealed: true });
+      await settle();
+      if (early) assert.equal(water.take({ cut: true }), true);
+      // A rejection left unhandled here fails the run.
+      await run();
+      assert.equal(prepared, early ? 0 : 1);
+      assert.deepEqual(sent, early ? ["sand"] : []);
+      if (!early) assert.equal(water.take({ cut: true }), true, "it still lands");
+      assert.equal(applied, 1);
+      water.dispose();
+    }
+  } finally {
+    if (previous) globalThis.requestIdleCallback = previous;
+    else delete globalThis.requestIdleCallback;
+  }
 });

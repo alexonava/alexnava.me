@@ -147,21 +147,19 @@ function materialMaps(material) {
   ].filter(([, info]) => info);
 }
 
-// GLTFLoader's image path: Image elements on Safari, on Firefox before 98 and
-// without createImageBitmap; elsewhere ImageBitmaps, unpremultiplied and
-// without colour-space conversion.
+// GLTFLoader's image path: Image elements on Firefox before 98 and without
+// createImageBitmap; elsewhere ImageBitmaps, unpremultiplied and without
+// colour-space conversion. A bitmap decodes off the page's thread; an element decodes on
+// it, inside its upload, whatever its decode() did before (a phone's tree held a frame
+// 125 ms), so Safari takes bitmaps too from 17 on, where GLTFLoader never does. A bitmap
+// that cannot be made leaves the picture to an element.
 function imageDecoder() {
   const agent = globalThis.navigator?.userAgent || "",
-    firefox = agent.match(/Firefox\/([0-9]+)\./);
-  if (
-    typeof createImageBitmap !== "undefined" &&
-    !/^((?!chrome|android).)*safari/i.test(agent) &&
-    !(firefox && firefox[1] < 98)
-  ) {
-    return (blob) =>
-      createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
-  }
-  return (blob) => {
+    firefox = agent.match(/Firefox\/([0-9]+)\./),
+    safari =
+      /^((?!chrome|android).)*safari/i.test(agent) &&
+      (agent.match(/(?:Version\/|CPU (?:iPhone )?OS )([0-9]+)/)?.[1] ?? 0);
+  const element = (blob) => {
     const url = URL.createObjectURL(blob),
       image = new Image();
     return new Promise((resolve, reject) => {
@@ -169,6 +167,22 @@ function imageDecoder() {
       image.onerror = reject;
       image.src = url;
     }).finally(() => URL.revokeObjectURL(url));
+  };
+  if (
+    typeof createImageBitmap === "undefined" ||
+    (safari !== false && safari < 17) ||
+    (firefox && firefox[1] < 98)
+  )
+    return element;
+  return async (blob) => {
+    try {
+      return await createImageBitmap(blob, {
+        premultiplyAlpha: "none",
+        colorSpaceConversion: "none",
+      });
+    } catch {
+      return element(blob);
+    }
   };
 }
 

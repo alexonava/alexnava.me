@@ -158,7 +158,7 @@ test("shader timeouts count visible preparation and never query a hidden program
 test("the actual terrain release transfers its timed-out probe to driver-safe retirement", async () => {
   const text = await source("scene/terrain-build.js"),
     start = text.indexOf("const release = () => {", text.indexOf("Releasing a probe invalidates")),
-    end = text.indexOf("// The sea,", start);
+    end = text.indexOf("// The fault's own shots", start);
   assert.ok(start > 0 && end > start);
   let finishReadiness,
     ready = false,
@@ -691,6 +691,92 @@ test("shader warm-up uploads visible, loaded, non-target maps, once each", async
   rendering.dispose();
 });
 
+test("once the page shows, new maps go up one a frame, before the warm-up settles", async () => {
+  const uploaded = [],
+    queue = [],
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const step = async () => {
+    for (const task of queue.splice(0)) task(0);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const { rendering } = createRendering({
+    initTexture: (texture) => uploaded.push(texture.name),
+    compile: (scene) => materialsOf(scene),
+  });
+  const geometry = new BoxGeometry(),
+    maps = ["a", "b", "c"].map((name) => Object.assign(new Texture({}), { name })),
+    root = new Group();
+  for (const map of maps) root.add(new Mesh(geometry, new MeshBasicMaterial({ map })));
+  rendering.homeScene.add(root);
+  try {
+    let settled = false;
+    const warm = rendering.compileShaders(2000, root, null, true);
+    warm.then(() => (settled = true));
+    assert.deepEqual(uploaded, [], "nothing in the task that links");
+    await step();
+    assert.deepEqual(uploaded, ["a"]);
+    // A map let go meanwhile is not brought back.
+    maps[1].dispose();
+    await step();
+    await step();
+    assert.deepEqual(uploaded, ["a", "c"]);
+    assert.equal(await warm, true);
+    assert.ok(settled);
+    // A disposed renderer uploads nothing more, and the wait still ends.
+    const late = rendering.compileShaders(2000, root, null, true);
+    rendering.dispose();
+    await step();
+    await step();
+    await late;
+    assert.deepEqual(uploaded, ["a", "c"]);
+  } finally {
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
+test("a picture the card refuses never holds the ones after it, nor a later warm-up", async () => {
+  const uploaded = [],
+    queue = [],
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const step = async () => {
+    for (const task of queue.splice(0)) task(0);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const { rendering } = createRendering({
+    initTexture(texture) {
+      uploaded.push(texture.name);
+      if (texture.name === "a") throw new Error("out of memory");
+    },
+    compile: (scene) => materialsOf(scene),
+  });
+  const group = (...names) => {
+    const root = new Group();
+    for (const name of names) {
+      const map = Object.assign(new Texture({}), { name });
+      root.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map })));
+    }
+    rendering.homeScene.add(root);
+    return root;
+  };
+  try {
+    let settled = 0;
+    const first = group("a", "b"),
+      second = group("c");
+    rendering.compileShaders(2000, first, first, true).then(() => settled++);
+    rendering.compileShaders(2000, second, second, true).then(() => settled++);
+    for (let i = 0; i < 6; i++) await step();
+    assert.deepEqual(uploaded, ["a", "b", "c"]);
+    assert.equal(settled, 2);
+  } finally {
+    rendering.dispose();
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
 test("shader completion rejects an unsuccessful native link even with diagnostics disabled", async () => {
   for (const linked of [false, true]) {
     const handle = {},
@@ -1133,6 +1219,12 @@ async function warmupHarness({ shown = true, storm = null, outcome = "ready" } =
       createShaderWarmup({ ...options, schedule: (task) => tasks.push(task) }),
     groundHeight: () => 0,
     invalidateContent: () => invalidated.push(integration.hillSilhouette.mesh.visible),
+    filmScene: {
+      drawAhead: async (...args) => context.drawn?.(...args),
+      prelinkGround: () => context.prelinked?.(),
+    },
+    groundMapsReady: false,
+    drawingAhead: Promise.resolve(),
     measureScene() {},
     qualityDebug: {},
     rendering: {
@@ -1150,6 +1242,7 @@ async function warmupHarness({ shown = true, storm = null, outcome = "ready" } =
       invalidateShadows() {},
     },
     runtimeDisposed: false,
+    webglContextAvailable: false,
     sceneNow: () => 0,
     state: { profile: { tier: "balanced" } },
   };
@@ -1730,4 +1823,198 @@ test("the real frame draw waits for complete opening preparation, and lost or di
   context.disposed = true;
   frame.runInContext(context);
   assert.deepEqual(calls, [], "a retired renderer ignores a stale queued frame");
+});
+
+test("warm-ups that overlap share the frames: one new map a frame between them, and none twice", async () => {
+  const uploaded = [],
+    queue = [],
+    versions = new Map(),
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const { rendering } = createRendering({
+    initTexture(texture) {
+      uploaded.push(texture.name);
+      versions.set(texture, { __version: texture.version });
+    },
+    compile: (scene) => materialsOf(scene),
+  });
+  const get = rendering.renderer.properties.get;
+  rendering.renderer.properties.get = (key) => versions.get(key) ?? get.call(null, key) ?? {};
+  const geometry = new BoxGeometry(),
+    [a, b, c] = ["a", "b", "c"].map((name) => Object.assign(new Texture({}), { name })),
+    group = (...maps) => {
+      const root = new Group();
+      for (const map of maps) root.add(new Mesh(geometry, new MeshBasicMaterial({ map })));
+      rendering.homeScene.add(root);
+      return root;
+    };
+  try {
+    let settled = false;
+    const all = Promise.all(
+      [group(a, b), group(b, c), group(a)].map((root) =>
+        rendering.compileShaders(2000, root, null, true),
+      ),
+    ).then((ready) => ((settled = true), ready));
+    for (let frame = 1; frame <= 3; frame++) {
+      assert.equal(settled, false, "the warm-up waits for its maps");
+      for (const task of queue.splice(0)) task(0);
+      await flush();
+      assert.equal(uploaded.length, frame);
+    }
+    assert.deepEqual(uploaded, ["a", "b", "c"]);
+    assert.deepEqual(await all, [true, true, true]);
+  } finally {
+    rendering.dispose();
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
+test("the page's warm-ups spread their uploads once it shows, and only then", async () => {
+  const index = await source("scene/index.js"),
+    from = index.indexOf("const shaderWarmup = createShaderWarmup({"),
+    to = index.indexOf("// A detail change before the reveal", from);
+  assert.ok(from > 0 && to > from);
+  const warmup = new Function(
+    "canvasShown",
+    "openingBackgroundStarted",
+    "rendering",
+    "environmentRoot",
+    "storm",
+    `const createShaderWarmup = (options) => options, atmosphereSystem = { root: "sky" },
+      openingPrepared = true, opening = { view: "tree" };
+    ${index.slice(from, to)} return shaderWarmup.compile();`,
+  );
+  // Hidden, hidden with the work queued behind the opening let go, and shown.
+  for (const [shown, began, spreads] of [
+    [false, false, [false]],
+    [false, true, [false, false, false]],
+    [true, true, [true, true, true]],
+  ]) {
+    const spread = [];
+    const ready = await warmup(
+      shown,
+      began,
+      { compileShaders: async (...args) => (spread.push(Boolean(args[3])), true) },
+      { visible: true },
+      { unstruck: {} },
+    );
+    assert.equal(ready, true);
+    assert.deepEqual(spread, spreads);
+  }
+  // The rocks' own, with what stands on the ground shown for its lights and casters.
+  const start = index.indexOf("compile(objects) {"),
+    rocks = index.slice(start, index.indexOf("contacts: groundContacts", start));
+  assert.ok(start > 0);
+  for (const shown of [false, true])
+    for (const fails of [false, true]) {
+      const environmentRoot = { visible: shown },
+        { compile } = new Function(
+          "canvasShown",
+          "rendering",
+          "environmentRoot",
+          `return { ${rocks} };`,
+        )(
+          shown,
+          {
+            compileShaders(...args) {
+              assert.equal(environmentRoot.visible, true);
+              if (fails) throw new Error("refused");
+              return args;
+            },
+          },
+          environmentRoot,
+        );
+      if (fails) assert.throws(() => compile("rocks"), /refused/);
+      else assert.deepEqual(compile("rocks"), [2000, "rocks", "rocks", shown]);
+      assert.equal(environmentRoot.visible, shown, "handed back");
+    }
+});
+
+test("a warm-up is not ready before its maps are up", async () => {
+  const queue = [],
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const { rendering } = createRendering({
+      initTexture() {},
+      compile: (scene) => materialsOf(scene),
+    }),
+    root = new Group().add(
+      new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: new Texture({}) })),
+    );
+  rendering.homeScene.add(root);
+  try {
+    let ready = null;
+    rendering.compileShaders(5000, root, null, true).then((value) => (ready = value));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(ready, null, "its programs have linked; its map waits for a frame");
+    while (ready === null && queue.length) {
+      for (const task of queue.splice(0)) task(0);
+      await linkedPoll();
+    }
+    assert.equal(ready, true);
+  } finally {
+    rendering.dispose();
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
+test("what stands on the ground is drawn ahead once its programs have linked, only while The watch hides it", async () => {
+  const h = await warmupHarness({ shown: true }),
+    calls = [],
+    mesh = (name) => Object.assign(new Mesh(undefined, new MeshBasicMaterial()), { name }),
+    root = new Group(),
+    tree = mesh("tree"),
+    off = mesh("off");
+  off.visible = false;
+  root.add(tree, off, new Group().add(mesh("lantern")));
+  Object.assign(h.context, { environmentRoot: root, webglContextAvailable: true });
+  const warm = async (ready = true) => {
+    const done = h.warmShaders("tree");
+    while (h.tasks.length) h.tasks.shift()();
+    h.compiles.at(-1).finish(ready);
+    await done;
+    await flush();
+  };
+  let at = 0;
+  h.context.sceneNow = () => (at += 700);
+  h.context.drawn = (meshes, { linkMs, valid }) => {
+    calls.push(Array.from(meshes, ({ name }) => name));
+    assert.equal(linkMs, 700, "the driver's own time after the link counts from its length");
+    assert.equal(valid(), true);
+    root.visible = true;
+    assert.equal(valid(), false, "a cut that shows them ends it");
+    root.visible = false;
+  };
+  root.visible = true;
+  await warm();
+  assert.deepEqual(calls, [], "what already shows needs none");
+  root.visible = false;
+  await warm(false);
+  assert.deepEqual(calls, [], "nor a program still linking");
+  await warm();
+  assert.deepEqual(calls, [["tree", "lantern"]], "though the group is hidden");
+  off.visible = true;
+  await warm();
+  assert.deepEqual(calls.at(-1), ["off"], "each once");
+  // The ground's own shaded program follows them, once its maps are final.
+  h.context.prelinked = () => calls.push("ground");
+  await warm();
+  assert.deepEqual(calls.at(-1), ["off"], "not with its maps still loading");
+  h.context.groundMapsReady = true;
+  const late = new Mesh(undefined, new MeshBasicMaterial());
+  root.add(late);
+  await warm();
+  assert.deepEqual(calls.slice(-2), [[""], "ground"]);
+  root.visible = true;
+  calls.length = 0;
+  await warm();
+  assert.deepEqual(calls, [], "never in a shot that shows the ground");
+  assert.match(
+    flat(await source("scene/index.js")),
+    /if \(status\.status === "ready"\) \{ qualityState\.holdSampling\(\); groundMapsReady = true; void drawingAhead\.then\(linkGroundAhead\); \}/,
+    "and maps that come last start it",
+  );
+  h.hillSilhouette.dispose();
 });
