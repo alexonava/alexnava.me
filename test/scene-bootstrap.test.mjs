@@ -288,7 +288,7 @@ test("the first frame and reveal wait for the complete opening and linked shader
 test("the hidden canvas idles until the reveal, which marks it and lets the ranges and rocks load", () => {
   assert.match(
     index,
-    /container\?\.classList\.toggle\("is-ready", sceneShown\);[^]*?frameScheduler\?\.setStill\(!sceneShown && !presentingOpening,?\);/,
+    /container\?\.classList\.toggle\("is-ready", sceneShown && !rendering\.refilling\);[^]*?frameScheduler\?\.setStill\(!sceneShown && !presentingOpening,?\);/,
   );
   assert.match(
     index,

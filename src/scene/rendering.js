@@ -25,6 +25,7 @@ import { compilePrograms, linkedPrograms } from "./shader-programs.js";
 
 // `bloom`, `lean`, `samples`: whether any profile it takes can bloom, whether this device takes the
 // lean path, and its samples a pixel (postprocess.js): all the startup's, fixed for the visit.
+const REFILL_MS = 2000;
 export function createSceneRendering({
   bloom,
   container,
@@ -212,6 +213,7 @@ export function createSceneRendering({
   const depthMaterials = new WeakMap();
   const ownedDepthMaterials = new Set();
   let disposed = false,
+    refills = 0,
     compileGeneration = 0;
   let disposeResult = null;
 
@@ -365,6 +367,24 @@ export function createSceneRendering({
     composer,
     get disposeResult() {
       return disposeResult;
+    },
+    // What a lost context emptied is being filled again: until it is (`job` settles), or REFILL_MS
+    // pass, the canvas stays off the page (index.js) and the title card stands.
+    get refilling() {
+      return refills > 0;
+    },
+    refill(job) {
+      refills++;
+      let timer = 0;
+      const late = new Promise((done) => (timer = setTimeout(done, REFILL_MS)));
+      return Promise.race([job, late])
+        .catch(() => {})
+        .then(() => {
+          clearTimeout(timer);
+          refills--;
+          // A scene that stands still draws it once.
+          if (!disposed) onInvalidate?.();
+        });
     },
     homeScene,
     lifecycleOrder: 100,

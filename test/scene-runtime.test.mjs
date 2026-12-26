@@ -1358,6 +1358,47 @@ test("a lost context ends a tour crossfade before the scene hears of it", () => 
   assert.equal(listeners.webglcontextlost, undefined);
 });
 
+test("the canvas waits for what a lost context emptied, two seconds at most", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  let drawn = 0;
+  const rendering = createSceneRendering({
+    container: { appendChild() {} },
+    createPipeline: () => ({
+      composer: { addPass() {}, render() {}, setPixelRatio() {}, setSize() {} },
+      setQualityProfile() {},
+    }),
+    createRenderer: () => ({ domElement: {}, shadowMap: {}, setClearColor() {} }),
+    disposeResources: () => ({}),
+    height: 600,
+    lighting: { directionalPosition: { x: 21, y: 29, z: 23 } },
+    onInvalidate: () => drawn++,
+    profile: createProfile(),
+    width: 800,
+    world: { FILL_LIGHT_POSITION: [-20, 14, -18] },
+  });
+  assert.equal(rendering.refilling, false);
+  let give;
+  rendering.refill(new Promise((resolve) => (give = resolve)));
+  rendering.refill(Promise.reject(new Error("lost again")));
+  await settle();
+  assert.deepEqual([rendering.refilling, drawn], [true, 1]);
+  give();
+  await settle();
+  assert.deepEqual([rendering.refilling, drawn], [false, 2], "a still page draws it once");
+  rendering.refill(new Promise(() => {}));
+  t.mock.timers.tick(1999);
+  await settle();
+  assert.equal(rendering.refilling, true);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.deepEqual([rendering.refilling, drawn], [false, 3]);
+  rendering.refill(Promise.resolve());
+  rendering.dispose();
+  await settle();
+  assert.equal(drawn, 3);
+});
+
 test("a shot's light mood scales only the film key and fill, without redrawing the shadow map", () => {
   const renderer = {
     capabilities: { getMaxAnisotropy: () => 8 },

@@ -1106,6 +1106,10 @@ const GROUND_WAIT_S = 6;
               anisotropy: chooseAnisotropy(8),
               turn: filmTurn,
               link: linkFilmTree,
+              onLost() {
+                reportFilmTree("loading");
+                showFilmTree(null);
+              },
               onError: () => reportFilmTree("failed"),
               lib: {
                 breeze: TREE_BREEZE,
@@ -2012,7 +2016,7 @@ const GROUND_WAIT_S = 6;
         }
         canvasShown = sceneShown;
         if (canvasShown && site.sceneDoors?.closed) revealTime = elapsedTime;
-        container?.classList.toggle("is-ready", sceneShown);
+        container?.classList.toggle("is-ready", sceneShown && !rendering.refilling);
         // Until the reveal, the transparent canvas redraws only when invalidated
         // (status, model commit, resize) instead of animating through downloads.
         frameScheduler?.setStill(!sceneShown && !presentingOpening);

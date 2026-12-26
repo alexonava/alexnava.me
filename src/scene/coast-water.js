@@ -326,12 +326,13 @@ export function createCoastWater({
     revealed = false,
     disposed = false,
     landed = false,
+    lost = false,
     tries = 0,
     last = null,
     pending = null,
     owned = null;
   function start() {
-    if (disposed || !active || !revealed || pending || owned || tries >= 2) return;
+    if (disposed || lost || !active || !revealed || pending || owned || tries >= 2) return;
     tries++;
     const abort = new AbortController(),
       timer = setTimeout(() => abort.abort(), COAST_WATER.timeoutMs),
@@ -356,6 +357,7 @@ export function createCoastWater({
       .finally(() => {
         clearTimeout(timer);
         if (pending === current) pending = null;
+        current.done?.();
       });
   }
   return {
@@ -379,6 +381,28 @@ export function createCoastWater({
       apply(owned);
       landed = true;
       return true;
+    },
+    // A lost context empties the maps drawn from the pictures, and the pictures were let go: all
+    // of it goes, while the old context can still be told. Returns whether there was any.
+    lose() {
+      const had = Boolean(owned || pending);
+      lost = true;
+      if (owned) tries = 0;
+      else if (pending) tries--;
+      pending?.abort.abort();
+      pending = null;
+      owned?.dispose();
+      owned = null;
+      landed = false;
+      return had;
+    },
+    // The context is back: the same load again, from the browser's cache. Resolves once it is
+    // here, or has failed.
+    refill() {
+      lost = false;
+      start();
+      const current = pending;
+      return current ? new Promise((done) => (current.done = done)) : Promise.resolve();
     },
     dispose() {
       disposed = true;

@@ -17,6 +17,7 @@ import {
   layPlanes,
   loadCoastWater,
 } from "../src/scene/coast-water.js";
+import { footGlsl } from "../src/scene/falls-flow.js";
 import { COAST_SHOTS, SEA, WATER_MAPS, WATER_ON, createSea } from "../src/scene/ocean.js";
 import { flat } from "./support/code.mjs";
 
@@ -99,6 +100,14 @@ test("foam keeps a pixel's share of white: none at no cover, all of it far off",
   assert.match(fragment, /float w=mix\(\.135\+\.06\*A,\.5,smoothstep\(3\.,40\.,/);
 });
 
+// Direct3D's compiler warns of "potentially uninitialized" values where a function returns early.
+test("the splash's look is one value, set from the start and returned once", () => {
+  const body = footGlsl.slice(footGlsl.indexOf("vec2 footLook("));
+  assert.match(body, /^vec2 footLook\(vec4 card,vec3 v,float t\)\{\nvec2 look=vec2\(0\.\)/);
+  assert.deepEqual(body.match(/return [^;]+;/g), ["return look;"]);
+  assert.equal(body.match(/look=vec2\(/g).length, 4, "its start and each kind of card");
+});
+
 const settle = async () => {
   for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
 };
@@ -178,6 +187,152 @@ test("leaving the coast stops the load, and coming back starts it again", async 
   assert.equal(signals.length, 2);
   water.dispose();
   assert.ok(signals[1].aborted);
+});
+
+test("a lost context lets the water go, and it loads again once the context is back", async () => {
+  const signals = [],
+    given = [];
+  let applied = 0,
+    freed = 0;
+  const water = createCoastWater({
+    apply: () => applied++,
+    load: (tier, { signal }) => {
+      signals.push(signal);
+      return new Promise((resolve) => given.push(() => resolve({ dispose: () => freed++ })));
+    },
+  });
+  water.setActive(true);
+  assert.equal(water.lose(), false, "nothing was asked for yet");
+  water.take({ revealed: true });
+  assert.equal(signals.length, 0, "nor is it while the context is lost");
+  void water.refill();
+  assert.equal(signals.length, 1);
+  given[0]();
+  await settle();
+  water.take({ cut: true });
+  assert.equal(applied, 1);
+  assert.equal(water.lose(), true);
+  assert.deepEqual([freed, water.ready], [1, false]);
+  // Lost again as it loads, more often than a failing file is asked for.
+  for (let time = 1; time < 4; time++) {
+    const back = water.refill();
+    assert.equal(signals.length, 1 + time);
+    assert.equal(water.lose(), true);
+    assert.ok(signals[time].aborted);
+    given[time]();
+    await back;
+    assert.equal(freed, 1 + time, "what still came is freed");
+    assert.equal(water.take({ running: false }), false);
+  }
+  const back = water.refill();
+  given.at(-1)();
+  await back;
+  assert.equal(water.take({ running: true, cut: false }), false, "never in view");
+  assert.equal(water.take({ running: false }), true);
+  assert.equal(applied, 2);
+  // Let go while the context is lost: nothing is asked for again.
+  water.lose();
+  water.dispose();
+  await water.refill();
+  assert.deepEqual([signals.length, freed], [5, 5]);
+});
+
+test("the sea empties with the context, fills under the title card and lets go of the canvas", async (t) => {
+  const real = {
+      fetch: globalThis.fetch,
+      createImageBitmap: globalThis.createImageBitmap,
+      Worker: globalThis.Worker,
+    },
+    bitmaps = { open: 0 },
+    listening = new Map(),
+    canvas = {
+      addEventListener: (name, act) => listening.set(act, name),
+      removeEventListener: (name, act) => listening.get(act) === name && listening.delete(act),
+      parentNode: { classList: { contains: () => true } },
+    },
+    fire = (name) =>
+      [...listening].filter(([, own]) => own === name).forEach(([act]) => act(new Event(name))),
+    targets = new Set(),
+    refills = [];
+  let target = null,
+    asked = 0;
+  globalThis.fetch = async (url) => {
+    asked++;
+    return String(url).endsWith(".bin")
+      ? new Response(buffer)
+      : new Response(new Uint8Array(64), { headers: { "content-type": "image/webp" } });
+  };
+  globalThis.createImageBitmap = async () => {
+    bitmaps.open++;
+    return { width: 8, height: 8, close: () => bitmaps.open-- };
+  };
+  t.after(() => Object.assign(globalThis, real));
+  const renderer = {
+      domElement: canvas,
+      shadowMap: {},
+      info: {},
+      getRenderTarget: () => target,
+      setRenderTarget(next) {
+        target = next;
+        if (!next || targets.has(next)) return;
+        targets.add(next);
+        next.addEventListener("dispose", () => targets.delete(next));
+      },
+      render() {},
+    },
+    rendering = {
+      homeScene: new Scene(),
+      lights: {},
+      tier: "high",
+      renderer,
+      refilling: false,
+      refill(job) {
+        rendering.refilling = true;
+        refills.push(job.then(() => (rendering.refilling = false)));
+      },
+    },
+    clock = { uniform: { value: 0 }, tick() {} },
+    sea = createSea({ lib, clock, rendering }),
+    here = async () => {
+      for (let i = 0; i < 400 && !sea.ready; i++) await new Promise((done) => setTimeout(done, 5));
+      assert.ok(sea.ready);
+    };
+  sea.setActive(true);
+  sea.take({ revealed: true });
+  await here();
+  sea.take({ running: true, cut: true });
+  assert.equal(WATER_ON.value, 1);
+  const maps = targets.size,
+    first = asked;
+  assert.equal(maps, 7, "the maps drawn once");
+  for (let time = 1; time < 3; time++) {
+    fire("webglcontextlost");
+    assert.equal(WATER_ON.value, 0, "the plain sea, never empty maps");
+    assert.ok(Object.values(WATER_MAPS).every(({ value }) => value === null));
+    assert.deepEqual([targets.size, bitmaps.open], [0, 0], "nothing is left on the card");
+    sea.take({ revealed: true, cut: true });
+    assert.equal(asked, first * time, "nothing is asked for while it is lost");
+    fire("webglcontextrestored");
+    assert.equal(refills.length, time);
+    // No frame need come: a paused page has none.
+    await refills.at(-1);
+    assert.equal(WATER_ON.value, 1);
+    assert.deepEqual([asked, targets.size], [first * (time + 1), maps]);
+    assert.ok(Object.values(WATER_MAPS).every(({ value }) => value));
+  }
+  // Slower than the title card waits, it lands on a cut like the first time.
+  fire("webglcontextlost");
+  fire("webglcontextrestored");
+  rendering.refilling = false;
+  await here();
+  sea.take({ running: true, cut: false });
+  assert.equal(WATER_ON.value, 0);
+  sea.take({ running: true, cut: true });
+  assert.equal(WATER_ON.value, 1);
+  fire("webglcontextlost");
+  sea.dispose();
+  assert.equal(listening.size, 0);
+  assert.deepEqual([targets.size, bitmaps.open, WATER_ON.value], [0, 0, 0]);
 });
 
 test("one load fetches every part at low priority, within its limits, and frees all it made", async () => {

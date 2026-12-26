@@ -301,15 +301,16 @@ return p+mist*${vec([FORM.along[0], 0.35, FORM.along[1]])}*(k*1.6);}`;
 // x: cover, y: light. The splash: 8 by 4 pictures, 24 a second. Needs seaHash() and seaNoise().
 export const footGlsl = `uniform sampler2D waterFoot;
 vec2 footLook(vec4 card,vec3 v,float t){
+vec2 look=vec2(0.),q=vec2(v.x*.5*(card.w<0.?-1.:1.)+.5,1.-v.y),dx=dFdx(q)*vec2(.125,.25),dy=dFdy(q)*vec2(.125,.25);
 if(abs(card.w)>2.5){float z=floor(card.z*997.+.5),y=max((1.-v.y)*10.5+1.2,.01),age=sqrt(y/16.1),V=32.2*age;vec2 c=vec2(v.x*card.x/.17,(t-age+z*.37)/.055),i=floor(c),e=c-i,s=vec2(seaHash(i+z),seaHash(i+z*1.7+31.));
 float r=.008+.026*s.x*s.y*s.y,slant=(seaHash(i+3.3+z)-.5)*.5;vec2 o=(e-.25-.5*s)*vec2(.17,.055*V);o.x+=o.y*slant;float m=smoothstep(1.25,.45,length(o/vec2(r,r+V*mix(.0025,.006,s.y))))*step(seaHash(i+7.7+z*2.3),.30*(1.-v.x*v.x));
-return vec2(m*smoothstep(0.,.25,1.-v.y)*smoothstep(0.,.06,v.y)*.6*mix(.45,1.,s.x),.7);}
-vec2 q=vec2(v.x*.5*(card.w<0.?-1.:1.)+.5,1.-v.y),dx=dFdx(q)*vec2(.125,.25),dy=dFdy(q)*vec2(.125,.25);
-if(abs(card.w)<.5){float r=length(vec2(v.x,(v.y-.42)*1.75)),n=.5*seaNoise(v.xy*vec2(1.5,2.)+card.z*31.+vec2(0.,-t*.25))+.3*seaNoise(v.xy*vec2(3.6,4.4)+card.z*57.+vec2(t*.2,-t*.5))+.2*seaNoise(v.xy*vec2(8.,9.)+card.z*11.-vec2(0.,t*.8));
-return vec2(smoothstep(1.,.15,r)*smoothstep(.28,.85,n)*sin(3.14159*v.z)*.62,.85);}
-float k=min(v.z*card.y*24.,31.999),j=floor(k),e=k-j;vec2 m=vec2(0.);q=clamp(q,.01,.99);
+look=vec2(m*smoothstep(0.,.25,1.-v.y)*smoothstep(0.,.06,v.y)*.6*mix(.45,1.,s.x),.7);}
+else if(abs(card.w)<.5){float r=length(vec2(v.x,(v.y-.42)*1.75)),n=.5*seaNoise(v.xy*vec2(1.5,2.)+card.z*31.+vec2(0.,-t*.25))+.3*seaNoise(v.xy*vec2(3.6,4.4)+card.z*57.+vec2(t*.2,-t*.5))+.2*seaNoise(v.xy*vec2(8.,9.)+card.z*11.-vec2(0.,t*.8));
+look=vec2(smoothstep(1.,.15,r)*smoothstep(.28,.85,n)*sin(3.14159*v.z)*.62,.85);}
+else{float k=min(v.z*card.y*24.,31.999),j=floor(k),e=k-j;vec2 m=vec2(0.);q=clamp(q,.01,.99);
 for(int i=0;i<2;i++){float c=min(j+float(i),31.);m+=textureGrad(waterFoot,(vec2(mod(c,8.),floor(c/8.))+q)/vec2(8.,4.),dx,dy).rg*(i==0?1.-e:e);}
-m.x*=step(v.z*card.y,31./24.)*smoothstep(0.,.12,v.y-.07*seaNoise(vec2(v.x*4.,card.z*37.)));return vec2(min(m.x*1.45,1.),m.y*m.y*1.7);}`;
+m.x*=step(v.z*card.y,31./24.)*smoothstep(0.,.12,v.y-.07*seaNoise(vec2(v.x*4.,card.z*37.)));look=vec2(min(m.x*1.45,1.),m.y*m.y*1.7);}
+return look;}`;
 
 // The light of falling white water (cover `white`, the sun it holds `light`): on its face and
 // through it, glowing toward an eye that looks into the sun. sun, sky: what reaches it.

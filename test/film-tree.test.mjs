@@ -149,6 +149,8 @@ async function rig(t, { fails = () => false } = {}) {
     sent = [],
     linked = [],
     failures = [],
+    losses = [],
+    materials = new Set(),
     real = { fetch: globalThis.fetch, createImageBitmap: globalThis.createImageBitmap };
   globalThis.fetch = async (url) => {
     const name = url.split("/").pop();
@@ -170,7 +172,10 @@ async function rig(t, { fails = () => false } = {}) {
   const film = createFilmTree({
     renderer: { domElement: canvas, initTexture: (texture) => sent.push(texture) },
     frame: (next) => setImmediate(next),
-    link: async (object) => void linked.push(object.material.name),
+    link: async ({ material }) => {
+      linked.push(material.name);
+      materials.add(material);
+    },
     lib: {
       breeze: { value: new Vector4() },
       exposure: filmExposure(),
@@ -181,6 +186,7 @@ async function rig(t, { fails = () => false } = {}) {
       treeHeight: 22,
     },
     onError: (error) => failures.push(error),
+    onLost: () => losses.push(1),
   });
   return {
     film,
@@ -192,7 +198,10 @@ async function rig(t, { fails = () => false } = {}) {
     sent,
     linked,
     failures,
+    losses,
     freed,
+    linkedMaps: () =>
+      [...materials].flatMap(({ uniforms }) => Object.values(uniforms).map(({ value }) => value)),
   };
 }
 const until = async (test) => {
@@ -301,16 +310,74 @@ test("without a file the film tree leaves the page's own tree drawn, and asks tw
   assert.equal(own.layers.mask, 1);
 });
 
-test("a lost context gives the page its own tree for good", async (t) => {
-  const { film, tree, own, canvas, asked } = await rig(t);
-  film.near(["Portrait"]);
-  await until(() => film.shots.length === 1);
+test("a lost context gives the page its own tree until the film's is on the card again", async (t) => {
+  const { film, tree, own, canvas, asked, failures, freed, losses, linkedMaps } = await rig(t),
+    lose = () => canvas.dispatchEvent(new Event("webglcontextlost")),
+    restore = () => canvas.dispatchEvent(new Event("webglcontextrestored"));
+  film.near(FILM_TREE_SHOTS.slice(0, 2));
+  await until(() => film.shots.length === 2);
   film.show("Portrait", tree);
-  canvas.dispatchEvent(new Event("webglcontextlost"));
-  assert.equal(own.layers.mask, 1);
-  assert.equal(film.show("Portrait", tree), false);
+  assert.ok(film.mirror);
+  for (let time = 1; time < 4; time++) {
+    lose();
+    assert.equal(losses.length, time);
+    assert.equal(own.layers.mask, 1);
+    assert.deepEqual(
+      [film.shots, film.mirror, film.shown, own.children.length],
+      [[], null, null, 0],
+    );
+    assert.equal(film.show("Portrait", tree), false);
+    asked.length = 0;
+    film.near(["Portrait"]);
+    await settle();
+    assert.deepEqual(asked, [], "nothing is sent to a lost context");
+    assert.equal(
+      linkedMaps().filter((map) => map?.isTexture).length,
+      0,
+      "no map let go stays with a program",
+    );
+    restore();
+    film.near(["Portrait"]);
+    await until(() => film.shots.length === 1);
+    assert.equal(asked.length, 6, "its mesh, the mirror and the shot's four");
+    assert.equal(film.show("Portrait", tree), true, "on the next cut it stands again");
+    assert.equal(own.layers.mask, 0);
+  }
+  assert.deepEqual([failures, freed.length], [[], 6], "the page's tree starts anew each time");
+  film.dispose();
+  lose();
+  assert.equal(losses.length, 3, "nothing listens once it is gone");
+});
+
+test("a piece of the film tree that a lost context breaks off comes whole, and is no failure", async (t) => {
+  let broken = false;
+  const { film, tree, canvas, asked, failures } = await rig(t, {
+    fails: (name) => broken && name === "close-y.webp",
+  });
+  for (let time = 0; time < 3; time++) {
+    film.near(["Portrait"]);
+    await settle(1 + time);
+    canvas.dispatchEvent(new Event("webglcontextlost"));
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+    assert.deepEqual([film.shots, failures], [[], []]);
+  }
+  // The page asks each frame.
+  await until(() => {
+    film.near(["Portrait"]);
+    return film.shots.length === 1;
+  });
+  assert.deepEqual(failures, []);
+  assert.equal(film.show("Portrait", tree), true);
+  // A file that fails is still asked for twice at most, whatever the context does.
+  broken = true;
   asked.length = 0;
-  film.near(FILM_TREE_SHOTS);
-  await settle();
-  assert.deepEqual(asked, []);
+  for (let time = 0; time < 4; time++) {
+    const before = failures.length;
+    film.near(["Close-up"]);
+    await (time < 2 ? until(() => failures.length > before) : settle());
+    canvas.dispatchEvent(new Event("webglcontextlost"));
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+  }
+  assert.equal(asked.filter((name) => name === "close-y.webp").length, 2);
+  film.dispose();
 });
