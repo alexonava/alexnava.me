@@ -169,7 +169,7 @@ export const BLOCKS = Object.freeze({
     size: Object.freeze([1.9, 2.1, 1.7]),
     stones: Object.freeze(
       [
-        [-6.36, -6.2, 7.75, 0.8, 0.75, 0.9],
+        [-6.36, -6.2, 8.3, 0.8, 0.6, 0.9],
         [-6.3, -6.25, 8.7, 0.95, 0.85, 3.3],
         [-6.34, -6.15, 9.55, 0.72, 0.7, 5.2],
         [-6.4, -6.3, 10.5, 0.6, 0.55, 2.2],
@@ -183,8 +183,10 @@ export const BLOCKS = Object.freeze({
 // The stones nearest the falling water stand wet and dark. The chips are too small for that stack's own light: theirs
 // is drawn here, a broken brown stone deep in the slit's shade.
 export const lipBlockGlsl = `{vec2 d=vW.xz-${vec(FORM.lip)};float a=dot(d,${vec(FORM.across)}),t=dot(d,${vec(FORM.along)});c*=1.-.55*smoothstep(-1.9,-2.6,a);
-if(t<-5.&&vW.y-vSeaY>5.){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,v)>0.)n=-n;vec2 q=vec2(vW.x+.7*vW.z,vW.y);float grain=.4*seaNoise(q*4.3+3.)+.3*seaNoise(q*11.)+.3*seaNoise(q*24.),crack=smoothstep(.03,.10,abs(seaNoise(q*2.7+9.)-.5));
-c=vec3(.43,.25,.145)*(.32+1.5*smoothstep(.28,.72,grain))*mix(.45,1.,crack)*(.30+.55*max(n.y,0.)+1.1*max(dot(n,seaKey),0.));}}`;
+if(t<-5.&&vW.y-vSeaY>5.){vec3 n=normalize(cross(dFdx(vW),dFdy(vW)));if(dot(n,v)>0.)n=-n;
+// (Its grain, turned for every finer one, roughens its faces and breaks their light: none draws out into stripes.)
+const mat3 R=mat3(.36,.48,-.8,-.8,.6,0.,.48,.64,.6);vec3 q=vW*1.5;float grain=.5,k=.36;for(int i=0;i<4;i++){q=R*q*2.1+3.7;vec3 w=vec3(seaNoise(q.xy),seaNoise(q.yz),seaNoise(q.zx))-.5;grain+=k*(w.x+w.y);n+=1.7*k*w;k*=.95;}n=normalize(n);
+c=vec3(.52,.29,.165)*(.35+1.3*smoothstep(.1,.9,grain))*(.24+.55*max(n.y,0.)+1.4*max(dot(n,seaKey),0.));}}`;
 // In steps (film-water.js paced()).
 export function* lipBlockSteps(rock, sea) {
   const { position, normal, uv } = rock.attributes,
@@ -417,7 +419,9 @@ vec3 E=normalize(cameraPosition-vSeaW),N=normalize(vN);if(dot(N,E)<0.)N=-N;white
 // Between its strands hangs what they shed: a thin, moving veil, so the wall behind is seen as through rain.
 // (It hangs in curtains, close here and open there.)
 float shed_=.72*smoothstep(.22,.78,seaNoise(vec2(vF.x*2.6+.8*seaNoise(vec2(vF.x*.9,left*1.1)),left*2.3)))+.28*seaNoise(vec2(vF.x*12.,left*5.)),veil_=wide*smoothstep(.16,.34,age)*step(.99,vF.w)*mix(.20,.80,shed_);
-float A=max(max(white,glass*.85),veil_);A*=smoothstep(vSeaY-.05,vSeaY+.7,vSeaW.y);if(A<.004)discard;
+float A=max(max(white,glass*.85),veil_);A*=smoothstep(vSeaY-.05,vSeaY+.7,vSeaW.y);
+// (From above, Over the fault alone, its left end goes with the lip's water there, which ends over broken stone: film-fault.js.)
+A*=1.-coastClouds*(1.-smoothstep(-4.4,-2.8,vF.x+1.2*(shed_-.5)));if(A<.004)discard;
 seaSun=seaShadow(vSeaW,N);float on=seaSun;vec3 sun=seaKeyColor*on*.80/SEA_PI;
 seaSun=0.;vec3 sky=.80*seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b));seaSun=on;
 // Lit on its face, and through it toward an eye that looks into the sun: thin edges glow.

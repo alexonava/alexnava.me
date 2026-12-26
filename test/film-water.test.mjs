@@ -42,12 +42,14 @@ import { BEACH, beachFloor, beachSteps, fromBeach, readBeach } from "../src/scen
 import {
   BLOCKS,
   discharge,
+  FALLS_FILM,
   fallsSteps,
   flight,
   footGeometry,
   landingLeap,
   lipBlockSteps,
   setBackSteps,
+  wideFallFragment,
   wideLip,
 } from "../src/scene/film-falls.js";
 import { FORM } from "../src/scene/film-falls-form.js";
@@ -312,7 +314,8 @@ test("broken stone stands at the lip and the pool's far wall, clear of the falli
     if (t < -5 && position.getY(i) > SEA.level + 5) {
       const h = position.getY(i) - SEA.level;
       chips++;
-      assert.ok(a < -4 && h > 6 && h < 13, `a chip at ${a}, ${t}, ${h}`);
+      // (The block's own foot is 8 ft over the sea: nothing hangs under it.)
+      assert.ok(a < -4 && h > 8 && h < 13, `a chip at ${a}, ${t}, ${h}`);
     }
     assert.ok(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 1e-4);
   }
@@ -522,6 +525,22 @@ test("the river runs whole over the slanted lip in the river's own frame", () =>
     across.push(aRiver.getY(i));
   }
   assert.ok(Math.max(...across) - Math.min(...across) > 7, "the whole width of the river");
+  // From above its streams bend over it (film-fault.js): by where it begins and how long it is there.
+  const [from, slant, long] = FAULT.swing,
+    rows = position.count / (FALLS_FILM.lip[0] + 1);
+  let length = 0;
+  for (let i = 0; i < position.count; i += rows) {
+    const y = aRiver.getY(i),
+      x = aRiver.getX(i) - FAULT.start,
+      ends = aRiver.getX(i + FALLS_FILM.lip[1]) - FAULT.start,
+      begins = from + slant * y;
+    assert.ok(Math.abs(begins - x) < 0.45, `it begins at ${x}, not ${begins}`);
+    length += (x - ends) / (FALLS_FILM.lip[0] + 1);
+  }
+  assert.ok(Math.abs(length - long) < 0.4, `it is ${length} long`);
+  // Its left end stops short of the bank there, and the falling sheet's with it: in that shot alone.
+  const fall = wideFallFragment({ pars: "" });
+  assert.match(fall, /A\*=1\.-coastClouds\*\(1\.-smoothstep\(-4\.4,-2\.8,vF\.x\+/);
   falls.dispose();
 });
 

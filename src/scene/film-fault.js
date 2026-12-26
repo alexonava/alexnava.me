@@ -12,6 +12,8 @@ export const FAULT = Object.freeze({
   size: Object.freeze([32, 12.5]),
   lip: 3.4,
   turn: 31.4,
+  // Where the skin over the lip begins, feet up the course, how that grows across it, and how long it is.
+  swing: Object.freeze([6.2, 0.72, 2.2]),
   height: Object.freeze([2.2, -1.45]),
   steep: 1.1,
   drift: 0.22,
@@ -54,15 +56,19 @@ const rippled = ([patch, tile, turn, strength, [side, on]], i) => {
 // Leaves c (the light) and T (the share of what lies under the skin that stays), as the skin's
 // other rivers do. Uses film-plain.js's landLight() and mirrored() and film-river.js's riverClock().
 export const faultMain = (shape = FAULT) => `{
-vec2 at=vec2(vRiver.x+${f(-shape.start)},vRiver.y),up=normalize(vFlow.xy+1e-6),ac=vec2(-up.y,up.x),uv=faultUv(at);
+vec2 at=vec2(vRiver.x+${f(-shape.start)},vRiver.y),up=normalize(vFlow.xy+1e-6),ac=vec2(-up.y,up.x);float lane=at.y;
+// Over the slanted lip its streams swing round (film-falls.js wideLip()), each along a bend and not from one straight
+// line into another; the bed under them lies where it is.
+if(vFlow.w>1.5){at.y=dot(P.xz-pLip.xy,ac);lane=mix(at.y,lane,clamp((${f(shape.swing[0])}+${f(shape.swing[1])}*lane-at.x)/${f(shape.swing[2])},0.,1.));}
+vec2 uv=faultUv(at);
 vec4 m=texture2D(waterRiver,uv),run=texture2D(waterRiverRun,uv);
-float z0=faultHeight(m.b),near_=at.x-${f(shape.lip)},t=seaTime,D0=max(-z0,0.),still=smoothstep(0.,.30,D0),lip_=smoothstep(-1.2,2.8,near_);
-float tau=riverClock(max(near_,-3.))+(run.b*4.-1.)*${f(shape.drift)},name=at.y+run.a*2.-1.,slow=mix(.5,1.,clamp(near_,0.,14.)/14.);
+float z0=faultHeight(m.b),near_=at.x-${f(shape.lip)},t=seaTime,D0=max(-z0,0.),still=smoothstep(0.,.30,D0),thin=smoothstep(-.02,.14,D0),lip_=smoothstep(-1.2,2.8,near_);
+float tau=riverClock(max(near_,-3.))+(run.b*4.-1.)*${f(shape.drift)},name=lane+run.a*2.-1.,slow=mix(.5,1.,clamp(near_,0.,14.)/14.);
 vec2 w=vec2(name,(tau+t)*3.2);
 float gust=seaNoise(vec2(w.x*.55+3.,w.y*.16)),boil=mix(.45,1.35,smoothstep(.25,.75,gust*.6+seaNoise(vec2(w.x*1.5,w.y*.45+7.))*.4));
 vec2 gm=vec2(0.);float v=.0004;
 ${shape.ripples.map(rippled).join("\n")}
-gm*=mix(.35,1.,still);gm.y*=slow;
+gm*=mix(.35,1.,mix(thin,still,.4));gm.y*=slow;
 vec2 gs=(run.rg*2.-1.)*${f(shape.steep)}*vec2(at.x>${f(shape.turn)}?-1.:1.,1.)*mix(.16,.42,(boil-.45)/.9);
 vec2 g2=vec2(gs.x+gm.y,gs.y+gm.x),g=up*g2.x+ac*g2.y;
 vec3 N=normalize(n+vec3(-g.x,0.,-g.y));
@@ -81,14 +87,14 @@ float path=D*sqrt(1.+lean*lean);vec3 gone=exp(-path*vec3(${shape.absorb.map(f).j
 vec3 body=bed.rgb*vec3(1.06,.97,.95)*mix(.40,.50,smoothstep(0.,.06,D)+smoothstep(.12,.5,z0))*(sky3*.9+key*share*net*1.6)*gone+vec3(${shape.body.map(f).join(",")})*(sky3+key*.3)*(1.-gone);
 // What it mirrors: the open sky on the side of every ripple that leans from the lens. (So steep a look finds little of
 // it on real water; its ripples count double here, or nothing would show that it runs.)
-vec3 Ns=normalize(n+vec3(-g.x,0.,-g.y)*2.4),Rs=reflect(V,Ns);Rs.y=abs(Rs.y)+.01;vec3 refl=mirrored(normalize(Rs),.05+.9*s)*(F+.40*smoothstep(.03,.30,-dot(g,normalize(E.xz))))*mix(.4,1.,still);
+vec3 Ns=normalize(n+vec3(-g.x,0.,-g.y)*2.4),Rs=reflect(V,Ns);Rs.y=abs(Rs.y)+.01;vec3 refl=mirrored(normalize(Rs),.05+.9*s)*(F+.40*smoothstep(.03,.30,-dot(g,normalize(E.xz))))*mix(.4,1.,thin);
 refl=mix(refl,dot(refl,vec3(.2126,.7152,.0722))*vec3(.98,1.,1.06),.7);
 vec3 glit=seaGGX(Ns,E,sqrt(v+.012),.02)*cloud;{float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=.6*(1.-exp(-gY/.6))/max(gY,1e-5);}
 vec3 water=body*(1.-F)+(refl+glit)*(1.-.35*b);
 // White water.
 float A=min(m.a*m.a*mix(.26,.60,(boil-.45)/.9)*mix(.62,1.15,smoothstep(.32,.66,seaNoise(vec2(w.x*.9+11.,w.y*.33)))),.36);
 // (A few flecks ride the open water between, so the eye sees it run.)
-A=max(A,.16*smoothstep(.55,.8,seaNoise(vec2(w.x*1.3+40.,w.y*.5))*.6+seaNoise(vec2(w.x*3.7,w.y*1.3+9.))*.4)*still);
+A=max(A,.16*smoothstep(.55,.8,seaNoise(vec2(w.x*1.3+40.,w.y*.5))*.6+seaNoise(vec2(w.x*3.7,w.y*1.3+9.))*.4)*thin);
 A=max(A,(1.-smoothstep(-1.4,2.2,near_))*(.05+.50*smoothstep(.40,.72,seaNoise(vec2(at.y*2.3+3.,(tau+t)*1.7))*.6+seaNoise(vec2(at.y*6.1,(tau+t)*2.9))*.4)));
 vec2 torn=vec2(seaNoise(w*vec2(2.1,1.3)),seaNoise(w.yx*vec2(1.7,2.4)+5.))-.5,fu=vec2((name+torn.x*.22)/8.533333,(tau+t+torn.y*.16)/10.24),fm=texture2D(rFoam,fu*2.3+.37,-.5).rg;
 float rank=.5+.17*texture2D(rFoam,fu,1.).r+.38*fm.r+.24*(texture2D(rFoam,fu*vec2(4.3,3.9)+.61,-.5).r-.1)+.26*(seaNoise(w*vec2(5.3,3.1))-.5);
@@ -97,5 +103,9 @@ white=mix(white,A*.8*wet,smoothstep(.06,.4,fp));
 vec3 froth=(sky3*.62+key*.242*2.2*fm.g*fm.g*2.*.75)*vec3(1.03,.98,.87)*(1.-.5*b);
 vec3 c2=mix(water,froth*1.2,white*.76);
 float keep_=step(.5,vFlow.w)*(1.-smoothstep(.09,.17,z0));
+// (Past the left bank the picture holds no bed: the lip's water ends there, over the page's own broken stone.)
+{float far_=at.y+.6*(seaNoise(P.xz*2.3)-.5)+.4*(seaNoise(P.xz*6.1)-.5)-mix(2.3,2.9,smoothstep(6.4,7.8,at.x));keep_*=1.-smoothstep(0.,.35,far_)*(1.-smoothstep(9.,9.6,at.x));}
 if(vFlow.w>1.5)keep_*=1.-max(1.-smoothstep(0.,.30,vFlow.z),smoothstep(.35,1.,vRiver.w));
+// Between the bank's pieces, where no water comes, the eye meets wet stone deep in their shade, never the bare ground.
+else{c2=mix(vec3(.43,.322,.238)*(.05+.16*seaNoise(P.xz*4.7)*seaNoise(P.xz*13.))*sky3,c2,keep_);keep_=step(.5,vFlow.w);}
 c=c2*keep_;T=1.-keep_;}`;

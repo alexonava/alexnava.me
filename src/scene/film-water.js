@@ -596,7 +596,7 @@ vec3 c=body*(1.-F)+refl+glit;
 // carries, what a crest spills out at sea, and what gathers where stone and falls beat it.
 float sf=0.,lift=max(C.z-A.x,0.)*in_;
 ${stone ? "filmTide=vec2(eta,lift);" : ""}
-${shore.replaceAll(/\bsn\b/g, "seNext")}
+${shore}
 // How far out from the nearest stack: the film stone's own field near it, the page's outline past its reach.
 // (The one runs into the other before that field ends: at its end it climbs a few feet within a hand, and drew a dark dashed ring in the foam.)
 float st=${stone ? "filmFrom<1e4?(se<50.?mix(se,filmFrom,smoothstep(3.,6.5,se)):filmFrom):se" : "se"};
