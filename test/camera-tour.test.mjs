@@ -815,3 +815,138 @@ test("a cut the next shot cannot take yet waits on the outgoing shot's last fram
     f.dispose();
   }
 });
+
+// Runs the tour a frame at a time from `from`, the coast joining at `at` s, and gives each shot's
+// name as it is cut to.
+const cutsOf = (f, { from = 0, to, joins = {} }) => {
+  const names = [];
+  f.run(from, to, (time) => {
+    joins[time]?.();
+    if (f.transition.cut) names.push(f.name);
+  });
+  return names;
+};
+const withCoast = (job) => {
+  const f = setup(TOUR_PER_SHOT),
+    estate = new Group();
+  estate.updateMatrixWorld(true);
+  const coast = COAST_SHOTS.map((shot) => coastShot(shot, estate)),
+    tree = DIRECTED_SHOTS.tree,
+    leave = () => {
+      for (const shot of coast) if (tree.includes(shot)) tree.splice(tree.indexOf(shot), 1);
+    };
+  try {
+    f.render(0);
+    job(f, () => tree.push(...coast), leave);
+  } finally {
+    leave();
+    f.dispose();
+  }
+};
+// The watch 6 s, Portrait 9, Lantern study 6, Close-up 6, Root and lantern 6.
+const LOOP = [
+  "Portrait",
+  "The broken coast",
+  "Lantern study",
+  "The falls",
+  "Close-up",
+  "Root and lantern",
+  "Over the fault",
+  "The watch",
+];
+
+test("a coast that joins after its place has gone by takes the next cut, once, and the tour goes on from where it was", () => {
+  // On a slow page it joins 1 to 2 s into Lantern study.
+  withCoast((f, join) => {
+    const names = cutsOf(f, { to: 125, joins: { 17: join } });
+    assert.deepEqual(names.slice(0, 16), [
+      "Portrait",
+      "Lantern study",
+      "The broken coast",
+      ...LOOP.slice(3),
+      ...LOOP,
+    ]);
+  });
+  // Later still, each shot it missed comes in the tour's order, and none is left out.
+  withCoast((f, join) => {
+    const names = cutsOf(f, { to: 125, joins: { 23: join } });
+    assert.deepEqual(names.slice(0, 16), [
+      "Portrait",
+      "Lantern study",
+      "Close-up",
+      "The broken coast",
+      "The falls",
+      "Root and lantern",
+      "Over the fault",
+      "The watch",
+      ...LOOP,
+    ]);
+  });
+  // In a later loop too; and what is still to come in this loop waits for its place.
+  withCoast((f, join) => {
+    const names = cutsOf(f, { to: 125, joins: { 52: join } });
+    assert.deepEqual(names.slice(5, 9), [
+      "Portrait",
+      "Lantern study",
+      "The broken coast",
+      "The falls",
+    ]);
+  });
+});
+
+test("a coast that joins in time keeps the tour's order, whichever shot is on screen", () => {
+  for (const at of [0.5, 5, 8, 14.9])
+    withCoast((f, join) =>
+      assert.deepEqual(cutsOf(f, { to: 58, joins: { [at]: join } }), LOOP, `joined at ${at} s`),
+    );
+});
+
+test("a coast that leaves and comes back is not shown again out of its turn", () => {
+  withCoast((f, join, leave) => {
+    const names = cutsOf(f, { to: 80, joins: { 17: join, 39: leave, 43: join } });
+    assert.deepEqual(names, [
+      "Portrait",
+      "Lantern study",
+      "The broken coast",
+      "The falls",
+      "Close-up",
+      "Root and lantern",
+      "Over the fault",
+      "The watch",
+      "Portrait",
+      "The broken coast",
+      "Lantern study",
+    ]);
+  });
+});
+
+test("a late coast is fitted before its cut, and the shot after it is the tour's own", () => {
+  const f = setup(TOUR_PER_SHOT),
+    calls = [],
+    tour = createCameraTour({
+      camera: f.controller,
+      interval: TOUR_PER_SHOT,
+      prepare: (subject, angle) => calls.push(DIRECTED_SHOTS[subject][angle].name),
+    }),
+    estate = new Group();
+  estate.updateMatrixWorld(true);
+  const coast = COAST_SHOTS.map((shot) => coastShot(shot, estate));
+  try {
+    for (let k = 0; k <= 34 * 20; k++) {
+      // After Close-up was fitted for the cut that follows Lantern study.
+      if (k === 18 * 20) {
+        assert.deepEqual(calls, ["Portrait", "Lantern study", "Close-up"]);
+        assert.equal(tour.nextShot.name, "Close-up");
+        DIRECTED_SHOTS.tree.push(...coast);
+        tour.prepareNext();
+        assert.equal(tour.nextShot.name, "The broken coast");
+      }
+      tour.update({ elapsedSeconds: k / 20 });
+    }
+    assert.deepEqual(calls.slice(3), ["The broken coast", "The falls", "Close-up"]);
+  } finally {
+    for (const shot of coast) DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+    tour.dispose();
+    f.dispose();
+  }
+});

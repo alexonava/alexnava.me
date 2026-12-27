@@ -453,7 +453,7 @@ test("the walk holds the tour, drives the camera between its cuts, and lands con
   // Content that lands only unseen takes the walk's cuts as the tour's while it holds.
   assert.match(
     index,
-    /const liveView = \{ get running\(\) \{ return walk\?\.holdsTour === true \|\| cameraTour\?\.running === true; \}, get transition\(\) \{ return walk\?\.transition \?\? cameraTour\?\.transition \?\? TOUR_IDLE; \}, get waiting\(\) \{ return walk\?\.holdsTour !== true && cameraTour\?\.waiting === true; \} \};/,
+    /const liveView = \{ get running\(\) \{ return walk\?\.holdsTour === true \|\| cameraTour\?\.running === true; \}, get transition\(\) \{ return walk\?\.transition \?\? cameraTour\?\.transition \?\? TOUR_IDLE; \}, get waiting\(\) \{ return walk\?\.holdsTour !== true && cameraTour\?\.waiting === true; \}, prepareNext\(\) \{ cameraTour\?\.prepareNext\(\); \} \};/,
   );
   assert.match(index, /held: walk\?\.holdsTour === true, cutReady:/);
   assert.match(

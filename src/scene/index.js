@@ -402,6 +402,10 @@ const CUT_WAIT_MS = 60;
         get waiting() {
           return walk?.holdsTour !== true && cameraTour?.waiting === true;
         },
+        // The coast's shots have joined (terrain-build.js landShots()): the next may be another.
+        prepareNext() {
+          cameraTour?.prepareNext();
+        },
       };
       const shotOnScreen = () => (walk?.drives ? null : cinematic.shot);
       // Seconds until the tour's next capture (Infinity without a running tour), set

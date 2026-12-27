@@ -12,7 +12,8 @@ export const TOUR_HOLD_FALLBACK = 7;
 // so they are kept apart); one sky shot, the owner's call. The fault's three shots
 // (ocean.js COAST_SHOTS) join once the sea has landed: wide down the coast after
 // Portrait, the falls after Lantern study, and the bay from above after Root and
-// lantern, before The watch.
+// lantern, before The watch. One that joins after its place in the first loop has gone by
+// takes the next cut instead, and the tour then goes on from where it was.
 export const TOUR_ORDER = Object.freeze([
   "Lantern study",
   "Close-up",
@@ -39,6 +40,9 @@ export function readTourInterval(search = "") {
   const seconds = Number(query.get("tour"));
   return TOUR_INTERVALS.includes(seconds) ? seconds : 0;
 }
+
+const viewKey = ({ subject, angle }) =>
+  `${subject}:${DIRECTED_SHOTS[subject]?.[angle]?.name ?? angle}`;
 
 // Uses scene time rather than a separate timer: hidden/offscreen tabs do not skip
 // shots, and all geometry, materials and decoded images remain loaded.
@@ -103,14 +107,45 @@ export function createCameraTour({
     // A shot whose hold has run out while the next shot cannot show yet (update's
     // cutReady) stays on its last frame; waited counts that time.
     waiting = false,
-    waited = 0;
+    waited = 0,
+    // The shots shown so far, first to last; those the tour has known of; those that joined
+    // too late for their place, in the tour's order; and the one of them on screen, with the
+    // shot the tour goes on from after it.
+    known = null,
+    owed = [],
+    detour = null;
+  const seen = new Set();
   const running = () => !disposed && ready && !paused && !reduced && !held;
+  // The shot the tour goes on from: the one on screen, or the one a late shot was put after.
+  const place = () => {
+    const here = viewKey({ subject: camera.current, angle: camera.angle });
+    return detour?.shot === here ? detour.from : here;
+  };
+  // A slow page's coast joins (terrain-build.js landShots()) once the tour is past its first
+  // shots. What joined between the first shot shown and this one would wait a whole loop.
+  function noteJoined(keys) {
+    if (known && keys.every((key) => known.has(key))) return;
+    const joined = known ? keys.filter((key) => !known.has(key)) : [];
+    known = new Set([...(known ?? []), ...keys]);
+    const at = keys.indexOf(place()),
+      first = keys.indexOf([...seen].find((key) => keys.includes(key)));
+    if (at < 0 || first < 0) return;
+    const behind = (at - first + keys.length) % keys.length;
+    for (let offset = 1; offset < behind; offset++) {
+      const key = keys[(first + offset) % keys.length];
+      if (joined.includes(key) && !seen.has(key)) owed.push(key);
+    }
+  }
   // A shot outside the tour (a URL's) is followed by the tour's first.
   function findNext(accept) {
     const views = tourViews(),
-      start = views.findIndex(
-        ({ subject, angle }) => subject === camera.current && angle === camera.angle,
-      );
+      keys = views.map(viewKey);
+    noteJoined(keys);
+    for (const key of owed) {
+      const view = views[keys.indexOf(key)];
+      if (view && accept(view)) return view;
+    }
+    const start = keys.indexOf(place());
     for (let offset = 1; offset <= views.length; offset++) {
       const view = views[(start + offset) % views.length];
       if (accept(view)) return view;
@@ -118,7 +153,11 @@ export function createCameraTour({
     return null;
   }
   function advance() {
-    findNext(({ subject, angle }) => camera.setPreviewShot(subject, angle));
+    const from = place(),
+      view = findNext(({ subject, angle }) => camera.setPreviewShot(subject, angle)),
+      shot = view && viewKey(view);
+    detour = owed.includes(shot) ? { shot, from } : null;
+    owed = owed.filter((key) => key !== shot);
     elapsed = waited = 0;
     waiting = false;
     prepared = false;
@@ -209,6 +248,7 @@ export function createCameraTour({
       reduced = reducedMotion;
       held = holding;
       ready = allowed && camera.ready && camera.isAvailable(camera.current);
+      if (ready) seen.add(viewKey({ subject: camera.current, angle: camera.angle }));
       const active = running();
       cut = false;
       if (!active) capturing = dissolving = waiting = false;
