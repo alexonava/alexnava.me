@@ -314,6 +314,10 @@ test("the byte tables in Assets match the files they list", () => {
       /^Complete scene, (high|balanced)\b/,
       (tier) => grouped(sum([...models(tier), ...materials(tier)])),
     ],
+    [
+      /^The film's full detail, (high)\b/,
+      () => grouped(sum([...sizes.keys()].filter((file) => file.startsWith("images/film/")))),
+    ],
     [/^`public\/og\.png`$/, () => grouped(sizes.get("public/og.png"))],
   ];
   for (const row of budgets.rows) {

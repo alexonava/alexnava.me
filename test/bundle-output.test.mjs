@@ -461,7 +461,7 @@ for (const [file, budget, owner] of [
     assert.equal(app.includes(opening ? url : file.slice(0, -5)), opening);
   });
 
-test("the film's files are named only in their own part's lazy chunk, behind the switch", async () => {
+test("the film's files are named only in their own part's lazy chunk", async () => {
   const scripts = await readdir(scriptsDir),
     published = await readdir(path.join(distDir, "images", "film")),
     owners = [];
@@ -821,7 +821,9 @@ test("models and the plain's pictures are deferred: the scene entry names all co
 test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
   // A live scene downloads the tree, lantern, both rocks, the wet plain's files, both optional coastal maps, the coast's stone and water, the five sky plates and the ranges' strip.
   // Photographic materials have an explicit aggregate allowance; deferring
-  // their requests never removes them from this full-scene accounting.
+  // their requests never removes them from this full-scene accounting. The film's full detail,
+  // fetched after the opening on high alone, is not in this sum: film-rock, film-water and
+  // film-tree each hold their own part's bytes.
   for (const [tier, budget] of [
     ["high", 7.25 * 1024 * 1024],
     ["balanced", 3.5 * 1024 * 1024],

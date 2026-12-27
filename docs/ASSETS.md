@@ -140,7 +140,7 @@ They are made in the private archive: the falls and the splash in `Assets/Film s
 
 ## The film's sea stacks
 
-`images/film/`, own artwork behind `?film=rock` ([film-rock.js](../src/scene/film-rock.js)); without the switch nothing here is requested. The five stacks are cut from one sculpt of several million triangles. `hero` is the pair in the middle of The broken coast and the block at its foot, `side` the other three and the small block before it.
+`images/film/`, own artwork ([film-rock.js](../src/scene/film-rock.js)), requested only where the film may load ([Scene modes](SCENE-MODES.md#parameters)). The five stacks are cut from one sculpt of several million triangles. `hero` is the pair in the middle of The broken coast and the block at its foot, `side` the other three and the small block before it.
 
 | File                       |   Bytes | Size             |
 | -------------------------- | ------: | ---------------- |
@@ -168,7 +168,7 @@ On the card each stone has three maps, made from its four pictures by [film-pack
 
 ## The film's water
 
-`images/film/`, own artwork behind `?film=water` ([film-water.js](../src/scene/film-water.js)); without the switch nothing here is requested. One channel each and linear data unless named otherwise; two planes stand one above the other.
+`images/film/`, own artwork ([film-water.js](../src/scene/film-water.js)), requested by the same rule as the stacks. One channel each and linear data unless named otherwise; two planes stand one above the other.
 
 | File                      |   Bytes | Size      | Tier | Holds                                                                                       |
 | ------------------------- | ------: | --------- | ---- | ------------------------------------------------------------------------------------------- |
@@ -250,7 +250,7 @@ To swap a strip, replace its file under the same name. If its size, arc or packi
 
 ## Film tree
 
-`images/film/`, the film level's tree: requested only with `?film=tree` (or `all`) in the address, by the film's one rule ([film-switch.js](../src/scene/film-switch.js), [film-tree.js](../src/scene/film-tree.js)). Every file is fingerprinted by the build.
+`images/film/`, the film level's tree, requested by the film's one rule ([film-switch.js](../src/scene/film-switch.js), [film-tree.js](../src/scene/film-tree.js)). Every file is fingerprinted by the build.
 
 | File               |     Bytes | Holds                                                                                 |
 | ------------------ | --------: | ------------------------------------------------------------------------------------- |
@@ -347,15 +347,16 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 
 ## Budgets
 
-| Budget                                                                                                                                                          | Limit                                              | Now              | Enforced by                                                                               |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
-| Any one model, high                                                                                                                                             | 6 MiB (6,291,456)                                  | 2,243,148 (tree) | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
-| Any one model, balanced                                                                                                                                         | 3 MiB (3,145,728)                                  | 948,364 (tree)   | The same                                                                                  |
-| Complete scene, high: four models, the wet plain's pictures and files, two optional coast maps, the coast's stone and water, the five sky plates and the ranges | 7.25 MiB (7,602,176)                               | 5,546,509        | `bundle-output`: complete-scene budget, including all optional maps                       |
-| Complete scene, balanced                                                                                                                                        | 3.5 MiB (3,670,016)                                | 2,440,735        | The same                                                                                  |
-| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                                         | under 36 KiB                                       |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
-| Scene entry and the chunks it imports statically                                                                                                                | under 844 KiB, exactly two files                   |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
-| `public/og.png`                                                                                                                                                 | opaque, exactly 1200×630, at most 300 KB (300,000) | 299,419          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
+| Budget                                                                                                                                                          | Limit                                                       | Now              | Enforced by                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
+| Any one model, high                                                                                                                                             | 6 MiB (6,291,456)                                           | 2,243,148 (tree) | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
+| Any one model, balanced                                                                                                                                         | 3 MiB (3,145,728)                                           | 948,364 (tree)   | The same                                                                                  |
+| Complete scene, high: four models, the wet plain's pictures and files, two optional coast maps, the coast's stone and water, the five sky plates and the ranges | 7.25 MiB (7,602,176)                                        | 5,546,509        | `bundle-output`: complete-scene budget, including all optional maps                       |
+| Complete scene, balanced                                                                                                                                        | 3.5 MiB (3,670,016)                                         | 2,440,735        | The same                                                                                  |
+| The film's full detail, high, fetched after the opening and not counted in the complete scene                                                                   | stacks 6.5 MiB (6,815,744), water 2,330,000, tree 9,000,000 | 15,239,672       | `film-rock`, `film-water` and `film-tree`, each part for itself; nothing holds the sum    |
+| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                                         | under 36 KiB                                                |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
+| Scene entry and the chunks it imports statically                                                                                                                | under 844 KiB, exactly two files                            |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
+| `public/og.png`                                                                                                                                                 | opaque, exactly 1200×630, at most 300 KB (300,000)          | 299,419          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
 
 The UI and the one-shot capability worker share a 36 KiB budget; the worker does not import Three.js. Lazy scene chunks are outside the script budget, and so is the doors' script (`doors.HASH.js`, about 16 kB), which loads only on the live path, beside the scene bundle, and with the height tile draws the doors as paper. The geometry preparation helper, `architecture-prepare.js`, loads after a required model has parsed; a failed chunk leaves the established synchronous constructor available. The scene entry, within its 844 KiB budget, carries The watch's stored outline, which frames that shot and places its loading star ([opening-outline.js](../src/scene/opening-outline.js), about 10 kB of it). The supplied lantern's outline, which places a Lantern study opening's light ([opening-lantern.js](../src/scene/opening-lantern.js), fitted by [opening-flame.js](../src/scene/opening-flame.js)), rides in the lazy preparation chunk that every scene visit fetches. Script sizes change with every build; `npm run build:dist` prints them.
 
