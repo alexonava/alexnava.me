@@ -140,11 +140,11 @@ They are made in the private archive: the falls and the splash in `Assets/Film s
 
 ## The film's sea stacks
 
-`images/film/`, own artwork ([film-rock.js](../src/scene/film-rock.js)), requested only where the film may load ([Scene modes](SCENE-MODES.md#parameters)). The five stacks are cut from one sculpt of several million triangles. `hero` is the pair in the middle of The broken coast and the block at its foot, `side` the other three and the small block before it.
+`images/film/`, own artwork ([film-rock.js](../src/scene/film-rock.js)), requested only where the film may load ([Scene modes](SCENE-MODES.md#parameters)). The five stacks are cut from one sculpt of several million triangles. `hero` is the pair in the middle of The broken coast and the block at its foot, `side` the other three and the small block before it. `tools/fill-stack-gap.mjs` stands 24 narrow slats, the last 48 triangles of `hero`, in the gap under the big stack's lowest slab, in shaded stone from its own map: The falls looked through it at sunlit foam. They face that lens alone, so The broken coast and Over the fault keep the sea they show there. Run it on a new mesh before publishing it.
 
 | File                       |   Bytes | Size             |
 | -------------------------- | ------: | ---------------- |
-| `rock-hero.bin`            | 501,419 | 57,487 triangles |
+| `rock-hero.bin`            | 502,032 | 57,535 triangles |
 | `rock-side.bin`            | 385,722 | 45,716 triangles |
 | `rock-hero-coast.webp`     | 947,964 | 2048, grey       |
 | `rock-hero-coast-hue.webp` | 123,712 | 1024             |
@@ -156,7 +156,7 @@ They are made in the private archive: the falls and the splash in `Assets/Film s
 | `rock-side-day-hue.webp`   |  69,896 | 1024             |
 | `rock-shore.webp`          |  55,868 | 1024×768         |
 
-Together 4,920,717 bytes, fetched once the opening is over (`afterOpening()`, [film-switch.js](../src/scene/film-switch.js)) and on the high tier alone (`filmFits()`). Half-size copies of the pictures exist only in the private archive (`film/rock/out` and `film/rock/foot10/out`), since no visitor would fetch them.
+Together 4,921,330 bytes, fetched once the opening is over (`afterOpening()`, [film-switch.js](../src/scene/film-switch.js)) and on the high tier alone (`filmFits()`). Half-size copies of the pictures exist only in the private archive (`film/rock/out` and `film/rock/foot10/out`), since no visitor would fetch them.
 
 A `.bin` holds one mesh: a 40-byte header (`CRK1`, points, faces, unpacked bytes, the box's two corners as floats), then one raw deflate stream of byte planes: triangle indices counted back from the highest used so far, then x, y, z, u and v as 16-bit differences.
 
@@ -353,7 +353,7 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 | Any one model, balanced                                                                                                                                         | 3 MiB (3,145,728)                                           | 948,364 (tree)   | The same                                                                                  |
 | Complete scene, high: four models, the wet plain's pictures and files, two optional coast maps, the coast's stone and water, the five sky plates and the ranges | 7.25 MiB (7,602,176)                                        | 5,546,509        | `bundle-output`: complete-scene budget, including all optional maps                       |
 | Complete scene, balanced                                                                                                                                        | 3.5 MiB (3,670,016)                                         | 2,439,893        | The same                                                                                  |
-| The film's full detail, high, fetched after the opening and not counted in the complete scene                                                                   | stacks 6.5 MiB (6,815,744), water 2,330,000, tree 9,000,000 | 15,239,672       | `film-rock`, `film-water` and `film-tree`, each part for itself; nothing holds the sum    |
+| The film's full detail, high, fetched after the opening and not counted in the complete scene                                                                   | stacks 6.5 MiB (6,815,744), water 2,330,000, tree 9,000,000 | 15,240,285       | `film-rock`, `film-water` and `film-tree`, each part for itself; nothing holds the sum    |
 | UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                                         | under 36 KiB                                                |                  | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
 | Scene entry and the chunks it imports statically                                                                                                                | under 844 KiB, exactly two files                            |                  | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
 | `public/og.png`                                                                                                                                                 | opaque, exactly 1200×630, at most 300 KB (300,000)          | 299,419          | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
