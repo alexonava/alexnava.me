@@ -311,12 +311,13 @@ test("the byte tables in Assets match the files they list", () => {
   const current = [
     [/^Any one model, (high|balanced)$/, (tier) => largest(tier)],
     [
-      /^Complete scene, (high|balanced)\b/,
+      /^The page's own scene, (high|balanced)\b/,
       (tier) => grouped(sum([...models(tier), ...materials(tier)])),
     ],
     [
       /^The film's full detail, (high)\b/,
-      () => grouped(sum([...sizes.keys()].filter((file) => file.startsWith("images/film/")))),
+      () =>
+        `${grouped(sum([...sizes.keys()].filter((file) => file.startsWith("images/film/"))))} of files`,
     ],
     [/^`public\/og\.png`$/, () => grouped(sizes.get("public/og.png"))],
   ];

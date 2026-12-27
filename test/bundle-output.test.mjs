@@ -818,12 +818,11 @@ test("models and the plain's pictures are deferred: the scene entry names all co
     assert.doesNotMatch(text, /slate-[\w-]+\.[a-f0-9]{8}\.webp/, name);
 });
 
-test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
+test("the page's own scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
   // A live scene downloads the tree, lantern, both rocks, the wet plain's files, both optional coastal maps, the coast's stone and water, the five sky plates and the ranges' strip.
   // Photographic materials have an explicit aggregate allowance; deferring
-  // their requests never removes them from this full-scene accounting. The film's full detail,
-  // fetched after the opening on high alone, is not in this sum: film-rock, film-water and
-  // film-tree each hold their own part's bytes.
+  // their requests never removes them from this accounting. The film's full detail, fetched
+  // after the opening on high alone, is not the page's own: it has the next test's limit.
   for (const [tier, budget] of [
     ["high", 7.25 * 1024 * 1024],
     ["balanced", 3.5 * 1024 * 1024],
@@ -866,8 +865,32 @@ test("the complete scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each
       ].map((key) => `${key}${tier === "balanced" ? "-balanced" : ""}.webp`),
     ])
       total += (await stat(path.join(projectRoot, "images", "materials", file))).size;
-    assert.ok(total <= budget, `${tier} complete scene is ${total} bytes; budget ${budget}`);
+    assert.ok(total <= budget, `the page's own ${tier} scene is ${total} bytes; budget ${budget}`);
   }
+});
+
+test("the film's full detail, every file and script of it together, fits 16,000,000 bytes", async () => {
+  // As published: whatever stands in images/film, and the chunks only the film loads. The stacks,
+  // the water and the tree hold their own limits besides (film-rock, film-water, film-tree tests).
+  const film = path.join(distDir, "images", "film"),
+    files = await readdir(film),
+    scripts = (await readdir(scriptsDir)).filter((name) => name.startsWith("scene.film-")),
+    { loaded } = await sceneScripts();
+  assert.equal(files.length, (await readdir(path.join(projectRoot, "images", "film"))).length);
+  assert.deepEqual(scripts.map((name) => name.split(".")[1]).sort(), [
+    "film-rock",
+    "film-tree",
+    "film-water",
+  ]);
+  let total = 0;
+  for (const name of files) total += (await stat(path.join(film, name))).size;
+  for (const name of scripts) {
+    const text = await readFile(path.join(scriptsDir, name));
+    total += text.length;
+    // Nothing else comes with them: what they import the page has already.
+    for (const other of chunkImports(text.toString()).static) assert.ok(loaded.has(other), other);
+  }
+  assert.ok(total <= 16_000_000, `the film's files and scripts are ${total} bytes`);
 });
 
 test("homepage discovers the deferred scene while its UI excludes the renderer and model loading", async () => {
