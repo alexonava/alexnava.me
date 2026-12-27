@@ -1,8 +1,9 @@
 // Closes the gap under the big stack's lowest slab: node tools/fill-stack-gap.mjs <rock-hero.bin> <out.bin>
 // From The falls the lens looked through it at sunlit foam. A row of narrow upright slats stands in it, behind
 // the slab in front and running in behind the stone at its right, and wears a piece of the stack's own shaded
-// stone. For that lens they close the gap; to The broken coast and Over the fault, whose sea shows through the
-// same gap, each turns its back, so nothing changes there. No other point or face changes.
+// stone. The sea meets each slat along its own slant, a step to the next: so many stand here that no
+// step is half a pixel tall. For that lens they close the gap; to The broken coast and Over the fault, whose sea
+// shows through the same gap, each turns its back, so nothing changes there. No other point or face changes.
 // (src/scene/film-rock.js reads the file, test/film-rock.test.mjs holds it.)
 import { readFileSync, writeFileSync } from "node:fs";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
@@ -17,7 +18,7 @@ const LENS = [103.396, 10.25, 60.189],
     [101.521, -11.922, 121.756],
   ],
   FACING = [0.94, 0.1, -0.29],
-  SLATS = 24,
+  SLATS = 256,
   // The dark, even piece of the 2048 light map they wear: its corner and size.
   WEAR = [447, 271, 64, 40];
 const sum = (a, b, k) => a.map((value, i) => value + b[i] * k),
