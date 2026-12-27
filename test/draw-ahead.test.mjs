@@ -253,6 +253,30 @@ test("a link that never ends leaves its mesh to the cut, and the rest are drawn"
   r.atRest();
 });
 
+test("a link is waited for two seconds, no less and no more", async () => {
+  const r = linkingRig(),
+    slow = r.mesh("slow"),
+    now = performance.now;
+  let at = 1000,
+    ended = null;
+  performance.now = () => at;
+  try {
+    void drawAhead(r.rendering, [slow]).then((drawn) => (ended = drawn));
+    await r.pause();
+    at += 1950;
+    await r.pause();
+    assert.equal(ended, null, "a link that takes this long is still worth its wait");
+    at += 100;
+    await r.pause();
+    assert.equal(ended, 0, "past that the next cut would wait for the list behind it");
+  } finally {
+    performance.now = now;
+    // However it went, nothing waits on.
+    r.programs.get("slow")?.forEach((program) => (program.done = true));
+    await r.pause();
+  }
+});
+
 test("a lost context is asked for no programs and gets no draws", async () => {
   const r = linkingRig();
   let lost = true;

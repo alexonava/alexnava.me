@@ -1136,7 +1136,8 @@ test("leaving while it loads drops what arrives late", async () => {
 
 test("the page asks for the water's module only once the opening is over", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const before = globalThis.location;
+  const before = globalThis.location,
+    site = globalThis.BabelSite;
   globalThis.location = { search: "?film=water" };
   try {
     let ready = false,
@@ -1177,7 +1178,19 @@ test("the page asks for the water's module only once the opening is over", async
     assert.equal(light.film, null, "and never where the film does not fit");
     sea.dispose();
     light.dispose();
+    // Data saver that comes on while the opening runs: asked again at its end, the answer is no.
+    ready = false;
+    const saved = open("high");
+    await wait(1000);
+    globalThis.BabelSite = { ...site, scene: { detectSaveData: () => true } };
+    ready = true;
+    await wait(4000);
+    for (let i = 0; i < 50; i++) await settle();
+    assert.equal(saved.film, null, "nor once the visitor saves data");
+    saved.dispose();
   } finally {
+    if (site === undefined) delete globalThis.BabelSite;
+    else globalThis.BabelSite = site;
     if (before === undefined) delete globalThis.location;
     else globalThis.location = before;
   }

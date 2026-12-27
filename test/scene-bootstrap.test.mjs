@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { flat, source } from "./support/code.mjs";
+import { filmFits, filmPart } from "../src/scene/film-switch.js";
 import { createDeferredQualityStep } from "../src/scene/runtime.js";
 
 const index = flat(source("src/scene/index.js"));
@@ -439,6 +440,43 @@ test("the tour fits its next shot in idle slices and refits after a resize, a fo
     index,
     /cinematic\.setSubject\("tree", tree\?\.root \?\? null\); cameraTour\?\.prepareNext\(\);/,
   );
+});
+
+test("the film's tree is asked for by the address and the page's own rule, twice", () => {
+  // Run as it stands in the bootstrap: once as the scene starts, once more at the opening's end.
+  const block = between("const filmTreeFits = ", "function startFilmTree()"),
+    start = new Function(
+      ...["filmPart", "filmFits", "rendering", "afterOpening", "openingOver", "renderer"],
+      ...["qualityDebug", "subsystemRegistry"],
+      `let filmTreeDue = false; ${block} return () => filmTreeDue;`,
+    ),
+    open = (search, saver = () => false) => {
+      let end = null;
+      const due = start(
+        (part) => filmPart(part, search),
+        (rendering) => filmFits(rendering, { detectSaveData: saver }),
+        { assetTier: "high" },
+        (then) => ((end = then), () => {}),
+        () => true,
+        { domElement: {} },
+        null,
+        { register() {} },
+      );
+      assert.equal(due(), false, "nothing before the opening's end");
+      return { due, end };
+    };
+  for (const search of ["", "?film=tree", "?film=all"]) {
+    const { due, end } = open(search);
+    end();
+    assert.equal(due(), true, search);
+  }
+  for (const search of ["?film=none", "?film=rock,water"])
+    assert.equal(open(search).end, null, `${search} leaves the page its own tree`);
+  let saves = false;
+  const { due, end } = open("", () => saves);
+  saves = true;
+  end();
+  assert.equal(due(), false, "data saver came on while the opening ran");
 });
 
 test("the film terrain is film-scene.js's lazy chunk with explicit hidden preparation", () => {
