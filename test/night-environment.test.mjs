@@ -131,6 +131,39 @@ test("the filter stays between the cuts' draws, its working target freed, and go
   sky.dispose();
 });
 
+test("holding the background's program gives the render target back, whether it compiles or not", () => {
+  for (const fails of [false, true]) {
+    const renderer = parallelRenderer(),
+      plane = new PlaneGeometry(2, 2),
+      sky = skyMaterial(),
+      own = { name: "the page's own target" },
+      captured = { texture: new Texture(), dispose() {} };
+    let compiled = null;
+    renderer.extensions.has = () => false;
+    renderer.compile = (mesh) => {
+      compiled = { mesh, target: renderer.getRenderTarget() };
+      if (fails) throw new Error("lost");
+    };
+    const environment = createNightEnvironment(renderer, {
+      createGenerator: () => ({
+        _pingPongRenderTarget: { dispose() {} },
+        _lodPlanes: [plane],
+        fromScene: () => captured,
+        dispose() {},
+      }),
+    });
+    renderer.setRenderTarget(own);
+    environment.setSky(sky);
+    assert.equal(environment.capture(), captured.texture);
+    assert.equal(compiled.mesh.geometry, plane);
+    assert.equal(compiled.target, captured, "linked for the target the capture draws to");
+    assert.equal(renderer.getRenderTarget(), own, fails ? "after a throw" : "after the link");
+    environment.dispose();
+    plane.dispose();
+    sky.dispose();
+  }
+});
+
 test("disposing during environment preparation never starts a late capture", async () => {
   const renderer = parallelRenderer();
   let settle;
