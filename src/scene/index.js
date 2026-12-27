@@ -429,6 +429,8 @@ const CUT_WAIT_MS = 60;
           ),
           pixelRatio = cut ? renderer.getPixelRatio() : due;
         ratioDue = pixelRatio === due ? 0 : due;
+        // A size taken at once (a window resize) clears the canvas: its frame waits for nothing.
+        if (!cut) cutDrawn = () => true;
         // Built and loaded content follows the pinned asset tier (context).
         subsystemRegistry.applyQuality(state.profile, { pixelRatio, assetTier });
         if (reason === "adaptive" && !canvasShown) retireOpening();

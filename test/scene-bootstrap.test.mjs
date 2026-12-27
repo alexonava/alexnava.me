@@ -606,6 +606,9 @@ test("the film's environment, the ground's text guard and the flame's bloom are 
 });
 
 test("a cut's quality step leaves the canvas its size for that frame and takes the new one in the next", () => {
+  // How long the new size may wait for the card: longer shows, shorter holds a slow laptop's page.
+  const CUT_WAIT_MS = Number(index.match(/const CUT_WAIT_MS = ([\d.]+);/)?.[1]);
+  assert.equal(CUT_WAIT_MS, 60);
   // index.js's own lines, run over a registry that only notes what it is told.
   const apply = between("let ratioDue = 0,", "const sceneRoot = new Group();"),
     land = between("if (adaptiveProfile) applyActiveQualityProfile(", "lanternMount.take("),
@@ -643,7 +646,7 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
         marks.push(mark);
         return () => mark.done;
       },
-      60,
+      CUT_WAIT_MS,
     ),
     cut = { cut: true },
     after = { cut: false },
@@ -673,8 +676,13 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
     ["profile", "c"],
     ["size", 0.85],
   ]);
+  // The window's own resize clears the canvas while the page waits: the next frame draws at once.
   scene.frame({ name: "d", cap: 1.25 }, cut);
+  assert.equal(marks.length, 2);
+  assert.equal(scene.ready(), false, "the card is still behind");
   scene.apply({ name: "d", cap: 1.25 }, "resize");
+  assert.equal(scene.ready(), true);
+  assert.equal(marks[1].done, false);
   assert.deepEqual(taken(), [
     ["profile", "d"],
     ["profile", "d"],
