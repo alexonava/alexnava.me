@@ -68,6 +68,26 @@ test("each tier's stone keeps its triangle and byte budget and stands in the sea
   }
 });
 
+test("the ledge's tip before the falls wears its own lit stone, not the dark texels beside its chart", async () => {
+  // From The falls it was a black speck over the sand (tools/clear-falls-speck.mjs).
+  const { position, uv } = await unpackCoastRock(
+      arrayBuffer(await readFile(asset("balanced.bin"))),
+    ),
+    tips = [];
+  for (let i = 0; i < uv.length / 2; i++) {
+    const [x, y, z] = position.subarray(i * 3, i * 3 + 3),
+      at = [(uv[i * 2] / 65535) * 1536, (uv[i * 2 + 1] / 65535) * 768];
+    if (
+      Math.hypot(x - 101.648, y - 1.014, z - 71.42) < 0.02 &&
+      Math.hypot(at[0] - 1248, at[1] - 221) < 8
+    )
+      tips.push(at);
+  }
+  assert.equal(tips.length, 1);
+  // The dark ones end at row 220; a texel more, for the blend between two.
+  assert.ok(tips[0][1] >= 221.5 && tips[0][1] < 224, `row ${tips[0][1]}`);
+});
+
 test("a damaged mesh file is refused", async () => {
   const bytes = arrayBuffer(await readFile(asset("balanced.bin")));
   await assert.rejects(unpackCoastRock(bytes.slice(0, 20)));
