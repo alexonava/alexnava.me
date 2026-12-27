@@ -87,10 +87,10 @@ const lib = {
     for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve));
   };
 
-test("the water's switch is off unless the address names it", () => {
-  for (const search of ["", "?film=", "?film=waters", "?film=rock", "?water=1"])
+test("the water is on unless the address leaves it out", () => {
+  for (const search of ["?film=none", "?film=", "?film=waters", "?film=rock"])
     assert.equal(filmPart("water", search), false, search);
-  for (const search of ["?film=water", "?film=rock,water", "?film=all"])
+  for (const search of ["", "?water=1", "?film=water", "?film=rock,water", "?film=all"])
     assert.equal(filmPart("water", search), true, search);
 });
 
@@ -447,7 +447,7 @@ test("the river's banks keep their stone while the cliff paints no water of its 
       return [mesh.material.fragmentShader, river.w];
     };
   try {
-    const [plain] = text(""),
+    const [plain] = text("?film=none"),
       [film, width] = text("?film=water");
     assert.ok(plain.includes("smoothstep(cliffRiver.w+1.8,cliffRiver.w+4.2,"));
     assert.ok(!film.includes("cliffRiver.w+") && film.includes("if(cliffRiver.w>0."));
@@ -684,7 +684,7 @@ test("over the fault no block of the page's lip stands up through the film's wat
     };
   let plain, falls;
   try {
-    [plain, falls] = [make(""), make("?film=water")];
+    [plain, falls] = [make("?film=none"), make("?film=water")];
   } finally {
     globalThis.location = was;
   }

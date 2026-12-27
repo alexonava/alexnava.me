@@ -48,11 +48,15 @@ const folder = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "im
     for (let i = 0; i < turns; i++) await tick();
   };
 
-test("the film's switch is off unless the address names the part", () => {
-  for (const search of ["", "?film=", "?film=rocks", "?film=tree", "?rock=1", "?view=film"])
-    assert.equal(filmPart("rock", search), false, search);
-  for (const search of ["?film=rock", "?film=tree,rock", "?tour=0&film=all"])
-    assert.equal(filmPart("rock", search), true, search);
+test("every part of the film is on unless the address asks for less", () => {
+  for (const part of ["rock", "water", "tree"]) {
+    for (const search of ["", "?rock=1", "?view=film", "?film=all", `?film=${part}`])
+      assert.equal(filmPart(part, search), true, `${part} ${search}`);
+    for (const search of ["?film=none", "?film=", "?film=rocks", `?film=${part}s`])
+      assert.equal(filmPart(part, search), false, `${part} ${search}`);
+  }
+  assert.equal(filmPart("rock", "?film=tree,rock"), true);
+  assert.equal(filmPart("water", "?film=tree,rock"), false);
 });
 
 const lens = ({ saveData = false, touch = false } = {}) => ({
@@ -60,9 +64,9 @@ const lens = ({ saveData = false, touch = false } = {}) => ({
     detectTouchPrimary: () => touch,
   }),
   // The film's shaders are written only where it may load.
-  shaded = (rendering, scene) => {
+  shaded = (rendering, scene, search = "") => {
     const before = globalThis.BabelSite;
-    globalThis.location = { search: "?film=rock" };
+    globalThis.location = { search };
     globalThis.BabelSite = { scene };
     try {
       const sea = createSea({ lib, clock: dripClock({ value: 0 }), rendering }),
@@ -94,13 +98,28 @@ test("the film is for the tier the page started on at high, and no lower", () =>
 test("the film never comes with data saver on, whatever the tier", () => {
   for (const assetTier of ["high", "balanced", "low"])
     assert.equal(filmFits({ assetTier }, lens({ saveData: true })), false, assetTier);
-  const plain = createSea({ lib, clock: dripClock({ value: 0 }) });
   assert.equal(
     shaded({ assetTier: "high" }, lens({ saveData: true })),
-    plain.material.fragmentShader,
+    shaded({ assetTier: "high" }, lens(), "?film=none"),
     "the sea is the page's own",
   );
-  plain.dispose();
+});
+
+test("the film never comes over a line the browser reckons slow", () => {
+  const own = Object.getOwnPropertyDescriptor(globalThis, "navigator"),
+    fits = (connection) => {
+      Object.defineProperty(globalThis, "navigator", { value: { connection }, configurable: true });
+      return filmFits({ assetTier: "high" }, lens());
+    };
+  try {
+    for (const effectiveType of ["slow-2g", "2g", "3g"])
+      assert.equal(fits({ effectiveType }), false, effectiveType);
+    assert.equal(fits({ effectiveType: "4g" }), true);
+    assert.equal(fits(undefined), true, "a browser that does not say");
+  } finally {
+    if (own) Object.defineProperty(globalThis, "navigator", own);
+    else delete globalThis.navigator;
+  }
 });
 
 test("the stacks' files keep inside their loader's limits and the film's budget", async () => {
@@ -243,6 +262,53 @@ test("no part of the film is asked for before the opening is over and settled", 
   assert.equal(wait(20000), 1, "called off");
 });
 
+test("a tab in the background asks for nothing of the film until it is seen", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const log = [],
+    page = { hidden: true },
+    wait = async (ms) => {
+      for (let at = 0; at < ms; at += 100) {
+        t.mock.timers.tick(100);
+        await tick();
+      }
+      return log.splice(0);
+    };
+  globalThis.document = page;
+  try {
+    const open = () =>
+      afterOpening(
+        () => log.push("fetch"),
+        () => true,
+      );
+    open();
+    assert.deepEqual(await wait(20000), []);
+    page.hidden = false;
+    assert.deepEqual(await wait(FILM_WAIT.settleMs - 100), [], "seen, it settles first");
+    assert.deepEqual(await wait(FILM_WAIT.watchMs + 100), ["fetch"]);
+    open();
+    await wait(FILM_WAIT.settleMs - 500);
+    page.hidden = true;
+    assert.deepEqual(await wait(20000), [], "hidden while it settles");
+    page.hidden = false;
+    assert.deepEqual(await wait(FILM_WAIT.settleMs + FILM_WAIT.watchMs), ["fetch"]);
+
+    const turn = createFilmTurns(500);
+    let end;
+    void turn(() => (log.push("first"), new Promise((resolve) => (end = resolve))), true);
+    assert.deepEqual(await wait(100), ["first"]);
+    void turn(async () => log.push("second"), true);
+    void turn(async () => log.push("third"));
+    page.hidden = true;
+    end();
+    assert.deepEqual(await wait(20000), [], "the next piece waits, the begun one was let end");
+    page.hidden = false;
+    assert.deepEqual(await wait(500), ["second"]);
+    assert.deepEqual(await wait(500), ["third"]);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
 test("the stacks' script and files both wait for the opening's end", async () => {
   const source = flat(
     await readFile(path.join(folder, "..", "..", "src", "scene", "ocean.js"), "utf8"),
@@ -250,7 +316,7 @@ test("the stacks' script and files both wait for the opening's end", async () =>
   assert.equal(source.split('import("./film-rock.js")').length, 2);
   assert.match(source, /const filmed = filmWanted\("rock", lib, rendering\);/);
   assert.match(source, /filmSwitch\?\.filmPart\(part\) && filmSwitch\.filmFits\(rendering\)/);
-  // Data saver may come on while the opening runs, so the fetch asks again.
+  // Data saver may come on, or the line prove slow, while the opening runs, so the fetch asks again.
   assert.match(
     source,
     /const fetchFilm = \(\) => \{ ?if \(!filmWanted\("rock", lib, rendering\)\) return; void import\("\.\/film-rock\.js"\)/,
@@ -632,7 +698,8 @@ test("the page's own stone is packed after the landing and changes over on a cut
   assert.deepEqual(freed, ["light", "coastHue", "dayHue"]);
 });
 
-test("the sea's shader names nothing of the film's without the switch, and gives way to its shore with it", () => {
+test("the sea's shader names nothing of the film's where it is left out, and gives way to its shore where it may load", () => {
+  globalThis.location = { search: "?film=none" };
   const sea = createSea({ lib, clock: dripClock({ value: 0 }) });
   assert.doesNotMatch(sea.material.fragmentShader, /film(?!Limit\b)/i);
   assert.equal(sea.material.uniforms.filmShore, undefined);

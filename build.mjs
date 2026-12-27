@@ -164,9 +164,9 @@ async function fontAssetManifest() {
   return { urls, files };
 }
 
-// The film's own models and maps (images/film/*), wanted only behind ?film= (film-switch.js):
-// each part's lazy chunk alone names its files (film-rock.js the rock-*, film-water.js the water-*,
-// film-tree.js the rest).
+// The film's own models and maps (images/film/*), asked for after the opening where the film may
+// load (film-switch.js): each part's lazy chunk alone names its files (film-rock.js the rock-*,
+// film-water.js the water-*, film-tree.js the rest).
 async function filmAssetManifest() {
   const rock = {},
     water = {},

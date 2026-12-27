@@ -159,7 +159,7 @@
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 
-# The film's own models and maps (?film=), fingerprinted the same way.
+# The film's own models and maps, fingerprinted the same way.
 /images/film/:name.:hash.bin
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable

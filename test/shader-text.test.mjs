@@ -298,11 +298,11 @@ const PAGE = [
 
 for (const [computer, { tier, touch = false }] of Object.entries(COMPUTERS))
   test(`every shader of the coast is whole on ${computer}, with each part of the film`, async () => {
-    for (const film of ["", "rock", "tree", "water", "rock,water", "all"]) {
+    for (const film of ["", "none", "rock", "tree", "water", "rock,water", "all"]) {
       const back = browserStand(film && `?film=${film}`),
         fits = tier === "high" && !touch,
-        rock = fits && /rock|all/.test(film),
-        water = fits && /water|all/.test(film);
+        rock = fits && /^$|rock|all/.test(film),
+        water = fits && /^$|water|all/.test(film);
       globalThis.BabelSite.scene.detectTouchPrimary = () => touch;
       try {
         const stand = stage(tier),
@@ -317,7 +317,8 @@ for (const [computer, { tier, touch = false }] of Object.entries(COMPUTERS))
           ...(rock && water ? ["FilmRunoff", "FilmLipBlock"] : []),
         ])
           assert.ok(names.has(name), `film=${film}: ${name} was never composed`);
-        if (!fits) assert.ok(![...names].some((name) => /^Film/.test(name)), "no film here");
+        if (!fits || film === "none")
+          assert.ok(![...names].some((name) => /^Film/.test(name)), "no film here");
         // The film's own maps are drawn by shaders without a name.
         if (water) assert.ok(stand.programs.filter(({ name }) => !name).length >= 20);
         leave();

@@ -899,8 +899,8 @@ ${NOISE_GLSL}`,
       WATER_ON.value = 1;
     },
   });
-  // The film's sea, behind the page's switch: its module and maps are fetched only with it
-  // on, and it stands in the place of this one, its beach and its falls (film-water.js).
+  // The film's sea: its module and maps are fetched only where the film may load
+  // (filmWanted()), and it stands in the place of this one, its beach and its falls (film-water.js).
   // It waits, as the film's stacks do, for the opening's end and for the page's own stone,
   // which its wet stone lies on.
   let filmed = null,
@@ -911,7 +911,7 @@ ${NOISE_GLSL}`,
     active = false,
     disposed = false;
   const fetchWater = () => {
-    // Data saver may have come on while the opening ran.
+    // Data saver may have come on, or the line proved slow, while the opening ran.
     if (!filmWanted("water", lib, rendering)) return;
     const asking = ++asked;
     void import("./film-water.js")
@@ -1335,7 +1335,7 @@ return mix(${glsl(low)},1.,smoothstep(${glsl(sets[0])},${glsl(sets[1])},sg.x))*s
 // over `box` (least x, z, width, depth in the estate's frame), how far each place of the sea
 // lies out from their waterline (`span`: least, reach) with the water `tide` under, at and
 // over its mean (red, green, blue), so the line runs true as the swell heaves. The sea's shader
-// takes it, and their mirrored light, only with the switch on. mirror: the shaded stone's light
+// takes it, and their mirrored light, only where the film may load. mirror: the shaded stone's light
 // as the water mirrors it, `foot` of it at the wet foot, rising to `crown` of it `rise` feet up.
 // chop: how much steeper than its resolved slope a ripple turns the mirrored ray (the short, steep
 // chop a pixel cannot hold), under the low sun and the bay's; open: how far the steepest let the sky
@@ -1612,7 +1612,7 @@ export const ROCK_LOOK = Object.freeze({
   floor: 0.0142,
 });
 
-// film: with the film's switch on, the stone's maps may stand packed (film-pack.js): both suns'
+// film: where the film may load, the stone's maps may stand packed (film-pack.js): both suns'
 // greys in one map, a hue as green and blue over red. `rockPack` says so.
 function cliffFragment(lib, film = false) {
   const light = (sun, map) =>
@@ -1757,7 +1757,7 @@ export function* seamSteps(geometry) {
   geometry.setAttribute("seam", new BufferAttribute(seam, 1));
 }
 
-// With the film's switch on, the page's own stacks can leave its one mesh to the film's
+// Where the film may load, the page's own stacks can leave its one mesh to the film's
 // (film-rock.js): their triangles, all well out at sea, are drawn last, and only while `stand` is.
 const OFFSHORE = -14;
 function stacksLast(geometry, stand) {
@@ -1935,15 +1935,15 @@ vSlateClip=gl_Position;
       }
     },
   });
-  // The film's own stacks, behind the page's switch: their module, meshes and maps are
-  // fetched only with it on, once the opening is over and the page's own stone is here (on a slow
+  // The film's own stacks: their module, meshes and maps are fetched only where the film may
+  // load (filmWanted()), once the opening is over and the page's own stone is here (on a slow
   // line they would hold it up, and the tour its coast), whatever shot is on (the shore may
   // not be drawn for another twenty seconds), and stand in the coast's shots (film-rock.js).
   let film = null,
     filmActive = false,
     disposed = false;
   const fetchFilm = () => {
-    // Data saver may have come on while the opening ran.
+    // Data saver may have come on, or the line proved slow, while the opening ran.
     if (!filmWanted("rock", lib, rendering)) return;
     void import("./film-rock.js")
       .then(({ createFilmRock }) => {

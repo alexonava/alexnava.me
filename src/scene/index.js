@@ -1101,9 +1101,9 @@ const CUT_WAIT_MS = 60;
         },
       });
       subsystemRegistry.register(lanternMount);
-      // The film level's tree (film-tree.js), by the rule of every film part (film-switch.js): behind
-      // the address's switch, on strong computers alone, once the opening is over. Then the shot on
-      // screen and the next one say which of its pieces to fetch, and it changes over on a cut.
+      // The film level's tree (film-tree.js), by the rule of every film part (film-switch.js): on
+      // strong computers alone, unless the address leaves it out, once the opening is over. Then the
+      // shot on screen and the next one say which of its pieces to fetch, and it changes over on a cut.
       let filmTree = null,
         filmTreeDue = false,
         filmTreeShot = null,
@@ -1113,7 +1113,7 @@ const CUT_WAIT_MS = 60;
       if (filmTreeFits()) {
         reportFilmTree("waiting");
         const callOff = afterOpening(
-          // Data saver may have come on while the opening ran.
+          // Data saver may have come on, or the line proved slow, while the opening ran.
           () => (filmTreeDue = filmTreeFits()),
           () => openingOver(renderer.domElement.parentNode),
         );
