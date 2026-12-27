@@ -165,3 +165,105 @@ test("the next mesh waits until the card is done with the last", async () => {
   done = true;
   assert.equal(await all, 2);
 });
+
+// A renderer that links as Three does: a program for each count of lights, ready when the driver says so.
+function linkingRig() {
+  const r = aheadRig({
+      render: ({ meshes: [name], lights }) =>
+        used.push([name, lights, programs.get(name)?.get(lights)?.done === true]),
+    }),
+    programs = new Map(),
+    used = [];
+  r.renderer.properties = { get: ({ name }) => ({ programs: programs.get(name) }) };
+  r.renderer.compile = (alone, lens, scene) => {
+    const materials = new Set();
+    let lights = 0;
+    assert.notEqual(r.renderer.getRenderTarget(), r.screen, "for the target its draw goes to");
+    scene.traverseVisible(
+      (object) => object.isLight && object.layers.test(lens.layers) && lights++,
+    );
+    alone.traverseVisible(() => assert.fail("the scene's lights are not counted twice"));
+    alone.traverse(({ material }) => {
+      materials.add(material);
+      const own =
+        programs.get(material.name) ?? programs.set(material.name, new Map()).get(material.name);
+      if (!own.has(lights)) own.set(lights, { done: false, isReady: () => own.get(lights).done });
+    });
+    return materials;
+  };
+  const mesh = (name) => {
+    const made = named(name);
+    made.material.name = name;
+    r.scene.add(made);
+    return made;
+  };
+  return { ...r, programs, used, mesh, pause: () => new Promise((done) => setTimeout(done, 40)) };
+}
+
+test("a mesh whose program still links waits for it and is never drawn before", async () => {
+  // The grass that joins late: an earlier warm-up's turn finds it while its own link is on its way.
+  const r = linkingRig(),
+    grass = r.mesh("grass"),
+    lamp = new PointLight();
+  r.scene.add(lamp);
+  const all = drawAhead(r.rendering, [grass]);
+  await r.pause();
+  assert.deepEqual(r.used, [], "a draw would hold the frame until the link is done");
+  assert.deepEqual([...r.programs.get("grass").keys()], [1]);
+  // Lights that change while it waits ask for a program of their own, waited for as well.
+  const other = new PointLight();
+  r.scene.add(other);
+  r.programs.get("grass").get(1).done = true;
+  await r.pause();
+  assert.deepEqual(r.used, []);
+  assert.deepEqual(
+    [...r.programs.get("grass").keys()],
+    [1, 2],
+    "linked for the lights it is drawn in",
+  );
+  r.programs.get("grass").get(2).done = true;
+  assert.equal(await all, 1);
+  assert.deepEqual(r.used, [["grass", 2, true]]);
+  r.atRest();
+});
+
+test("a link that never ends leaves its mesh to the cut, and the rest are drawn", async () => {
+  const r = linkingRig(),
+    stuck = r.mesh("stuck"),
+    fine = r.mesh("fine"),
+    now = performance.now;
+  let ahead = 0;
+  performance.now = () => now.call(performance) + ahead;
+  try {
+    r.programs.set("fine", new Map([[0, { done: true, isReady: () => true }]]));
+    const all = drawAhead(r.rendering, [stuck, fine]);
+    await r.pause();
+    ahead = 2500;
+    assert.equal(await all, 1);
+    assert.deepEqual(r.used, [["fine", 0, true]]);
+    // Nor is it waited for once it is no longer wanted.
+    let wanted = true;
+    const late = drawAhead(r.rendering, [stuck], { valid: () => wanted });
+    await r.pause();
+    wanted = false;
+    assert.equal(await late, 0);
+  } finally {
+    performance.now = now;
+  }
+  r.atRest();
+});
+
+test("a lost context is asked for no programs and gets no draws", async () => {
+  const r = linkingRig();
+  let lost = true;
+  r.renderer.getContext = () => ({ isContextLost: () => lost });
+  assert.equal(await drawAhead(r.rendering, [r.mesh("stone")]), 0);
+  assert.deepEqual([r.programs.size, r.used], [0, []]);
+  // Lost while a mesh waits for its link: the wait ends, and nothing is left hanging.
+  lost = false;
+  const all = drawAhead(r.rendering, [r.mesh("grass")]);
+  await r.pause();
+  lost = true;
+  assert.equal(await all, 0);
+  assert.deepEqual(r.used, []);
+});

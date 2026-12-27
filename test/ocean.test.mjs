@@ -1001,7 +1001,7 @@ function coastalFilmRig({ revealed = true, holdBuild = false, render = null } = 
   const renderer = {
     domElement: { parentNode: { classList: { contains: () => host.revealed } } },
     extensions: { has: () => true },
-    compile() {},
+    compile: () => new Set(),
     properties: {},
     getContext: () => ({ isContextLost: () => false }),
     getRenderTarget: () => null,
