@@ -108,9 +108,9 @@ export function createCameraTour({
     // cutReady) stays on its last frame; waited counts that time.
     waiting = false,
     waited = 0,
-    // The shots shown so far, first to last; those the tour has known of; those that joined
-    // too late for their place, in the tour's order; and the one of them on screen, with the
-    // shot the tour goes on from after it.
+    // The shots shown so far, first to last; those in the tour when it was last looked at;
+    // those that joined too late for their place, in the tour's order; and the one of them on
+    // screen, with the shot the tour goes on from after it.
     known = null,
     owed = [],
     detour = null;
@@ -123,17 +123,19 @@ export function createCameraTour({
   };
   // A slow page's coast joins (terrain-build.js landShots()) once the tour is past its first
   // shots. What joined between the first shot shown and this one would wait a whole loop.
+  // One that leaves is owed nothing: if it comes back, its place is looked at anew.
   function noteJoined(keys) {
-    if (known && keys.every((key) => known.has(key))) return;
-    const joined = known ? keys.filter((key) => !known.has(key)) : [];
-    known = new Set([...(known ?? []), ...keys]);
+    const before = known ?? keys;
+    known = keys;
+    owed = owed.filter((key) => keys.includes(key));
+    if (keys.every((key) => before.includes(key))) return;
     const at = keys.indexOf(place()),
       first = keys.indexOf([...seen].find((key) => keys.includes(key)));
     if (at < 0 || first < 0) return;
     const behind = (at - first + keys.length) % keys.length;
     for (let offset = 1; offset < behind; offset++) {
       const key = keys[(first + offset) % keys.length];
-      if (joined.includes(key) && !seen.has(key)) owed.push(key);
+      if (!before.includes(key) && !seen.has(key)) owed.push(key);
     }
   }
   // A shot outside the tour (a URL's) is followed by the tour's first.

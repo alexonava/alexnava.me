@@ -920,6 +920,92 @@ test("a coast that leaves and comes back is not shown again out of its turn", ()
   });
 });
 
+test("a late coast that leaves before it was shown is owed nothing until it is back, and never comes twice in a row", () => {
+  // It joins and leaves in Lantern study; the page looks at the tour's next shot meanwhile.
+  const leaving = (f, join, leave, back) => ({
+    17: () => {
+      join();
+      assert.equal(f.tour.nextShot.name, "The broken coast");
+    },
+    19: () => {
+      leave();
+      assert.equal(f.tour.nextShot.name, "Close-up");
+    },
+    [back]: join,
+  });
+  const names = ["Portrait", "Lantern study", "Close-up", "Root and lantern", "The watch"];
+  // Back while Portrait is on screen, its own place next.
+  withCoast((f, join, leave) =>
+    assert.deepEqual(cutsOf(f, { to: 72, joins: leaving(f, join, leave, 43) }), [
+      ...names,
+      "Portrait",
+      "The broken coast",
+      "Lantern study",
+      "The falls",
+      "Close-up",
+    ]),
+  );
+  // Back after its place has gone by again: the next cut is its own.
+  withCoast((f, join, leave) =>
+    assert.deepEqual(cutsOf(f, { to: 68, joins: leaving(f, join, leave, 50) }), [
+      ...names,
+      "Portrait",
+      "Lantern study",
+      "The broken coast",
+      "The falls",
+    ]),
+  );
+});
+
+test("a shot chosen while the late coast is on screen leads on to its own neighbour", () => {
+  withCoast((f, join) => {
+    const names = cutsOf(f, {
+      to: 40,
+      joins: {
+        17: join,
+        23: () => {
+          assert.equal(f.name, "The broken coast");
+          f.controller.setPreviewShot(
+            "tree",
+            DIRECTED_SHOTS.tree.findIndex((shot) => shot.name === "Close-up"),
+          );
+        },
+      },
+    });
+    assert.deepEqual(names.slice(0, 4), [
+      "Portrait",
+      "Lantern study",
+      "The broken coast",
+      "Root and lantern",
+    ]);
+  });
+});
+
+test("a shot that was never on screen counts neither as shown nor as the tour's first", () => {
+  // The address's first choice cannot show yet; the tour opens on The watch.
+  withCoast((f, join) => {
+    const choose = (name) =>
+        f.controller.setPreviewShot(
+          name === "The watch" ? "watch" : "tree",
+          name === "The watch" ? 0 : DIRECTED_SHOTS.tree.findIndex((shot) => shot.name === name),
+        ),
+      tour = createCameraTour({ camera: f.controller, interval: TOUR_PER_SHOT });
+    try {
+      choose("Lantern study");
+      tour.update({ elapsedSeconds: 0, ready: false });
+      choose("Portrait");
+      tour.update({ elapsedSeconds: 1 });
+      assert.equal(tour.nextShot.name, "Lantern study");
+      join();
+      assert.equal(tour.nextShot.name, "The broken coast");
+      choose("Close-up");
+      assert.equal(tour.nextShot.name, "Root and lantern");
+    } finally {
+      tour.dispose();
+    }
+  });
+});
+
 test("a late coast is fitted before its cut, and the shot after it is the tour's own", () => {
   const f = setup(TOUR_PER_SHOT),
     calls = [],

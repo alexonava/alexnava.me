@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Scene } from "three";
-import { createCliff, riverFalls } from "../src/scene/ocean.js";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from "three";
+import { COAST_SHOTS, createCliff, riverFalls } from "../src/scene/ocean.js";
 import {
   createEarthGeometry,
   dripClock,
@@ -202,6 +202,61 @@ test("actual prepared terrain lands its shore on a cut, caches withdrawal and fr
     if (oldFrame) globalThis.requestAnimationFrame = oldFrame;
     else delete globalThis.requestAnimationFrame;
     original.dispose();
+    material.dispose();
+  }
+});
+
+test("the coast's shots join the tour in the first draw its stone and water are both here, and the next shot is measured again", async () => {
+  const oldFrame = globalThis.requestAnimationFrame,
+    frames = [],
+    terrain = createEarthGeometry(base, EARTH),
+    material = new MeshStandardMaterial(),
+    ground = new Mesh(terrain, material),
+    root = new Group(),
+    camera = new PerspectiveCamera(),
+    part = () => ({ mesh: new Group(), ready: false, setActive() {}, dispose() {} }),
+    [sea, stone] = [part(), part()],
+    tree = [],
+    asked = [],
+    tour = {
+      running: true,
+      transition: { cut: true },
+      // The tour already has the shots when it is asked to look again.
+      prepareNext: () => asked.push(tree.length),
+    };
+  globalThis.requestAnimationFrame = (task) => frames.push(task);
+  configureGroundShading(material, true, { detail: { isTexture: true } });
+  root.add(ground);
+  const height = settleRoots(terrain, ground, renderingFor("balanced"), base, () => {}, tour, {
+      ...lib,
+      DIRECTED_SHOTS: { tree },
+      shore: { coastRock: {}, falls: null, land: null, parts: [sea, stone] },
+    }),
+    draw = () => ground.onBeforeRender(null, root, camera);
+  try {
+    for (let k = 0; k < 3; k++) {
+      for (const task of frames.splice(0)) task(performance.now());
+      await tick();
+    }
+    draw();
+    stone.ready = true;
+    draw();
+    assert.deepEqual([tree.length, asked], [0, []], "the stone alone is not enough");
+    sea.ready = true;
+    draw();
+    assert.deepEqual(
+      tree.map((shot) => shot.name),
+      COAST_SHOTS.map((shot) => shot.name),
+    );
+    assert.deepEqual(asked, [COAST_SHOTS.length]);
+    draw();
+    assert.deepEqual(asked, [COAST_SHOTS.length], "asked once, not at every draw");
+    height.setActive(false);
+    assert.deepEqual(tree, []);
+  } finally {
+    terrain.dispose();
+    if (oldFrame) globalThis.requestAnimationFrame = oldFrame;
+    else delete globalThis.requestAnimationFrame;
     material.dispose();
   }
 });
