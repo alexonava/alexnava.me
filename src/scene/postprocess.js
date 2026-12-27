@@ -375,7 +375,8 @@ export const LENS_NEAR = 1.5;
 // shade behind the words (film-froth.js frothText()), so there the knee ends sooner still (`water`)
 // and leaves the froth's own light and dark some room (`waterCap`).
 // A shot over pale sand sets its own (directed-shots.js `shade`): `gain` first dims the frame behind the words
-// evenly, light and shade alike, so the ground keeps its relief instead of flattening against `cap`.
+// evenly, light and shade alike, so the ground keeps its relief instead of flattening against `cap`; and one
+// with dry sunlit stone, not froth, behind the words where the film's water stands, its own `waterCap` (ocean.js).
 export const TEXT_KNEE = Object.freeze({
   gain: 1,
   knee: 0.12,
@@ -386,6 +387,10 @@ export const TEXT_KNEE = Object.freeze({
   reach: 0.3,
   star: Object.freeze([2, 5]),
 });
+const textShade = (shade, into = new Vector4()) => {
+  const { gain, knee, cap, waterCap } = { ...TEXT_KNEE, ...(shade ?? {}) };
+  return into.set(gain, knee, cap, waterCap);
+};
 // The lens (the owner's pick of the Eye breakdown, 2026-10-09), all of it in the
 // final pass, in film only; each part switches off with its `on`.
 export const LENS_FX = Object.freeze({
@@ -618,9 +623,9 @@ const VIGNETTE_GRAIN_SHADER = {
     uPrevScale: { value: 1 },
     uPrevOrigin: { value: new Vector2(0.5, 0.5) },
     uCssTexel: { value: new Vector2(1, 1) },
-    // The text's knee, live and kept (setTextShade()): gain, knee, cap.
-    uTextShade: { value: new Vector3(TEXT_KNEE.gain, TEXT_KNEE.knee, TEXT_KNEE.cap) },
-    uTextShadePrev: { value: new Vector3(TEXT_KNEE.gain, TEXT_KNEE.knee, TEXT_KNEE.cap) },
+    // The text's knee, live and kept (setTextShade()): gain, knee, cap, waterCap.
+    uTextShade: { value: textShade() },
+    uTextShadePrev: { value: textShade() },
     uBlur: { value: 0 },
     uBlurPrev: { value: 0 },
     // How far the ground nearer the lens than the focus softens, at most, in
@@ -671,8 +676,8 @@ uniform vec2 uCodeTexel;
 uniform float uPrevScale;
 uniform vec2 uPrevOrigin;
 uniform vec2 uCssTexel;
-uniform vec3 uTextShade;
-uniform vec3 uTextShadePrev;
+uniform vec4 uTextShade;
+uniform vec4 uTextShadePrev;
 uniform float uBlur;
 uniform float uBlurPrev;
 uniform float uBlurNear;
@@ -947,8 +952,8 @@ void main() {
       }
       behind = max(behind * off * (1.0 - uTextNear), lensBehind(slateText, vUv, mix(${lensNumber(TEXT_KNEE.near)}, ${lensNumber(TEXT_KNEE.water)}, uTextNear)));
       float L = dot(pow(max(color, 0.0), vec3(2.2)), vec3(.2126, .7152, .0722));
-      vec3 shade = mix(uTextShadePrev, uTextShade, uProgress);
-      float k = shade.y, span = mix(shade.z, ${lensNumber(TEXT_KNEE.waterCap)}, uTextNear) - k, G = L * shade.x;
+      vec4 shade = mix(uTextShadePrev, uTextShade, uProgress);
+      float k = shade.y, span = mix(shade.z, shade.w, uTextNear) - k, G = L * shade.x;
       float T = G < k ? G : k + span * (1.0 - exp(-(G - k) / span));
       color *= mix(1.0, pow(T / max(L, 1e-5), 1.0 / 2.2), behind);
     }
@@ -1585,8 +1590,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     },
     // The shot's own shade behind the name and intro (TEXT_KNEE without one), set on its cut.
     setTextShade(shade = null) {
-      const { gain, knee, cap } = { ...TEXT_KNEE, ...(shade ?? {}) };
-      finalUniforms.uTextShade.value.set(gain, knee, cap);
+      textShade(shade, finalUniforms.uTextShade.value);
     },
     // The shot's lens: background blur in CSS px, set with the shot (on a cut), and
     // its focus on the camera's subject at `focus`: the plain (a level plane at

@@ -11,6 +11,7 @@ import {
   prepareOpeningResources,
 } from "../src/scene/opening-presentation.js";
 import { createOpeningPreparation } from "../src/scene/opening-preparation.js";
+import { createSceneFrameScheduler } from "../src/scene/runtime.js";
 
 const source = readFileSync(new URL("../src/scene/index.js", import.meta.url), "utf8");
 function between(from, to, start = 0) {
@@ -57,7 +58,7 @@ const draw = between(
   "// Partial preparation can still carry linking terrain programs.",
   "visitorHold?.frameRendered();",
 );
-const reveal = between("const sceneShown =", "// Until the reveal, the transparent canvas");
+const reveal = between("const sceneShown =", "// A paused visitor keeps the first revealed frame.");
 // From the ground wait (GROUND_WAIT_S) through the tour's update.
 const tour = between("const groundPending =", "const tourTransition =");
 const apply =
@@ -202,7 +203,7 @@ function harness({
         redraws++;
       },
     },
-    frameScheduler: { resume() {} },
+    frameScheduler: { resume() {}, setStill() {}, invalidate() {} },
     cinematic,
     cinematicApplied: true,
     cameraTour,
@@ -339,6 +340,50 @@ test("the actual bootstrap reveals on its first presented frames once every shad
   assert.equal(h.owner.state.canvasShown, true);
   assert.deepEqual(h.marks, ["reveal"]);
   h.owner.dispose();
+});
+
+test("under reduced motion the opening asks for its own frames until it shows, then for none", async () => {
+  for (const asked of ["from the start", "while it loads"]) {
+    const h = harness({ realPresentation: true }),
+      queue = [];
+    h.env.reducedMotion = asked === "from the start";
+    // The page's own scheduler, which draws a still scene only when it is asked to.
+    const scheduler = createSceneFrameScheduler({
+      requestFrame: (run) => queue.push(run),
+      cancelFrame: () => (queue.length = 0),
+      reducedMotion: h.env.reducedMotion,
+      onUpdate: () => h.owner.step(),
+    });
+    h.env.frameScheduler = scheduler;
+    h.env.invalidateContent = () => scheduler.invalidate();
+    let now = 0;
+    // As many frames as the page asks for, at most `most`.
+    const play = (most) => {
+      let n = 0;
+      for (; queue.length && n < most; n++) queue.shift()((now += 1000 / 60));
+      return n;
+    };
+    scheduler.start();
+    play(1);
+    if (!h.env.reducedMotion) {
+      h.env.reducedMotion = true;
+      scheduler.setReducedMotion(true);
+      play(5);
+    }
+    assert.equal(play(5), 0, `${asked}: nothing is drawn while the opening waits for its parts`);
+    await h.prepare();
+    scheduler.invalidate();
+    play(5);
+    await h.warm();
+    assert.equal(h.owner.state.gate.stage, "presentation");
+    assert.ok(play(40) < 40);
+    assert.equal(h.owner.state.canvasShown, true, `${asked}: it opens`);
+    assert.deepEqual(h.failures, []);
+    scheduler.invalidate();
+    assert.equal(play(40), 1, "shown, it stands still again");
+    scheduler.dispose();
+    h.owner.dispose();
+  }
 });
 
 test("slow hidden opening frames step the quality down before the reveal, then it opens as it draws", async () => {

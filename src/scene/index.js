@@ -2044,6 +2044,8 @@ const CUT_WAIT_MS = 60;
         // Until the reveal, the transparent canvas redraws only when invalidated
         // (status, model commit, resize) instead of animating through downloads.
         frameScheduler?.setStill(!sceneShown && !presentingOpening);
+        // Under reduced motion a frame draws only when asked for: the opening asks for its next.
+        if (reducedMotion && presentingOpening && !sceneShown) frameScheduler?.invalidate();
         // A paused visitor keeps the first revealed frame.
         if (sceneShown) visitorHold?.reveal();
       }

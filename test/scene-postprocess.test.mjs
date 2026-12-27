@@ -37,6 +37,7 @@ import {
 } from "../src/scene/film-light.js";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
 import { GOLDEN_SKY } from "../src/scene/estate-sky.js";
+import { COAST_SHOTS } from "../src/scene/ocean.js";
 import { SOLAR_LOOK } from "../src/scene/solar-body.js";
 import {
   CLEAN_EDGES,
@@ -1873,6 +1874,23 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   );
   assert.ok(TEXT_KNEE.water > 0 && TEXT_KNEE.water <= TEXT_KNEE.near);
   assert.ok(TEXT_KNEE.cap < TEXT_KNEE.waterCap && TEXT_KNEE.waterCap <= 0.25);
+  // A shot's own shade, set whole on its cut: what it leaves out is every shot's.
+  assert.match(
+    shader,
+    /vec4 shade = mix\(uTextShadePrev, uTextShade, uProgress\);\s*float k = shade\.y, span = mix\(shade\.z, shade\.w, uTextNear\) - k, G = L \* shade\.x;/,
+  );
+  const now = pipeline.passes.vignetteGrain.uniforms.uTextShade.value,
+    { gain, knee, cap, waterCap } = TEXT_KNEE;
+  assert.deepEqual(now.toArray(), [gain, knee, cap, waterCap]);
+  // Over the fault has sunlit stone behind the intro line, not froth: by the film's water alone it is held lower.
+  const fault = COAST_SHOTS.find(({ name }) => name === "Over the fault");
+  pipeline.setTextShade(fault.shade);
+  assert.deepEqual(now.toArray(), [gain, knee, cap, fault.shade.waterCap]);
+  assert.ok(fault.shade.waterCap > cap && fault.shade.waterCap <= 0.18);
+  pipeline.setTextShade({ gain: 0.62, knee: 0.085, cap: 0.118 });
+  assert.deepEqual(now.toArray(), [0.62, 0.085, 0.118, waterCap]);
+  pipeline.setTextShade(null);
+  assert.deepEqual(now.toArray(), [gain, knee, cap, waterCap]);
   // ShaderPass copies its uniforms: the water's switch must be the shared one, or it never acts.
   assert.equal(pipeline.passes.vignetteGrain.uniforms.uTextNear, TEXT_NEAR);
   assert.match(

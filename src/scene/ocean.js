@@ -2204,6 +2204,9 @@ export const COAST_SHOTS = Object.freeze([
       ambient: 0.24,
       hemisphere: 0.42,
     }),
+    // With the film's water on, the drift brings that sunlit stone, not froth, behind the intro line: its
+    // brightest is held lower there, with the text at 5.5:1 or more (postprocess.js TEXT_KNEE).
+    shade: Object.freeze({ waterCap: 0.18 }),
     after: "Root and lantern",
     // The moon through a break in the cloud lights the fault and the falls; the
     // cloud's shadow lies on the clifftop beyond, under the name (mud-ground.js
