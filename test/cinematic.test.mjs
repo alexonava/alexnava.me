@@ -27,6 +27,7 @@ import {
 } from "../src/scene/cinematic.js";
 import {
   DIRECTED_SHOTS,
+  DIRECT_VIEW,
   fitPoses,
   fitShot,
   measureShot,
@@ -39,6 +40,7 @@ import {
 import { createCameraTour, TOUR_ORDER } from "../src/scene/camera-tour.js";
 import { COAST_SHOTS, coastShot } from "../src/scene/ocean.js";
 import { sameValues } from "./support/same.mjs";
+import { PHONES, subjectRoom, withoutPhones } from "./support/phone-framing.mjs";
 
 const coastalTourOrder = TOUR_ORDER.flatMap((name) => [
   name,
@@ -249,6 +251,9 @@ test("hero layout rect ignores scroll and transforms so the safe area cannot dri
 
 // The live scene's level plain and terraces.
 const ground = sceneGround;
+
+// A lens of `fov` degrees opened by a page's shape (directed-shots.js DIRECT_VIEW).
+const opened = (fov, by) => (360 / Math.PI) * Math.atan(Math.tan((fov * Math.PI) / 360) * by);
 
 // Stand-ins for the watch and the tree on the test terrain, with the fit's heavy steps counted:
 // measuring computes bounding boxes and the clearance loop samples the ground.
@@ -497,7 +502,9 @@ test("an address-bar resize keeps a tour shot's fit as a top-anchored crop until
   fresh.apply(390, 764);
   assert.notEqual(f.controller.frame, locked);
   assert.deepEqual(f.controller.frame, fresh.controller.frame);
-  assert.equal(f.camera.fov, fov);
+  // Fitted afresh, The watch's phone view closes its lens to keep the page's width of the sky.
+  assert.equal(f.camera.fov, fresh.camera.fov);
+  near(f.camera.fov, opened(fov, 764 / 844));
   fresh.dispose();
   f.dispose();
 });
@@ -508,10 +515,10 @@ test("an anchored tour shot keeps its fit through an address bar while its reach
   f.apply(390, 844);
   const shot = f.controller.shot,
     locked = f.controller.frame;
-  // Portrait sets the tree on the phone's lower third, a little left of centre, and lifts the
-  // camera to look over the root at the lantern.
-  assert.deepEqual(shot.anchor, [0.39, 0.66]);
-  assert.equal(shot.height, 0.38);
+  // Portrait sets the tree a little below the middle of the phone's page, open sky above it, and
+  // lifts the camera to look over the root at the lantern.
+  assert.deepEqual(shot.anchor, [0.565, 0.635]);
+  assert.equal(shot.height, 0.36);
   const a = cinematicSafeArea(390, 844, f.hero, { top: 844 - 110 }),
     reach =
       a.top +
@@ -536,9 +543,10 @@ test("large height changes, rotation, a moved hero and still framing refit at on
     f.apply(w, h, tourPhase);
     // A refit shows the move's own lens (without a tour, the breath's phase 0
     // on its first frame), never one scaled to a kept fit.
-    const refit =
-      f.controller.frame !== locked &&
-      f.camera.fov === shotPose(f.controller.shot, tourPhase === null ? 0 : (tourPhase ?? 0.3)).fov;
+    // The phone's view of The watch opens that lens by the page's shape alone.
+    const pose = shotPose(f.controller.shot, tourPhase === null ? 0 : (tourPhase ?? 0.3)),
+      own = f.controller.shot.fit ? opened(pose.fov, (h * 390) / (w * 844)) : pose.fov,
+      refit = f.controller.frame !== locked && Math.abs(f.camera.fov - own) < 1e-9;
     f.dispose();
     return refit;
   };
@@ -644,14 +652,18 @@ test("all directed framing regions fit desktop and phone through both movement e
         controller.setSubject("tree", root);
         controller.setStatus({ kind: "tree", status: "ready" });
         const shot = resolveDirectedShot(DIRECTED_SHOTS[subject][angle], w, h);
-        const measured = measureShot(root, shot);
-        const label = `${shot.name} ${w}x${h}`;
+        const measured = (shot.measure ?? measureShot)(root, shot);
+        const label = `${shot.name} ${w}x${h}`,
+          room = subjectRoom(shot, area, w, h);
         // The camera height and lens follow the pose: fixed for a drift, raised
         // by a move's crane and set by its zoom.
         const check = (phase) => {
           const pose = shotPose(shot, phase);
           camera.updateMatrixWorld();
-          close(camera.position.y, -6 + 34 * shot.height + pose.crane * measured.height);
+          close(
+            camera.position.y,
+            -6 + (shot.rise ?? 34 * shot.height) + pose.crane * measured.height,
+          );
           close(camera.fov, pose.fov);
           if (!shot.move) assert.equal(camera.fov, shot.fov, label);
           for (let i = 0; i < measured.points.length; i += 3) {
@@ -659,10 +671,10 @@ test("all directed framing regions fit desktop and phone through both movement e
               x = ((v.x + 1) * w) / 2,
               y = ((1 - v.y) * h) / 2;
             assert.ok(
-              x >= area.left &&
-                x <= area.left + area.width &&
-                y >= area.top &&
-                y <= area.top + area.height,
+              x >= room.left &&
+                x <= room.left + room.width &&
+                y >= room.top &&
+                y <= room.top + room.height,
               `${label} region escaped safe area at phase ${phase}`,
             );
           }
@@ -1394,11 +1406,11 @@ test("a move's truck, crane, dolly and zoom run from their first value at the cu
     assert.equal(shot.name, "The watch");
     assert.equal(shot.move.ease, 0.6, label);
     assert.equal(start.truck + end.truck + start.crane + end.crane, 0, label);
-    assert.deepEqual(shot.move.tilt, [0, 2.5], label);
+    assert.deepEqual(shot.move.tilt, w > h ? [0, 2.5] : [0, 1], label);
     assert.ok(end.tilt > start.tilt, `${label} lifts its gaze`);
     assert.equal(shot.move.dollyZoom, true);
     assert.ok(end.fov < start.fov && end.scale > start.scale, label);
-    assert.deepEqual(shot.move.zoom, w > h ? [46, 36] : [44, 38], label);
+    assert.deepEqual(shot.move.zoom, w > h ? [46, 36] : [39, 35], label);
   }
   // A drift's fit holds the arc's extremes either way at the fitted distance: Close-up on a
   // landscape phone, which keeps the drift.
@@ -1537,12 +1549,29 @@ test("widescreen bars cut desktops to 2.39:1, never phones, portrait, narrow or 
     assert.ok(height > 500 && letterboxShare(width, height) > 0);
 });
 
+test("a view set down directly keeps its place and the page's width of the scene on every phone", () => {
+  const root = new Group(),
+    shot = { ...DIRECT_VIEW, aim: [2, 19, -5], azimuth: 0, reach: 52, rise: 4 };
+  root.position.set(10, -7, 30);
+  root.updateMatrixWorld(true);
+  const measured = shot.measure(root, shot);
+  assert.deepEqual(measured.target.toArray(), [12, 12, 25]);
+  assert.equal(measured.cameraY, -3);
+  const across = (width, height, fov) => {
+    const fit = shot.fit(measured, shot, {}, width, height);
+    assert.equal(fit.distance, 52);
+    return (Math.tan((fov * Math.PI) / 360) * fit.open * width) / height;
+  };
+  assert.equal(shot.fit(measured, shot, {}, 390, 844).open, 1);
+  for (const [width, height] of PHONES) near(across(width, height, 37), across(390, 844, 37));
+});
+
 test("cooperative preparation preserves all sixty original delivered-tier camera and measurement signatures", () => {
   const baseline = JSON.parse(
     readFileSync(new URL("./support/camera-preparation-baseline.json", import.meta.url), "utf8"),
   );
   assert.equal(baseline.source, "046ba230f9cdc273a76210a1272eb8e8417d2296");
-  assert.deepEqual(
+  const signatures = () =>
     cameraPreparationSignatures(
       {
         createCinematicCamera,
@@ -1551,9 +1580,13 @@ test("cooperative preparation preserves all sixty original delivered-tier camera
         measureShotSteps,
       },
       createCameraPreparation,
-    ),
-    baseline.signatures,
-  );
+    );
+  assert.equal(Object.keys(baseline.signatures).length, 60);
+  assert.deepEqual(withoutPhones(signatures), baseline.signatures);
+  // With the phones' own views only the phone's change, each to its own recording.
+  assert.equal(Object.keys(baseline.phones).length, 10);
+  assert.ok(Object.keys(baseline.phones).every((key) => key.endsWith(":390x844")));
+  assert.deepEqual(signatures(), { ...baseline.signatures, ...baseline.phones });
 });
 
 test("measurement and fit generators expose many bounded steps without changing their synchronous result", () => {

@@ -21,7 +21,14 @@ import { flat, source } from "./support/code.mjs";
 import { glbAsset, modelBytes } from "./support/glb.mjs";
 import { sceneGround } from "./support/ground.mjs";
 import { createCinematicCamera, cinematicSafeArea } from "../src/scene/cinematic.js";
-import { DIRECTED_SHOTS, measureShot, resolveDirectedShot } from "../src/scene/directed-shots.js";
+import {
+  DIRECTED_SHOTS,
+  DIRECT_VIEW,
+  isUprightPhone,
+  measureShot,
+  resolveDirectedShot,
+} from "../src/scene/directed-shots.js";
+import { PHONES } from "./support/phone-framing.mjs";
 import { ESTATE, estateLantern } from "../src/scene/estate-layout.js";
 import { createLanternArchitecture, LANTERN_AUTHORING_HEIGHT } from "../src/scene/lantern.js";
 import { LANTERN_RESOLUTION, OPENING_LANTERN } from "../src/scene/opening-lantern.js";
@@ -58,12 +65,15 @@ function decode(points) {
 }
 
 // Every form resolveDirectedShot() gives The watch over the window sizes its outline was baked
-// for (280 to 4000 CSS px wide and 280 to 2600 tall, every 20 px), by outline key.
-const variants = new Map();
+// for (280 to 4000 CSS px wide and 280 to 2600 tall, every 20 px), by outline key. Upright phones'
+// form is set down directly (DIRECT_VIEW) and needs none.
+const variants = new Map(),
+  direct = [];
 for (let width = 280; width <= 4000; width += 20)
   for (let height = 280; height <= 2600; height += 20) {
     const shot = resolveDirectedShot(DIRECTED_SHOTS.watch[0], width, height);
-    if (!variants.has(outlineKey(shot))) variants.set(outlineKey(shot), shot);
+    if (shot.measure) direct.push([shot, width, height]);
+    else if (!variants.has(outlineKey(shot))) variants.set(outlineKey(shot), shot);
   }
 const stored = (tier, key) =>
   OPENING_OUTLINES.filter((entry) => entry.tier === tier && entry.key === key);
@@ -71,6 +81,11 @@ const stored = (tier, key) =>
 test("every form The watch takes has one stored outline per tier, and nothing else is stored", () => {
   assert.equal(DIRECTED_SHOTS.watch[0].name, "The watch");
   assert.ok(variants.size >= 3, "its desktop, portrait and short landscape forms");
+  assert.ok(direct.length > 0, "its phone form");
+  for (const [shot, width, height] of direct) {
+    assert.equal(shot.measure, DIRECT_VIEW.measure);
+    assert.ok(isUprightPhone(width, height), `${width}x${height} is an upright phone`);
+  }
   assert.equal(OPENING_OUTLINES.length, TIERS.length * variants.size, "one per tier and form");
   for (const tier of TIERS)
     for (const [key, shot] of variants) {
@@ -214,9 +229,15 @@ test("openingStar() puts the star where the scene's camera fitted to The watch p
     ["high", 1000, 1000, { left: 16, top: 48, right: 323, bottom: 240 }, { top: 918 }],
     ["high", 700, 480, { left: 16, top: 12, right: 262, bottom: 138 }, { top: 402 }],
     ["high", 1080, 1920, { left: 16, top: 1496, right: 283, bottom: 1726 }, { top: 1838 }],
-    ["balanced", 390, 844, { left: 12, top: 34, right: 299, bottom: 177 }, { top: 766 }],
     ["balanced", 844, 390, { left: 16, top: 12, right: 262, bottom: 138 }, { top: 312 }],
     ["balanced", 820, 1180, { left: 24, top: 48, right: 400, bottom: 260 }, { top: 1098 }],
+    ...PHONES.map(([width, height]) => [
+      "balanced",
+      width,
+      height,
+      { left: 12, top: 34, right: 299, bottom: 177 },
+      { top: height - 78 },
+    ]),
   ]) {
     const area = cinematicSafeArea(width, height, hero, nav);
     const expected = sceneStar(tier, width, height, area, watchY);

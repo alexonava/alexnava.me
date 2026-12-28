@@ -1,0 +1,115 @@
+{
+  "shots": [
+    {
+      "name": "The watch",
+      "focus": null,
+      "aim": [2.14, 18.95, -4.75],
+      "azimuth": 16.48,
+      "reach": 52,
+      "rise": 3.9,
+      "anchor": [0.5, 0.68],
+      "move": {
+        "zoom": [39, 35],
+        "dollyZoom": true,
+        "tilt": [0, 1],
+        "pan": [0, -1.3],
+        "ease": 0.6
+      }
+    },
+    {
+      "name": "Portrait",
+      "fov": 38,
+      "azimuth": -52,
+      "height": 0.36,
+      "anchor": [0.565, 0.635],
+      "margin": 1.07,
+      "move": {
+        "dolly": [1.03, 0.95],
+        "crane": [0, 0.07],
+        "tilt": [0.7, 1.2],
+        "ease": 0.6
+      }
+    },
+    {
+      "name": "Lantern study",
+      "azimuth": -114,
+      "fov": 40,
+      "margin": 0.58,
+      "anchor": [0.55, 0.665]
+    },
+    {
+      "name": "Close-up",
+      "fov": 32,
+      "anchor": [0.5, 0.63],
+      "margin": 0.74,
+      "move": {
+        "dolly": [1.07, 0.96],
+        "crane": [-0.03, 0.03],
+        "ease": 0.5
+      }
+    },
+    {
+      "name": "Root and lantern",
+      "subject": "tree-lantern",
+      "region": [0, 1],
+      "focus": null,
+      "azimuth": -145.5,
+      "arc": -4,
+      "fov": 53,
+      "height": 0.75,
+      "margin": 0.6,
+      "anchor": [0.31, 0.73],
+      "move": {
+        "dolly": [1, 0.97],
+        "crane": [0.35, 0.8],
+        "tilt": [-0.5, 0.5],
+        "ease": 0.6
+      }
+    },
+    {
+      "name": "The broken coast",
+      "aim": [114.83, 12, 128.95],
+      "azimuth": -115.6,
+      "reach": 82,
+      "rise": 12,
+      "fov": 60,
+      "anchor": [0.5, 0.3],
+      "short": { "wide": 0.515 },
+      "move": {
+        "dolly": [1.01, 0.973],
+        "tilt": [0, -2],
+        "ease": 0.6
+      }
+    },
+    {
+      "name": "The falls",
+      "aim": [78.4, 3, 80.98],
+      "azimuth": 14.5,
+      "reach": 44,
+      "rise": 3.1,
+      "fov": 43,
+      "fovMax": 43,
+      "anchor": [0.5, 0.405],
+      "shadow": [80, 82],
+      "move": {
+        "dolly": [1.035, 1],
+        "crane": [0.15, -0.05],
+        "ease": 0.5
+      }
+    },
+    {
+      "name": "Over the fault",
+      "aim": [89.83, 3.96, 88.25],
+      "azimuth": -127.4,
+      "rise": 31,
+      "fov": 54,
+      "anchor": [0.5, 0.47],
+      "short": { "wide": 0.52, "anchor": [0.35, 0.54] },
+      "move": {
+        "dolly": [1.06, 0.95],
+        "crane": [0.3, 0],
+        "ease": 0.6
+      }
+    }
+  ]
+}

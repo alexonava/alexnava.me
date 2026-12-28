@@ -304,10 +304,16 @@ test("renders keep an even display cadence near 60 Hz: desktops at or above it, 
   );
 });
 
-test("the phone text band shades only a name stacked above the subject", () => {
+test("the text band shades only a name stacked above the subject, half as deep on every phone shot", () => {
+  assert.match(index, /const PHONE_BAND = 0\.5;/);
   assert.match(
     index,
-    /filmScene\.finishFrame\(camera, lookTarget, walking \? walk\.frame : cinematic\.frame, !walking && width < 900 && isStackedLayout\(width, height\) && cinematic\.shot\?\.arc === 2, \(cinematicArea\?\.top \|\| 200\) \/ height\);/,
+    /filmScene\.finishFrame\(camera, lookTarget, walking \? walk\.frame : cinematic\.frame, walking \? 0 : isUprightPhone\(width, height\) \? PHONE_BAND : Number\( ?width < 900 && isStackedLayout\(width, height\) && cinematic\.shot\?\.arc === 2,? ?\), \(cinematicArea\?\.top \|\| 200\) \/ height, Number\(isUprightPhone\(width, height\)\),? ?\);/,
+  );
+  // The words' box spans an upright phone's frame, so the knee behind them has no sides.
+  assert.match(
+    index,
+    /if \(words\.x <= words\.z && isUprightPhone\(canvas\?\.width, canvas\?\.height\)\) Object\.assign\(words, \{ x: 0, z: 1, w: 1 \}\);/,
   );
 });
 
@@ -447,10 +453,10 @@ test("the film's tree is asked for by the address and the page's own rule, twice
   const block = between("const filmTreeFits = ", "function startFilmTree()"),
     start = new Function(
       ...["filmPart", "filmFits", "rendering", "afterOpening", "openingOver", "renderer"],
-      ...["qualityDebug", "subsystemRegistry"],
+      ...["qualityDebug", "subsystemRegistry", "phoneTree", "phoneFits"],
       `let filmTreeDue = false; ${block} return () => filmTreeDue;`,
     ),
-    open = (search, saver = () => false) => {
+    open = (search, saver = () => false, phone = null) => {
       let end = null;
       const due = start(
         (part) => filmPart(part, search),
@@ -461,6 +467,8 @@ test("the film's tree is asked for by the address and the page's own rule, twice
         { domElement: {} },
         null,
         { register() {} },
+        phone !== null,
+        () => phone(),
       );
       assert.equal(due(), false, "nothing before the opening's end");
       return { due, end };
@@ -477,6 +485,17 @@ test("the film's tree is asked for by the address and the page's own rule, twice
   saves = true;
   end();
   assert.equal(due(), false, "data saver came on while the opening ran");
+  // A phone goes by its own rule, whatever the film's says.
+  let fits = true;
+  const phone = open("", undefined, () => fits);
+  phone.end();
+  assert.equal(phone.due(), true);
+  assert.equal(open("?film=none", undefined, () => true).end, null);
+  const late = open("", undefined, () => fits);
+  fits = false;
+  late.end();
+  assert.equal(late.due(), false, "the phone's own rule changed while the opening ran");
+  assert.equal(open("", undefined, () => false).end, null);
 });
 
 test("the film terrain is film-scene.js's lazy chunk with explicit hidden preparation", () => {

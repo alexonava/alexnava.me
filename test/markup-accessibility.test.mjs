@@ -7,6 +7,7 @@ import {
   rule as cssRule,
   rules as cssRules,
 } from "./support/css.mjs";
+import { isUprightPhone } from "../src/scene/directed-shots.js";
 import { flat as flatHtml } from "./support/html.mjs";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -975,7 +976,7 @@ test("on portrait phones and tablets the intro keeps its own text scrim", async 
   );
   assert.match(
     mediaBlock(styles, "(prefers-reduced-motion: reduce)"),
-    /\.hero-intro::before\s*\{\s*transition:\s*none;/,
+    /\.hero-intro::before,[^{]*\{\s*transition:\s*none;/,
   );
   // The name paints above the intro, so the oval's upward reach never dims its
   // feet: the name keeps #f7f1ea.
@@ -994,6 +995,68 @@ test("on portrait phones and tablets the intro keeps its own text scrim", async 
     mediaBlock(styles, "(forced-colors: active)"),
     /\.hero-intro::before,[^{]*\{\s*display:\s*none;/,
   );
+});
+
+test("upright phones shade the page's ends evenly over the live scene, without ovals", async () => {
+  const styles = await readStyles(),
+    query = "(max-width: 599.98px) and (max-aspect-ratio: 5/7)",
+    phone = mediaBlock(styles, query);
+  // The same phones as the camera's (directed-shots.js isUprightPhone).
+  for (const [width, height] of [
+    [390, 664],
+    [595, 833],
+    [599, 838],
+    [600, 900],
+    [500, 500],
+    [844, 390],
+  ])
+    assert.equal(
+      width <= 599.98 && width / height <= 5 / 7,
+      isUprightPhone(width, height),
+      `${width}x${height}`,
+    );
+  // The name's and the intro's ovals go once the scene shows; the title card keeps them.
+  assert.match(
+    phone,
+    /\.hero-minimal\.is-over-scene::before,\s*\.hero-minimal\.is-over-scene \.hero-intro::before\s*\{\s*opacity:\s*0;/,
+  );
+  // Contact's too; in its place a shade at the picture's foot, and a taller one behind the disclosed
+  // links. Both run the full width, are clear at the top and darken steadily, so neither draws an edge.
+  assert.match(
+    cssRule(phone, ".site-footer.is-over-scene .site-footer__contact::before"),
+    /^\s*opacity:\s*0;\s*$/,
+  );
+  const barless =
+      "(orientation: portrait), (max-width: 999px), (max-height: 500px), (min-aspect-ratio: 2/1)",
+    foot = cssRule(phone, ".scene-canvas::after"),
+    row = cssRule(phone, ".site-footer.is-over-scene .site-footer__links"),
+    links = cssRule(phone, ".site-footer.is-over-scene .site-footer__links::before");
+  assert.ok(styles.indexOf(query) > styles.indexOf(barless), "over the shade other screens keep");
+  // Measured from the footer and undone to the page's sides, behind Contact as well as the links.
+  assert.match(row, /position:\s*static;\s*isolation:\s*auto;/);
+  for (const side of ["left", "right"]) {
+    const inset = `max(20px, calc(env(safe-area-inset-${side}) + 8px))`;
+    assert.ok(cssRule(styles, ".site-footer").includes(`${side}: ${inset};`));
+    assert.ok(
+      links.includes(`${side}: calc(-1 * ${inset.replace("calc(", "").replace("))", ")")});`),
+    );
+  }
+  assert.match(links, /width:\s*auto;/);
+  assert.match(links, /transform:\s*none;/);
+  for (const [shade, deepest] of [
+    [foot, 0.5],
+    [links, 0.35],
+  ]) {
+    const alphas = [...shade.matchAll(/rgba\(7, 10, 18, ([\d.]+)\)/g)].map((stop) => +stop[1]);
+    assert.equal(alphas[0], 0);
+    assert.ok(alphas[1] <= 0.05 && alphas.at(-1) >= deepest);
+    for (let i = 1; i < alphas.length; i++)
+      assert.ok(alphas[i] >= alphas[i - 1] && alphas[i] - alphas[i - 1] <= 0.22);
+  }
+  // Every rule that takes an oval away waits for the scene.
+  for (const { selector, body } of cssRules(phone, (list) => /hero|footer/.test(list)))
+    if (/opacity|position|background/.test(body.replace(/transition:[^;]*;/, "")))
+      assert.match(selector, /\.is-over-scene/);
 });
 
 test("the copy stays minimal and matches its Markdown equivalent", async () => {

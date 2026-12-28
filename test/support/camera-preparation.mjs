@@ -44,7 +44,7 @@ export function cameraPreparationSignatures(api, factory = null) {
             }),
             root = kind === "tree" ? tree.root : watch,
             shot = resolveDirectedShot(base, width, height),
-            measured = measure(root, shot),
+            measured = (shot.measure ?? measure)(root, shot),
             digest = createHash("sha256");
           controller.setSubject("watch", watch);
           controller.setSubject("tree", tree.root);

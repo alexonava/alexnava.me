@@ -54,10 +54,15 @@
     // (styles.css): the hero is is-over-scene while the scene host is ready,
     // and the oval fades with the canvas. Without MutationObserver it stays
     // on, so the line keeps its guard; without a host there is no scene.
+    // The footer is marked with it: an upright phone's foot shade follows.
     const host = document.getElementById("home-scene");
     if (host) {
-      const sync = () =>
-        hero.classList.toggle("is-over-scene", host.classList.contains("is-ready"));
+      const footer = document.querySelector(".site-footer");
+      const sync = () => {
+        const ready = host.classList.contains("is-ready");
+        hero.classList.toggle("is-over-scene", ready);
+        footer?.classList.toggle("is-over-scene", ready);
+      };
       if (typeof window.MutationObserver === "function") {
         new window.MutationObserver(sync).observe(host, {
           attributes: true,

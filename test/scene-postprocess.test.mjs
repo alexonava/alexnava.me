@@ -35,7 +35,7 @@ import {
   shotLook,
   TEXT_NEAR,
 } from "../src/scene/film-light.js";
-import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
+import { DIRECTED_SHOTS, isUprightPhone } from "../src/scene/directed-shots.js";
 import { GOLDEN_SKY } from "../src/scene/estate-sky.js";
 import { COAST_SHOTS } from "../src/scene/ocean.js";
 import { SOLAR_LOOK } from "../src/scene/solar-body.js";
@@ -1063,6 +1063,32 @@ test("the lens reads non-mipmapped frame targets at level zero before its per-pi
   assert.equal((edge.match(/lensSample\(/g) || []).length, 4);
   assert.match(edge, /#ifdef LENS_LOD0\s+if \(max\(uCssTexel.x, uCssTexel.y\) > 1.0 \/ 510.0/);
   assert.match(edge, /centre\.rgb = mix/);
+  // Sharper on the phones the shots call upright, and on no other window: run as the shader's own rule.
+  const single = Math.fround,
+    rule = edge.match(/if \((5\.0\*uCssTexel[^;{]*?)\)\s+centre\.rgb \+=/)?.[1];
+  assert.ok(rule, "one rule before the sharpening");
+  const sharper = new Function("uCssTexel", `return ${rule};`),
+    texel = (w, h) => ({ x: single(1 / w), y: single(1 / h) });
+  for (const [w, h] of [
+    [390, 844],
+    [390, 664],
+    [430, 932],
+    [360, 740],
+    [375, 667],
+    [412, 915],
+  ])
+    assert.equal(sharper(texel(w, h)), true, `${w}x${h}`);
+  for (const [w, h] of [
+    [500, 650],
+    [480, 600],
+    [500, 500],
+    [844, 390],
+  ])
+    assert.equal(sharper(texel(w, h)), false, `${w}x${h}`);
+  // (Wider than 510 px the outer test has already gone past.)
+  for (let w = 280; w < 510; w++)
+    for (let h = w; h <= 1000; h++)
+      if (sharper(texel(w, h)) !== isUprightPhone(w, h)) assert.fail(`${w}x${h}`);
   assert.doesNotMatch(edge, /centre\.a\s*=/);
   const blur = shader.slice(shader.indexOf("vec4 lensBlur("), shader.indexOf("float hash("));
   assert.match(sample, /#ifdef LENS_LOD0\s+return texture2DLodEXT\(map, uv, 0\.0\);/);
@@ -1214,6 +1240,12 @@ test("the phone text band follows each pixel's dissolve instead of switching at 
   assert.equal(pipeline.passes.vignetteGrain.enabled, true, "film keeps the final pass");
   pipeline.setTextProtection(true, 0.3);
   assert.equal(v.uTextProtection.value, 1, "outside a crossfade the band switches at once");
+  // An upright phone asks for a share of it and the long knee; the next caller's own come back.
+  assert.equal(v.uTextLong.value, 0);
+  pipeline.setTextProtection(0.5, 0.3, 1);
+  assert.deepEqual([v.uTextProtection.value, v.uTextLong.value], [0.5, 1]);
+  pipeline.setTextProtection(true, 0.3);
+  assert.deepEqual([v.uTextProtection.value, v.uTextLong.value], [1, 0]);
   pipeline.setFilmTreatment(false);
   assert.equal(v.uTextProtection.value, 0);
   assert.equal(v.uTextProtectionFrom.value, 0);
@@ -1844,6 +1876,13 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   // the frame passes unchanged.
   assert.ok(shader.includes(`lensBehind(slateText, vUv, ${TEXT_KNEE.reach})`));
   assert.ok(TEXT_KNEE.reach >= 0.25, "it eases out over a long reach, with no patch's edge");
+  // Upright phones alone ask for the longer one (index.js); every other screen's is the reach above.
+  assert.ok(
+    shader.includes(
+      `float behind = uTextLong > 0.5 ? lensBehind(slateText, vUv, ${TEXT_KNEE.long}) : lensBehind(slateText, vUv, ${TEXT_KNEE.reach});`,
+    ),
+  );
+  assert.ok(TEXT_KNEE.long > TEXT_KNEE.reach);
   assert.ok(TEXT_KNEE.knee < TEXT_KNEE.cap);
   const srgb = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4),
     luma = (c, f) => 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);

@@ -309,6 +309,8 @@ test("the byte tables in Assets match the files they list", () => {
     const file = models(tier).sort((a, b) => sizes.get(b) - sizes.get(a))[0];
     return `${grouped(sizes.get(file))} (${path.posix.basename(file, `-${tier}.glb`)})`;
   };
+  // The phone's own tree is loaded in the place of the film, never beside it.
+  const film = [...sizes.keys()].filter((file) => file.startsWith("images/film/"));
   const current = [
     [/^Any one model, (high|balanced)$/, (tier) => largest(tier)],
     [
@@ -317,8 +319,11 @@ test("the byte tables in Assets match the files they list", () => {
     ],
     [
       /^The film's full detail, (high)\b/,
-      () =>
-        `${grouped(sum([...sizes.keys()].filter((file) => file.startsWith("images/film/"))))} of files`,
+      () => `${grouped(sum(film.filter((file) => !file.includes("/phone-"))))} of files`,
+    ],
+    [
+      /^A phone's own film tree$/,
+      () => grouped(sum(film.filter((file) => file.includes("/phone-")))),
     ],
     [/^`public\/og\.png`$/, () => grouped(sizes.get("public/og.png"))],
   ];

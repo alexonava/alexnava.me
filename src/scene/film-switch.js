@@ -30,6 +30,140 @@ export function filmFits(rendering, scene = globalThis.BabelSite?.scene) {
   );
 }
 
+// Under this the page is a phone's (directed-shots.js TABLET_WIDTH; this module imports nothing).
+export const PHONE_WIDTH = 600;
+// A phone held upright, by the shots' own rule (directed-shots.js isUprightPhone()): no squarish window.
+export const uprightPhone = (width = globalThis.innerWidth, height = globalThis.innerHeight) =>
+  width < PHONE_WIDTH && 5 * height >= 7 * width;
+
+// The phone's own detail (the film tree baked for its two upright tree shots, and the coast's
+// stone and water at the strong computers' size) is for a phone on the page's live path, held
+// either way, never with data saver on or over a line it reports as slow. iPhones report
+// neither their line nor their memory: they take it as well, behind the trial below.
+export function phoneFits(
+  rendering,
+  { scene = globalThis.BabelSite?.scene, trial = phoneTrial, page = globalThis } = {},
+) {
+  return (
+    (rendering?.assetTier ?? rendering?.tier ?? "low") !== "low" &&
+    Math.min(page.innerWidth, page.innerHeight) < PHONE_WIDTH &&
+    scene?.detectTouchPrimary?.() === true &&
+    !scene.detectSaveData?.() &&
+    !slowLine(page.navigator?.connection) &&
+    trial.open
+  );
+}
+
+// A phone too short of memory for the detail does not say so: its browser closes the page and
+// loads it again. So a mark stands in session storage from just before a piece goes to the card
+// until all of it has run for a while. A page that finds the mark was closed under the detail, and
+// leaves it alone for the rest of the visit. Leaving the page or the tab lifts the mark, since a
+// phone may drop a page nobody looks at for its own reasons.
+export const PHONE_TRIAL = Object.freeze({ key: "babel-phone-detail", ms: 8000 });
+export function createPhoneTrial({
+  storage = () => globalThis.sessionStorage,
+  page = globalThis,
+  ms = PHONE_TRIAL.ms,
+} = {}) {
+  let store = null,
+    open = null,
+    used = false,
+    running = false,
+    timer = 0;
+  // The mark is looked for once, before this page could set one. Storage that keeps nothing could
+  // warn of nothing: without it the detail is not tried.
+  function look() {
+    open = false;
+    try {
+      store = storage();
+      if (store.getItem(PHONE_TRIAL.key) !== null) return;
+      store.setItem(PHONE_TRIAL.key, "1");
+      open = store.getItem(PHONE_TRIAL.key) === "1";
+      store.removeItem(PHONE_TRIAL.key);
+    } catch {
+      open = false;
+    }
+  }
+  function mark(on) {
+    clearTimeout(timer);
+    try {
+      if (on) store.setItem(PHONE_TRIAL.key, "1");
+      else store.removeItem(PHONE_TRIAL.key);
+    } catch {
+      open = false;
+    }
+    if (!on) return;
+    timer = setTimeout(() => {
+      running = false;
+      mark(false);
+    }, ms);
+    timer.unref?.();
+  }
+  const leave = () => running && mark(false),
+    turn = () => running && mark(page.document?.hidden !== true);
+  return {
+    get open() {
+      if (open === null) look();
+      return open;
+    },
+    // Before each piece that goes to the card: the trial starts, or starts again.
+    watch() {
+      if (!this.open) return;
+      if (!used) {
+        page.document?.addEventListener?.("visibilitychange", turn);
+        page.addEventListener?.("pagehide", leave);
+        page.addEventListener?.("pageshow", turn);
+      }
+      used = running = true;
+      turn();
+    },
+    // As a piece is first drawn, if this visit put any on the card.
+    shown() {
+      if (used) this.watch();
+    },
+    // The card gave up. No more of the detail in this page; a mark that stands stays.
+    fail() {
+      if (open === null) look();
+      open = running = false;
+      clearTimeout(timer);
+    },
+  };
+}
+export const phoneTrial = createPhoneTrial();
+
+// The loader of the coast's stone or water (`load(tier, options)`), as a phone uses it: the high
+// tier's files where the phone's detail fits and it is held upright as they are asked for, and
+// its own tier's if those fail. They are larger, so they leave the paper doors their time.
+export function phoneLoad(
+  part,
+  rendering,
+  load,
+  {
+    fits = phoneFits,
+    trial = phoneTrial,
+    over = () => openingOver(rendering?.renderer?.domElement?.parentNode),
+  } = {},
+) {
+  let failed = false;
+  return async (tier, options = {}) => {
+    if (failed || tier === "high" || !filmPart(part) || !uprightPhone() || !fits(rendering))
+      return load(tier, options);
+    const onCard = () => trial.watch();
+    for (let looks = 0; looks < 40 && !over() && !options.signal?.aborted; looks++)
+      await new Promise((next) => setTimeout(next, 100));
+    try {
+      const loaded = await load("high", { ...options, onCard });
+      onCard();
+      return loaded;
+    } catch (error) {
+      // On a line too slow for them the owner's next try takes the lighter files.
+      failed = true;
+      if (options.signal?.aborted) throw error;
+      return load(tier, options);
+    }
+  };
+}
+
 // A tab in the background asks for nothing of the film: it may never be looked at again.
 const unseen = () => globalThis.document?.hidden === true;
 
@@ -70,6 +204,9 @@ export const FILM_TREE_SHOTS = Object.freeze([
   "Close-up",
   "Root and lantern",
 ]);
+
+// The two a phone's own set is baked for, at the phone's own cameras.
+export const FILM_TREE_PHONE_SHOTS = Object.freeze(["Portrait", "Close-up"]);
 
 // One piece of the film at a time: its files, its maps on the card and its programs are done, or
 // have failed, before the next piece starts. A piece the next shot needs (`first`) goes ahead of
@@ -115,4 +252,6 @@ export const filmSwitch = Object.freeze({
   afterOpening,
   openingOver,
   filmTurn,
+  phoneLoad,
+  phoneShown: () => phoneTrial.shown(),
 });

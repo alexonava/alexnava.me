@@ -142,6 +142,11 @@ export const CLOUD_BREAK_UNIFORM = { value: 0 };
 // The same evening in an upright frame, which holds little but the ground at the lens's feet and the shaded side of
 // one stack: how far more of the sun, and of its warmth in the shade, reaches them there (a look's `upright`, 0 to 1).
 export const UPRIGHT_SUN_UNIFORM = { value: 0 };
+// How far thin foam tears into soft drifts instead of drawing the lace's cells (coast-beach.js foamOver(); a look's
+// `foam`, 0 to 1): a phone's frame is too small for the cells, which read there as a net of strings.
+export const FOAM_LOOSE_UNIFORM = { value: 0 };
+// Whether the falls are seen from before, whole, as a phone's frame holds them (ocean.js FALLS_FACE; a look's `face`).
+export const FALLS_FACE_UNIFORM = { value: 0 };
 export const HIGHLIGHT_GLSL = `uniform vec2 babelLimit;
 vec3 filmLimit(vec3 c,float top){float p=dot(c,vec3(.2126,.7152,.0722)),a=${HIGHLIGHT.from.toFixed(2)}*top;return p>a?c*((a+(top-a)*(1.-exp((a-p)/(top-a))))/p):c;}`;
 // The limits a tone [exposure, contrast, mid] sets, as scene light: [lit surfaces, white water].
@@ -167,6 +172,8 @@ export function applyShotTone(look) {
   HIGHLIGHT_UNIFORM.value.set(...highlightLimits(value.toArray(), look?.limit));
   CLOUD_BREAK_UNIFORM.value = look?.clouds ?? 0;
   UPRIGHT_SUN_UNIFORM.value = look?.upright ?? 0;
+  FOAM_LOOSE_UNIFORM.value = look?.foam ?? 0;
+  FALLS_FACE_UNIFORM.value = look?.face ?? 0;
   return value.toArray().join() !== before;
 }
 applyShotTone(null);

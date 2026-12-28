@@ -6,11 +6,13 @@ import {
   createFilmTree,
   decodeFilmTree,
   FILM_TREE,
+  FILM_TREE_PHONE_PICTURES,
   FILM_TREE_PICTURES,
+  FILM_TREE_SETS,
   filmRetoneGLSL,
 } from "../src/scene/film-tree.js";
 import { FILM_TONE, filmExposure, SHOT_LOOK_DEFAULT } from "../src/scene/film-light.js";
-import { FILM_TREE_SHOTS } from "../src/scene/film-switch.js";
+import { FILM_TREE_PHONE_SHOTS, FILM_TREE_SHOTS } from "../src/scene/film-switch.js";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
 
 const SHOTS = Object.values(DIRECTED_SHOTS).flat();
@@ -20,78 +22,117 @@ const file = async (name) => {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 };
 
-test("the film tree's file decodes to one whole tree at the page's height", async () => {
-  let slices = 0,
-    clock = 0;
-  const geometry = await decodeFilmTree(await file("tree.bin"), 22, {
-      wait: async () => void slices++,
-      now: () => (clock += 1),
-    }),
-    { position, uv, share, face } = geometry.attributes;
-  assert.ok(geometry.index.count / 3 <= 140000, `${geometry.index.count / 3} triangles`);
-  assert.ok(geometry.index.count / 3 > 100000);
-  assert.equal(uv.count, position.count);
-  // Every shot shows its still on much of the wood, and the baked light on some of it.
-  assert.equal(share.count, position.count);
-  assert.equal(share.itemSize, FILM_TREE.shares);
-  FILM_TREE_SHOTS.forEach((shot, k) => {
-    const { lens } = FILM_TREE_PICTURES[shot],
-      row = (i, r) =>
-        (lens[r] * position.getX(i) +
-          lens[r + 1] * position.getY(i) +
-          lens[r + 2] * position.getZ(i)) /
-          22 +
-        lens[r + 3];
-    let still = 0,
-      baked = 0,
-      outside = 0;
-    for (let i = 0; i < share.count; i++) {
-      const shown = share.array[i * share.itemSize + k];
-      if (shown === 255) still++;
-      if (shown === 0) {
-        baked++;
-        continue;
+const KINDS = [
+  { kind: "film", shots: FILM_TREE_SHOTS, stands: 0.1, bakes: 0.02 },
+  // An upright phone sees less of the wood, and each still covers nearly all it sees.
+  { kind: "phone", shots: FILM_TREE_PHONE_SHOTS, stands: 0.05, bakes: 0.02 },
+];
+for (const { kind, shots, stands, bakes } of KINDS)
+  test(`the ${kind}'s tree file decodes to one whole tree at the page's height`, async () => {
+    const { mesh, shares, pictures } = FILM_TREE_SETS[kind];
+    assert.equal(shots.length, shares);
+    let slices = 0,
+      clock = 0;
+    const geometry = await decodeFilmTree(await file(mesh), 22, {
+        shares,
+        wait: async () => void slices++,
+        now: () => (clock += 1),
+      }),
+      { position, uv, share, face } = geometry.attributes;
+    assert.ok(geometry.index.count / 3 <= 140000, `${geometry.index.count / 3} triangles`);
+    assert.ok(geometry.index.count / 3 > 100000);
+    assert.equal(uv.count, position.count);
+    // Every shot shows its still on much of the wood, and the baked light on some of it.
+    assert.equal(share.count, position.count);
+    assert.equal(share.itemSize, FILM_TREE.shares);
+    shots.forEach((shot, k) => {
+      const { lens } = pictures[shot],
+        row = (i, r) =>
+          (lens[r] * position.getX(i) +
+            lens[r + 1] * position.getY(i) +
+            lens[r + 2] * position.getZ(i)) /
+            22 +
+          lens[r + 3];
+      let still = 0,
+        baked = 0,
+        outside = 0;
+      for (let i = 0; i < share.count; i++) {
+        const shown = share.array[i * share.itemSize + k];
+        if (shown === 255) still++;
+        if (shown === 0) {
+          baked++;
+          continue;
+        }
+        // Wood that shows the still stands before its lens and inside its picture.
+        const w = row(i, 8),
+          u = row(i, 0) / w,
+          v = row(i, 4) / w;
+        if (!(w > 0 && u > 0 && u < 1 && v > 0 && v < 1)) outside++;
       }
-      // Wood that shows the still stands before its lens and inside its picture.
-      const w = row(i, 8),
-        u = row(i, 0) / w,
-        v = row(i, 4) / w;
-      if (!(w > 0 && u > 0 && u < 1 && v > 0 && v < 1)) outside++;
+      assert.equal(outside, 0, shot);
+      assert.ok(
+        still > share.count * stands && baked > share.count * bakes,
+        `${shot} ${still} ${baked}`,
+      );
+    });
+    assert.ok(slices > 20, "the unpacking leaves room between its slices");
+    const { center, radius } = geometry.boundingSphere;
+    for (let i = 0; i < position.count; i++)
+      assert.ok(
+        Math.hypot(
+          position.getX(i) - center.x,
+          position.getY(i) - center.y,
+          position.getZ(i) - center.z,
+        ) <=
+          radius + 1e-4,
+      );
+    geometry.computeBoundingBox();
+    const { min, max } = geometry.boundingBox;
+    assert.ok(Math.abs(max.y - min.y - 22) < 0.2, `${max.y - min.y} high`);
+    const seen = new Uint8Array(position.count);
+    for (const corner of geometry.index.array) seen[corner] = 1;
+    assert.ok(seen.every(Boolean), "every point is used");
+    // Every point faces some way, and points at one place face the same way.
+    assert.equal(face.count, position.count);
+    assert.ok(face.normalized);
+    const ways = new Map();
+    let apart = 0;
+    for (let i = 0; i < position.count; i++) {
+      const way = [face.array[i * 4], face.array[i * 4 + 1], face.array[i * 4 + 2]],
+        place = [position.getX(i), position.getY(i), position.getZ(i)].join();
+      assert.ok(Math.abs(Math.hypot(...way) - 127) < 2 || Math.hypot(...way) === 0);
+      if (ways.has(place) && ways.get(place) !== way.join()) apart++;
+      ways.set(place, way.join());
     }
-    assert.equal(outside, 0, shot);
-    assert.ok(still > share.count * 0.1 && baked > share.count * 0.02, `${shot} ${still} ${baked}`);
+    assert.equal(apart, 0);
+    assert.ok(ways.size < position.count, "the pictures' seams share their places");
   });
-  assert.ok(slices > 20, "the unpacking leaves room between its slices");
-  const { center, radius } = geometry.boundingSphere;
-  for (let i = 0; i < position.count; i++)
-    assert.ok(
-      Math.hypot(
-        position.getX(i) - center.x,
-        position.getY(i) - center.y,
-        position.getZ(i) - center.z,
-      ) <=
-        radius + 1e-4,
-    );
-  geometry.computeBoundingBox();
-  const { min, max } = geometry.boundingBox;
-  assert.ok(Math.abs(max.y - min.y - 22) < 0.2, `${max.y - min.y} high`);
-  const seen = new Uint8Array(position.count);
-  for (const corner of geometry.index.array) seen[corner] = 1;
-  assert.ok(seen.every(Boolean), "every point is used");
-  // Every point faces some way, and points at one place face the same way.
-  assert.equal(face.count, position.count);
-  assert.ok(face.normalized);
-  const ways = new Map();
-  let apart = 0;
-  for (let i = 0; i < position.count; i++) {
-    const way = [face.array[i * 4], face.array[i * 4 + 1], face.array[i * 4 + 2]],
-      place = [position.getX(i), position.getY(i), position.getZ(i)].join();
-    assert.ok(Math.abs(Math.hypot(...way) - 127) < 2 || Math.hypot(...way) === 0);
-    if (ways.has(place) && ways.get(place) !== way.join()) apart++;
-    ways.set(place, way.join());
+
+test("the phone's tree is the film's own tree, point for point in place", async () => {
+  const [film, phone] = await Promise.all(
+      KINDS.map(async ({ kind }) => {
+        const { mesh, shares } = FILM_TREE_SETS[kind];
+        return decodeFilmTree(await file(mesh), 22, { shares });
+      }),
+    ),
+    places = ({ attributes: { position } }) => {
+      const seen = new Set();
+      for (let i = 0; i < position.count; i++)
+        seen.add([position.getX(i), position.getY(i), position.getZ(i)].join());
+      return seen;
+    },
+    [ours, theirs] = [places(phone), places(film)];
+  assert.equal(phone.index.count, film.index.count);
+  assert.equal(ours.size, theirs.size);
+  assert.ok([...ours].every((place) => theirs.has(place)));
+});
+
+test("the phone's shots are framed from where their pictures were made", () => {
+  for (const [name, picture] of Object.entries(FILM_TREE_PHONE_PICTURES)) {
+    const shot = SHOTS.find((entry) => entry.name === name);
+    assert.ok(shot, name);
+    if (shot.phone) assert.equal(shot.phone.azimuth ?? shot.azimuth, picture.azimuth, name);
   }
-  assert.equal(apart, 0);
-  assert.ok(ways.size < position.count, "the pictures' seams share their places");
 });
 
 test("a damaged film tree file is refused, never drawn", async () => {
@@ -106,7 +147,7 @@ test("a damaged film tree file is refused, never drawn", async () => {
 
 test("each picture names a real shot, ships all its files and stays in the film tree's budget", async () => {
   const names = SHOTS.map((shot) => shot.name),
-    shipped = (await readdir(folder)).filter((name) => !/^(?:rock|water)-/.test(name)),
+    shipped = (await readdir(folder)).filter((name) => !/^(?:rock|water|phone)-/.test(name)),
     wanted = ["tree.bin", "tree-mirror.webp"];
   assert.equal(FILM_TREE_SHOTS.length, FILM_TREE.shares);
   assert.deepEqual(Object.keys(FILM_TREE_PICTURES).sort(), [...FILM_TREE_SHOTS].sort());
@@ -120,6 +161,25 @@ test("each picture names a real shot, ships all its files and stays in the film 
   let total = 0;
   for (const name of shipped) total += (await stat(new URL(name, folder))).size;
   assert.ok(total <= FILM_TREE.budget, `${total} bytes; the budget is ${FILM_TREE.budget}`);
+});
+
+test("a phone's set ships all its files, and no other, inside its own budget", async () => {
+  const { mesh, pictures, mirror, whole, budget } = FILM_TREE_SETS.phone,
+    shipped = (await readdir(folder)).filter((name) => name.startsWith("phone-"));
+  assert.deepEqual(Object.keys(pictures), [...FILM_TREE_PHONE_SHOTS]);
+  assert.deepEqual([mirror, whole], [null, false]);
+  assert.deepEqual(
+    shipped.sort(),
+    [
+      mesh,
+      ...Object.values(pictures).flatMap(({ file: name }) =>
+        ["s", "d", "y", "c"].map((kind) => `${name}-${kind}.webp`),
+      ),
+    ].sort(),
+  );
+  let total = 0;
+  for (const name of shipped) total += (await stat(new URL(name, folder))).size;
+  assert.ok(total <= budget, `${total} bytes; the budget is ${budget}`);
 });
 
 // The emitted GLSL, run as JavaScript on greys: the shot's own curve then shows the wood at the
@@ -143,8 +203,10 @@ const settle = async (turns = 40) => {
   for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve));
 };
 // A page's tree, a card that counts, and a network that answers (or `fails`, by name).
-async function rig(t, { fails = () => false } = {}) {
-  const mesh = await file("tree.bin"),
+async function rig(t, { fails = () => false, kind = "film" } = {}) {
+  const set = FILM_TREE_SETS[kind],
+    mesh = await file(set.mesh),
+    onCard = [],
     asked = [],
     sent = [],
     linked = [],
@@ -171,6 +233,8 @@ async function rig(t, { fails = () => false } = {}) {
   own.geometry.addEventListener("dispose", () => freed.push("mesh"));
   const film = createFilmTree({
     renderer: { domElement: canvas, initTexture: (texture) => sent.push(texture) },
+    set,
+    onCard: () => onCard.push(sent.length),
     frame: (next) => setImmediate(next),
     link: async ({ material }) => {
       linked.push(material.name);
@@ -179,7 +243,7 @@ async function rig(t, { fails = () => false } = {}) {
     lib: {
       breeze: { value: new Vector4() },
       exposure: filmExposure(),
-      shots: FILM_TREE_SHOTS,
+      shots: kind === "phone" ? FILM_TREE_PHONE_SHOTS : FILM_TREE_SHOTS,
       sway: "",
       tone: FILM_TONE,
       toneUniform: { value: new Vector4() },
@@ -190,6 +254,7 @@ async function rig(t, { fails = () => false } = {}) {
   });
   return {
     film,
+    onCard,
     tree: { root, lanternFlicker: 1 },
     own,
     map,
@@ -380,4 +445,57 @@ test("a piece of the film tree that a lost context breaks off comes whole, and i
   }
   assert.equal(asked.filter((name) => name === "close-y.webp").length, 2);
   film.dispose();
+});
+
+test("a phone's set stands in its own two shots, from the side it was baked for, beside the page's tree", async (t) => {
+  const { film, tree, own, asked, sent, linked, freed, onCard } = await rig(t, { kind: "phone" }),
+    from = (shot) => FILM_TREE_PHONE_PICTURES[shot].azimuth;
+  film.near(["Lantern study", "Root and lantern"]);
+  await settle();
+  assert.deepEqual(asked, [], "the lantern's shots keep the page's tree");
+  film.near(["Portrait"]);
+  await until(() => film.shots.length === 1);
+  film.near(["Close-up"]);
+  await until(() => film.shots.length === 2);
+  assert.ok(asked.every((name) => name.startsWith("phone-")));
+  assert.equal(new Set(asked).size, 9);
+  assert.equal(sent.length, 8, "no mirror sheet: the plain keeps the page's own");
+  assert.deepEqual(linked, ["FilmTree"], "no flame's program");
+  assert.deepEqual(onCard, [0, 1, 2, 3, 4, 5, 6, 7], "told before each picture");
+  for (const shot of FILM_TREE_PHONE_SHOTS) {
+    assert.equal(film.show(shot, tree, null, from(shot) - 12), false, "framed from elsewhere");
+    assert.equal(film.show(shot, tree), false, "from who knows where");
+    assert.equal(own.layers.mask, 1);
+    assert.equal(film.show(shot, tree, null, from(shot)), true);
+    assert.equal(own.layers.mask, 0);
+    assert.equal(film.mirror, null);
+    assert.equal(film.show("The falls", tree, null, 0), true);
+  }
+  assert.equal(onCard.length, 10, "and before the first frame of each");
+  assert.deepEqual(freed, [], "the lantern's shots still draw the page's tree");
+  film.dispose();
+});
+
+test("a phone's set that fails, or whose card gives up, leaves the page's tree", async (t) => {
+  const { film, tree, own, canvas, failures } = await rig(t, {
+      kind: "phone",
+      fails: (name) => name === "phone-close-y.webp",
+    }),
+    { azimuth } = FILM_TREE_PHONE_PICTURES.Portrait;
+  // Asked for again and again, as the page asks every frame.
+  await until(() => {
+    film.near(["Portrait", "Close-up"]);
+    return film.shots.length === 1 && failures.length === 2;
+  });
+  film.near(["Portrait", "Close-up"]);
+  await settle(80);
+  assert.equal(failures.length, 2, "two tries, then no more");
+  assert.equal(
+    film.show("Close-up", tree, null, FILM_TREE_PHONE_PICTURES["Close-up"].azimuth),
+    false,
+  );
+  assert.equal(film.show("Portrait", tree, null, azimuth), true);
+  canvas.dispatchEvent(new Event("webglcontextlost"));
+  assert.equal(own.layers.mask, 1);
+  assert.equal(film.show("Portrait", tree, null, azimuth), false);
 });

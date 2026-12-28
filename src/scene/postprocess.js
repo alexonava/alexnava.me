@@ -390,6 +390,9 @@ export const TEXT_KNEE = Object.freeze({
   water: 0.07,
   waterCap: 0.24,
   reach: 0.3,
+  // Upright phones, whose words lie across the frame's top (index.js): farther, so the shade falls
+  // down the page as slowly as the evening's sky does (`uTextLong`).
+  long: 0.45,
   star: Object.freeze([2, 5]),
 });
 const textShade = (shade, into = new Vector4()) => {
@@ -594,6 +597,8 @@ const VIGNETTE_GRAIN_SHADER = {
     uTextProtection: { value: 0 },
     uTextProtectionFrom: { value: 0 },
     uTextBottom: { value: 0.25 },
+    // 1: the text's knee eases out over TEXT_KNEE.long, 0: over its reach.
+    uTextLong: { value: 0 },
     tPrev: { value: null },
     uProgress: { value: 1 },
     uLayered: { value: 0 },
@@ -648,6 +653,7 @@ uniform float uGrainStrength;
 uniform float uTextProtection;
 uniform float uTextProtectionFrom;
 uniform float uTextBottom;
+uniform float uTextLong;
 uniform sampler2D tPrev;
 uniform float uProgress;
 uniform float uLayered;
@@ -698,7 +704,13 @@ vec4 phoneEdge(sampler2D map, vec2 uv, vec4 centre) {
     float span = max(max(a.a,b.a),max(c.a,e.a))-min(min(a.a,b.a),min(c.a,e.a));
     vec3 mean = (a.rgb+b.rgb+c.rgb+e.rgb)*0.25;
     float edge = max(span, abs(dot(centre.rgb-mean, vec3(.2126,.7152,.0722))));
-    centre.rgb = mix(centre.rgb, mean, 0.70*smoothstep(.04,.22,edge));
+    float soft = smoothstep(.04,.22,edge);
+    // On an upright phone (isUprightPhone(): 5 x height >= 7 x width; the texel is one over each) the
+    // fine detail between those edges is drawn a little harder, less in the deepest shade and the
+    // brightest light. It costs no further tap.
+    if (5.0*uCssTexel.x > 6.999*uCssTexel.y)
+      centre.rgb += (centre.rgb-mean)*((1.0-soft)*min(1.0, 6.0*max(0.0, min(centre.g, 1.0-centre.g))));
+    centre.rgb = mix(centre.rgb, mean, 0.70*soft);
   }
 #endif
   return centre;
@@ -929,7 +941,7 @@ void main() {
 
   if (uLayered > 0.5) {
     // The text's knee (TEXT_KNEE), on the frame as shown.
-    float behind = lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.reach)});
+    float behind = uTextLong > 0.5 ? lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.long)}) : lensBehind(slateText, vUv, ${lensNumber(TEXT_KNEE.reach)});
     if (behind > 0.0) {
       // The long shade keeps off each frame's star, going with that star's own turn.
       float off = uStar.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((vUv - uStar.xy) * lensAspect()) / uStar.z) : 1.0;
@@ -1643,10 +1655,12 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       for (const name of ["slateText", "slateAbout", "slateAspect"])
         if (contacts[name]) finalUniforms[name] = contacts[name];
     },
-    setTextProtection(active, bottom = 0.25) {
-      protectionTarget = film && active ? 1 : 0;
+    // The band's share (true: whole), where the words end, and whether their shade is the long one.
+    setTextProtection(share, bottom = 0.25, long = 0) {
+      protectionTarget = film ? Number(share) : 0;
       syncProtection();
       vignetteGrainPass.uniforms.uTextBottom.value = bottom;
+      vignetteGrainPass.uniforms.uTextLong.value = long;
     },
     setQualityProfile(profile = {}) {
       currentProfile = profile;

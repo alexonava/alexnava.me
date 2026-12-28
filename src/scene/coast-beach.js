@@ -32,8 +32,9 @@ export const BEACH = Object.freeze({
   torn: Object.freeze([0.26, 0.64]),
   sheet: 0.27,
   // How much of the mirror of film and soaked sand shows, by shot: toward The broken coast's low
-  // sun a wet strip would burn as one bright patch.
-  gleam: Object.freeze({ "The broken coast": 0.1 }),
+  // sun a wet strip would burn as one bright patch. phone: how much of that goes too in an upright
+  // phone's frame (`foamLoose`), whose foot is this sand in shade.
+  gleam: Object.freeze({ "The broken coast": 0.1, phone: 0.85 }),
   // How thick a stone's pebble tiles lie: [feet a tile covers, its turn, its share of grit].
   pebbles: Object.freeze([Object.freeze([4, 0.5, 1]), Object.freeze([2.3, 2.2, 0.62])]),
   // The sea's edge on the sand: the depths over which its own shading gives way to the sea's.
@@ -155,12 +156,14 @@ g.rough=pow(pow(g.rough,4.)+.014*smoothstep(.02,.20,pix)*dry*dry,.25);return g;}
 // its bubbles, that height's slope). x how white, y how high in its own relief; slope: how its
 // surface tilts, along (s, n). Low cover is lace, threads that hang together; more closes the
 // cells; full cover is froth.
-export const foamGlsl = `uniform sampler2D waterFoam;
+export const foamGlsl = `uniform sampler2D waterFoam;uniform float foamLoose;
 vec4 foamTile(vec2 p,vec2 px,vec2 py,float turn,float size,vec2 off){return textureGrad(waterFoam,(beachTurn(p,turn)/size+off).yx,(beachTurn(px,turn)/size).yx,(beachTurn(py,turn)/size).yx);}
 vec2 foamOver(vec2 p,vec2 px,vec2 py,float cover,out vec2 slope){
 slope=vec2(0.);if(cover<.012)return vec2(0.);
 float A=clamp(cover+1.5*(foamTile(p,px,py,.9,17.3,vec2(0.)).r-.5)*cover*(1.-cover),0.,1.)*smoothstep(.012,.10,cover),thin=smoothstep(.03,.36,A);
 A=max(A,.33*smoothstep(0.,.03,A)); // under a third of cover the lace keeps its threads and fades whole
+// In a phone's frame that lace would read as a net: two broader readings of the same picture tear it into drifts.
+float loose=0.,tear=0.;if(foamLoose>0.){tear=smoothstep(.22,.80,.55*foamTile(p,px,py,2.1,11.9,vec2(.37,.64)).r+.45*foamTile(p,px,py,-.7,5.3,vec2(.71,.18)).g);loose=foamLoose*(1.-smoothstep(.55,.95,A));A=mix(A,clamp(A*(.12+1.55*tear),0.,1.),loose);}
 // Far off a pixel holds the whole pattern: its share of white is then the cover itself.
 float w=mix(.135+.06*A,.5,smoothstep(3.,40.,max(length(px),length(py))*160.)),near=smoothstep(.35,.7,A);const vec2 L=vec2(1.,.60),C=vec2(1.,.82);
 vec4 r=foamTile(p*C,px*C,py*C,.35,3.2,vec2(.12,.31));vec2 tilt=C*beachTurn(beachTilt(r,${f(TILT.foam)}),-.35)/3.2;float high=r.y;
@@ -168,6 +171,7 @@ r.x=mix(foamTile(p*L,px*L,py*L,.35,3.2,vec2(.12,.31)).r,r.x,near);
 float edge=clamp((r.x-1.+A+w)/(2.*w),0.,1.);vec2 rim=3.*edge*(1.-edge)/w*(.5+.4*A)*1.16*tilt;
 float op=smoothstep(1.-A-w,1.-A+w,r.x)*mix(.34+.42*A,1.+.04*A,smoothstep(0.,.26+.35*A,r.x-1.+A+w)),milk=clamp(.75+1.1*(high-.5),0.,1.)*.55*smoothstep(.22,.95,A);
 float whole=(.12+.88*thin)*smoothstep(0.,.04,thin)*.97,white=(1.-(1.-min(op,1.))*(1.-milk))*whole,thick=${f(BEACH.froth)}*(.30+.70*smoothstep(.25,.85,A));
+if(loose>0.)white=max(white*(1.-.25*loose),loose*tear*tear*.30*(.35+.65*high)*smoothstep(.03,.30,A));
 slope=white*thick*tilt+high*thick*whole*(1.-milk)*rim;slope*=1.6/max(1.6,length(slope));return vec2(white,high);}
 // Foam that runs: the still pattern twice, riding out on flow (feet a second) in turn.
 vec2 foamRun(vec2 p,vec2 px,vec2 py,float cover,vec2 flow,float t,out vec2 slope){vec2 a=fract(t/3.+vec2(0.,.5)),m=1.-abs(2.*a-1.),j=floor(t/3.+vec2(0.,.5)),u,v;

@@ -74,7 +74,11 @@ test("the beach rides in the sea's own mesh, hidden until it lands, and gives it
   assert.deepEqual([beach.material.blendSrcAlpha, beach.material.blendDstAlpha], [200, 201]);
   // Toward The broken coast's low sun a wet strip shows little of its mirror.
   assert.ok(COAST_SHOTS.some(({ name }) => name in BEACH.gleam));
-  assert.ok(fragment.includes(`gleam=mix(${BEACH.gleam["The broken coast"]},1.,`));
+  assert.ok(
+    fragment.includes(
+      `gleam=mix(${BEACH.gleam["The broken coast"]}*(1.-${BEACH.gleam.phone}*foamLoose),1.,`,
+    ),
+  );
   sea.dispose();
   assert.equal(beach.parent, null);
 });
@@ -338,6 +342,7 @@ test("the sea empties with the context, fills under the title card and lets go o
 test("one load fetches every part at low priority, within its limits, and frees all it made", async () => {
   const urls = [],
     freed = [],
+    told = [],
     drawn = ["flow", "foot", "foam", "grit", "ground", "river"],
     // The river's one picture makes two maps.
     names = [...drawn, "riverRun"],
@@ -353,15 +358,19 @@ test("one load fetches every part at low priority, within its limits, and frees 
       renderer: {},
       raise: (done) => void done({ size: 1, data: new Uint8Array(4) }),
       decode: async () => ({ width: 8, height: 8, close: () => freed.push("image") }),
-      lay: () =>
-        Object.fromEntries(
+      onCard: () => told.push("told"),
+      lay: () => {
+        told.push("sent");
+        return Object.fromEntries(
           names.map((name) => [
             name,
             { texture: { dispose() {} }, dispose: () => freed.push(name) },
           ]),
-        ),
+        );
+      },
     });
   assert.equal(urls.length, 11);
+  assert.deepEqual(told, ["told", "sent"], "a phone's trial hears of it before the card does");
   for (const own of ["flow", "burst", "river", "slabs"])
     assert.ok(urls.some((url) => url.endsWith(`coast-water-${own}-balanced.webp`)));
   assert.deepEqual(
