@@ -534,7 +534,7 @@ const CUT_WAIT_MS = 60;
         let changed = rendering.setShotSun(sun) || toned;
         // Root and lantern's sun has its own share of the plain's baked light.
         plainGround.plainState.value.x = name === "Root and lantern" ? 1 : 0;
-        setPlainShot(plainGround, name, look);
+        setPlainShot(plainGround, name, look, sun?.sand);
         if (sun?.at || sun?.star) {
           const { at, reach } = shotStar(sun, bar);
           camera.updateMatrixWorld();
@@ -1745,6 +1745,8 @@ const CUT_WAIT_MS = 60;
           // film's ground lands on it, unless this cut stopped waiting for that ground
           // (GROUND_WAIT_S) or a script stepped here.
           if (cinematic.current !== "watch") environmentSystem.finishFilmDetail();
+          // A moon's picture that failed at the opening is asked for once more.
+          if (shownShot) void solarBody.prepareMoon();
           // The plain's grass stands only in a shot that asks for it (directed-shots.js
           // `growth`: Lantern study), as in the owner's Artistic set (2026-10-27).
           growthRoot ??= homeScene.getObjectByName("estate-ground-growth") ?? null;

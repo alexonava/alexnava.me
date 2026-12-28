@@ -12,6 +12,7 @@ import {
   filmRetoneGLSL,
 } from "../src/scene/film-tree.js";
 import { FILM_TONE, filmExposure, SHOT_LOOK_DEFAULT } from "../src/scene/film-light.js";
+import { PLAIN_SHOTS } from "../src/scene/plain-ground.js";
 import { FILM_TREE_PHONE_SHOTS, FILM_TREE_SHOTS } from "../src/scene/film-switch.js";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
 
@@ -474,6 +475,35 @@ test("a phone's set stands in its own two shots, from the side it was baked for,
   assert.equal(onCard.length, 10, "and before the first frame of each");
   assert.deepEqual(freed, [], "the lantern's shots still draw the page's tree");
   film.dispose();
+});
+
+test("Root and lantern's wood and ground keep the light its pictures were baked with", () => {
+  // Read from the still as its picture was packed (docs/ASSETS.md, "Film tree"): a number of an older
+  // picture still draws a tree, a little too dark or off its colour, on sand that no longer meets it.
+  // They change only with the picture, and so does this.
+  const { top, red, blue, gain, sun, foot } = FILM_TREE_PICTURES["Root and lantern"];
+  assert.deepEqual(
+    { top, red, blue, gain, sun, foot },
+    {
+      top: 0.4484,
+      red: [0.2054, 0.6845],
+      blue: [0.0596, 0.5629],
+      gain: 0.93,
+      sun: [1.1, 1, 0.82],
+      foot: [-6.38, 0.5, 0.45],
+    },
+  );
+  const { wet, glow, sky, mirror, zenith } = PLAIN_SHOTS["Root and lantern"];
+  assert.deepEqual(
+    { wet, glow, sky, mirror, zenith },
+    {
+      wet: [0, 0.007, 0.42, 0.6],
+      glow: [0.469, 0.06, 0.883, 0.2, 2.5],
+      sky: [19, 15.2, 7.4],
+      mirror: 2.6,
+      zenith: [0.66, 0.65, 0.72, 0],
+    },
+  );
 });
 
 test("a phone's set that fails, or whose card gives up, leaves the page's tree", async (t) => {

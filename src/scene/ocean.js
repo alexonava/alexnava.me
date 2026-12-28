@@ -2315,7 +2315,9 @@ export const COAST_SHOTS = Object.freeze([
     fov: 58,
     // Upright phones stand higher and farther back: the stack clear of the words on dark sea, the
     // lit beach and its wave across the middle, the river running down to it from the corner.
+    // (Its words stand on the sea there, where the evening sun's path would cross: it shows none.)
     phone: Object.freeze({
+      sun: Object.freeze({ ...COAST_SUN, star: EVENING_STAR }),
       aim: Object.freeze([89.83, 3.96, 88.25]),
       azimuth: -127.4,
       rise: 31,

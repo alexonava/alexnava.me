@@ -574,7 +574,7 @@ test("a cut to a tree shot waits for the film's own ground, which may land while
   assert.match(index, /filmDetailReady\.then\(\(detail\) => detail && warmShaders\("grass"\)\);/);
   assert.match(
     index,
-    /if \(cinematicApplied && cinematic\.shot !== shownShot\) \{ commitShotSky\(shotSun, letterboxShare\(width, height\), look, cinematicApplied \? cinematic\.shot\?\.name : null\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); growthRoot/,
+    /if \(cinematicApplied && cinematic\.shot !== shownShot\) \{ commitShotSky\(shotSun, letterboxShare\(width, height\), look, cinematicApplied \? cinematic\.shot\?\.name : null\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); if \(shownShot\) void solarBody\.prepareMoon\(\); growthRoot/,
   );
   const terrain = flat(source("src/scene/terrain-build.js"));
   assert.match(

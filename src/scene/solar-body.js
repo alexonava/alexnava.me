@@ -197,6 +197,7 @@ export function createSolarBody({
   root.add(disc);
   let disposed = false,
     moonPending = null,
+    moonFailures = 0,
     moonAbort = null,
     moonMap = null;
   const controller = {
@@ -214,7 +215,8 @@ export function createSolarBody({
       glowMaterial.blendDst = moon ? OneMinusSrcAlphaFactor : OneFactor;
       root.visible = moon ? moonMap !== null : body === "sun";
     },
-    // Asks for the moon's picture, once. Nothing waits for it.
+    // Asks for the moon's picture. Nothing waits for it. One that failed may be asked for once
+    // more, at a later cut (index.js); after that the shot stays without it.
     prepareMoon() {
       if (disposed) return Promise.resolve(false);
       return (moonPending ||= (async () => {
@@ -230,6 +232,7 @@ export function createSolarBody({
           moonMap = texture;
           return true;
         } catch {
+          if (++moonFailures < 2) moonPending = null;
           return false;
         } finally {
           clearTimeout(timer);

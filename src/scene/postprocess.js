@@ -1532,12 +1532,19 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       // These light-free fullscreen materials have no transient scene keys.
       // Yield before their compilation so scene uploads and material capture
       // retain their synchronous flags without sharing one long setup task.
+      // Both targets' programs are handed over together, so the driver links them side by side:
+      // the screen's, sent only once the others were seen ready, came up to a third of a second
+      // later where the opening's own work held that look back.
       compilePromise = new Promise((resolve) => setTimeout(resolve, 0))
-        .then(() => valid() && prepareTarget(offscreen, composer.readBuffer))
-        .then((ready) => {
-          if (!ready || !valid()) return false;
-          return prepareTarget(screen, null);
-        })
+        .then(
+          () =>
+            valid() &&
+            Promise.all([
+              prepareTarget(offscreen, composer.readBuffer),
+              prepareTarget(screen, null),
+            ]),
+        )
+        .then((ready) => valid() && Array.isArray(ready) && ready.every(Boolean))
         .catch(() => false)
         .then((ready) => {
           // A link still running past its poll is asked about again, never remembered

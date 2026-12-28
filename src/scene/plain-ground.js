@@ -197,7 +197,8 @@ export const plainUniforms = () => ({
   plainSheet: { value: new Vector4(0, 0, 1, 1) },
 });
 // The light and the reflection of the shot on screen, at its cut (index.js commitShotSky()).
-export function setPlainShot(uniforms, name, look = null) {
+// `sand`: where a variant's own sun glints on the sand, in place of the shot's `glow`.
+export function setPlainShot(uniforms, name, look = null, sand = null) {
   const shot = PLAIN_SHOTS[name] ?? SHARED,
     { plane } = shot;
   uniforms.plainShare.value.set(shot.sun, shot.mirror, shot.flame ?? 1, plane ? 1 : 0);
@@ -206,6 +207,7 @@ export function setPlainShot(uniforms, name, look = null) {
   uniforms.plainWet.value.set(...(shot.wet ?? SHARED.wet));
   const [x, y, z, spread, limit] = shot.glow ?? [0, 1, 0, 0, GLOW_LIMIT];
   uniforms.plainGlow.value.set(x, y, z, spread);
+  if (shot.glow && sand) uniforms.plainGlow.value.set(...sand, spread);
   uniforms.plainGlowLimit.value = limit;
   uniforms.plainZenith.value.set(...(shot.zenith ?? SHARED.zenith));
   uniforms.plainGrit.value = shot.grit ?? 0;

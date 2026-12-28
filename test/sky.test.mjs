@@ -39,7 +39,8 @@ import {
   FILM_SKY_GLSL,
   GOLDEN_SKY,
 } from "../src/scene/estate-sky.js";
-import { CLOUD_GLSL, cloudDrift } from "../src/scene/clouds.js";
+import { CLOUD_GLSL, cloudDrift, PLATE_WINDOWS } from "../src/scene/clouds.js";
+import { MIST_UNIFORMS, setMistLights } from "../src/scene/drifting-mist.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
 import { flat, source } from "./support/code.mjs";
 
@@ -296,6 +297,34 @@ test("a moon that cannot be had leaves a clear sky, never a blank disc, and the 
   without.dispose();
 });
 
+test("a moon's picture that failed is asked for once more, and no more", async () => {
+  const texture = { dispose() {} };
+  let asked = 0;
+  const later = bodyWith(async () => {
+    if (++asked < 2) throw new Error("no line");
+    return texture;
+  });
+  const first = later.prepareMoon();
+  assert.equal(later.prepareMoon(), first, "one request at a time");
+  assert.equal(await first, false);
+  assert.equal(await later.prepareMoon(), true);
+  later.show("moon");
+  assert.equal(later.root.visible, true);
+  assert.equal(await later.prepareMoon(), true);
+  assert.equal(asked, 2);
+  later.dispose();
+  asked = 0;
+  const never = bodyWith(() => (asked++, Promise.reject(new Error("no picture"))));
+  for (let cut = 0; cut < 4; cut++) assert.equal(await never.prepareMoon(), false);
+  assert.equal(asked, 2, "a picture that is not there is not asked for at every cut");
+  never.dispose();
+  // The tour asks at its cuts, never at the one that opens the page: the opening's own request.
+  const index = await readFile(new URL("../src/scene/index.js", import.meta.url), "utf8");
+  const cut = index.slice(index.indexOf("cinematic.shot !== shownShot"));
+  const ask = cut.indexOf("if (shownShot) void solarBody.prepareMoon();");
+  assert.ok(ask > 0 && ask < cut.indexOf("shownShot = cinematic.shot;"));
+});
+
 test("only The watch shows the moon", async () => {
   const index = await readFile(new URL("../src/scene/index.js", import.meta.url), "utf8");
   assert.match(index, /const moonlit = !starShot && name === "The watch";/);
@@ -305,6 +334,44 @@ test("only The watch shows the moon", async () => {
   assert.equal(index.match(/solarBody\.show\(/g).length, 2, "nothing else changes it");
   // The lens flares for a shown sun alone, never for the moon in its place.
   assert.match(index, /star: solarBody\.root\.visible \? star : null,\s*sun: Boolean\(starShot\),/);
+});
+
+test("the moon stands where The watch was approved, in the clear between its clouds", async () => {
+  // The body's own place is the moon's alone. A few units off it the framing tests still pass, with the
+  // moon against a cloud or over the glow. A move is a new look: every size of The watch, by eye.
+  const world = await readFile(new URL("../src/scene/world.js", import.meta.url), "utf8"),
+    [, place] = world.match(/SUN_POSITION: Object\.freeze\(\[([^\]]+)\]\)/);
+  assert.deepEqual(place.split(",").map(Number), [-72.25, 50, -11.9]);
+});
+
+test("while the moon shows, neither the mist nor the air about it takes a sun's warm light", async () => {
+  const { x, y, z, w } = MIST_UNIFORMS.mistStar.value,
+    way = { ...MIST_UNIFORMS.mistMoon.value };
+  setMistLights([0, 1, 0], [1, 2, 3]);
+  assert.deepEqual(
+    { ...MIST_UNIFORMS.mistStar.value },
+    { x: 1, y: 2, z: 3, w: 1 },
+    "a sun lends it",
+  );
+  setMistLights([0, 1, 0], null);
+  assert.equal(MIST_UNIFORMS.mistStar.value.w, 0, "the moon lends none");
+  setMistLights([way.x, way.y, way.z], w ? [x, y, z] : null);
+  // The cut that brings the moon, or takes it away, tells the mist, even where nothing else changed.
+  const index = flat(source("src/scene/index.js"));
+  assert.match(
+    index,
+    /if \(changed \|\| starShot \|\| moonlit !== mistMoonlit\) setMistLights\(sun\?\.at \?\? WORLD\.SUN_DIRECTION, moonlit \? null : solarBody\.root\.position\.toArray\(\)\); mistMoonlit = moonlit;/,
+  );
+  // The watch's plate alone turns with the moon, and the sky's scatter is off for it unless a shot
+  // shows its own sun under that plate.
+  assert.deepEqual(
+    Object.keys(PLATE_WINDOWS).filter((plate) => PLATE_WINDOWS[plate].moon),
+    ["watch"],
+  );
+  assert.match(
+    flat(source("src/scene/atmosphere.js")),
+    /uPlateSun\.value\.set\(x \/ reach, y \/ reach, z \/ reach, moon && !shown \? 0 : 1\);/,
+  );
 });
 
 function skyMaterial(textGuard = null) {

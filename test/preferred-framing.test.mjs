@@ -99,8 +99,15 @@ test("upright phones, and they alone, take each shot's own phone framing over th
     const { foam, face, pool, ...look } = shot.phone.look ?? {};
     if (shot.phone.look)
       assert.deepEqual(look, shot.portrait?.look ?? shot.look, `${name}: its light`);
-    for (const key of ["light", "ground", "lens", "sun", "growth", "fill", "shade", "hold"])
+    for (const key of ["light", "ground", "lens", "growth", "fill", "shade", "hold"])
       assert.equal(shot.phone[key], undefined, `${name}: ${key} is the shot's own`);
+    // Over the fault alone leaves the sun's path off the sea, which lies behind its words there.
+    const { road, ...sun } = shot.sun ?? {};
+    assert.deepEqual(
+      shot.phone.sun,
+      name === "Over the fault" ? sun : undefined,
+      `${name}: its sun`,
+    );
   }
   // The foam's drifts on the three coast shots, the falls' own face where they are seen from before.
   assert.deepEqual(

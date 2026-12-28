@@ -1410,7 +1410,7 @@ test("a move's truck, crane, dolly and zoom run from their first value at the cu
     assert.ok(end.tilt > start.tilt, `${label} lifts its gaze`);
     assert.equal(shot.move.dollyZoom, true);
     assert.ok(end.fov < start.fov && end.scale > start.scale, label);
-    assert.deepEqual(shot.move.zoom, w > h ? [46, 36] : [39, 35], label);
+    assert.deepEqual(shot.move.zoom, w > h ? [46, 36] : [33, 29], label);
   }
   // A drift's fit holds the arc's extremes either way at the fitted distance: Close-up on a
   // landscape phone, which keeps the drift.

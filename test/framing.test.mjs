@@ -270,8 +270,9 @@ for (const tier of ["high", "balanced"])
           distances["Close-up"] < distances.Portrait * 0.65,
           `${tier} ${width} close-up backed out to whole tree`,
         );
-        // Upright phones frame Root and lantern on the lantern too, small at the foot of the root's dark
-        // arch: there the two tell apart by the lantern's size and by the side of the root they stand on.
+        // Upright phones frame Root and lantern on the lantern too, smaller at the root's foot: there the
+        // two tell apart by the lantern's size and its side of the page, and by the sun, which stands
+        // whole over the sea in this one alone.
         if (isUprightPhone(width, height)) {
           const [study, roots] = [1, 3].map((i) =>
             resolveDirectedShot(DIRECTED_SHOTS.tree[i], width, height),
@@ -280,7 +281,8 @@ for (const tier of ["high", "balanced"])
             sizes["Lantern study"] > sizes["Root and lantern"] * 1.15,
             `${tier} ${width} lantern ${sizes["Lantern study"].toFixed(3)} beside ${sizes["Root and lantern"].toFixed(3)}`,
           );
-          assert.ok(Math.abs(study.azimuth - roots.azimuth) >= 30, "from another side");
+          assert.ok(study.anchor[0] - roots.anchor[0] >= 0.25, "the lantern at the other side");
+          assert.ok(!study.sun && roots.sun.star, "the sun in one of the two");
         } else
           assert.ok(
             distances["Lantern study"] < distances["Root and lantern"] * 0.65,

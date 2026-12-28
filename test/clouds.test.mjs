@@ -9,9 +9,11 @@ import {
   SUN_SCATTER,
 } from "../src/scene/clouds.js";
 import { CLOUD_PLATES, createCloudPlate } from "../src/scene/cloud-plate.js";
-import { DIRECTED_SHOTS, EVENING_SUN } from "../src/scene/directed-shots.js";
+import { DIRECTED_SHOTS, EVENING_SUN, resolveDirectedShot } from "../src/scene/directed-shots.js";
 import { createEstateSkyMaterial } from "../src/scene/estate-sky.js";
 import { COAST_SHOTS } from "../src/scene/ocean.js";
+import { PLAIN_SHOTS, plainUniforms, setPlainShot } from "../src/scene/plain-ground.js";
+import { source } from "./support/code.mjs";
 
 test("the clouds lie premultiplied over the golden sky, under the shown sun's own scatter", () => {
   const config = { sunDirection: new Vector3(0, 1, 0), shellOpacity: 0.52 };
@@ -107,6 +109,39 @@ test("every shot that shows the sun shows it in the evening's one place", () => 
       undefined,
       name,
     );
+});
+
+test("Root and lantern shows its sun past the trunk's edge on phones turned sideways too", () => {
+  const root = DIRECTED_SHOTS.tree.find(({ name }) => name === "Root and lantern"),
+    sideways = resolveDirectedShot(root, 844, 390);
+  // They look 5 degrees further left than the wide view, and there the trunk hid the whole disc.
+  // It, its path on the sea and its glints on the sand all move right together, and the light stays.
+  assert.equal(sideways.sun.at, root.sun.at);
+  assert.equal(sideways.sun.plate, root.sun.plate);
+  const glow = PLAIN_SHOTS["Root and lantern"].glow;
+  for (const [own, wide] of [
+    [sideways.sun.star.at, root.sun.star.at],
+    [sideways.sun.road, root.sun.road],
+    [sideways.sun.sand, glow],
+  ]) {
+    const by = bearing(own) - bearing(wide);
+    assert.ok(by > 3.6 && by < 4, `${by} degrees`);
+    assert.ok(Math.abs(heightOf(own) - heightOf(wide)) < 0.1, "at its height");
+  }
+  assert.equal(sideways.sun.star.reach, EVENING_SUN.star.reach);
+  // An upright phone has the evening's own sun, whole in the open right of the trunk.
+  assert.equal(resolveDirectedShot(root, 390, 844).sun, root.sun);
+  const uniforms = plainUniforms();
+  setPlainShot(uniforms, "Root and lantern", null, sideways.sun.sand);
+  assert.deepEqual(uniforms.plainGlow.value.toArray(), [...sideways.sun.sand, glow[3]]);
+  assert.equal(uniforms.plainGlowLimit.value, glow[4]);
+  // The cut hands it over with the shot.
+  assert.match(
+    source("src/scene/index.js"),
+    /setPlainShot\(plainGround, name, look, sun\?\.sand\);/,
+  );
+  setPlainShot(uniforms, "Root and lantern", null, root.sun.sand);
+  assert.deepEqual(uniforms.plainGlow.value.toArray(), glow.slice(0, 4));
 });
 
 test("a shot that shows the sun stands under a plate that turns with it", () => {

@@ -1263,7 +1263,9 @@ test("compile awaits all compositor programs once for their real targets; dispos
   assert.equal(pipeline.compile(), pending, "concurrent warm-ups share readiness");
   assert.equal(calls.length, 0, "compositor compilation yields out of scene setup");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(calls.length, 1, "the first target must link before changing a material's key");
+  // The driver links them side by side. The canvas's own pair once waited for the first batch to be
+  // seen ready, which came late whenever the opening's work held the main thread, and the opening with it.
+  assert.equal(calls.length, 2, "both targets' programs are handed over in one task");
   const { render, bloom, grading, vignetteGrain } = pipeline.passes;
   assert.deepEqual(
     calls[0].objects.children.map((object) => object.material),
@@ -1278,17 +1280,17 @@ test("compile awaits all compositor programs once for their real targets; dispos
   );
   assert.equal(calls[0].target, pipeline.composer.readBuffer);
   assert.equal(renderer.getRenderTarget(), previous, "restore the target while shaders link");
-  for (const object of calls[0].objects.children)
-    current.set(object.material, { isReady: () => true });
+  // Each target waits for the programs it captured, whatever its materials hold later, and the
+  // whole for both.
+  for (const { objects } of calls)
+    for (const object of objects.children) current.set(object.material, { isReady: () => true });
+  let settled = false;
+  void pending.then(() => (settled = true));
   await linkPoll();
-  assert.equal(
-    calls.length,
-    1,
-    "later material keys cannot settle this target's captured programs",
-  );
-  settle.shift()();
+  assert.equal(settled, false, "later material keys cannot settle the captured programs");
+  settle.pop()();
   await linkPoll();
-  assert.equal(calls.length, 2);
+  assert.equal(settled, false, "the canvas's programs alone do not open the scene");
   assert.deepEqual(
     calls[1].objects.children.map((object) => object.material),
     [grading.material, vignetteGrain.material],
@@ -1361,7 +1363,7 @@ test("compositor preparation restores targets and settles false after compile or
     assert.equal(await pipeline.compile(), false);
     assert.equal(renderer.getRenderTarget(), previous);
     assert.equal(await pipeline.compile(), false);
-    assert.equal(calls, 1, "a failed attempt stays coalesced until context recovery");
+    assert.equal(calls, 2, "a failed attempt stays coalesced until context recovery");
     pipeline.dispose();
   }
 });
@@ -1378,13 +1380,11 @@ test("a lost context cancels remaining preparation from an earlier generation", 
   assert.equal(await old, false);
   // Cancellation can settle before the fresh task gets its turn. Await the
   // observable compile boundary, rather than assuming a timer ordering.
-  for (let n = 0; calls.length < 2 && n < 100; n++)
+  for (let n = 0; calls.length < 4 && n < 100; n++)
     await new Promise((resolve) => setTimeout(resolve, 1));
-  assert.equal(calls.length, 2, "the invalidated work adds no canvas preparation");
-  settle[1]();
-  await linkPoll();
-  assert.equal(calls.length, 3, "the fresh work proceeds to its canvas target");
+  assert.equal(calls.length, 4, "the fresh work prepares both its targets");
   settle[2]();
+  settle[3]();
   assert.equal(await fresh, true);
   pipeline.dispose();
 });
@@ -1405,19 +1405,19 @@ test("pending compositor polls stop before disposed or physically lost programs 
     });
     const pending = pipeline.compile();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(reads, 1);
+    assert.equal(reads, 2);
     if (interruption === "dispose") pipeline.dispose();
     else lost = true;
     freed = true;
     renderer.properties.get = () => assert.fail("no material-property lookup after capture");
     assert.equal(await pending, false, interruption);
     await linkPoll();
-    assert.equal(reads, 1, "no old polling survives the lifecycle interruption");
-    assert.equal(calls.length, 1, "no canvas target is prepared after interruption");
+    assert.equal(reads, 2, "no old polling survives the lifecycle interruption");
+    assert.equal(calls.length, 2, "nothing more is prepared after interruption");
     if (interruption !== "dispose") pipeline.dispose();
     pipeline.invalidatePrograms();
     assert.equal(await pipeline.compile(), false, "disposal stays terminal after invalidation");
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
   }
 });
 

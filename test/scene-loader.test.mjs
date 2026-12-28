@@ -900,6 +900,22 @@ test("The watch's opening light is the moon: its own picture at its own size, no
   h.sceneLoader.star({ ...STAR });
   h.frame();
   assert.equal(h.star.classList.contains("is-moon"), false);
+  h.sceneLoader.star({ ...STAR, kind: "moon" });
+  h.frame();
+  // It is a cold body: its size is its own from the first, and the sun's glow never warms about it.
+  const [glow, face] = h.parts;
+  const size = scaleOf(face.style.transform);
+  h.sceneLoader.stage("init");
+  h.emit("babel:assembly:watch");
+  h.frame();
+  assert.ok(Number(face.style.opacity) > 0, "it comes up with the line");
+  assert.equal(scaleOf(face.style.transform), size, "at one size");
+  assert.equal(Number(glow.style.opacity), 0, "no glow part of the way");
+  h.emit("babel:shaders:watch");
+  h.host.classList.add("is-ready");
+  await settle();
+  assert.equal(Number(face.style.opacity), 1);
+  assert.equal(Number(glow.style.opacity), 0, "nor at the reveal");
 });
 
 test("a lantern opening's light is the lantern as the film's lens sees it: the report's kind, its class and the stylesheet's glare", async () => {

@@ -156,17 +156,18 @@ export const DIRECTED_SHOTS = {
         move: { zoom: [44, 38], dollyZoom: true, tilt: GIANT_MOVE.tilt, ease: 0.6 },
       },
       tablet: { anchor: [0.31, 0.54] },
-      // Upright phones: the star at the left, and one great cloud, its rim lit, filling the lower
-      // right down to the evening's glow; the name stands on open sky. The cloud swells in the
-      // dolly zoom while the star keeps its place.
+      // Upright phones: the moon large and whole at the left, clear of the words, and one great
+      // cloud, its rim lit, filling the lower right; the name stands on open sky. Both
+      // swell in the dolly zoom, the moon in its place. (Turned further left, the next cloud stands
+      // behind the words; further right, the moon meets the page's edge.)
       phone: {
         ...DIRECT_VIEW,
         aim: [2.14, 18.95, -4.75],
-        azimuth: 16.48,
+        azimuth: 13.5,
         reach: 52,
         rise: 3.9,
-        anchor: [0.5, 0.68],
-        move: { zoom: [39, 35], dollyZoom: true, tilt: [0, 1], pan: [0, -1.3], ease: 0.6 },
+        anchor: [0.5, 0.74],
+        move: { zoom: [33, 29], dollyZoom: true, tilt: [0, 1], pan: [0, -1.3], ease: 0.6 },
       },
       // Landscape phones fit a little higher, the short frame all sky.
       landscape: { move: null, region: [0.56, 1], anchor: [0.5, 0.62] },
@@ -428,25 +429,38 @@ export const DIRECTED_SHOTS = {
         anchor: [0.55, 0.66],
         move: { dolly: [0.92, 1.06], ease: 0.6 },
       },
-      // Upright phones frame the lantern from the root's other side: the trunk and its limb a dark
-      // arch, the lantern burning at its foot on the left, the sun whole over the sea in the
-      // opening. The camera rises over the sand, and the sun's light comes up on the water. (From
-      // -133 to -142 the lantern's own post hides its flame.)
+      // Upright phones stand close to the lantern, burning at the root's foot on the left: the
+      // trunk's dark edge leans in behind the name, and the sun stands whole over the sea in the
+      // open right. The camera rises over the sand, and the sea comes up behind the root. (Farther
+      // back, or further round, the sky shows through the hollow trunk beside the words; past -128
+      // the lantern's own post hides its flame.)
       phone: {
         subject: "tree-lantern",
         region: [0, 1],
         focus: null,
-        azimuth: -145.5,
-        arc: -4,
+        azimuth: -120,
         fov: 53,
-        height: 0.75,
-        margin: 0.6,
-        anchor: [0.31, 0.73],
-        move: { dolly: [1, 0.97], crane: [0.35, 0.8], tilt: [-0.5, 0.5], ease: 0.6 },
+        height: 1.5,
+        margin: 0.58,
+        anchor: [0.22, 0.68],
+        move: { dolly: [1, 0.96], crane: [0.3, 0.65], tilt: [-0.3, 0.3], ease: 0.6 },
       },
       // Landscape phones keep the drift (no room about the name for a move)
-      // and the -115° axis.
-      landscape: { move: null, azimuth: -115, anchor: [0.5, 0.5] },
+      // and the -115° axis. From there the trunk stands before the evening's sun: its disc, its
+      // path on the sea and its glints on the sand (`sand`) all stand 3.8 degrees further right,
+      // so that about two thirds of the disc shows past the trunk's edge here too.
+      landscape: {
+        move: null,
+        azimuth: -115,
+        anchor: [0.5, 0.5],
+        sun: {
+          at: EVENING_SUN.at,
+          star: { at: [0.446, 0.025, 0.8947], reach: EVENING_SUN.star.reach },
+          road: [0.394, 0.13, 0.919],
+          sand: [0.4097, 0.06, 0.9122],
+          plate: "root-and-lantern",
+        },
+      },
     },
   ],
 };

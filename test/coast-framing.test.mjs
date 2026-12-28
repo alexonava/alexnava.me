@@ -331,11 +331,13 @@ test("The broken coast's sun stands whole over the sea, or wholly behind the bar
     { road: wide, ...same } = fault;
   assert.deepEqual(lit, same, "the light and the shown sun stay");
   assert.ok(Math.abs(Math.hypot(...road) - Math.hypot(...wide)) < 0.01 && road[1] === wide[1]);
+  assert.equal(resolveDirectedShot(over, 1440, 900).sun, fault);
+  // Upright phones have their words on that sea: the same light and shown sun, and no path.
   for (const size of [
     [390, 844],
-    [1440, 900],
+    [375, 667],
   ])
-    assert.equal(resolveDirectedShot(over, ...size).sun, fault);
+    assert.deepEqual(resolveDirectedShot(over, ...size).sun, same);
   // Its star stands over the light's own path on the water, at the other shots' size.
   for (const [x, , z] of [at, under]) assert.deepEqual([x, z], [kx, kz]);
   const across = (2 * Math.asin(SOLAR_RADIUS / reach) * 180) / Math.PI;
