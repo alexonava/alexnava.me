@@ -19,6 +19,7 @@ import {
   letterboxShare,
   resolveDirectedShot,
   shotStar,
+  EVENING_SUN,
 } from "../src/scene/directed-shots.js";
 import {
   COAST_SHOTS,
@@ -294,6 +295,18 @@ test("The broken coast's sun stands whole over the sea, or wholly behind the bar
     camera = new PerspectiveCamera(45, 1, 0.1, 450),
     [kx, , kz] = base.sun.at,
     { at, under, reach } = base.sun.star;
+  // The evening's one sun, which the tree's shots take from directed-shots.js.
+  assert.deepEqual(
+    [base.sun.at, at, reach],
+    [EVENING_SUN.at, EVENING_SUN.star.at, EVENING_SUN.star.reach],
+  );
+  const fault = COAST_SHOTS.find((s) => s.name === "Over the fault").sun,
+    bearing = ([x, , z]) => (Math.atan2(z, x) * 180) / Math.PI;
+  assert.deepEqual(fault.star, EVENING_SUN.star);
+  // The path lies toward the sun, a little short of its bearing, where the water lies open
+  // between the stacks; at the sun's own the great double one hides most of it.
+  const short = bearing(EVENING_SUN.at) - bearing(fault.road);
+  assert.ok(short > 5 && short < 8, `${short} degrees`);
   // Its star stands over the light's own path on the water, at the other shots' size.
   for (const [x, , z] of [at, under]) assert.deepEqual([x, z], [kx, kz]);
   const across = (2 * Math.asin(SOLAR_RADIUS / reach) * 180) / Math.PI;

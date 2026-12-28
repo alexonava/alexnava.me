@@ -51,17 +51,17 @@ The tree is required: without it the scene returns to the title card. A Lantern 
 | `plain-near-balanced.webp`        |  21,118 | 512       | balanced | the same, the 48 units about the tree and the lantern |
 | `plain-tile.webp`                 | 133,376 | 1024      | high     | ripples, sand grain and slow tone, repeating          |
 | `plain-tile-balanced.webp`        |  16,012 | 384       | balanced | ripples, sand grain and slow tone, repeating          |
-| `plain-light-broad.webp`          |  53,270 | 1024      | high     | the shared sun, Root and lantern's sun, the open sky  |
-| `plain-light-broad-balanced.webp` |  14,938 | 512       | balanced | the shared sun, Root and lantern's sun, the open sky  |
-| `plain-light-near.webp`           |  45,862 | 1024      | high     | the same, close                                       |
-| `plain-light-near-balanced.webp`  |  13,076 | 512       | balanced | the same, close                                       |
+| `plain-light-broad.webp`          | 228,028 | 1024      | high     | the shared sun, Root and lantern's sun, the open sky  |
+| `plain-light-broad-balanced.webp` |  93,744 | 512       | balanced | the shared sun, Root and lantern's sun, the open sky  |
+| `plain-light-near.webp`           | 246,138 | 1024      | high     | the same, close                                       |
+| `plain-light-near-balanced.webp`  |  98,696 | 512       | balanced | the same, close                                       |
 | `plain-mirror.webp`               |  89,758 | 1024      | high     | the tree and the lantern as the water sees them       |
 | `plain-mirror-balanced.webp`      |  32,710 | 512       | balanced | the tree and the lantern as the water sees them       |
 | `plain-lift.bin`                  |  24,798 | 256 × 256 | both     | how far the sand stands over the built terrain        |
 | `plain-props.bin`                 |  43,176 |           | high     | the stones and the grass                              |
 | `plain-props-balanced.bin`        |  14,880 |           | balanced | the stones and the grass                              |
 
-The picture formats, their squares and the shoreline they carry are described at the top of plain-ground.js; the files' layouts are read in plain-shape.js. All of them are one set: a new form needs its slopes, its light, its lift and its stones made again together.
+The picture formats, their squares and the shoreline they carry are described at the top of plain-ground.js; the files' layouts are read in plain-shape.js. All of them are one set: a new form needs its slopes, its light, its lift and its stones made again together. The two light pictures are lossless: Root and lantern's sun shares them with the light every other shot takes, and a lossy picture, remade for the one, would change the other (its own channel is kept in steps of 4 to save bytes).
 
 ## Slate maps
 
@@ -202,22 +202,22 @@ Together 2,322,280 bytes, fetched on the high tier alone after the reveal. The b
 
 ## The sky's plates
 
-`images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` is lit by the sun The watch shows, `moon` from the shared key's direction (the code keeps the night's name) for every shot without a sun of its own, and `close-up`, `root-and-lantern` and `broken-coast` by each shot's own sun. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.
+`images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` is lit by the low evening sun behind that shot's lens, over its left shoulder, `moon` from the shared key's direction (the code keeps the night's name) for every shot that keeps the shown sun out of frame, and `close-up`, `root-and-lantern` and `broken-coast` each for its own shot, by the evening's one sun. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.
 
 | File                                   | Pixels    |   Bytes | Tier     | Lit by           |
 | -------------------------------------- | --------- | ------: | -------- | ---------------- |
-| `cloud-watch.webp`                     | 3072×1344 | 123,136 | high     | The watch        |
+| `cloud-watch.webp`                     | 3072×1344 | 114,486 | high     | The watch        |
 | `cloud-moon.webp`                      | 4096×896  | 103,666 | high     | shared key       |
 | `cloud-close-up.webp`                  | 3072×1152 |  73,414 | high     | Close-up         |
 | `cloud-root-and-lantern.webp`          | 3072×1024 |  87,458 | high     | Root and lantern |
 | `cloud-broken-coast.webp`              | 4096×1024 |  72,102 | high     | The broken coast |
-| `cloud-watch-balanced.webp`            | 1536×672  |  54,358 | balanced | The watch        |
+| `cloud-watch-balanced.webp`            | 1536×672  |  47,256 | balanced | The watch        |
 | `cloud-moon-balanced.webp`             | 2048×448  |  45,384 | balanced | shared key       |
 | `cloud-close-up-balanced.webp`         | 1536×576  |  31,412 | balanced | Close-up         |
 | `cloud-root-and-lantern-balanced.webp` | 1536×512  |  35,126 | balanced | Root and lantern |
 | `cloud-broken-coast-balanced.webp`     | 2048×512  |  28,720 | balanced | The broken coast |
 
-The high set is 459,776 bytes and the balanced set 195,000. The two sets are one artwork: balanced is a LANCZOS resize to half each way.
+The high set is 451,126 bytes and the balanced set 187,898. The two sets are one artwork: balanced is a LANCZOS resize to half each way.
 
 To swap a plate, replace its two files under the same names (balanced is the high one resized to half each way), put its window, sun and fill in `PLATE_WINDOWS`, and update the table above and the sizes under [Budgets](#budgets). Nothing else names a plate's figures; the build fingerprints the new files and the tests check their alpha, limits, windows and suns.
 
@@ -232,6 +232,14 @@ Quality changes reuse the pinned set without another download. Each ready plate 
 environment reflection publish only while hidden or on a tour cut. Disposal restores borrowed
 uniforms, aborts owned requests, frees textures and closes bitmaps; late decodes are freed
 without rebinding.
+
+## The moon
+
+`images/materials/moon.webp`, The watch's moon ([solar-body.js](../src/scene/solar-body.js) `MOON_LOOK`): own artwork, one grey picture for every tier, a display value sampled as `NoColorSpace`, the disc 0.94 of its width. `python tools/bake-moon.py out.png` (numpy and Pillow, offline) draws it from the places of the moon's own seas, rays and craters and lights it from the evening sun's side: `--lit` is the share of its disc that is lit (0.85; the sun's true distance from it would light 0.725) and `LIMB` the turn of its bright limb, so a new sun for the coast or place for the moon needs a new picture. Encode it with ImageMagick at quality 94. The title card shows the same file. Nothing waits for it: until it lands, or without it, the sky there is clear.
+
+| File        | Bytes | Size | Tier |
+| ----------- | ----: | ---- | ---- |
+| `moon.webp` | 9,428 | 400  | both |
 
 ## The mountain ranges
 
@@ -263,12 +271,12 @@ To swap a strip, replace its file under the same name. If its size, arc or packi
 | `portrait-d.webp`  |    27,834 | Portrait: the still, colour, 852×772                                                  |
 | `portrait-s.webp`  |   245,524 | Portrait: the still, brightness, 1704×1545                                            |
 | `portrait-y.webp`  |   907,980 | Portrait: baked brightness, 3072×3072                                                 |
-| `root-c.webp`      |   121,284 | Root and lantern: baked colour, 1536×1536                                             |
-| `root-d.webp`      |    48,206 | Root and lantern: the still, colour, 1385×965                                         |
+| `root-c.webp`      |   121,928 | Root and lantern: baked colour, 1536×1536                                             |
+| `root-d.webp`      |    48,286 | Root and lantern: the still, colour, 1385×965                                         |
 | `root-f.webp`      |    53,392 | Root and lantern: baked, the flame's light, 1024×1024                                 |
 | `root-g.webp`      |    37,002 | Root and lantern: the still, the flame's light, 1385×965                              |
-| `root-s.webp`      |   514,648 | Root and lantern: the still, brightness, 2770×1930                                    |
-| `root-y.webp`      |   814,044 | Root and lantern: baked brightness, 3072×3072                                         |
+| `root-s.webp`      |   500,416 | Root and lantern: the still, brightness, 2770×1930                                    |
+| `root-y.webp`      |   803,638 | Root and lantern: baked brightness, 3072×3072                                         |
 | `tree-mirror.webp` |    94,394 | what the wet plain mirrors in Portrait, Lantern study and Root and lantern, 1024×1024 |
 | `study-c.webp`     |   100,108 | Lantern study: baked colour, 1536×1536                                                |
 | `study-d.webp`     |    82,562 | Lantern study: the still, colour, 2250×815                                            |
@@ -347,17 +355,17 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 
 ## Budgets
 
-| Budget                                                                                                                                                                | Limit                                                       | Now                 | Enforced by                                                                               |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
-| Any one model, high                                                                                                                                                   | 6 MiB (6,291,456)                                           | 2,243,148 (tree)    | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
-| Any one model, balanced                                                                                                                                               | 3 MiB (3,145,728)                                           | 948,364 (tree)      | The same                                                                                  |
-| The page's own scene, high: four models, the wet plain's pictures and files, two optional coast maps, the coast's stone and water, the five sky plates and the ranges | 7.25 MiB (7,602,176)                                        | 5,546,509           | `bundle-output`: "the page's own scene fits 7.25 MiB on high…", with all optional maps    |
-| The page's own scene, balanced                                                                                                                                        | 3.5 MiB (3,670,016)                                         | 2,439,893           | The same                                                                                  |
-| The film's full detail, high: all its files and its three scripts together, fetched after the opening and not counted in the page's own scene                         | 16,000,000                                                  | 15,243,118 of files | `bundle-output`: "the film's full detail, every file and script of it together…"          |
-| The film's files, high, each part for itself                                                                                                                          | stacks 6.5 MiB (6,815,744), water 2,330,000, tree 9,000,000 |                     | `film-rock`, `film-water` and `film-tree`                                                 |
-| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                                               | under 36 KiB                                                |                     | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
-| Scene entry and the chunks it imports statically                                                                                                                      | under 844 KiB, exactly two files                            |                     | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
-| `public/og.png`                                                                                                                                                       | opaque, exactly 1200×630, at most 300 KB (300,000)          | 299,419             | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
+| Budget                                                                                                                                                                          | Limit                                                       | Now                 | Enforced by                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
+| Any one model, high                                                                                                                                                             | 6 MiB (6,291,456)                                           | 2,243,148 (tree)    | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
+| Any one model, balanced                                                                                                                                                         | 3 MiB (3,145,728)                                           | 948,364 (tree)      | The same                                                                                  |
+| The page's own scene, high: four models, the wet plain's pictures and files, two optional coast maps, the coast's stone and water, the five sky plates, the moon and the ranges | 7.25 MiB (7,602,176)                                        | 5,922,321           | `bundle-output`: "the page's own scene fits 7.25 MiB on high…", with all optional maps    |
+| The page's own scene, balanced                                                                                                                                                  | 3.5 MiB (3,670,016)                                         | 2,606,645           | The same                                                                                  |
+| The film's full detail, high: all its files and its three scripts together, fetched after the opening and not counted in the page's own scene                                   | 16,000,000                                                  | 15,219,204 of files | `bundle-output`: "the film's full detail, every file and script of it together…"          |
+| The film's files, high, each part for itself                                                                                                                                    | stacks 6.5 MiB (6,815,744), water 2,330,000, tree 9,000,000 |                     | `film-rock`, `film-water` and `film-tree`                                                 |
+| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                                                         | under 36 KiB                                                |                     | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
+| Scene entry and the chunks it imports statically                                                                                                                                | under 844 KiB, exactly two files                            |                     | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
+| `public/og.png`                                                                                                                                                                 | opaque, exactly 1200×630, at most 300 KB (300,000)          | 299,419             | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
 
 The film's three scripts (`scene.film-rock`, `scene.film-water` and `scene.film-tree`) are about 170 kB of its sum; what they import, the page has already.
 
@@ -367,7 +375,7 @@ The UI and the one-shot capability worker share a 36 KiB budget; the worker does
 
 The build publishes these sources only as `name.HASH.ext`, eight hex digits of the file's SHA-256, cached immutably for a year: every model, the wet plain's files, the coast maps, its stone and water, the 10 sky plates, the two range strips, the opening's two paper maps and the fonts ([build.mjs](../build.mjs) `isFingerprintedSource`), besides the scripts and stylesheet. Pages, the stylesheet, the scene and the doors' script name only the hashed copies (the paper's through `paperAssetManifest` and `__BABEL_PAPER_URLS__`). Optional coastal URLs remain in the lazy terrain chunk, outside the entry's slate manifest. `public/` files are copied under their stable names.
 
-`test/bundle-output.test.mjs` fails when a file in `images/` is published under its plain name or is missing under its hashed name, and `test/hosting.test.mjs` expects exactly 72 such files in `images/` (8 models, the wet plain's 15 files, 7 slate maps and the soil roughness, which are not published at all, two coast maps, the 10 files of the coast's stone, 15 of its water, 10 sky plates, 2 range strips and both paper maps); a new file there means updating that count. `images/` holds only `architecture/`, `materials/` and `paper/`, and the stylesheet requests no picture: its only URLs are the hashed fonts, the paper's hashed detail map and `data:` URIs (`test/bundle-output.test.mjs`). `.gitignore` ignores `*.png` except `og.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png`, so a new PNG must be added there as an exception before Git sees it.
+`test/bundle-output.test.mjs` fails when a file in `images/` is published under its plain name or is missing under its hashed name, and `test/hosting.test.mjs` expects exactly 73 such files in `images/` (8 models, the wet plain's 15 files, 7 slate maps and the soil roughness, which are not published at all, two coast maps, the 10 files of the coast's stone, 15 of its water, 10 sky plates, 2 range strips and both paper maps); a new file there means updating that count. `images/` holds only `architecture/`, `materials/` and `paper/`, and the stylesheet requests no picture: its only URLs are the hashed fonts, the paper's hashed detail map and `data:` URIs (`test/bundle-output.test.mjs`). `.gitignore` ignores `*.png` except `og.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png`, so a new PNG must be added there as an exception before Git sees it.
 
 ## How to
 

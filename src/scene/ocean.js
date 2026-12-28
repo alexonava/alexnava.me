@@ -430,7 +430,7 @@ return textureCubeUV(envMap,d,r).rgb*envMapIntensity;
 return mix(vec3(.062,.065,.073),vec3(.07,.085,.13),smoothstep(0.,.5,d.y));
 #endif
 }
-uniform vec3 seaKey,seaKeyColor,seaFill,seaFillColor,seaAmbient,seaHemiSky,seaHemiGround,seaAir;
+uniform vec3 seaRoad,seaKey,seaKeyColor,seaFill,seaFillColor,seaAmbient,seaHemiSky,seaHemiGround,seaAir;
 uniform float coastStudy;
 // The coast's one air (SEA.air): the sea, the stacks, the cliffs and the falls all stand in it.
 // From the lens at height a over the sea to a point at height z it gathers, in closed form, a
@@ -449,8 +449,9 @@ vec3 seaDiffuse(vec3 n){return seaKeyColor*max(dot(n,seaKey),0.)*seaSun+seaFillC
 vec3 seaLight(vec3 n,float flash){return seaDiffuse(n)/SEA_PI+seaEnv(n,1.)*(1.+flash);}
 // The moon's highlight off a surface of normal N seen from E: a GGX lobe of
 // roughness ag (Smith-masked) with Schlick's Fresnel from f0.
-vec3 seaGGX(vec3 N,vec3 E,float ag,float f0){vec3 H=normalize(seaKey+E);float nh=max(dot(N,H),0.),nl=max(dot(N,seaKey),0.),ne=max(dot(N,E),0.),a2=ag*ag,dn=nh*nh*(a2-1.)+1.;
+vec3 seaGGX(vec3 N,vec3 E,float ag,float f0,vec3 K){vec3 H=normalize(K+E);float nh=max(dot(N,H),0.),nl=max(dot(N,K),0.),ne=max(dot(N,E),0.),a2=ag*ag,dn=nh*nh*(a2-1.)+1.;
 return seaKeyColor*seaSun*(a2/(SEA_PI*dn*dn))*(f0+(1.-f0)*pow(1.-max(dot(E,H),0.),5.))*2.*nl/(nl+sqrt(a2+(1.-a2)*nl*nl)+1e-5)*nl/(2.*(ne+sqrt(a2+(1.-a2)*ne*ne))+1e-5);}
+vec3 seaGGX(vec3 N,vec3 E,float ag,float f0){return seaGGX(N,E,ag,f0,seaKey);}
 // The share of light a cloud of droplets scatters through angle cos c (Henyey-Greenstein, g forward).
 float seaHG(float c,float g){float d=1.+g*g-2.*g*c;return (1.-g*g)/(4.*SEA_PI*d*sqrt(d));}`;
 
@@ -599,16 +600,16 @@ if(hw>0.){seaSun=1.;sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-R
 // lets go in patches before the crown's own shade (bt: 1) is reached.
 if(bs>0.){float ragged=seaNoise(P.xz/3.1+g*9.)-.5,fine=seaNoise(P.xz/1.1+7.+g*6.)-.5;
 bs*=smoothstep(0.,.1+.9*bt,bw+(.8*ragged+.5*fine)*(.15+bt))*(1.-smoothstep(.55,1.1,bt+.45*ragged+.3*fine));}
-seaSun=min(ss,1.-(1.-.26*seaKey.y)*bs*smoothstep(.94,.985,dot(normalize(Rt.xz+1e-6),normalize(seaKey.xz+1e-6))));}
+seaSun=min(ss,1.-(1.-.26*seaKey.y)*bs*smoothstep(.94,.985,dot(normalize(Rt.xz+1e-6),normalize(seaRoad.xz+1e-6))));}
 // The water's mirror, through the river's knee (keeping its hue, a little paler than the
 // sky it mirrors: the ripples under a pixel mix it from many parts of the sky).
 vec3 refl=sky*F;float rY=dot(refl,vec3(.2126,.7152,.0722));refl=mix(vec3(rY),refl,${glsl(sea.colour)});refl*=${glsl(sea.knee)}*(1.-exp(-rY/${glsl(sea.knee)}))/max(rY,1e-5);
 // The key's glitter: a GGX lobe at the slopes the pixel holds (Smith-masked), through its own knee.
 float low=1.-smoothstep(${glsl(glitter.sun.height[0])},${glsl(glitter.sun.height[1])},seaKey.y);
-vec3 glit=seaGGX(normalize(vec3(N.xz*${glsl(glitter.facet)},N.y).xzy),E,max(sg,${glsl(glitter.alpha)}),${glsl(sea.f0)});
+vec3 glit=seaGGX(normalize(vec3(N.xz*${glsl(glitter.facet)},N.y).xzy),E,max(sg,${glsl(glitter.alpha)}),${glsl(sea.f0)},seaRoad);
 // A low sun's road also carries the light of the countless facets under the pixel, so it runs
 // unbroken to the horizon between the crests' glints; near the eye the facets show themselves.
-if(low>0.)glit=mix(glit,seaGGX(normalize(mix(vec3(0.,1.,0.),N,.35)),E,max(sg,${glsl(glitter.alpha)})+${glsl(glitter.sun.sheen[1])},${glsl(sea.f0)}),${glsl(glitter.sun.sheen[0])}*low*smoothstep(${glsl(glitter.sun.sheen[2])},${glsl(glitter.sun.sheen[3])},fp))*mix(vec3(1.),${glslVec(...glitter.sun.tint)},low);
+if(low>0.)glit=mix(glit,seaGGX(normalize(mix(vec3(0.,1.,0.),N,.35)),E,max(sg,${glsl(glitter.alpha)})+${glsl(glitter.sun.sheen[1])},${glsl(sea.f0)},seaRoad),${glsl(glitter.sun.sheen[0])}*low*smoothstep(${glsl(glitter.sun.sheen[2])},${glsl(glitter.sun.sheen[3])},fp))*mix(vec3(1.),${glslVec(...glitter.sun.tint)},low);
 glit*=mix(${glsl(glitter.gain)},${glsl(glitter.sun.gain)},low);
 // A low sun's road keeps far more of its light than the high key's glints.
 float gY=dot(glit,vec3(.2126,.7152,.0722)),gk=mix(${glsl(glitter.knee)},${glsl(glitter.sun.knee)},low);glit*=gk*(1.-exp(-gY/gk))/max(gY,1e-5);
@@ -675,8 +676,8 @@ gl_FragColor=vec4(c,${SEA_SHARED.layer});
         // and would cut it off at a hard round edge.
         .replace("near=min(se/", "near=min((filmShoreOn*coastStudy>.5?filmFrom:se)/")
         .replace(
-          "normalize(seaKey.xz+1e-6))));}",
-          () => `normalize(seaKey.xz+1e-6))));
+          "normalize(seaRoad.xz+1e-6))));}",
+          () => `normalize(seaRoad.xz+1e-6))));
 if(filmShoreOn*coastStudy>.5){bs=filmBs;rockHides=max(rockHides,bs);
 bs*=1.-${glsl(FILM_SHORE.open)}*smoothstep(${glsl(FILM_SHORE.openAt[0])},${glsl(FILM_SHORE.openAt[1])},filmRay.y+V.y);bs*=1.-${glsl(FILM_SHORE.through[0])}*smoothstep(${glsl(FILM_SHORE.through[1])},${glsl(FILM_SHORE.through[2])},by);sky=mix(sky,${FILM_STONE},bs*${FILM_MIRROR});filmHides=bs;rockHides*=1.-bs;}}`,
         )
@@ -796,6 +797,7 @@ function sharedUniforms(lib, clock) {
     babelLimit: lib.HIGHLIGHT_UNIFORM ?? { value: { x: 4, y: 5 } },
     coastClouds: lib.CLOUD_BREAK_UNIFORM ?? { value: 0 },
     coastUpright: lib.UPRIGHT_SUN_UNIFORM ?? { value: 0 },
+    seaRoad: lib.SHOT_ROAD ?? { value: new Vector3(0.71, 0.62, 0.31) },
     seaKey: { value: new Vector3(0.71, 0.62, 0.31) },
     seaKeyColor: { value: new Vector3(1, 1, 1) },
     seaFill: { value: new Vector3(0, 1, 0) },
@@ -2080,6 +2082,9 @@ const COAST_LOOK = Object.freeze({
 // key's bearing, lower, so its warm light rakes the rock and the shadows lie long, in the same
 // evening as the shots that show the sun. It stands behind or above the lens, never in frame.
 const COAST_SUN = Object.freeze({ at: Object.freeze([0.886, 0.242, 0.395]) });
+// The evening's one sun, as every shot shows it (directed-shots.js EVENING_SUN, which this chunk
+// cannot import; test/coast-framing.test.mjs holds the two together).
+const EVENING_STAR = Object.freeze({ at: Object.freeze([0.52, 0.025, 0.85]), reach: 190 });
 const BROKEN_COAST_VIEW = Object.freeze({
   aim: Object.freeze([140, -8.75, 115]),
   azimuth: -137.1,
@@ -2103,8 +2108,7 @@ export const COAST_SHOTS = Object.freeze([
     sun: Object.freeze({
       at: Object.freeze([0.52, 0.06, 0.85]),
       star: Object.freeze({
-        at: Object.freeze([0.52, 0.025, 0.85]),
-        reach: 190,
+        ...EVENING_STAR,
         bar: 0.175,
         under: Object.freeze([0.52, 0.1, 0.85]),
       }),
@@ -2192,7 +2196,14 @@ export const COAST_SHOTS = Object.freeze([
   Object.freeze({
     ...COAST_LOOK,
     name: "Over the fault",
-    sun: COAST_SUN,
+    // The rock keeps the coast's light; the sun's path lies on the sea toward the evening sun, 6.5
+    // degrees short of its bearing (52), where the water lies open between the stacks (nearer it
+    // most of the path is behind the great double one), as high as that light, so it reaches the frame.
+    sun: Object.freeze({
+      ...COAST_SUN,
+      star: EVENING_STAR,
+      road: Object.freeze([0.597, 0.242, 0.765]),
+    }),
     // The low sun only rakes its wide flat plain: the full key keeps the mud golden.
     light: Object.freeze({ ...COAST_LOOK.light, key: 2.4, fill: 0.35 }),
     // A little under the night's exposure: the sunlit clifftop lies behind the name.

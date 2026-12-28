@@ -19,7 +19,8 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
 // the scene reports where (star()), first from its opening fit to the watch's
 // stored outline, then from its own camera, and from then on the star warms
 // with the progress: an ember at that progress, the scene's star at the reveal,
-// where the canvas fades in over it.
+// where the canvas fades in over it. In The watch that light is the moon (`kind` "moon"): it
+// comes up in its own size, by its light alone, with no glow.
 (() => {
   const site = (window.BabelSite = window.BabelSite || {});
   // The early and the scene's own model requests: ROLE-TIER[.HASH].glb.
@@ -142,19 +143,25 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
       el.style.opacity = String(Math.round(opacity * 1000) / 1000);
     };
     const [glow, disc] = r.starParts;
-    // A lantern opening's light is the lantern glass's amber (styles.css .scene-star.is-lantern).
-    const lantern = s.kind === "lantern";
+    // A lantern opening's light is the lantern glass's amber (styles.css .scene-star.is-lantern),
+    // The watch's the moon's picture (.scene-star.is-moon).
+    const lantern = s.kind === "lantern",
+      moon = s.kind === "moon";
+    if (r.moon !== moon) {
+      r.moon = moon;
+      r.starEl.classList[moon ? "add" : "remove"]("is-moon");
+    }
     if (r.lantern !== lantern) {
       r.lantern = lantern;
       if (lantern) r.starEl.classList.add("is-lantern");
       else r.starEl.classList.remove("is-lantern");
     }
     r.starEl.style.transform = `translate(${s.x}px, ${s.y}px)`;
-    set(disc, `scale(${size(2 * s.radius) * (0.4 + 0.6 * glowing)})`, glowing);
+    set(disc, `scale(${size(2 * s.radius) * (moon ? 1 : 0.4 + 0.6 * glowing)})`, glowing);
     // Keep the lantern's approved camera glare while the sun uses its tighter
     // photographed profile's own two-and-a-half-radius reach.
     const glowRadii = lantern ? 2 : STAR.glow;
-    set(glow, `scale(${size(2 * glowRadii * s.radius) * (0.5 + 0.5 * warm)})`, warm);
+    set(glow, `scale(${size(2 * glowRadii * s.radius) * (0.5 + 0.5 * warm)})`, moon ? 0 : warm);
     r.starEl.hidden = false;
   }
 
@@ -231,6 +238,7 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
       starParts,
       star: null,
       lantern: false,
+      moon: false,
       since: 0,
       tier: tier || null,
       roles,
@@ -423,7 +431,7 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
           radius: source.radius,
           width: source.width,
           height: source.height,
-          ...(source.kind === "lantern" ? { kind: "lantern" } : {}),
+          ...(["lantern", "moon"].includes(source.kind) ? { kind: source.kind } : {}),
         }
       : null;
     schedule(r);

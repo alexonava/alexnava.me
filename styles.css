@@ -840,6 +840,28 @@ body.scene-walk-hidden > :not(.scene-shell) {
   );
 }
 
+/* The watch's is the moon (scene-loader.js `is-moon`): the scene's own picture of it
+   (solar-body.js MOON_LOOK), warmed as the canvas shows it at the reveal, its box
+   1.9 / (2 * 0.47) of the light's 100px (its size there, and its disc's share of the
+   picture). The picture's light is its cover too, so its dark side is the card itself, never a
+   black disc; a browser that cannot mask by light shows the picture whole. */
+.scene-star.is-moon > .scene-star__disc {
+  top: -101.06px;
+  left: -101.06px;
+  width: 202.13px;
+  height: 202.13px;
+  background: rgb(255, 244, 225) url("/images/materials/moon.webp") center / 100% 100%;
+  background-blend-mode: multiply;
+}
+
+@supports (mask-mode: luminance) {
+  .scene-star.is-moon > .scene-star__disc {
+    border-radius: 0;
+    background: rgb(255, 244, 225);
+    mask: url("/images/materials/moon.webp") center / 100% 100% no-repeat luminance;
+  }
+}
+
 /* In a lantern opening the light is the lantern's (scene-loader.js `is-lantern`), as the
    film's lens sees it (the owner's pick of 2026-10-26, "Camera glare"): a hot core clipped
    warm white, an amber bloom, a faint, wide veiling glare, the lens's anamorphic streak across
@@ -1736,6 +1758,20 @@ body.scene-walk-hidden > :not(.scene-shell) {
     rgba(172, 97, 54, 0.1) 60%,
     rgba(150, 85, 47, 0.03) 80%,
     rgba(150, 85, 47, 0) 100%
+  );
+}
+
+/* The moon's through the paper (scene-doors.js `is-moon`): paler and cooler, and gone sooner. */
+.scene-doors.is-moon .scene-doors__glow {
+  background: radial-gradient(
+    circle closest-side,
+    rgba(255, 246, 230, 0.6) 0%,
+    rgba(244, 226, 198, 0.42) 8%,
+    rgba(222, 198, 162, 0.24) 20%,
+    rgba(196, 168, 132, 0.12) 38%,
+    rgba(172, 146, 114, 0.05) 60%,
+    rgba(150, 126, 98, 0.015) 80%,
+    rgba(150, 126, 98, 0) 100%
   );
 }
 

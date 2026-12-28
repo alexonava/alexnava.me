@@ -8,10 +8,10 @@
 // `half` the half width of the fine window and `share` the part of the width it takes; `alt`
 // the fine band's altitudes (degrees) and `band` the shares of the height below and in it.
 // `sun`: the shown sun's azimuth as rendered, which the plate follows (none: its sun is never
-// in frame). `fill`: what the amber horizon lends the rocks, the sand and the sea
+// in frame); The watch's is the moon's place (`moon`), about which the air scatters nothing. `fill`: what the amber horizon lends the rocks, the sand and the sea
 // (HORIZON_FILL). A plate rendered anew needs its files and its own figures here.
 export const PLATE_WINDOWS = Object.freeze({
-  watch: { az: 155, half: 54, share: 0.84, alt: [3, 54], band: [0.03, 0.9], sun: 180 },
+  watch: { az: 155, half: 54, share: 0.84, alt: [3, 54], band: [0.03, 0.9], sun: 180, moon: true },
   moon: { az: 85, half: 72, share: 0.86, alt: [0, 27], band: [0, 0.88], fill: 7 },
   "broken-coast": {
     az: 52,
@@ -22,7 +22,7 @@ export const PLATE_WINDOWS = Object.freeze({
     sun: 59.2,
     fill: 11,
   },
-  "close-up": { az: 14, half: 40, share: 0.82, alt: [0, 33], band: [0, 0.88], sun: 12.2 },
+  "close-up": { az: 14, half: 40, share: 0.82, alt: [0, 33], band: [0, 0.88], sun: 58.5 },
   "root-and-lantern": {
     az: 52,
     half: 36,

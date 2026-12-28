@@ -499,28 +499,34 @@ const CUT_WAIT_MS = 60;
       // from the camera as the shot opens (`bar`: the letterbox bar's share); the key turns to
       // come from it and warms (rendering.js setShotSun()); the sky takes its plate
       // (cloud-plate.js); the mist's lights follow, and the mirrors' environment is drawn again
-      // with all of it. null restores the moon and the star's own place (world.js SUN_POSITION).
+      // with all of it. Without one the shared key is restored, and the body is in its own place
+      // (world.js SUN_POSITION): the moon in The watch, and nothing in any other shot.
       // The watch has a plate too, lit by the star where it stands, and the others share one.
       // The shot's tone is set with it: the environment is drawn at that tone, once a cut.
       const shotPlate = (sun) =>
         sun?.plate ?? (cinematic.shot?.name === "The watch" ? "watch" : "moon");
       const plateEye = new Vector3();
       const followSun = () =>
-        atmosphereSystem.followSun(camera.getWorldPosition(plateEye), solarBody.root.position);
+        atmosphereSystem.followSun(
+          camera.getWorldPosition(plateEye),
+          solarBody.root.position,
+          Boolean(starShot),
+        );
       let growthRoot = null;
       // The plain's own form, water and light (plain-ground.js).
       const plainGround = plainUniforms();
       const sunEye = new Vector3(),
         sunAt = new Vector3();
       let starShot = null,
+        mistMoonlit = false,
         environmentDirty = false;
       function commitShotSky(sun, bar, look, name) {
         const toned = applyShotTone(look);
         let changed = rendering.setShotSun(sun) || toned;
         // Root and lantern's sun has its own share of the plain's baked light.
-        plainGround.plainState.value.x = sun?.plate === "root-and-lantern" ? 1 : 0;
+        plainGround.plainState.value.x = name === "Root and lantern" ? 1 : 0;
         setPlainShot(plainGround, name);
-        if (sun?.at) {
+        if (sun?.at || sun?.star) {
           const { at, reach } = shotStar(sun, bar);
           camera.updateMatrixWorld();
           solarBody.root.position
@@ -531,8 +537,17 @@ const CUT_WAIT_MS = 60;
           solarBody.root.position.set(...WORLD.SUN_POSITION);
           starShot = null;
         }
-        if (changed || sun?.at)
-          setMistLights(sun?.at ?? WORLD.SUN_DIRECTION, solarBody.root.position.toArray());
+        // A sun may be drawn (`star`) without lighting the shot (`at`).
+        const moonlit = !starShot && name === "The watch";
+        solarBody.show(starShot ? "sun" : moonlit ? "moon" : null);
+        // The mist's warm light stands where the shot's sun does. Lantern study shows none, and
+        // keeps the evening's from the body's place, as its approved picture has it.
+        if (changed || starShot || moonlit !== mistMoonlit)
+          setMistLights(
+            sun?.at ?? WORLD.SUN_DIRECTION,
+            moonlit ? null : solarBody.root.position.toArray(),
+          );
+        mistMoonlit = moonlit;
         if (atmosphereSystem.commitSky(shotPlate(sun))) changed = true;
         followSun();
         if (changed) {
@@ -586,6 +601,7 @@ const CUT_WAIT_MS = 60;
       // share follow the frame (below).
       lendMistText(groundContacts);
       setMistLights(WORLD.SUN_DIRECTION, WORLD.SUN_POSITION);
+      solarBody.show(null);
       subsystemRegistry.register({
         applyQuality(profile) {
           setMistTier(liteGround ? "lean" : profile?.tier);
@@ -1404,6 +1420,7 @@ const CUT_WAIT_MS = 60;
             angle: scene.cinematicAngle,
             out: openingSource,
           }),
+          "moon",
         );
       }
       function applySceneSize({ width, height }) {
@@ -1787,11 +1804,11 @@ const CUT_WAIT_MS = 60;
                 ),
                 "lantern",
               );
-            else reportLoaderStar(star);
+            else reportLoaderStar(star, shot.name === "The watch" ? "moon" : null);
           }
           post.setLensSources?.({
-            star,
-            ghosts: LENS_FX.flare.ghostShots.includes(shot?.name),
+            star: solarBody.root.visible ? star : null,
+            sun: Boolean(starShot),
             flame: flame
               ? lensSource(camera, treeArchitecture.light.getWorldPosition(lensPoint), 1, lensFlame)
               : null,
@@ -1889,6 +1906,7 @@ const CUT_WAIT_MS = 60;
                 {
                   atmosphere: atmosphereSystem,
                   rendering: { refreshEnvironment: () => (environmentDirty = true) },
+                  solarBody,
                   filmScene,
                   groundTextures,
                   rockScatter,

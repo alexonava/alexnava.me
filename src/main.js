@@ -373,6 +373,9 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
   // its file is known rather than after the scene has run. scene/cloud-plate.js takes the
   // response where its URL matches, once.
   function prefetchSky(tier) {
+    // The moon's picture, small, which the scene and the title card both read from the cache.
+    if (typeof __BABEL_MOON_PREFETCH_URL__ !== "undefined" && typeof Image === "function")
+      new Image().src = __BABEL_MOON_PREFETCH_URL__;
     const url =
       typeof __BABEL_SKY_PREFETCH_URLS__ !== "undefined" ? __BABEL_SKY_PREFETCH_URLS__[tier] : null;
     const scene = (site.scene = site.scene || {});

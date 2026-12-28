@@ -69,7 +69,7 @@ export function isFingerprintedSource(file) {
   return (
     /^fonts\/[^/]+\.woff2$/.test(path) ||
     /^images\/architecture\/[^/]+\.glb$/.test(path) ||
-    /^images\/materials\/(?:slate-[^/]+|plain-(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?|coast-detail-256|coast-albedo-512|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.(?:webp|bin)$/.test(
+    /^images\/materials\/(?:slate-[^/]+|plain-(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?|coast-detail-256|coast-albedo-512|moon|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.(?:webp|bin)$/.test(
       path,
     ) ||
     /^images\/materials\/plain-(?:lift|props(?:-balanced)?)\.bin$/.test(path) ||
@@ -227,6 +227,12 @@ async function materialAssetManifest() {
       else cloudPlateUrls[tier][key] = url;
     }
   }
+  // The moon (src/scene/solar-body.js), one picture for every tier: the stylesheet's title card
+  // shows it too, as the loading line's star.
+  const moonBytes = await readFile(join(__dirname, "images", "materials", "moon.webp")),
+    moonName = `moon.${sha8(moonBytes)}.webp`,
+    moonUrl = `/images/materials/${moonName}`;
+  files.push({ hashedName: moonName, bytes: moonBytes });
   // The coast's stone (src/scene/coast-rock.js): each tier's mesh and its two lights.
   const coastRockUrls = {};
   for (const tier of ["high", "balanced"]) {
@@ -269,6 +275,7 @@ async function materialAssetManifest() {
   }
   return {
     files,
+    moonUrl,
     plainUrls,
     plainShapeUrls,
     ...coast,
@@ -412,6 +419,7 @@ async function buildScriptBundle(
           __BABEL_FILM_WATER_URLS__: JSON.stringify(JSON.stringify(film.water)),
           __BABEL_FILM_TREE_URLS__: JSON.stringify(JSON.stringify(film.tree)),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
+          __BABEL_MOON_URL__: JSON.stringify(materials.moonUrl),
           __BABEL_RANGE_URLS__: JSON.stringify(JSON.stringify(materials.rangeUrls)),
         }
       : {
@@ -432,6 +440,7 @@ async function buildScriptBundle(
               ]),
             ),
           ),
+          __BABEL_MOON_PREFETCH_URL__: JSON.stringify(materials.moonUrl),
           __BABEL_WEBGL_PROBE_URL__: JSON.stringify(webglProbeUrl ?? ""),
           __BABEL_DOORS_URL__: JSON.stringify(doorsUrl ?? ""),
         };
@@ -538,7 +547,11 @@ async function writePayload(DIST_DIR) {
   // Git checkouts can use CRLF on Windows; hash and publish the same LF bytes
   // everywhere so a release has one asset URL independent of the build host.
   let cssSrc = (await readFile(join(__dirname, "styles.css"), "utf8")).replace(/\r\n?/g, "\n");
-  for (const [sourcePath, hashedPath] of Object.entries({ ...fonts.urls, ...paper.urls })) {
+  for (const [sourcePath, hashedPath] of Object.entries({
+    ...fonts.urls,
+    ...paper.urls,
+    "/images/materials/moon.webp": materials.moonUrl,
+  })) {
     cssSrc = cssSrc.replaceAll(sourcePath, hashedPath);
   }
   const staleFont = cssSrc.match(UNHASHED_FONT) ?? cssSrc.match(UNHASHED_PAPER);

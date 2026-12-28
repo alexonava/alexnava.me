@@ -101,9 +101,9 @@ export const FILM_TREE_PICTURES = Object.freeze({
   },
   "Root and lantern": {
     file: "root",
-    top: 0.4093,
-    red: [0.206, 0.6847],
-    blue: [0.0596, 0.5624],
+    top: 0.4484,
+    red: [0.2054, 0.6845],
+    blue: [0.0596, 0.5629],
     gain: 0.93,
     flame: [0.4151, 0.1611, 0.0338],
     glow: [6.5, 7.4, 8.3],

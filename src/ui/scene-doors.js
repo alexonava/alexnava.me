@@ -135,7 +135,11 @@
     doors.classList.add("is-loading");
     const valid = star && [star.x, star.y, star.radius].every(Number.isFinite) && star.radius > 0;
     // A lantern opening's light is the lantern glass's amber (styles.css .is-lantern).
-    if (valid) doors.classList.toggle("is-lantern", star.kind === "lantern");
+    // The watch's is the moon's, pale and soft (.is-moon).
+    if (valid) {
+      doors.classList.toggle("is-lantern", star.kind === "lantern");
+      doors.classList.toggle("is-moon", star.kind === "moon");
+    }
     const heat = valid ? Math.min(1, Math.max(0, Number(warm) || 0)) : 0;
     const radius = valid ? Math.max(GLOW.min, GLOW.radii * star.radius) : 0;
     for (const glow of glows) {

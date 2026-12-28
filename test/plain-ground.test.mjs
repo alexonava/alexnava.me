@@ -78,6 +78,23 @@ test("each tree shot that stands on the plain has its own light, and a cut leave
   for (const [name, value] of Object.entries(rest)) assert.deepEqual(value, shared[name], name);
 });
 
+test("only Root and lantern's shown sun lays a glow of its own on the wet sand", () => {
+  const uniforms = plainUniforms(),
+    glow = () => [uniforms.plainGlow.value.w, uniforms.plainGlowLimit.value];
+  const shared = glow();
+  assert.equal(shared[0], 0, "0: the light's own direction and spread");
+  setPlainShot(uniforms, "Root and lantern");
+  assert.ok(uniforms.plainGlow.value.w > 0);
+  // It lies toward the shown sun, within the few degrees the roots and the stack ask for.
+  const bearing = ([x, , z]) => (Math.atan2(z, x) * 180) / Math.PI,
+    { sun } = DIRECTED_SHOTS.tree.find(({ name }) => name === "Root and lantern");
+  assert.ok(Math.abs(bearing(PLAIN_SHOTS["Root and lantern"].glow) - bearing(sun.star.at)) < 3);
+  for (const name of Object.keys(PLAIN_SHOTS).filter((name) => name !== "Root and lantern")) {
+    setPlainShot(uniforms, name);
+    assert.deepEqual(glow(), shared, name);
+  }
+});
+
 test("the pictures bind and withdraw as one, and without them the plain is damp sand", () => {
   const uniforms = plainUniforms(),
     maps = Object.fromEntries(PLAIN_KINDS.map((kind) => [kind, { kind }]));

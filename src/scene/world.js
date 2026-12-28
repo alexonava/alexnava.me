@@ -35,7 +35,7 @@
     // mud-ground.js MOON_LIGHTS restates it (ground.test holds them equal).
     FILL_LIGHT_POSITION: Object.freeze([-30, 22, -28]),
 
-    // --- The star (the visible warm disc, solar-body.js; not a light) ---
+    // --- The star (solar-body.js; not a light): the moon, unless a shot has its own sun ---
     // Placed in open sky over the watch's side of the field. The watch frames
     // it; every other shot shows it whole or not at all, never behind geometry
     // (framing.test). It never moves per shot.

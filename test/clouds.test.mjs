@@ -9,7 +9,7 @@ import {
   SUN_SCATTER,
 } from "../src/scene/clouds.js";
 import { CLOUD_PLATES, createCloudPlate } from "../src/scene/cloud-plate.js";
-import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
+import { DIRECTED_SHOTS, EVENING_SUN } from "../src/scene/directed-shots.js";
 import { createEstateSkyMaterial } from "../src/scene/estate-sky.js";
 import { COAST_SHOTS } from "../src/scene/ocean.js";
 
@@ -55,18 +55,80 @@ test("each plate's window keeps the whole sky, in order, with its pixels where i
   }
 });
 
-test("a plate that shows its sun was lit from that shot's sun", () => {
-  const lit = [];
+const bearing = ([x, , z]) => (Math.atan2(z, x) * 180) / Math.PI;
+const heightOf = ([x, y, z]) => (Math.atan2(y, Math.hypot(x, z)) * 180) / Math.PI;
+
+test("every shot that shows the sun shows it in the evening's one place", () => {
+  // Root and lantern alone moves the disc, a little to the right, so that it shows past the
+  // trunk's edge (the owner's evening of 2026-12-27, one sun): this much and no more.
+  const ROOT_ALLOWANCE = 1.25;
+  const treeShots = new Set(
+    Object.values(DIRECTED_SHOTS)
+      .flat()
+      .map(({ name }) => name),
+  );
+  const shows = [];
   for (const { name, sun } of [...Object.values(DIRECTED_SHOTS).flat(), ...COAST_SHOTS]) {
-    if (!sun?.plate) continue;
-    lit.push(sun.plate);
-    const [x, , z] = sun.at,
-      azimuth = (Math.atan2(z, x) * 180) / Math.PI;
-    // Within the parallax from the lens, which the plate's turn takes up (atmosphere.js followSun()).
-    assert.ok(Math.abs(azimuth - PLATE_WINDOWS[sun.plate].sun) < 3, `${name}: ${azimuth}`);
+    if (!sun) continue;
+    // The falls keeps a light without a sun: that direction lies behind its lens, never in frame.
+    if (!sun.star) {
+      assert.equal(name, "The falls");
+      continue;
+    }
+    shows.push(name);
+    const off = bearing(sun.star.at) - bearing(EVENING_SUN.star.at);
+    if (name === "Root and lantern") {
+      assert.ok(off > 0 && off <= ROOT_ALLOWANCE, `${name}: ${off} degrees`);
+      assert.ok(Math.abs(heightOf(sun.star.at) - heightOf(EVENING_SUN.star.at)) < 0.02, name);
+    } else assert.deepEqual(sun.star.at, EVENING_SUN.star.at, name);
+    assert.equal(sun.star.reach, EVENING_SUN.star.reach, `${name}: one size`);
+    // Its path on the sea lies under it, never under another light's place.
+    if (sun.road || treeShots.has(name))
+      assert.ok(
+        Math.abs(bearing(sun.road ?? sun.at) - bearing(EVENING_SUN.at)) < 12,
+        `${name}: path`,
+      );
+    // On squarish windows The broken coast's waits behind the bar, straight over its own place.
+    if (sun.star.under) assert.ok(Math.abs(bearing(sun.star.under) - bearing(sun.star.at)) < 1e-9);
   }
-  assert.deepEqual(lit.sort(), ["broken-coast", "close-up", "root-and-lantern"]);
-  assert.equal(PLATE_WINDOWS.moon.sun, undefined, "the shared key is never in frame");
+  assert.deepEqual(shows, [
+    "Portrait",
+    "Close-up",
+    "Root and lantern",
+    "The broken coast",
+    "Over the fault",
+  ]);
+  // The watch shows the moon, and Lantern study neither (index.js commitShotSky()).
+  for (const name of ["The watch", "Lantern study"])
+    assert.equal(
+      Object.values(DIRECTED_SHOTS)
+        .flat()
+        .find((shot) => shot.name === name).sun,
+      undefined,
+      name,
+    );
+});
+
+test("a shot that shows the sun stands under a plate that turns with it", () => {
+  const plates = {};
+  for (const { name, sun } of [...Object.values(DIRECTED_SHOTS).flat(), ...COAST_SHOTS]) {
+    if (!sun?.star) continue;
+    plates[name] = sun.plate ?? "moon";
+    // The plate's own turn from where it was lit to the shown sun (atmosphere.js followSun()):
+    // the whole sky turns with it, but its fine window must still lie where the shot looks.
+    const lit = PLATE_WINDOWS[plates[name]].sun,
+      azimuth = bearing(sun.star.at);
+    if (lit !== undefined) assert.ok(Math.abs(azimuth - lit) < 14, `${name}: ${azimuth}`);
+  }
+  assert.deepEqual(plates, {
+    Portrait: "moon",
+    "Close-up": "close-up",
+    "Root and lantern": "root-and-lantern",
+    "The broken coast": "broken-coast",
+    "Over the fault": "moon",
+  });
+  // The shared plate shows no sun: only shots that keep it out of frame may take it.
+  assert.equal(PLATE_WINDOWS.moon.sun, undefined);
 });
 
 test("the clouds drift calmly and never far", () => {

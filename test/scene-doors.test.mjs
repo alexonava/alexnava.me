@@ -415,7 +415,7 @@ test("a lantern opening's light shows through the paper as the lantern glass's a
   assert.match(paper, /star: \[1, 0\.88, 0\.66\], starGain: 7,/);
   assert.match(
     paper,
-    /const lantern = star\.kind === "lantern", tint = lantern \? PAPER\.lantern : PAPER\.star, heat = warm \* warm \* \(lantern \? PAPER\.lanternGain \* flame : PAPER\.starGain\);/,
+    /const lantern = star\.kind === "lantern", tint = lantern \? PAPER\.lantern : moon \? PAPER\.moonLight : PAPER\.star, heat = warm \* warm \* \(lantern \? PAPER\.lanternGain \* flame : moon \? PAPER\.moonGain : PAPER\.starGain\);/,
   );
 });
 

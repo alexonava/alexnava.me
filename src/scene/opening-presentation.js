@@ -85,7 +85,18 @@ export function createOpeningPresentation(gl = null) {
 // The opening's resource orchestration belongs to this already lazy owner.
 // A failed optional sky resolves to the procedural sky; terrain remains required.
 export function prepareOpeningResources(frame, owners, settle) {
-  const { atmosphere, rendering, filmScene, groundTextures, rockScatter, groundContacts } = owners;
+  const {
+    atmosphere,
+    solarBody,
+    rendering,
+    filmScene,
+    groundTextures,
+    rockScatter,
+    groundContacts,
+  } = owners;
+  // The moon's picture is asked for beside the sky's plate, some twenty times its size, and lands
+  // in the hidden frames after it; one that is late or missing holds nothing up (solar-body.js).
+  void solarBody?.prepareMoon();
   const sky = atmosphere.prepareOpening(frame.plate).then((changed) => {
     if (changed) rendering.refreshEnvironment();
     settle("sky");

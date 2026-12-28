@@ -238,6 +238,8 @@ function harness({
       },
     },
     atmosphereSystem: { prepareOpening: async () => false, setRevealed() {} },
+    // The moon's picture never comes: nothing of the opening waits for it.
+    solarBody: { prepareMoon: () => new Promise(() => {}) },
     shotPlate: () => "watch",
     invalidateContent() {
       invalidations++;

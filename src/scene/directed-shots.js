@@ -17,6 +17,16 @@ import { Box3, Vector3 } from "three";
 // tree's shots keep their own framings, which show the plain, the river and the stream (the
 // owner's call of 2026-10-12: "i liked the tree shots how they were. they showed the water
 // more").
+// One evening, one sun: where The broken coast shows it, over the sea at azimuth 58.5. `at` is its
+// light (3.4 degrees up), `star` the drawn disc (1.4 degrees up, 1.9 across). Every shot after The
+// watch that could see it, its glow or its path on the water takes it from here. A shot may keep
+// another light for its form (no `at`: the shared key), but never another disc: Root and lantern
+// alone moves it, by 1.2 degrees, so that it shows beside the trunk. `road` lays the path on the
+// sea under this sun where the light's own would not lie there (rendering.js setShotSun()).
+export const EVENING_SUN = Object.freeze({
+  at: Object.freeze([0.52, 0.06, 0.85]),
+  star: Object.freeze({ at: Object.freeze([0.52, 0.025, 0.85]), reach: 190 }),
+});
 const GIANT_MOVE = Object.freeze({
   dolly: Object.freeze([1.04, 0.94]),
   tilt: Object.freeze([0, 2.5]),
@@ -133,6 +143,8 @@ export const DIRECTED_SHOTS = {
       tablet: { ...PORTRAIT_WIDE },
       tall: { ...PORTRAIT_WIDE },
       squat: { ...PORTRAIT_UPRIGHT, ...PORTRAIT_WIDE, azimuth: -43, anchor: [0.58, 0.66] },
+      // The evening's sun, off the frame's left; the shared key goes on modelling the tree.
+      sun: { star: EVENING_SUN.star, road: EVENING_SUN.at, plate: "moon" },
       // One night (2026-10-12): the lantern a little stronger at the trunk's
       // foot, leading into Lantern study.
       // Lit as the owner's Artistic set (2026-10-27, v3), toward Graphics.
@@ -255,10 +267,15 @@ export const DIRECTED_SHOTS = {
       // the limbs are lit from the front by the fill.
       light: { key: 2.8, fill: 2.9, glintText: 1 },
       look: { tone: [1.9, 1.95, 0.3], ambient: 0.7, hemisphere: 0.9 },
-      // Its own sun (the owner's pick of 2026-10-27, "use the sun instead"): low behind the
-      // crown's right, the key coming from it, the clouds lit from there (rendering.js
-      // setShotSun(), cloud-plate.js).
-      sun: { at: [0.9, 0.35, 0.16], plate: "close-up" },
+      // Its key keeps the bark's form; the evening's sun itself stands past the frame's right,
+      // and lights the cloud bank from there, low, with its path on the sea under it (a wide phone
+      // sees that sea).
+      sun: {
+        at: [0.9, 0.35, 0.16],
+        star: EVENING_SUN.star,
+        road: EVENING_SUN.at,
+        plate: "close-up",
+      },
       // The low sun catches the branches from the lens's side (the owner's reference of
       // 2026-10-27): a warm fill from the upper left, over the film's cool one (rendering.js
       // setShotFill()).
@@ -315,8 +332,15 @@ export const DIRECTED_SHOTS = {
       // One night (2026-10-12): less of the frontal fill, as in Lantern study.
       // Lit as the owner's Artistic set (2026-10-27, v3), toward Graphics.
       light: { key: 2.2, fill: 0.35, lantern: 1.4, grassInside: 1, glintText: 1 },
-      // Its own sun (2026-10-27): setting over the river behind the trunk.
-      sun: { at: [0.699, 0.085, 0.71], plate: "root-and-lantern" },
+      // The evening's sun, setting over the sea behind the trunk. Its disc alone stands 1.2 degrees
+      // right of its place, so that about two thirds of it shows past the trunk's edge, and its path
+      // on the sea 3.3 degrees right of the disc, past the stack that stands under it.
+      sun: {
+        at: EVENING_SUN.at,
+        star: { at: [0.5025, 0.025, 0.8605], reach: EVENING_SUN.star.reach },
+        road: [0.454, 0.13, 0.891],
+        plate: "root-and-lantern",
+      },
       shade: { gain: 0.62, knee: 0.085, cap: 0.118 },
       look: { tone: [1.3, 1.7, 0.3], ambient: 0.38, hemisphere: 0.55, limit: [0.74, 0.94] },
       lens: { blur: 6, near: 0.35 },

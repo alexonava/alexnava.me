@@ -374,11 +374,12 @@ const PLAIN_FILE =
 test("the scene requests only the plain's pictures and the optional maps in their lazy owners, and no slate map is published", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const scene = await readSceneStatic();
-  // The UI requests one map early: the sky plate each tier opens under.
+  // The UI requests two maps early: the sky plate each tier opens under and its moon.
   const early = app.match(/images\/materials\/[\w-]+/g) ?? [];
   assert.deepEqual([...new Set(early)].sort(), [
     "images/materials/cloud-watch",
     "images/materials/cloud-watch-balanced",
+    "images/materials/moon",
   ]);
   for (const map of ["broad", "near", "tile", "light-broad", "light-near", "mirror"])
     for (const tier of ["", "-balanced"])
@@ -389,7 +390,7 @@ test("the scene requests only the plain's pictures and the optional maps in thei
       (name) =>
         name.startsWith("slate-") ||
         PLAIN_FILE.test(name) ||
-        /^(?:coast-(?:detail-256|albedo-512)|ranges(?:-balanced)?|cloud-[\w-]+)\.webp$/.test(
+        /^(?:coast-(?:detail-256|albedo-512)|moon|ranges(?:-balanced)?|cloud-[\w-]+)\.webp$/.test(
           name,
         ) ||
         /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name) ||
@@ -402,7 +403,7 @@ test("the scene requests only the plain's pictures and the optional maps in thei
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:plain-[\w-]+|coast-detail-256|coast-albedo-512|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
+      /^(?:plain-[\w-]+|coast-detail-256|coast-albedo-512|moon|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
         name,
       ),
     ),
@@ -819,7 +820,7 @@ test("models and the plain's pictures are deferred: the scene entry names all co
 });
 
 test("the page's own scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
-  // A live scene downloads the tree, lantern, both rocks, the wet plain's files, both optional coastal maps, the coast's stone and water, the five sky plates and the ranges' strip.
+  // A live scene downloads the tree, lantern, both rocks, the wet plain's files, both optional coastal maps, the coast's stone and water, the five sky plates, the moon and the ranges' strip.
   // Photographic materials have an explicit aggregate allowance; deferring
   // their requests never removes them from this accounting. The film's full detail, fetched
   // after the opening on high alone, is not the page's own: it has the next test's limit.
@@ -846,6 +847,7 @@ test("the page's own scene fits 7.25 MiB on high and 3.5 MiB on balanced, and ea
         (light) => `coast-rock-${tier}-${light}.webp`,
       ),
       "coast-albedo-512.webp",
+      "moon.webp",
 
       `coast-water-flow${tier === "balanced" ? "-balanced" : ""}.webp`,
       `coast-water-burst${tier === "balanced" ? "-balanced" : ""}.webp`,
@@ -911,16 +913,17 @@ test("the stylesheet is named for its bytes and requests no picture", async () =
   const css = await readFile(path.join(cssDir, cssName), "utf8");
   assert.equal(cssName, `styles.${createHash("sha256").update(css).digest("hex").slice(0, 8)}.css`);
   // The night, its stars, the grain and the cursor are drawn in CSS; only the fonts and the
-  // opening's paper detail (a material, not a picture) load from it.
+  // opening's paper detail (a material, not a picture) load from it, and, where the title card's
+  // star is the moon, the scene's own picture of it.
   const urls = [...css.matchAll(/url\("?([^")]+)"?\)/g)].map(([, url]) => url);
   for (const url of urls) {
     assert.match(
       url,
-      /^(?:data:|\/fonts\/[\w-]+\.[a-f0-9]{8}\.woff2$|\/images\/paper\/paper-detail\.[a-f0-9]{8}\.webp$)/,
+      /^(?:data:|\/fonts\/[\w-]+\.[a-f0-9]{8}\.woff2$|\/images\/paper\/paper-detail\.[a-f0-9]{8}\.webp$|\/images\/materials\/moon\.[a-f0-9]{8}\.webp$)/,
       url.slice(0, 60),
     );
   }
-  const paper = urls.filter((url) => url.startsWith("/images/"));
+  const paper = urls.filter((url) => url.startsWith("/images/paper/"));
   assert.equal(new Set(paper).size, 1, "one image: the paper's detail");
   const [published] = await readdir(path.join(distDir, "images", "paper")).then((names) =>
     names.filter((name) => name.startsWith("paper-detail.")),

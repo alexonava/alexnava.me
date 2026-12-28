@@ -151,6 +151,11 @@
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
 
+# The moon's picture, one for every tier, fingerprinted the same way.
+/images/materials/moon.:hash.webp
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
 # The mountain ranges' strip, one a tier, fingerprinted the same way.
 /images/materials/ranges.:hash.webp
   ! Cache-Control

@@ -552,9 +552,9 @@ vec3 refl=sky*F;
 float over_=smoothstep(.08,.28,E.y)*smoothstep(.1,.24,seaKey.y)*coastStudy;
 float road=smoothstep(110.,420.,L)*coastStudy*(1.-smoothstep(.1,.24,seaKey.y)),ag=sqrt(v*mix(1.,.5,smoothstep(120.,900.,L))*mix(1.,.45,over_)+turn*mix(1.,.14,over_)+.0009+.012*road);
 // (Its own facets, untilted: a sun low before the eye lights the slopes that lean away.)
-vec3 Ns=normalize(vec3(-g.x,1.,-g.y));Ns=normalize(Ns+E*max(.004-dot(Ns,E),0.));vec3 glit=seaGGX(Ns,E,ag,${glsl(f0)});
+vec3 Ns=normalize(vec3(-g.x,1.,-g.y));Ns=normalize(Ns+E*max(.004-dot(Ns,E),0.));vec3 glit=seaGGX(Ns,E,ag,${glsl(f0)},seaRoad);
 // (A far pixel holds many facets: half its light comes from the wide spread of them, so no glint ends in a hard level step.)
-if(road>0.)glit=mix(glit,seaGGX(normalize(Ns+vec3(0.,.06,0.)),E,min(ag*2.1,.6),${glsl(f0)})*1.,.55*road);
+if(road>0.)glit=mix(glit,seaGGX(normalize(Ns+vec3(0.,.06,0.)),E,min(ag*2.1,.6),${glsl(f0)},seaRoad)*1.,.55*road);
 float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=1.+4.6*smoothstep(150.,1200.,L)+30.*road*smoothstep(330.,900.,L);
 // Near the eye each glint stands alone and keeps its gold; only the far road runs to white.
 float gk=mix(.8,mix(1.35,5.,smoothstep(90.,380.,L)),1.-smoothstep(.1,.24,seaKey.y));// Seen from above each keeps its own light and dark: a soft shoulder, never one flat tone.

@@ -109,23 +109,21 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
     },
     // Each frame, and on a cut: the clouds drift, and a plate that shows its sun turns with the
     // star, both as far off as each other. `eye` and `star`: their world positions.
-    followSun(eye, star) {
+    followSun(eye, star, shown = false) {
       const u = skyMaterial?.uniforms;
       if (!u) return;
-      const sun = PLATE_WINDOWS[cloudOwner?.shown]?.sun,
+      const { sun, moon } = PLATE_WINDOWS[cloudOwner?.shown] ?? {},
         drift = cloudDrift(clock);
-      if (sun === undefined) {
-        u.uPlateTurn.value = drift;
-        u.uPlateSun.value.w = 0;
-        return;
-      }
+      u.uPlateTurn.value = drift;
+      u.uPlateSun.value.w = 0;
+      if (sun === undefined && !shown) return;
       const x = star.x - eye.x,
         y = star.y - eye.y,
         z = star.z - eye.z,
         reach = Math.hypot(x, y, z),
         turn = Math.atan2(z, x) - (sun * Math.PI) / 180 + drift;
-      u.uPlateSun.value.set(x / reach, y / reach, z / reach, 1);
-      u.uPlateTurn.value = Math.atan2(Math.sin(turn), Math.cos(turn));
+      u.uPlateSun.value.set(x / reach, y / reach, z / reach, moon && !shown ? 0 : 1);
+      if (sun !== undefined) u.uPlateTurn.value = Math.atan2(Math.sin(turn), Math.cos(turn));
     },
     dispose() {
       if (disposed) return false;

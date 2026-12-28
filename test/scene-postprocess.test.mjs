@@ -1690,7 +1690,7 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   assert.match(sky, /return weight > 1e-4 \? sum \/ weight : own;/);
   assert.match(
     shader,
-    /turnPrev = smoothstep\([0-9.]+, [0-9.]+, uProgress\);\s*if \(foot > 0\.0\) \{\s*prevTexel\.rgb = mix\(prevTexel\.rgb, starSky\(prevUv, uStarPrev\.xy, uStarPrev\.z, aspect, prevTexel\.rgb\), foot \* turnPrev\);/,
+    /turnPrev = smoothstep\([0-9.]+, [0-9.]+, uProgress\);\s*if \(foot > 0\.0\) \{\s*prevTexel\.rgb = mix\(prevTexel\.rgb, starSky\(prevUv, uStarPrev\.xy, uStarPrev\.z, aspect, prevTexel\.rgb\), foot \* turnPrev \* uStarSun\.y\);/,
   );
   assert.match(shader, /w = mix\(w, min\(w, turnPrev\), foot\);/);
   // The incoming star turns as one when the outgoing frame's nearest layer over its disc turns.
@@ -1707,12 +1707,19 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   assert.ok(DISSOLVE_SOFT.disc[0] >= 1 && DISSOLVE_SOFT.disc[1] < DISSOLVE_SOFT.foot[1]);
   assert.ok(
     shader.includes(
-      `smoothstep(${DISSOLVE_SOFT.disc[0]}, ${DISSOLVE_SOFT.disc[1]}, length((vUv - uStar.xy) * aspect) / uStar.z)`,
+      `smoothstep(${DISSOLVE_SOFT.disc[0]}, ${DISSOLVE_SOFT.disc[1]}, away), uStarSun.x)`,
     ),
   );
+  // Of the moon only the lit face turns so, both ways, never a patch of its own blue sky about it.
   assert.match(
     shader,
-    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, uStar\.z \* uPrevScale, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
+    /float moonFace\(vec3 c, float r\) \{\s*return \(1\.0 - smoothstep\(1\.9, 2\.014, r\)\) \* smoothstep\(-0\.17, -0\.07, c\.r - c\.b\);/,
+  );
+  assert.match(shader, /float foot = mix\(moonFace\(texel\.rgb, away\), /);
+  assert.match(shader, /float foot = mix\(moonFace\(prevTexel\.rgb, away\), /);
+  assert.match(
+    shader,
+    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, disc \* uPrevScale, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
   );
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tPrev, prevUv\)\.a\)\)/);
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tDiffuse, vUv\)\.a\)\)/);
@@ -1720,11 +1727,11 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   // and its heat, fringes and kept rect (LENS_FX).
   assert.match(
     shader,
-    /w = smoothstep\(start, start \+ span, uProgress\);\s*vec4 prevTexel = uLayered > 0\.5 \? lensView\(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uFlamePrev, uKeepPrev, guard\) : lensSample\(tPrev, prevUv\);[\s\S]*?texel = mix\(prevTexel, texel, w\);\s*protection = mix\(uTextProtectionFrom, uTextProtection, w\);/,
+    /w = smoothstep\(start, start \+ span, uProgress\);\s*vec4 prevTexel = uLayered > 0\.5 \? lensView\(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uStarSun\.y, uFlamePrev, uKeepPrev, guard\) : lensSample\(tPrev, prevUv\);[\s\S]*?texel = mix\(prevTexel, texel, w\);\s*protection = mix\(uTextProtectionFrom, uTextProtection, w\);/,
   );
   assert.match(
     shader,
-    /vec4 texel = uLayered > 0\.5 \? lensView\(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uFlame, uKeep, guard\) : lensSample\(tDiffuse, vUv\);/,
+    /vec4 texel = uLayered > 0\.5 \? lensView\(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uStarSun\.x, uFlame, uKeep, guard\) : lensSample\(tDiffuse, vUv\);/,
   );
   assert.match(
     shader,
@@ -1816,7 +1823,7 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
     shader,
     /if \(uLens\.x > 0\.0 && open > 0\.0\) q \+= lensHeat\(v, flame\) \* \(uLens\.x \* open\);/,
   );
-  assert.match(shader, /vec2 s = lensFringe\(v, star\) \* \(uLens\.y \* open\);/);
+  assert.match(shader, /vec2 s = lensFringe\(v, star, sun\) \* \(uLens\.y \* open\);/);
   // The heat is the flame's alone.
   const heat = shader.slice(shader.indexOf("vec2 lensHeat("), shader.indexOf("vec2 lensFringe("));
   assert.doesNotMatch(heat, /vec4 star|\bstar\.[xyzw]/);
@@ -1916,20 +1923,15 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   pipeline.dispose();
 });
 
-test("the star through the lens: the aureole past the star's own and soft ghosts, no rays, easing in with the star", () => {
+test("the sun through the lens: the aureole past the sun's own, no ghosts, no rays; none for the moon", () => {
   const { flare } = LENS_FX;
   const num = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
-  assert.ok(Object.isFrozen(flare) && Object.isFrozen(flare.ghosts));
+  assert.ok(Object.isFrozen(flare));
   // No rays or lines out of the star: "just a tight ball of brightness" (the owner's ask of
   // 2026-10-25).
   assert.equal("burst" in flare || "streak" in flare, false);
-  // A few soft ghosts, spread along the line through the frame's centre so they never bunch.
-  assert.ok(flare.ghosts.length >= 2 && flare.ghosts.length <= 5);
-  // They stand in the open sky alone: over bark, stone and dark water they read as spots.
-  assert.deepEqual(flare.ghostShots, ["The watch"]);
-  const along = flare.ghosts.map(([t]) => t).sort((a, b) => a - b);
-  along.slice(1).forEach((t, i) => assert.ok(t - along[i] >= 0.3, `ghosts at ${along[i]}, ${t}`));
-  for (const [, size, , , , strength] of flare.ghosts) assert.ok(size <= 0.1 && strength <= 0.15);
+  // No ghosts: the sky they stood in is the moon's, which causes none (2026-12-27).
+  assert.equal("ghosts" in flare, false);
   const { pipeline } = createRecordedPipeline({ tier: "high", postprocessGrading: true });
   const shader = pipeline.passes.vignetteGrain.material.fragmentShader;
   const at = shader.indexOf("vec3 lensFlare("),
@@ -1948,13 +1950,10 @@ test("the star through the lens: the aureole past the star's own and soft ghosts
   assert.ok(shader.indexOf("vec3 solarAureole(") < at);
   // Nothing in it runs by angle about the star: no spikes or streak.
   assert.doesNotMatch(body, /atan\(|spike/);
-  // Each ghost stands on the line from the star through the frame's centre.
-  for (const [t] of flare.ghosts)
-    assert.ok(body.includes(`g = star.xy + (0.5 - star.xy) * ${num(t)};`), `ghost at ${t}`);
   // Each frame's flare goes with its own star's turn in the dissolve.
   assert.match(
     shader,
-    /if \(uProgress < 1\.0\) flare = lensFlare\(prevUv, uStarPrev, uGhosts\.y\) \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
+    /if \(uProgress < 1\.0\) flare = lensFlare\(prevUv, uStarPrev\) \* uStarSun\.y \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
   );
   pipeline.dispose();
 });

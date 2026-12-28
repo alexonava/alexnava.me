@@ -70,7 +70,7 @@ export function frozenLight() {
         direction: at,
         azimuth: (Math.atan2(at[2], at[0]) * 180) / Math.PI,
         height: (Math.asin(at[1]) * 180) / Math.PI,
-        color: shot.sun?.color ?? (shot.sun ? SUN_KEY.color : FILM_LIGHT.moon),
+        color: shot.sun?.color ?? (shot.sun?.at ? SUN_KEY.color : FILM_LIGHT.moon),
         strength: Object.fromEntries(
           Object.entries(tiers).map(([tier, l]) => [
             tier,

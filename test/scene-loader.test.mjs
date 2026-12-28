@@ -1,3 +1,4 @@
+import { MOON_LOOK } from "../src/scene/solar-body.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
@@ -858,6 +859,29 @@ test("an unknown, off-frame or malformed star shows nothing, and a late report c
   assert.equal(bare.state().status, "loading");
 });
 
+test("The watch's opening light is the moon: its own picture at its own size, no glow about it", async () => {
+  const styles = await readFile(new URL("../styles.css", import.meta.url), "utf8");
+  const h = createHarness({ search: "" });
+  h.sceneLoader.begin({ tier: "high" });
+  h.sceneLoader.star({ ...STAR, kind: "moon" });
+  h.frame();
+  assert.equal(h.star.hidden, false);
+  assert.ok(h.star.classList.contains("is-moon"));
+  assert.deepEqual(h.state().star, { ...STAR, kind: "moon" });
+  const disc = cssRule(styles, ".scene-star.is-moon > .scene-star__disc");
+  assert.match(disc, /url\("\/images\/materials\/moon\.webp"\)/);
+  // Its dark side is the card itself: the picture's light is its cover too.
+  assert.match(
+    styles,
+    /@supports \(mask-mode: luminance\) \{\s*\.scene-star\.is-moon > \.scene-star__disc \{[^}]*mask: url\("\/images\/materials\/moon\.webp"\)[^;]*luminance;/,
+  );
+  // Its box is the picture's, the disc's radius being MOON_LOOK.map of its width, and MOON_LOOK.size of the light's.
+  assert.match(disc, new RegExp(`width: ${((50 * MOON_LOOK.size) / MOON_LOOK.map).toFixed(2)}px;`));
+  h.sceneLoader.star({ ...STAR });
+  h.frame();
+  assert.equal(h.star.classList.contains("is-moon"), false);
+});
+
 test("a lantern opening's light is the lantern as the film's lens sees it: the report's kind, its class and the stylesheet's glare", async () => {
   const styles = await readFile(new URL("../styles.css", import.meta.url), "utf8");
   // Lantern study, which an address or a script selects: the line waits for the tree too.
@@ -870,7 +894,7 @@ test("a lantern opening's light is the lantern as the film's lens sees it: the r
   assert.ok(h.star.classList.contains("is-lantern"));
   assert.deepEqual(h.state().star, { ...STAR, kind: "lantern" });
   // A report without a kind, or with one the line does not know, is the star's.
-  for (const report of [{ ...STAR }, { ...STAR, kind: "moon" }]) {
+  for (const report of [{ ...STAR }, { ...STAR, kind: "comet" }]) {
     h.sceneLoader.star(report);
     h.frame();
     assert.equal(h.star.classList.contains("is-lantern"), false, JSON.stringify(report));

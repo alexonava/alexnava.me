@@ -299,6 +299,7 @@ test("static headers separate immutable fingerprints from revalidated stable ass
     "/images/materials/coast-water-:part.:hash.webp",
     "/images/materials/coast-water-:shape.:hash.bin",
     "/images/materials/cloud-:plate.:hash.webp",
+    "/images/materials/moon.:hash.webp",
     "/images/film/:name.:hash.bin",
     "/images/film/:name.:hash.webp",
   ]) {
@@ -420,8 +421,8 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
   const film = (await readdir(path.join(images, "film"))).length;
   assert.equal(
     fingerprintable - film,
-    72,
-    "8 models, 7 slate maps, optional soil roughness, the plain's 12 pictures and 3 shape files, 2 optional coast maps, 10 files of the coast's stone, 15 of its water, 10 sky plates, 2 range strips and 2 paper maps beside the film's files",
+    73,
+    "8 models, 7 slate maps, optional soil roughness, the plain's 12 pictures and 3 shape files, 2 optional coast maps, 10 files of the coast's stone, 15 of its water, 10 sky plates, the moon, 2 range strips and 2 paper maps beside the film's files",
   );
 });
 

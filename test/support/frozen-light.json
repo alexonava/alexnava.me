@@ -226,9 +226,9 @@
     },
     "Root and lantern": {
       "sun": {
-        "direction": [0.69903, 0.085, 0.71003],
-        "azimuth": 45.4473,
-        "height": 4.87621,
+        "direction": [0.52091, 0.06011, 0.85149],
+        "azimuth": 58.54318,
+        "height": 3.44586,
         "color": [1, 0.76, 0.48],
         "strength": {
           "high": 29.315,

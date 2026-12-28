@@ -95,7 +95,9 @@ export const PLAIN_SHOTS = Object.freeze({
     mirror: 2.6,
     gloss: Object.freeze([0.52, 0.018, 0.1]),
     flame: 1.3,
-    wet: Object.freeze([0, 0.007, 0.035, 0.6]),
+    wet: Object.freeze([0, 0.007, 0.42, 0.6]),
+    // The shown sun's soft light on the wet sand beside the trunk: toward it, its spread and its limit.
+    glow: Object.freeze([0.469, 0.06, 0.883, 0.2, 2.5]),
     zenith: Object.freeze([0.66, 0.65, 0.72, 0]),
     grit: 0.8,
     plane: Object.freeze({
@@ -143,6 +145,8 @@ export function readyPlainTexture(texture, name, anisotropy = 4) {
   texture.needsUpdate = true;
   return texture;
 }
+// The sun's glint on the wet sand holds under this share of the shot's highlight limit.
+const GLOW_LIMIT = 0.4;
 export const plainUniforms = () => ({
   plainBroad: { value: null },
   plainNear: { value: null },
@@ -162,6 +166,10 @@ export const plainUniforms = () => ({
   plainGloss: { value: new Vector4(...SHARED.gloss, 1) },
   // the water's wavelets, in units: x everywhere, y about the roots and the lantern; z the sun's glint on it, w the flame's
   plainWet: { value: new Vector4(...SHARED.wet) },
+  // the sun's glint where a shot shows its sun elsewhere than its light comes from (`glow`): toward it, w its
+  // spread; 0 takes the light's own. Then its limit, a share of the shot's highlight limit
+  plainGlow: { value: new Vector4(0, 1, 0, 0) },
+  plainGlowLimit: { value: GLOW_LIMIT },
   // the mirrored sky's tint well over the horizon, and the share of the lantern's own picture in the water
   plainZenith: { value: new Vector4(...SHARED.zenith) },
   // the coarse grain and small stones close to the lens
@@ -179,6 +187,9 @@ export function setPlainShot(uniforms, name) {
   uniforms.plainSkyTint.value.set(...shot.sky);
   uniforms.plainGloss.value.set(...shot.gloss, shot.film ?? 1);
   uniforms.plainWet.value.set(...(shot.wet ?? SHARED.wet));
+  const [x, y, z, spread, limit] = shot.glow ?? [0, 1, 0, 0, GLOW_LIMIT];
+  uniforms.plainGlow.value.set(x, y, z, spread);
+  uniforms.plainGlowLimit.value = limit;
   uniforms.plainZenith.value.set(...(shot.zenith ?? SHARED.zenith));
   uniforms.plainGrit.value = shot.grit ?? 0;
   if (!plane) return;
@@ -202,7 +213,8 @@ uniform sampler2D plainBroad, plainNear, plainTile, plainLightBroad, plainLightN
 uniform vec4 plainGloss, plainWet, plainZenith, plainShare, plainPlane, plainWindow, plainSheet;
 uniform vec3 plainSkyTint;
 uniform vec2 plainState;
-uniform float plainRise, plainGrit;
+uniform vec4 plainGlow;
+uniform float plainRise, plainGrit, plainGlowLimit;
 uniform vec4 plainFoot;
 // Where the coarse sand begins, and how much more of the last water has drained from it: the lite path sees it from higher up.
 #ifdef SLATE_LITE
@@ -365,7 +377,7 @@ if(plainW>0.){
     float plAl=clamp(.04+.4*plPx,.04,.34);
     vec3 plG2=plainNormal(1.1*(plWv+mix(PLAIN_FILM_RIPPLE,PLAIN_FILM_SLOPE,plain.lies)*plRip+plGr));
     // The sun's is held under the shot's highlight limit, in its own gold: a pool that faces it would be one white hole.
-    vec3 plSg=plSun*plainWet.z*plainGlint(plW,plV,babelKeyDir,max(plAl,.11));plSg*=vec3(1.,.8,.55)/(1.+dot(plSg,vec3(.2126,.7152,.0722))/(.4*babelLimit.x));
+    vec3 plSg=plSun*plainWet.z*plainGlint(plW,plV,plainGlow.w>0.?normalize(plainGlow.xyz):babelKeyDir,max(plAl,plainGlow.w>0.?plainGlow.w:.11));plSg*=vec3(1.,.8,.55)/(1.+dot(plSg,vec3(.2126,.7152,.0722))/(plainGlowLimit*babelLimit.x));
     plM+=(plSg+PLAIN_FLAME*(plainWet.w*(1.+plTall)*smoothstep(.6,2.,length(plLd.xz))/plL2)*plainGlint(plG2,plV,plLd/sqrt(plL2),max(plAl,.13)))*(1.-slateBehind);
     plC=plC*(1.-plF*plCover)+plM*plF*plCover*plFlash*mix(1.,.6,slateBehind);
   }

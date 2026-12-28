@@ -24,7 +24,7 @@ import {
   TEXT_NEAR,
 } from "./film-light.js";
 import { SKY_CODE, SKY_MARK, SKY_SHARE_GLSL } from "./depth-layers.js";
-import { SOLAR_AUREOLE_GLSL, SOLAR_LOOK } from "./solar-body.js";
+import { MOON_LOOK, SOLAR_AUREOLE_GLSL, SOLAR_LOOK } from "./solar-body.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -346,8 +346,11 @@ export const DISSOLVE_BRUSH = Object.freeze({
 // ray) while the incoming shot comes in under it; nothing of the incoming shot shows early through it. The incoming star
 // turns as one when the outgoing frame's nearest layer over its disc turns, whole by `arrive` of
 // that turn, so it lights the frame it enters and never hangs there as a flat grey disc. Only the disc does
-// (`disc` [whole within, none by], in radii): its glow comes with the sky about it, or it would
-// stand on the old sky as a ring. `on`: 0 keeps the hard mask.
+// (`disc` [whole within, none by]): its glow comes with the sky about it, or it would
+// stand on the old sky as a ring. The moon has no glow, so of its round (`moon` [whole within, none
+// by], in its own radii) only the lit face turns so, told from its blue sky by red less blue
+// (`face` [sky, moon]), or a patch of its own sky would stand about it on the other frame; going,
+// it fades straight into the frame that comes. `on`: 0 keeps the hard mask.
 export const DISSOLVE_SOFT = Object.freeze({
   on: 1,
   radius: 0.03,
@@ -357,6 +360,8 @@ export const DISSOLVE_SOFT = Object.freeze({
   ring: 3.3,
   arrive: 0.6,
   disc: Object.freeze([1.1, 2.2]),
+  moon: Object.freeze([1, 1.06]),
+  face: Object.freeze([-0.17, -0.07]),
   leave: Object.freeze([0.2, 0.9]),
 });
 
@@ -416,29 +421,16 @@ export const LENS_FX = Object.freeze({
   // square of the distance from the frame's centre to `edge` CSS px apart at a
   // 1600x900 frame's corners (scaled with the frame's diagonal), and `star` px
   // apart across the star's edge: a film lens (the owner's ask of
-  // 2026-10-13, "more lens artifacts"), stronger about the star.
+  // 2026-10-13, "more lens artifacts"), stronger about the sun. The moon has none: a thin
+  // coloured line round so crisp an edge reads as a fault, not as a lens (2026-12-27).
   aberration: Object.freeze({ on: 1, edge: 1.2, star: 1 }),
-  // The star through the lens (the owner's pick of 2026-10-25, "As a camera sees it", with the
-  // ghosts of "the lens flare that's in C", the brightest of the three tried, at twice their
-  // strength, "make the lens glare a bit stronger", and no rays: "just a tight ball of
-  // brightness"), only while the star is in frame: the aureole's far part, past where the star
-  // draws it (solar-body.js SOLAR_LOOK, from its `near` on); and
-  // ghosts along the line from the star through the frame's centre, shaped as the aperture (six
-  // blades turned `angle` radians) and a little brighter at the rim: [t along it (1 at the
-  // centre), radius in frame heights, r, g, b, strength]. Its light adds as light does to film,
-  // never past white. The ghosts stand in the open sky alone (`ghostShots`): over bark, stone and
-  // dark water they read as stains (the ruling of 2026-12-24), so there only the glow is left.
-  flare: Object.freeze({
-    on: 1,
-    ghostShots: Object.freeze(["The watch"]),
-    angle: 0.3,
-    ghosts: Object.freeze([
-      Object.freeze([0.4, 0.03, 1, 0.72, 0.42, 0.14]),
-      Object.freeze([0.8, 0.05, 0.5, 0.85, 1, 0.08]),
-      Object.freeze([1.45, 0.022, 0.7, 1, 0.7, 0.12]),
-      Object.freeze([2.2, 0.09, 0.85, 0.55, 1, 0.06]),
-    ]),
-  }),
+  // The sun through the lens (the owner's pick of 2026-10-25, "As a camera sees it", "just a tight
+  // ball of brightness", no rays), only while a shot's own sun is in frame: the aureole's far part,
+  // past where the sun draws it (solar-body.js SOLAR_LOOK, from its `near` on). Its light adds as
+  // light does to film, never past white. The moon causes none: too dim beside the evening sky for
+  // the lens to scatter (2026-12-27; the ghosts The watch showed under its sun went with that sun,
+  // and over bark, stone and dark water they read as stains, the ruling of 2026-12-24).
+  flare: Object.freeze({ on: 1 }),
   // None of it reaches the text: it eases out over `text[0]` of the screen's
   // smaller side about the name and intro, and `text[1]` about Contact.
   text: Object.freeze([0.1, 0.05]),
@@ -470,11 +462,10 @@ const BARS_COLOR = new Color(0.012, 0.014, 0.022);
 
 const lensNumber = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
 const lensVec3 = (values) => `vec3(${values.map(lensNumber).join(", ")})`;
+// The fringes come in over this span about the moon, in the star's radii.
+const LENS_MOON = [0.1, 1.5].map((past) => Number((MOON_LOOK.size + past).toFixed(3)));
 const LENS_FLAME = LENS_FX.heat.flame,
   LENS_FLARE = LENS_FX.flare;
-// The aperture's turn: its blades' (the ghosts' shape).
-const lensTurn = (x, y) =>
-  `vec2(${lensNumber(Math.cos(LENS_FLARE.angle))} * ${x} + ${lensNumber(Math.sin(LENS_FLARE.angle))} * ${y}, ${lensNumber(Math.cos(LENS_FLARE.angle))} * ${y} - ${lensNumber(Math.sin(LENS_FLARE.angle))} * ${x})`;
 const LENS_GLSL = `
 uniform vec4 uStar;
 uniform vec4 uStarPrev;
@@ -483,7 +474,7 @@ uniform vec4 uFlamePrev;
 uniform vec4 uKeep;
 uniform vec4 uKeepPrev;
 uniform vec4 uLens;
-uniform vec2 uGhosts;
+uniform vec2 uStarSun;
 uniform float uLensTime;
 uniform vec4 slateText;
 uniform float uTextNear;
@@ -538,7 +529,7 @@ vec2 lensHeat(vec2 v, vec4 flame) {
 }
 // The aberration's shift at v in UV (red reads it outward, blue inward): half
 // the fringe, from the frame's centre and across the star's edge.
-vec2 lensFringe(vec2 v, vec4 star) {
+vec2 lensFringe(vec2 v, vec4 star, float sun) {
   vec2 aspect = lensAspect(), c = (v - 0.5) * aspect;
   float corner = 0.25 * (aspect.x * aspect.x + 1.0);
   float frame = length(1.0 / uCssTexel) / 1835.76;
@@ -546,21 +537,22 @@ vec2 lensFringe(vec2 v, vec4 star) {
   if (star.w > 0.0) {
     vec2 d = (v - star.xy) * aspect / star.z;
     float r = length(d);
-    px += d / max(r, 1e-4) * (${lensNumber(LENS_FX.aberration.star * 0.5)} * star.w * smoothstep(0.95, 1.25, r) * (1.0 - smoothstep(1.7, 2.6, r)));
+    px += d / max(r, 1e-4) * (${lensNumber(LENS_FX.aberration.star * 0.5)} * star.w * sun * smoothstep(0.95, 1.25, r) * (1.0 - smoothstep(1.7, 2.6, r)));
+    px *= mix(smoothstep(${LENS_MOON.map(lensNumber).join(", ")}, r), 1.0, sun);
   }
   return px * uCssTexel;
 }
 // The scene through the lens at uv (screen position v): the heat's drift, the
 // shot's focus, then the aberration's fringes, all eased off behind the text
 // and the kept banks.
-vec4 lensView(sampler2D map, vec2 uv, vec2 v, float blur, float nearCap, vec3 ground, vec4 star, vec4 flame, vec4 keep, float guard) {
+vec4 lensView(sampler2D map, vec2 uv, vec2 v, float blur, float nearCap, vec3 ground, vec4 star, float sun, vec4 flame, vec4 keep, float guard) {
   // No early return: the focus's taps stay in uniform control flow.
   float open = (1.0 - guard) * (1.0 - lensKeep(keep, v, 0.0));
   vec2 q = uv;
   if (uLens.x > 0.0 && open > 0.0) q += lensHeat(v, flame) * (uLens.x * open);
   vec4 texel = lensBlur(map, q, blur, nearCap, ground);
   if (uLens.y > 0.0) {
-    vec2 s = lensFringe(v, star) * (uLens.y * open);
+    vec2 s = lensFringe(v, star, sun) * (uLens.y * open);
     vec4 centre = blur > 0.0 ? lensSample(map, q) : texel;
     // Blurred sky and ranges keep their focus: only sharp layers fringe there.
     float sharp = blur > 0.0 ? step(0.5, centre.a) : 1.0;
@@ -573,27 +565,14 @@ ${
   LENS_FLARE.on
     ? `${SOLAR_AUREOLE_GLSL}
 // The star through the lens at v (LENS_FX.flare), easing in over the frame's edge with it: the
-// aureole past the star's own and the ghosts.
-vec3 lensFlare(vec2 v, vec4 star, float ghosts) {
+// aureole past the star's own.
+vec3 lensFlare(vec2 v, vec4 star) {
   vec2 aspect = lensAspect();
   float inside = min(min(star.x, 1.0 - star.x) * aspect.x, min(star.y - uBars, 1.0 - uBars - star.y));
   float shown = star.w * smoothstep(-star.z, 2.0 * star.z, inside);
   if (shown <= 0.0) return vec3(0.0);
   float r = length((v - star.xy) * aspect) / star.z, h = max(r - 1.0, 0.0);
   vec3 c = solarAureole(h) * smoothstep(${lensNumber(SOLAR_LOOK.near[0])}, ${lensNumber(SOLAR_LOOK.near[1])}, r);
-  // The ghosts: the aperture's shape, a little brighter at its rim.
-  if (ghosts > 0.0) {
-  vec2 g, e;
-${LENS_FLARE.ghosts
-  .map(
-    ([t, size, red, green, blue, strength]) => `  g = star.xy + (0.5 - star.xy) * ${lensNumber(t)};
-  e = (v - g) * aspect / ${lensNumber(size)};
-  e = ${lensTurn("e.x", "e.y")};
-  e.x = max(abs(e.x), max(abs(0.5 * e.x + 0.866 * e.y), abs(0.5 * e.x - 0.866 * e.y)));
-  c += ${lensVec3([red, green, blue])} * (${lensNumber(strength)} * (1.0 - smoothstep(0.75, 1.0, e.x)) * (0.55 + 0.45 * smoothstep(0.35, 0.95, e.x)));`,
-  )
-  .join("\n")}
-  }
   return c * shown;
 }
 `
@@ -643,8 +622,9 @@ const VIGNETTE_GRAIN_SHADER = {
     // and the kept rect, for the live frame and the kept one.
     uStar: { value: new Vector4(0, 0, 0, 0) },
     uStarPrev: { value: new Vector4(0, 0, 0, 0) },
-    // Whether each frame's shot shows the star's ghosts (LENS_FX.flare.ghostShots): live, kept.
-    uGhosts: { value: new Vector2(0, 0) },
+    // Whether each frame's star is a sun, which flares and fringes in the lens, where the moon
+    // does neither: live, kept.
+    uStarSun: { value: new Vector2(0, 0) },
     uFlame: { value: new Vector4(0, 0, 0, 0) },
     uFlamePrev: { value: new Vector4(0, 0, 0, 0) },
     uKeep: { value: new Vector4(2, 2, -1, -1) },
@@ -809,6 +789,10 @@ float starTurn(sampler2D other, vec2 c, float r, vec2 aspect) {
   float start = 3.0 * uStagger.x * clamp(code, 0.0, 1.0);
   return smoothstep(start, start + uStagger.y, uProgress);
 }
+// How much of a frame's colour c, r of the light's radii from the moon, is its lit face (DISSOLVE_SOFT.moon).
+float moonFace(vec3 c, float r) {
+  return (1.0 - smoothstep(${DISSOLVE_SOFT.moon.map((edge) => lensNumber(Number((edge * MOON_LOOK.size).toFixed(3)))).join(", ")}, r)) * smoothstep(${DISSOLVE_SOFT.face.map(lensNumber).join(", ")}, c.r - c.b);
+}
 // The outgoing frame's own sky about its star (centre c, radius r, in its UV), for the
 // place at uv: eight taps on a ring (DISSOLVE_SOFT.ring radii out), each weighted by how near it lies
 // to the place's own ray from the centre (evenly at the centre), and only those that read
@@ -835,7 +819,7 @@ vec3 starSky(vec2 uv, vec2 c, float r, vec2 aspect, vec3 own) {
   }
 void main() {
   float guard = uLayered > 0.5 ? max(lensBehind(slateText, vUv, ${lensNumber(LENS_FX.text[0])}), lensBehind(slateAbout, vUv, ${lensNumber(LENS_FX.text[1])})) : 0.0;
-  vec4 texel = uLayered > 0.5 ? lensView(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uFlame, uKeep, guard) : lensSample(tDiffuse, vUv);
+  vec4 texel = uLayered > 0.5 ? lensView(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uStarSun.x, uFlame, uKeep, guard) : lensSample(tDiffuse, vUv);
   // The kept frame pushes in about its origin: here it shows its own pixel prevUv,
   // so its lens (heat, fringes and kept rect) is placed in its own UV and
   // stays on its own star and flame.
@@ -863,7 +847,7 @@ void main() {
       }
     }
     w = smoothstep(start, start + span, uProgress);
-    vec4 prevTexel = uLayered > 0.5 ? lensView(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uFlamePrev, uKeepPrev, guard) : lensSample(tPrev, prevUv);${
+    vec4 prevTexel = uLayered > 0.5 ? lensView(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uStarSun.y, uFlamePrev, uKeepPrev, guard) : lensSample(tPrev, prevUv);${
       DISSOLVE_SOFT.on
         ? /* glsl */ `
     // The incoming subject washes in on one long weight, its gaps with it (DISSOLVE_SOFT.wash).
@@ -879,16 +863,19 @@ void main() {
       // its disc turns (starTurn), so it never shows through that layer early.
       vec2 aspect = lensAspect();
       if (uStarPrev.w > 0.0) {
-        float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.foot[0])}, ${lensNumber(DISSOLVE_SOFT.foot[1])}, length((prevUv - uStarPrev.xy) * aspect) / uStarPrev.z)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tPrev, prevUv).a));
+        float away = length((prevUv - uStarPrev.xy) * aspect) / uStarPrev.z;
+        float foot = mix(moonFace(prevTexel.rgb, away), 1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.foot[0])}, ${lensNumber(DISSOLVE_SOFT.foot[1])}, away), uStarSun.y) * (1.0 - smoothstep(0.25, 0.3, lensSample(tPrev, prevUv).a));
         turnPrev = smoothstep(${lensNumber(DISSOLVE_SOFT.leave[0])}, ${lensNumber(DISSOLVE_SOFT.leave[1])}, uProgress);
         if (foot > 0.0) {
-          prevTexel.rgb = mix(prevTexel.rgb, starSky(prevUv, uStarPrev.xy, uStarPrev.z, aspect, prevTexel.rgb), foot * turnPrev);
+          prevTexel.rgb = mix(prevTexel.rgb, starSky(prevUv, uStarPrev.xy, uStarPrev.z, aspect, prevTexel.rgb), foot * turnPrev * uStarSun.y);
           w = mix(w, min(w, turnPrev), foot);
         }
       }
       if (uStar.w > 0.0) {
-        float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.disc[0])}, ${lensNumber(DISSOLVE_SOFT.disc[1])}, length((vUv - uStar.xy) * aspect) / uStar.z)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tDiffuse, vUv).a));
-        turnNow = smoothstep(0.0, ${lensNumber(DISSOLVE_SOFT.arrive)}, starTurn(tPrev, uPrevOrigin + (uStar.xy - uPrevOrigin) * uPrevScale, uStar.z * uPrevScale, aspect));
+        float disc = uStar.z * mix(${lensNumber(MOON_LOOK.size)}, 1.0, uStarSun.x);
+        float away = length((vUv - uStar.xy) * aspect) / uStar.z;
+        float foot = mix(moonFace(texel.rgb, away), 1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.disc[0])}, ${lensNumber(DISSOLVE_SOFT.disc[1])}, away), uStarSun.x) * (1.0 - smoothstep(0.25, 0.3, lensSample(tDiffuse, vUv).a));
+        turnNow = smoothstep(0.0, ${lensNumber(DISSOLVE_SOFT.arrive)}, starTurn(tPrev, uPrevOrigin + (uStar.xy - uPrevOrigin) * uPrevScale, disc * uPrevScale, aspect));
         w = mix(w, turnNow, foot);
       }
     }`
@@ -902,8 +889,8 @@ void main() {
       ? `
   // The star through the lens, going with each frame's own star's turn (starTurn), off the text.
   if (uLayered > 0.5 && uLens.z > 0.0) {
-    vec3 flare = lensFlare(vUv, uStar, uGhosts.x);
-    if (uProgress < 1.0) flare = lensFlare(prevUv, uStarPrev, uGhosts.y) * (1.0 - turnPrev) + flare * turnNow;
+    vec3 flare = lensFlare(vUv, uStar) * uStarSun.x;
+    if (uProgress < 1.0) flare = lensFlare(prevUv, uStarPrev) * uStarSun.y * (1.0 - turnPrev) + flare * turnNow;
     color = 1.0 - (1.0 - color) * exp(-flare * (1.0 - guard));
   }`
       : ""
@@ -1270,7 +1257,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       finalUniforms.uCodeTexel.value.set(1 / width, 1 / height);
       // The kept frame keeps its lens: the outgoing star, flame and kept rect.
       finalUniforms.uStarPrev.value.copy(finalUniforms.uStar.value);
-      finalUniforms.uGhosts.value.y = finalUniforms.uGhosts.value.x;
+      finalUniforms.uStarSun.value.y = finalUniforms.uStarSun.value.x;
       finalUniforms.uFlamePrev.value.copy(finalUniforms.uFlame.value);
       finalUniforms.uKeepPrev.value.copy(finalUniforms.uKeep.value);
       protectionFrom = finalUniforms.uTextProtection.value;
@@ -1638,9 +1625,9 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     // The lens's sources this frame (lensSource()): the star and the flame as
     // [x, y, size, on], or null for none, and the rect it keeps whole as the
     // frame's [x0, y0, x1, y1] from its top-left corner (LENS_FX.keep), or null; and whether
-    // the star shows its ghosts.
-    setLensSources({ star = null, flame = null, keep = null, ghosts = false } = {}) {
-      finalUniforms.uGhosts.value.x = ghosts ? 1 : 0;
+    // the star is a sun.
+    setLensSources({ star = null, flame = null, keep = null, sun = false } = {}) {
+      finalUniforms.uStarSun.value.x = sun ? 1 : 0;
       const source = (uniform, value) =>
         value
           ? uniform.value.set(value[0], value[1], value[2], value[3])

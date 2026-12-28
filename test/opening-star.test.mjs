@@ -283,7 +283,7 @@ test("the scene stages The watch on its outline and reports the opening fit's st
   // shot that looks at the lantern, its flame (below).
   assert.match(
     index,
-    /if \(shot && !canvasShown\) \{ openingCameraStar = true; if \(flame\) reportLoaderStar\(lensSource\(camera, treeArchitecture\.light\.getWorldPosition\(lensPoint\), LANTERN_GLOW, openingFlameSource\), "lantern"\); else reportLoaderStar\(star\); \}/,
+    /if \(shot && !canvasShown\) \{ openingCameraStar = true; if \(flame\) reportLoaderStar\(lensSource\(camera, treeArchitecture\.light\.getWorldPosition\(lensPoint\), LANTERN_GLOW, openingFlameSource\), "lantern"\); else reportLoaderStar\(star, shot\.name === "The watch" \? "moon" : null\); \}/,
   );
   assert.match(
     index,

@@ -56,6 +56,8 @@ const PAPER = Object.freeze({
   sky: [0.01, 0.01, 0.016],
   star: [1, 0.88, 0.66],
   starGain: 7,
+  moonLight: [1, 0.95, 0.86],
+  moonGain: 4,
   lantern: [1, 0.5, 0.2],
   lanternGain: 4.5,
   thin: 0.5,
@@ -325,7 +327,7 @@ void main() {
     float scatter = exp(-length(s.xy) / uHalo.x) * 0.1;
     back += uStarLight * (falloff + scatter);
     // The film's halation about the bright heart, red-orange and wide, as the scene's.
-    color += uStarLight * ${PAPER.thin.toFixed(2)} * 0.07 * exp(-length(s.xy) / uHalo.y)
+    color += uStar.w * uStarLight * ${PAPER.thin.toFixed(2)} * 0.07 * exp(-length(s.xy) / uHalo.y)
       * vec3(1.0, 0.32, 0.12);
   }
   back += uGap * lip * vec3(0.55, 0.56, 0.75);
@@ -648,7 +650,9 @@ export async function createPaperDoors(
       // measure; the glow scattered in the sheet and the film's halation follow the frame.
       const frameSize = Math.sqrt(width * tall);
       const depth = Math.min(Math.max(2.2 * star.radius, 0.035 * frameSize), 0.06 * frameSize);
-      gl.uniform4f(uniforms.uStar, star.x, star.y, depth, 1);
+      // The moon is too dim to flare red in the film (w: the halation's share).
+      const moon = star.kind === "moon";
+      gl.uniform4f(uniforms.uStar, star.x, star.y, depth, moon ? 0.15 : 1);
       const flame = star.kind === "lantern" ? candle(performance.now() / 1000) : 1;
       gl.uniform2f(
         uniforms.uHalo,
@@ -658,8 +662,11 @@ export async function createPaperDoors(
       // Ember to star: deep and dim at first, warm white and full at the reveal; a lantern's to its
       // glass's amber, flickering as a candle does.
       const lantern = star.kind === "lantern",
-        tint = lantern ? PAPER.lantern : PAPER.star,
-        heat = warm * warm * (lantern ? PAPER.lanternGain * flame : PAPER.starGain);
+        tint = lantern ? PAPER.lantern : moon ? PAPER.moonLight : PAPER.star,
+        heat =
+          warm *
+          warm *
+          (lantern ? PAPER.lanternGain * flame : moon ? PAPER.moonGain : PAPER.starGain);
       gl.uniform3f(
         uniforms.uStarLight,
         tint[0] * heat,
