@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { Vector3 } from "three";
 
 import {
   COAST_STONE,
@@ -64,6 +65,54 @@ test("each tier's stone keeps its triangle and byte budget and stands in the sea
     const normal = geometry.attributes.normal.array;
     for (let i = 0; i < normal.length; i += 3)
       assert.ok(Math.abs(Math.hypot(normal[i], normal[i + 1], normal[i + 2]) - 1) < 1e-3);
+    geometry.dispose();
+  }
+});
+
+// The sum written out the plain way: a place is its three numbers, as text.
+function plainNormals({ position, uv, index }) {
+  const normal = new Float32Array(position.length),
+    places = new Map(),
+    first = Array.from({ length: uv.length / 2 }, (_, i) => {
+      const key = position.subarray(i * 3, i * 3 + 3).join();
+      if (!places.has(key)) places.set(key, i);
+      return places.get(key);
+    });
+  for (let t = 0; t < index.length; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) =>
+        position.subarray(index[t + k] * 3, index[t + k] * 3 + 3),
+      ),
+      [u, v] = [b, c].map((point) => [0, 1, 2].map((axis) => point[axis] - a[axis])),
+      n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    for (let k = 0; k < 3; k++)
+      for (let axis = 0; axis < 3; axis++) normal[first[index[t + k]] * 3 + axis] += n[axis];
+  }
+  return Array.from(first, (i) => new Vector3().fromArray(normal, i * 3).normalize());
+}
+
+test("points share a normal where all three of their numbers are the same, and nowhere else", async () => {
+  const shipped = await unpackCoastRock(arrayBuffer(await readFile(asset("balanced.bin")))),
+    // A roof over a floor: each corner stands over another at the same x and z. The floor's first
+    // corner is there twice, once with its zeros below nought.
+    roof = {
+      position: new Float32Array(
+        [
+          [0, 0, 0, 1, 0, 0, 0, 0, 1],
+          [0, 2, 0, 0, 2, 1, 1, 3, 0],
+          [-0, -0, -0, 0, 0, 1, -1, 1, 0],
+        ].flat(),
+      ),
+      uv: new Uint16Array(18),
+      index: new Uint16Array([0, 1, 2, 3, 4, 5, 6, 7, 8]),
+    };
+  for (const stone of [roof, shipped]) {
+    const geometry = coastRockGeometry(stone),
+      { normal } = geometry.attributes,
+      wanted = plainNormals(stone);
+    let apart = 0;
+    for (let i = 0; i < normal.count; i++)
+      if (new Vector3().fromBufferAttribute(normal, i).distanceTo(wanted[i]) > 1e-3) apart++;
+    assert.equal(apart, 0, `${apart} of ${normal.count} points`);
     geometry.dispose();
   }
 });

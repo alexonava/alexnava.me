@@ -35,7 +35,7 @@ import {
   shotLook,
   TEXT_NEAR,
 } from "../src/scene/film-light.js";
-import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
+import { DIRECTED_SHOTS, isUprightPhone } from "../src/scene/directed-shots.js";
 import { GOLDEN_SKY } from "../src/scene/estate-sky.js";
 import { COAST_SHOTS } from "../src/scene/ocean.js";
 import { SOLAR_LOOK } from "../src/scene/solar-body.js";
@@ -1063,11 +1063,32 @@ test("the lens reads non-mipmapped frame targets at level zero before its per-pi
   assert.equal((edge.match(/lensSample\(/g) || []).length, 4);
   assert.match(edge, /#ifdef LENS_LOD0\s+if \(max\(uCssTexel.x, uCssTexel.y\) > 1.0 \/ 510.0/);
   assert.match(edge, /centre\.rgb = mix/);
-  assert.match(
-    edge,
-    /if \(uCssTexel\.x > uCssTexel\.y\)\s+centre\.rgb \+=/,
-    "sharper only upright",
-  );
+  // Sharper on the phones the shots call upright, and on no other window: run as the shader's own rule.
+  const single = Math.fround,
+    rule = edge.match(/if \((5\.0\*uCssTexel[^;{]*?)\)\s+centre\.rgb \+=/)?.[1];
+  assert.ok(rule, "one rule before the sharpening");
+  const sharper = new Function("uCssTexel", `return ${rule};`),
+    texel = (w, h) => ({ x: single(1 / w), y: single(1 / h) });
+  for (const [w, h] of [
+    [390, 844],
+    [390, 664],
+    [430, 932],
+    [360, 740],
+    [375, 667],
+    [412, 915],
+  ])
+    assert.equal(sharper(texel(w, h)), true, `${w}x${h}`);
+  for (const [w, h] of [
+    [500, 650],
+    [480, 600],
+    [500, 500],
+    [844, 390],
+  ])
+    assert.equal(sharper(texel(w, h)), false, `${w}x${h}`);
+  // (Wider than 510 px the outer test has already gone past.)
+  for (let w = 280; w < 510; w++)
+    for (let h = w; h <= 1000; h++)
+      if (sharper(texel(w, h)) !== isUprightPhone(w, h)) assert.fail(`${w}x${h}`);
   assert.doesNotMatch(edge, /centre\.a\s*=/);
   const blur = shader.slice(shader.indexOf("vec4 lensBlur("), shader.indexOf("float hash("));
   assert.match(sample, /#ifdef LENS_LOD0\s+return texture2DLodEXT\(map, uv, 0\.0\);/);

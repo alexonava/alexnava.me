@@ -163,7 +163,13 @@ test("the water dips at the lip only, and never rises over the river", () => {
         (0.5 + 0.3 * Math.sin(a * 1.9 + 0.6) + 0.2 * Math.sin(a * 4.3 + 2))
       );
     };
-  assert.match(source, /if\(coastClouds<=0\.\)return 0\.;/, "no other shot moves its water");
+  // By Over the fault's cloud, and a share of it where a phone sees the falls from before.
+  assert.match(
+    source,
+    /float by=max\(coastClouds,0\.35\*fallsFace\);if\(by<=0\.\)return 0\.;.*return by\*/s,
+    "no other shot moves its water",
+  );
+  assert.ok(COAST_RIVER.faced < 1);
   assert.ok(Math.abs(dot(over, along)) < 1e-4, "its two ways stand square");
   // The ground's own river water, which does not dip, reaches to 0.93 feet up from the slanted lip.
   assert.ok(far <= 0.93);

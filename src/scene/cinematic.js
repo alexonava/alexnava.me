@@ -101,7 +101,7 @@ function keepsFit(lock, shot, measured, area, width, height, defer) {
   )
     return false;
   // The subject's reach below its aim, wherever the shot anchors it.
-  const down = shotAnchor(shot)[1],
+  const down = (lock.fitted.anchor ?? shotAnchor(shot))[1],
     extent = Math.min(1, (shot.margin ?? 0.85) / (1 - PUSH_IN)) * a.height * (1 - down);
   return a.top + a.height * down + extent <= height - 16;
 }
@@ -454,11 +454,12 @@ export function createCinematicCamera({
       // the shot places it). A kept fit becomes a crop anchored to the top of
       // the canvas: the pixel scale and the subject's distance from the top
       // edge stay constant.
-      const [across, down] = shotAnchor(shot),
+      const [across, down] = fitted.anchor ?? shotAnchor(shot),
         centerX = lock.area.left + lock.area.width * across,
         centerY = lock.area.top + lock.area.height * down;
       fov = fitted.fov ?? fov;
-      // A view set down for one page (directed-shots.js DIRECT_VIEW) opens its lens by the page's own shape.
+      // A view set down for one page (directed-shots.js DIRECT_VIEW, ocean.js shortPageFit()) opens its
+      // lens by the page's own shape.
       if (fitted.open)
         fov = (360 / Math.PI) * Math.atan(Math.tan((fov * Math.PI) / 360) * fitted.open);
       camera.fov =

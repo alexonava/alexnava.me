@@ -20,9 +20,11 @@ import {
   setPlainShot,
   shadePlain,
 } from "../src/scene/plain-ground.js";
+import { COAST_SHOTS } from "../src/scene/ocean.js";
 import { loadPlainShape, PLAIN_LIFT, readPlainProps } from "../src/scene/plain-shape.js";
 import { LANTERN_FOOT, shadedCompile, shadeSlateGround } from "../src/scene/terrain-build.js";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
+import { preprocess } from "./support/glsl.mjs";
 
 const file = (name) => new URL(`../images/materials/${name}`, import.meta.url);
 const values = (uniforms) =>
@@ -85,6 +87,23 @@ test("each tree shot that stands on the plain has its own light, and a cut leave
     );
   setPlainShot(moving, null);
   assert.equal(moving.plainStill.value, 0.05);
+  // Far off it is calmed where a phone sees the falls from before (its look's `face`), and nowhere else.
+  assert.equal(plainUniforms().plainFar.value, 0);
+  for (const { name, look, portrait, phone } of [...DIRECTED_SHOTS.tree, ...COAST_SHOTS])
+    for (const own of [look, portrait?.look, phone?.look]) {
+      setPlainShot(moving, name, own);
+      assert.equal(moving.plainFar.value, Number(name === "The falls" && own === phone.look), name);
+    }
+  setPlainShot(moving, null);
+  assert.equal(moving.plainFar.value, 0);
+  // On the lite path alone: high's program never names it.
+  const [lite, high] = [true, false].map((small) =>
+    preprocess(program(small).fragmentShader)
+      .map(([token]) => token)
+      .join(" "),
+  );
+  assert.match(lite, /plainFar/);
+  assert.doesNotMatch(high, /plainFar/);
   const { plainPlane, plainWindow, plainSheet, ...rest } = values(moving);
   for (const [name, value] of Object.entries(rest)) assert.deepEqual(value, shared[name], name);
 });

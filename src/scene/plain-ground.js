@@ -144,6 +144,17 @@ export function readyPlainTexture(texture, name, anisotropy = 4) {
   return texture;
 }
 const PLAIN_STILL = 0.05;
+// The far plain where a phone sees it edge on, over the falls (a look's `face`; the lite path alone): a pixel there
+// covers more ground than its dunes, whose bounds and slopes came out as gold and dark steps and flickering specks.
+// from: over which feet from the lens it calms; blur: how many sizes smaller its plates and its tile are read;
+// film, water: how wide the bounds of its wet sand and its pools grow; hills: past which feet none of it is wet.
+export const PLAIN_FAR = Object.freeze({
+  from: Object.freeze([50, 100]),
+  blur: Object.freeze([3.5, 3]),
+  film: 0.4,
+  water: 0.12,
+  hills: Object.freeze([195, 212]),
+});
 export const plainUniforms = () => ({
   plainBroad: { value: null },
   plainNear: { value: null },
@@ -170,6 +181,8 @@ export const plainUniforms = () => ({
   // the least blur the water reads the sky with (a look's `pool`): at its sharpest the environment's cube is not
   // whole across its faces' borders, and a cloud lying on one ends in the wet sand in a ruled upright line
   plainStill: { value: PLAIN_STILL },
+  // how far the plain a long way off is calmed (PLAIN_FAR): 1 in a look with a `face`
+  plainFar: { value: 0 },
   // the tree's plane: its place and normal; its window; the sheet's part. No plane: w of plainShare is 0
   plainPlane: { value: new Vector4(0, 0, 0, 1) },
   plainWindow: { value: new Vector4(0, 1, 0, 1) },
@@ -186,6 +199,7 @@ export function setPlainShot(uniforms, name, look = null) {
   uniforms.plainZenith.value.set(...(shot.zenith ?? SHARED.zenith));
   uniforms.plainGrit.value = shot.grit ?? 0;
   uniforms.plainStill.value = look?.pool ?? PLAIN_STILL;
+  uniforms.plainFar.value = look?.face ?? 0;
   if (!plane) return;
   uniforms.plainPlane.value.set(...plane.at, ...plane.to);
   uniforms.plainWindow.value.set(...plane.window);
@@ -219,10 +233,19 @@ uniform vec4 plainFoot;
 #define PLAIN_DRAIN .05
 #define PLAIN_WORN .3
 #endif
+// The far plain's calm (PLAIN_FAR). PLAIN_LITE stands before this text on the lite path (shadePlain()): SLATE_LITE itself
+// is written after it. PLAIN_OFF: a read that many sizes smaller far away.
+#ifdef PLAIN_LITE
+uniform float plainFar;
+#define PLAIN_OFF(off) ,far*off
+#else
+#define PLAIN_OFF(off)
+#endif
 struct PlainGround { vec2 slope; float c; float damp; float film; float water; float lies; float depth; float lost; vec2 wave; vec3 color; float rough; float sun; float sky; vec2 grain; float stone; };
 vec3 plainForm(vec3 t){ vec3 s=(t-.5)*2.; s=sign(s)*s*s; return vec3(s.xy*${f(PLAIN.slope)},s.z); }
 // The tile's ripples travel as brightness, its grain and slow tone as colour (tools' plates.py pack()).
-vec3 plainTileAt(vec2 uv){ vec3 t=texture2D(plainTile,uv).rgb; return vec3((t.g-.2)/.6,(t.b-t.g)*2.+.5,(t.r-t.g)/.34+.5); }
+vec3 plainTone(vec3 t){ return vec3((t.g-.2)/.6,(t.b-t.g)*2.+.5,(t.r-t.g)/.34+.5); }
+vec3 plainTileAt(vec2 uv){ return plainTone(texture2D(plainTile,uv).rgb); }
 float plainHash(vec2 p){ vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973)); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 // Small stones half sunk in the sand, one to a cell and none in most: xy the slope of the stone's face, z how far it stands out
 // (0: sand), w the shade at its foot.
@@ -235,18 +258,24 @@ vec4 plainStones(vec2 p, float cell, float some){
 }
 PlainGround plainAt(vec2 p, float dist){
   PlainGround g;
+#ifdef PLAIN_LITE
+  float far=plainFar*smoothstep(${f(PLAIN_FAR.from[0])},${f(PLAIN_FAR.from[1])},dist);
+#endif
   vec2 b=(p-vec2(${f(PLAIN.broad[0])},${f(PLAIN.broad[1])}))/${f(PLAIN.broad[2])}, n=(p-vec2(${f(PLAIN.near[0])},${f(PLAIN.near[1])}))/${f(PLAIN.near[2])};
   vec2 e2=min(n,1.-n)*${f(PLAIN.near[2])}; float e=smoothstep(0.,2.,min(e2.x,e2.y));
   // both are read everywhere (no branch about a mipmapped read), then the finer one wins where it lies
-  vec3 form=mix(plainForm(texture2D(plainBroad,b).rgb),plainForm(texture2D(plainNear,n).rgb),e);
+  vec3 form=mix(plainForm(texture2D(plainBroad,b PLAIN_OFF(${f(PLAIN_FAR.blur[0])})).rgb),plainForm(texture2D(plainNear,n PLAIN_OFF(${f(PLAIN_FAR.blur[0])})).rgb),e);
   vec3 light=mix(texture2D(plainLightBroad,b).rgb,texture2D(plainLightNear,n).rgb,e);
   // past the plates' edge: level damp sand in full light
   vec2 b2=min(b,1.-b)*${f(PLAIN.broad[2])}; float on=smoothstep(0.,12.,min(b2.x,b2.y)); form=mix(vec3(0.,0.,.25),form,on); light=mix(vec3(1.),light,on);
   float px=max(length(dFdx(p)),length(dFdy(p))), seen=1.-smoothstep(.30,1.1,px), fine=1.-smoothstep(.008,.05,px), reach=max(.019,px*.7);
-  vec3 t13=plainTileAt(p/13.); float t37=plainTileAt(mat2(.6216,.7833,-.7833,.6216)*p/37.+vec2(.8333,.3333)).b;
+  vec3 t13=plainTone(texture2D(plainTile,p/13. PLAIN_OFF(${f(PLAIN_FAR.blur[1])})).rgb); float t37=plainTone(texture2D(plainTile,mat2(.6216,.7833,-.7833,.6216)*p/37.+vec2(.8333,.3333) PLAIN_OFF(${f(PLAIN_FAR.blur[1])})).rgb).b;
   float tone=.45*t13.b+.55*t37, lamp=length(p-plainFoot.xy), c=form.z+${f(PLAIN.apron)}*(1.-smoothstep(.7,2.4,lamp+2.6*(tone-.5)));
   // ripples in patches with clear bounds; none in deep water, on dry crowns or about the lantern
   float close=(1.-smoothstep(PLAIN_CLOSE,px))*plainGrit, a=smoothstep(.47,.56,.35*t13.b+.65*t37), k=${f(PLAIN.ripple)}*(${f(PLAIN.calm)}+${f(1 - PLAIN.calm)}*a)*smoothstep(.42,.22,c)*smoothstep(-.16,-.03,c)*smoothstep(plainFoot.z,plainFoot.w,lamp); g.lost=k*smoothstep(.10,.9,px); k*=seen*(1.-PLAIN_WORN*close);
+#ifdef PLAIN_LITE
+  k*=1.-far; form.xy*=1.-far;
+#endif
   vec2 rs=vec2(plainTileAt((p+vec2(reach,0.))/13.).r,plainTileAt((p+vec2(0.,reach))/13.).r)-t13.r;
   float rel=(t13.r-.56)*k; g.wave=rs/reach; g.slope=form.xy*(1.-.7*PLAIN_WORN*close)+g.wave*k;
   float grain=plainTileAt(p/3.4).g;
@@ -261,8 +290,14 @@ PlainGround plainAt(vec2 p, float dist){
     float g3=plainTileAt(q*3.1+.37).g; grain=mix(grain,clamp(.5+1.5*(.55*g2+.45*g3-.5),0.,1.),.85*close); g.grain+=(s2*mat2(.8,.6,-.6,.8))*2.1*close; c+=((g2-.5)*.10+PLAIN_DRAIN)*close;
     st=plainStones(p,.47,.26*smoothstep(.40,.60,tone)); vec4 s1=plainStones(p+17.,.19,.34*smoothstep(.46,.58,.5*tone+.5*t13.g)); st=mix(s1,st,step(s1.z,st.z)); st*=(1.-smoothstep(.012,.05,px))*plainGrit; g.stone=st.z; }
   // the last water lies level between the ripples: its edge is where the sand rises out of it
-  c+=rel; float cw=c+(tone-.5)*.22*smoothstep(0.,.16,form.z), dry=smoothstep(.30,.62,cw), w=clamp(1.4*fwidth(c),.004,.16);
-  g.c=c; g.water=1.-smoothstep(-w,w,c); g.film=(1.-smoothstep(.055-w,.105+w,cw))*(1.-.2*smoothstep(.0,.05,cw)); g.lies=(1.-smoothstep(.060,.112+2.*w,cw))*.95; g.damp=1.-smoothstep(.07,.34,cw); g.depth=max(-c,0.);
+  c+=rel; float cw=c+(tone-.5)*.22*smoothstep(0.,.16,form.z), dry=smoothstep(.30,.62,cw), w=clamp(1.4*fwidth(c),.004,.16), wet=w;
+#ifdef PLAIN_LITE
+  w=mix(w,${f(PLAIN_FAR.water)},far); wet=mix(wet,${f(PLAIN_FAR.film)},far);
+#endif
+  g.c=c; g.water=1.-smoothstep(-w,w,c); g.film=(1.-smoothstep(.055-wet,.105+wet,cw))*(1.-.2*smoothstep(.0,.05,cw)); g.lies=(1.-smoothstep(.060,.112+2.*w,cw))*.95; g.damp=1.-smoothstep(.07,.34,cw); g.depth=max(-c,0.);
+#ifdef PLAIN_LITE
+  g.film*=1.-plainFar*smoothstep(${f(PLAIN_FAR.hills[0])},${f(PLAIN_FAR.hills[1])},dist);
+#endif
   vec3 col=mix(mix(${v3(PLAIN.tone.sand)},${v3(PLAIN.tone.damp)},g.damp),${v3(PLAIN.tone.dry)},dry);
   col*=mix(1.,mix(.80,1.22,smoothstep(.25,.75,grain)),.55*max(fine,.25)+.9*close); col*=mix(vec3(1.),mix(vec3(.90,.90,.93),vec3(1.10,1.08,1.04),smoothstep(.34,.66,tone)),.5);
   col*=mix(.52,1.10,smoothstep(-.050,.030,rel));                                                   // finer, wetter sand settles between the ripples
@@ -422,6 +457,7 @@ export function shadePlain(shader, uniforms) {
       .replace("slateLampGlint*=1.-plainW;", has("slateLampGlint") ? "$&" : "");
   shader.fragmentShader =
     (/\buniform float [^;]*\bslateFlow\b/.test(source) ? "" : "const float slateFlow = 0.;\n") +
+    (/^#define SLATE_LITE\b/m.test(source) ? "#define PLAIN_LITE\n" : "") +
     PLAIN_PARS +
     source
       .replace(

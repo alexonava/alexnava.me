@@ -725,9 +725,10 @@ vec4 phoneEdge(sampler2D map, vec2 uv, vec4 centre) {
     vec3 mean = (a.rgb+b.rgb+c.rgb+e.rgb)*0.25;
     float edge = max(span, abs(dot(centre.rgb-mean, vec3(.2126,.7152,.0722))));
     float soft = smoothstep(.04,.22,edge);
-    // Upright, the fine detail between those edges is drawn a little harder, less in the deepest
-    // shade and the brightest light. It costs no further tap.
-    if (uCssTexel.x > uCssTexel.y)
+    // On an upright phone (isUprightPhone(): 5 x height >= 7 x width; the texel is one over each) the
+    // fine detail between those edges is drawn a little harder, less in the deepest shade and the
+    // brightest light. It costs no further tap.
+    if (5.0*uCssTexel.x > 6.999*uCssTexel.y)
       centre.rgb += (centre.rgb-mean)*((1.0-soft)*min(1.0, 6.0*max(0.0, min(centre.g, 1.0-centre.g))));
     centre.rgb = mix(centre.rgb, mean, 0.70*soft);
   }

@@ -723,12 +723,13 @@ test("upright phones see the coast whole: the falls from before, a stack and the
   // The great stack's own points over the water (STACKS.list[2]).
   const p = stone.attributes.position,
     centers = STACKS.list.map((stack, k) => stackWaterlineProfile(STACKS, k).center),
-    great = [];
+    stacks = STACKS.list.map(() => []),
+    great = stacks[2];
   for (let i = 0; i < p.count; i++) {
     const point = new Vector3().fromBufferAttribute(p, i);
     if (point.y < SEA.level || coastDistance(point.x, point.z) > -SEA.surf.reach - 2) continue;
     const far = centers.map(([x, z]) => Math.hypot(x - point.x, z - point.z));
-    if (far.indexOf(Math.min(...far)) === 2) great.push(point);
+    stacks[far.indexOf(Math.min(...far))].push(point);
   }
   const water = [];
   for (const age of [0.02, 0.12, 0.28, 0.45, 0.62, FORM.fall])
@@ -774,6 +775,16 @@ test("upright phones see the coast whole: the falls from before, a stack and the
           // And large: the phone's own subject, not a detail of a wider view.
           assert.ok(b.right - b.left > width * (falls ? 0.45 : 0.22), at);
           if (falls) assert.ok(b.bottom - b.top > height * 0.25, at);
+          // A short page, wide for its height, cuts none of the stacks beside it at its edge.
+          else if (height < 1.8 * width)
+            for (const [k, stack] of stacks.entries()) {
+              if (!stack.length) continue;
+              const { left, right } = bounds(stack, width, height);
+              assert.ok(
+                right < -4 || left > width + 4 || (left > 4 && right < width - 4),
+                `${at}, stack ${k}: ${left.toFixed(1)} to ${right.toFixed(1)}`,
+              );
+            }
         }
       }
   } finally {

@@ -1620,15 +1620,17 @@ export const ROCK_LOOK = Object.freeze({
 // the thin water at the wall. wall: the light its wet stone keeps to, and how far its black joints and bright faces
 // draw in to it. lip: how much of the clear water at the brink covers what is behind, and the white threads that
 // run in it from there. veil: the fine spray between the strands. rag: over how many feet its left side thins into
-// strands, and side: how far in from the sheet's own edge the last of them hangs. foot: the size of the water thrown
-// up where it lands (whole, its drops read from here as white beads), and between which places along the lip (feet)
-// it goes with those strands.
+// strands, and side: how far in from the sheet's own edge the last of them hangs. ends: about where along the lip
+// (feet) the water over it ends on that side, and how raggedly. foot: the size of the water thrown up where it lands
+// (whole, its drops read from here as white beads), and between which places along the lip (feet) it goes with those
+// strands.
 export const FALLS_FACE = Object.freeze({
   wall: Object.freeze([0.07, 0.6]),
   lip: Object.freeze([0.8, 0.75]),
   veil: 0.17,
   rag: 3,
   side: 2.4,
+  ends: Object.freeze([2.4, 1.4]),
   foot: Object.freeze([0.75, 0.2, 2]),
 });
 
@@ -2174,6 +2176,7 @@ export const COAST_SHOTS = Object.freeze([
       rise: 12,
       fov: 60,
       anchor: Object.freeze([0.5, 0.3]),
+      short: Object.freeze({ wide: 0.515 }),
       move: Object.freeze({
         dolly: Object.freeze([1.01, 0.973]),
         tilt: Object.freeze([0, -2]),
@@ -2296,6 +2299,8 @@ export const COAST_SHOTS = Object.freeze([
       rise: 31,
       fov: 54,
       anchor: Object.freeze([0.5, 0.47]),
+      // (Its left neighbour goes out whole, and the river comes further in.)
+      short: Object.freeze({ wide: 0.52, anchor: Object.freeze([0.35, 0.54]) }),
       move: Object.freeze({
         dolly: Object.freeze([1.06, 0.95]),
         crane: Object.freeze([0.3, 0]),
@@ -2315,6 +2320,19 @@ export const COAST_SHOTS = Object.freeze([
 // fit stand in for a subject's, setting its aim and camera in the estate's
 // frame (`frame`, whose world matrix places it); a move's crane is in tens of
 // units. The fit's `shadow` is where the film's shadow centres (film-scene.js).
+// A phone's page shorter than SHORT_PAGE[0] times its width, its browser's bars out, would show more
+// at its sides: slivers of the stacks beside the shot's own. There `phone.short` holds the lens to
+// the width a page `wide` as wide as tall shows, and moves the frame over to an `anchor` of its own,
+// in full from SHORT_PAGE[1].
+export const SHORT_PAGE = Object.freeze([2, 1.78]);
+export function shortPageFit({ short, anchor = [0.5, 0.5] }, width, height) {
+  const by = Math.min(1, (SHORT_PAGE[0] - height / width) / (SHORT_PAGE[0] - SHORT_PAGE[1]));
+  if (!short || by <= 0) return null;
+  return {
+    open: Math.min(1, (short.wide * height) / width),
+    anchor: anchor.map((at, i) => at + ((short.anchor?.[i] ?? at) - at) * by),
+  };
+}
 // How far the falls' framing holds their spray: its heart, 1.2 of its
 // Gaussian scales; past it the cloud thins into a haze that may run past the
 // frame's edge, as a real cloud does.
@@ -2379,6 +2397,7 @@ export function coastShot(shot, frame, falls = null) {
         region: measured.region,
         area,
         shadow: at(view.shadow[0], 1.25, view.shadow[1]),
+        ...shortPageFit(view, width, height),
       };
       if (!detail.length || !area) return fitted;
       const point = new Vector3(),
@@ -2781,7 +2800,7 @@ function fallsRunFragment(falls, lib, frame, rapids = RAPIDS) {
   const [hx, hz] = frame.head;
   return `${fallsPars(lib, falls)}
 uniform vec4 uMist;
-uniform float fallsFlow;
+uniform float fallsFlow,fallsFace;
 varying vec3 vW,vN;
 varying vec2 vCourse;
 varying float vSeaY;
@@ -2790,6 +2809,8 @@ ${riverSkinGlsl(rapids)}
 ${flowSkinGlsl}
 ${rapidsGlsl("fallsRp", frame, rapids, "coastStudy")}
 void main(){
+// Past its last strands the lip's water would hang in the air, a flat blade: it breaks off there.
+if(fallsFace>0.&&vCourse.x>${glsl(FALLS_FACE.ends[0])}+${glsl(FALLS_FACE.ends[1])}*(seaNoise(vec2(vCourse.x*2.3,vCourse.y*3.1))+.5*seaNoise(vec2(vCourse.x*7.,vCourse.y*6.+3.))-.75))discard;
 float b=slateBehindText();vec3 E=normalize(cameraPosition-vW),n=normalize(vN);seaSun=seaShadow(vW,n);
 // The shelf's own rapids, on the ground's clock (RAPIDS), so they meet at its edge; toward the lip their
 // ripples pass into the falling sheet's.
@@ -2846,7 +2867,9 @@ export function* fallsSteps({
       return mesh;
     };
   // Its lip in the shot that looks down on it (coast-river.js).
-  const dip = river ? lipDipGlsl(river.riverPoint) : "float lipDip(vec2 p){return 0.;}";
+  const dip = river
+    ? lipDipGlsl(river.riverPoint)
+    : "uniform float fallsFace;\nfloat lipDip(vec2 p){return 0.;}";
   // The run keeps the ground's clock (terrain-build.js passes it), so its rapids meet the shelf's.
   uniforms.fallsFlow = flow ?? clock.uniform;
   const mesh = part("EstateFalls", fallsRunGeometry(start, SEA.level), 0.6, {
