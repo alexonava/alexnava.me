@@ -22,7 +22,7 @@ export const PLATE_WINDOWS = Object.freeze({
     sun: 59.2,
     fill: 11,
   },
-  "close-up": { az: 14, half: 40, share: 0.82, alt: [0, 33], band: [0, 0.88], sun: 58.5 },
+  "close-up": { az: 14, half: 40, share: 0.82, alt: [0, 33], band: [0, 0.88], sun: 59.5 },
   "root-and-lantern": {
     az: 52,
     half: 36,
