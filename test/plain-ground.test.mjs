@@ -73,7 +73,18 @@ test("each tree shot that stands on the plain has its own light, and a cut leave
     const [x, y, w, h] = values(moving).plainSheet;
     assert.ok(x >= 0 && y >= 0 && x + w <= 1 && y + h <= 1, name);
   }
+  // A phone's Portrait mirrors the sky a little softer (its look's `pool`); no other look does.
+  assert.equal(plainUniforms().plainStill.value, 0.05);
+  setPlainShot(moving, "Portrait", { pool: 0.15 });
+  assert.equal(moving.plainStill.value, 0.15);
+  for (const shot of DIRECTED_SHOTS.tree)
+    assert.deepEqual(
+      [shot.look, shot.portrait?.look, shot.phone?.look].map((look) => look?.pool),
+      [undefined, undefined, shot.name === "Portrait" ? 0.15 : undefined],
+      shot.name,
+    );
   setPlainShot(moving, null);
+  assert.equal(moving.plainStill.value, 0.05);
   const { plainPlane, plainWindow, plainSheet, ...rest } = values(moving);
   for (const [name, value] of Object.entries(rest)) assert.deepEqual(value, shared[name], name);
 });

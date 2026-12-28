@@ -1709,7 +1709,7 @@ if(coastDetailOn>.5){vec2 g=textureGrad(coastDetail,p,px,py).rg*2.-1.;vec3 t=vec
 float hs=vW.y-vSeaY;
 if(hs<4.){float line=.8+.35*sin(seaTime*.55+vW.x*.21+vW.z*.17)+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);line+=day*(.55+.7*seaNoise(vec2(vW.x*.9-vW.z*.7,vW.y*.12+3.)));c*=1.-mix(vec3(.34),vec3(.62,.64,.62),day*step(vSeam,-6.))*(1.-smoothstep(line-mix(.12,.5,day),line+.16,hs));}
 // The falls keep the stone behind and about them wet and dark.
-if(cliffRiver.w>0.)c*=1.-.55*flowWet(vW.xz,hs);
+float wet=cliffRiver.w>0.?flowWet(vW.xz,hs):0.;c*=1.-.55*wet;
 // The wall about the falls is broken as the land's slabs are (coast-river.js COAST_SHELF): its picture is too broad
 // to hold that. At its foot the pool laps up it, never to one line.
 if(day*waterOn>.5&&N.y<.7&&vSeam<4.){vec2 to=vW.xz-cliffRiver.xy;float near=1.-smoothstep(13.,20.,length(to)),wall=near*(1.-smoothstep(.4,.7,N.y));
@@ -1720,7 +1720,7 @@ float lap=hs-${glsl(BEACH.pool)},high=.12+.9*pow(seaNoise(vec2(along*.8+3.,seaTi
 if(lap<2.4){c*=1.-.5*(1.-smoothstep(high*.7,high+.45,lap))*wall;vec2 q=vec2(along,hs*1.3-seaTime*.12);
 float rag=.5*seaNoise(q*2.3+seaNoise(q*1.1+7.)*2.)+.3*seaNoise(q*5.9+11.)+.2*seaNoise(q*13.7),froth=smoothstep(.5,.66,rag-.5*max(lap,0.)/high+.1)*(1.-smoothstep(high*.5,high,lap))*wall;
 c=mix(c,${glslVec(...BEACH.foam)}*(seaLight(vec3(0.,1.,0.),0.)*.45),froth*.6*(1.-.9*b));}}}
-if(fallsFace>0.)c*=mix(1.,pow(${glsl(FALLS_FACE.wall[0])}/max(dot(c,vec3(.2126,.7152,.0722)),1e-4),${glsl(FALLS_FACE.wall[1])}),fallsFace*flowWet(vW.xz,hs));
+if(fallsFace>0.)c*=mix(1.,pow(${glsl(FALLS_FACE.wall[0])}/max(dot(c,vec3(.2126,.7152,.0722)),1e-4),${glsl(FALLS_FACE.wall[1])}),fallsFace*wet);
 c*=1.+babelFlash.x*(1.-b)*2.5;
 // The evening's own gold on what the low sun reaches, and broad breaks of cloud over the land.
 if(day>.5){float lit=smoothstep(.12,.6,dot(c,vec3(.2126,.7152,.0722)));c*=mix(vec3(1.),${glslVec(...ROCK_LOOK.gold)},lit);
@@ -2221,10 +2221,10 @@ export const COAST_SHOTS = Object.freeze([
       rise: 3.1,
       fov: 43,
       fovMax: 43,
-      anchor: Object.freeze([0.5, 0.35]),
+      anchor: Object.freeze([0.5, 0.405]),
       shadow: Object.freeze([80, 82]),
       move: Object.freeze({
-        dolly: Object.freeze([1.07, 0.98]),
+        dolly: Object.freeze([1.035, 1]),
         crane: Object.freeze([0.15, -0.05]),
         ease: 0.5,
       }),
@@ -2887,14 +2887,15 @@ void main(){
 float b=slateBehindText(),left=seaTime-vCourse.y-vCourse.z;vec3 E=normalize(cameraPosition-vW),N=normalize(vN);
 Flow o=flowAt(vCourse,vLight,seaTime,vW.y-vSeaY);float fresh=mix(1.,smoothstep(.12,.4,vCourse.y),coastClouds);o.white*=fresh;o.glass*=fresh;float streak=.5;
 if(fallsFace>0.){float x=vCourse.x,age=vCourse.y,front=step(abs(vCourse.z),.001),lip=1.-smoothstep(.08,.36,age);streak=.6*seaNoise(vec2(x*2.7,left*1.1))+.4*seaNoise(vec2(x*8.3,left*2.7+4.));
-float edge=${glsl(FORM.wet[1])}-${glsl(FALLS_FACE.side)},strand=.62*seaNoise(vec2(x*3.1+9.,left*3.7))+.38*seaNoise(vec2(x*9.7,left*8.3+5.)),side=smoothstep(${glsl(FORM.wet[0])},${glsl(FORM.wet[0] + 1.2)},x)*mix(1.-smoothstep(edge-2.7,edge-.5,x),1.,lip);
+float edge=${glsl(FORM.wet[1])}-${glsl(FALLS_FACE.side)},side=smoothstep(${glsl(FORM.wet[0])},${glsl(FORM.wet[0] + 1.2)},x)*mix(1.-smoothstep(edge-2.7,edge-.5,x),1.,lip);
 o.white=max(o.white,side*front*max(${glsl(FALLS_FACE.lip[1])}*lip*smoothstep(0.,.08,age)*smoothstep(.45,.75,streak),${glsl(FALLS_FACE.veil)}*(1.-lip)*(.5+streak)));o.glass*=mix(1.,${glsl(FALLS_FACE.lip[0])}*(.6+.8*streak),lip);
-float in_=smoothstep(.12,.42,strand+.62*(edge-x)/${glsl(FALLS_FACE.rag)}-.38*smoothstep(.04,.3,age));o.white*=in_;o.glass*=in_;}
+float reach=.62*(edge-x)/${glsl(FALLS_FACE.rag)}-.38*smoothstep(.04,.3,age);if(reach<.42){float in_=smoothstep(.12,.42,reach+.62*seaNoise(vec2(x*3.1+9.,left*3.7))+.38*seaNoise(vec2(x*9.7,left*8.3+5.)));o.white*=in_;o.glass*=in_;}}
 if(o.white+o.glass<.004)discard;
 o.white*=flowRim(N,E,o.white,vCourse.x,left);seaSun=seaShadow(vW,N);
 vec3 lit=fallsLit(o.white,o.light,E,babelFlash.x*(1.-b)),n=flowSkinNormal(N,vCourse.x,left);n*=dot(n,E)<0.?-1.:1.;
-vec3 clear=riverSkin(n,E,.15,b);if(fallsFace>0.)clear*=.45+1.1*streak;
 float white=o.white*(1.-${glsl(SEA.text)}*b),glass=o.glass*(1.-white);
+// Seen from before, white water lies over most of the clear: there its mirror is not read.
+vec3 clear=vec3(0.);if(fallsFace<.5||glass>.03)clear=riverSkin(n,E,.15,b);if(fallsFace>0.)clear*=.45+1.1*streak;
 vec3 c=(lit*white+clear*glass)/max(white+glass,1e-4);
 c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,white/max(white+glass,1e-4))),vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);
 gl_FragColor=vec4(c*(white+glass),white+glass);

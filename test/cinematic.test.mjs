@@ -517,7 +517,7 @@ test("an anchored tour shot keeps its fit through an address bar while its reach
     locked = f.controller.frame;
   // Portrait sets the tree a little below the middle of the phone's page, open sky above it, and
   // lifts the camera to look over the root at the lantern.
-  assert.deepEqual(shot.anchor, [0.565, 0.6]);
+  assert.deepEqual(shot.anchor, [0.565, 0.635]);
   assert.equal(shot.height, 0.36);
   const a = cinematicSafeArea(390, 844, f.hero, { top: 844 - 110 }),
     reach =

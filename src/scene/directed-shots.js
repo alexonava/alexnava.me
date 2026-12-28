@@ -177,9 +177,10 @@ export const DIRECTED_SHOTS = {
         fov: 38,
         azimuth: -52,
         height: 0.36,
-        anchor: [0.565, 0.6],
+        anchor: [0.565, 0.635],
         margin: 1.07,
-        move: { dolly: [1.05, 0.95], crane: [0, 0.07], tilt: [0, 1.2], ease: 0.6 },
+        move: { dolly: [1.03, 0.95], crane: [0, 0.07], tilt: [0.7, 1.2], ease: 0.6 },
+        look: { tone: [1.6, 1.85, 0.3], ambient: 0.32, hemisphere: 0.5, pool: 0.15 },
       },
       // Tablets, portrait monitors and squat windows turn a little further (PORTRAIT_WIDE).
       tablet: { ...PORTRAIT_WIDE },

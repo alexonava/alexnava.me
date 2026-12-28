@@ -94,7 +94,7 @@ test("upright phones, and they alone, take each shot's own phone framing over th
       );
     }
     // The evening is what upright frames had: a phone's look may only add how its water is drawn.
-    const { foam, face, ...look } = shot.phone.look ?? {};
+    const { foam, face, pool, ...look } = shot.phone.look ?? {};
     if (shot.phone.look)
       assert.deepEqual(look, shot.portrait?.look ?? shot.look, `${name}: its light`);
     for (const key of ["light", "ground", "lens", "sun", "growth", "fill", "shade", "hold"])

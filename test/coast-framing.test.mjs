@@ -770,7 +770,7 @@ test("upright phones see the coast whole: the falls from before, a stack and the
           assert.deepEqual(controller.shot.move, shot.phone.move, at);
           // Whole on the page, clear of the words over it; the falls land beside Contact on a short one.
           assert.ok(b.left > 0 && b.right < width, at);
-          assert.ok(b.top > words + 16 && b.bottom < height - (falls ? 20 : 40), at);
+          assert.ok(b.top > words + 16 && b.bottom < height - (falls ? 6 : 40), at);
           // And large: the phone's own subject, not a detail of a wider view.
           assert.ok(b.right - b.left > width * (falls ? 0.45 : 0.22), at);
           if (falls) assert.ok(b.bottom - b.top > height * 0.25, at);

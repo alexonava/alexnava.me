@@ -524,7 +524,7 @@ const CUT_WAIT_MS = 60;
         let changed = rendering.setShotSun(sun) || toned;
         // Root and lantern's sun has its own share of the plain's baked light.
         plainGround.plainState.value.x = sun?.plate === "root-and-lantern" ? 1 : 0;
-        setPlainShot(plainGround, name);
+        setPlainShot(plainGround, name, look);
         if (sun?.at) {
           const { at, reach } = shotStar(sun, bar);
           camera.updateMatrixWorld();

@@ -143,6 +143,7 @@ export function readyPlainTexture(texture, name, anisotropy = 4) {
   texture.needsUpdate = true;
   return texture;
 }
+const PLAIN_STILL = 0.05;
 export const plainUniforms = () => ({
   plainBroad: { value: null },
   plainNear: { value: null },
@@ -166,13 +167,16 @@ export const plainUniforms = () => ({
   plainZenith: { value: new Vector4(...SHARED.zenith) },
   // the coarse grain and small stones close to the lens
   plainGrit: { value: 0 },
+  // the least blur the water reads the sky with (a look's `pool`): at its sharpest the environment's cube is not
+  // whole across its faces' borders, and a cloud lying on one ends in the wet sand in a ruled upright line
+  plainStill: { value: PLAIN_STILL },
   // the tree's plane: its place and normal; its window; the sheet's part. No plane: w of plainShare is 0
   plainPlane: { value: new Vector4(0, 0, 0, 1) },
   plainWindow: { value: new Vector4(0, 1, 0, 1) },
   plainSheet: { value: new Vector4(0, 0, 1, 1) },
 });
 // The light and the reflection of the shot on screen, at its cut (index.js commitShotSky()).
-export function setPlainShot(uniforms, name) {
+export function setPlainShot(uniforms, name, look = null) {
   const shot = PLAIN_SHOTS[name] ?? SHARED,
     { plane } = shot;
   uniforms.plainShare.value.set(shot.sun, shot.mirror, shot.flame ?? 1, plane ? 1 : 0);
@@ -181,6 +185,7 @@ export function setPlainShot(uniforms, name) {
   uniforms.plainWet.value.set(...(shot.wet ?? SHARED.wet));
   uniforms.plainZenith.value.set(...(shot.zenith ?? SHARED.zenith));
   uniforms.plainGrit.value = shot.grit ?? 0;
+  uniforms.plainStill.value = look?.pool ?? PLAIN_STILL;
   if (!plane) return;
   uniforms.plainPlane.value.set(...plane.at, ...plane.to);
   uniforms.plainWindow.value.set(...plane.window);
@@ -202,7 +207,7 @@ uniform sampler2D plainBroad, plainNear, plainTile, plainLightBroad, plainLightN
 uniform vec4 plainGloss, plainWet, plainZenith, plainShare, plainPlane, plainWindow, plainSheet;
 uniform vec3 plainSkyTint;
 uniform vec2 plainState;
-uniform float plainRise, plainGrit;
+uniform float plainRise, plainGrit, plainStill;
 uniform vec4 plainFoot;
 // Where the coarse sand begins, and how much more of the last water has drained from it: the lite path sees it from higher up.
 #ifdef SLATE_LITE
@@ -354,7 +359,7 @@ if(plainW>0.){
     float plTop=max(.16,plV.y+.05); plR.y=min(plR.y,plTop+.08*(1.-exp(min(plTop-plR.y,0.)/.08))); plR=normalize(plR); plT.y=max(abs(plT.y),.004);
     // A face turned from the lens is hidden by the one before it: it mirrors no more than level water, never whole.
     float plF=.02+.98*pow(1.-clamp(max(dot(plW,plV),plV.y)+.5*plLost,0.,1.),5.);
-    vec3 plM=plainHeaven(textureCubeUV(envMap,plR,clamp(sqrt(1.4*plLost+.5*plainWet.y),.05,.5)).rgb,plR.y)*envMapIntensity*plainShare.y;
+    vec3 plM=plainHeaven(textureCubeUV(envMap,plR,clamp(sqrt(1.4*plLost+.5*plainWet.y),plainStill,.5)).rgb,plR.y)*envMapIntensity*plainShare.y;
     if(plainShare.w>0.){ float still=max(plain.water,.4*plain.lies)*(1.-.45*plainRun);
       // A breath of wind bends the picture slowly along its height, so a trunk never stands in it as a ruled post.
       vec3 plB=plT;float plE=length(cameraPosition.xz-vMudWorld.xz);plB.xz+=vec2(plainPlane.w,-plainPlane.z)*(.0065*sin(plE*1.9+slateFlow*.5+1.4*sin(plE*.83))+.0038*sin(plE*5.3-slateFlow*.8+vMudWorld.x*.6));
