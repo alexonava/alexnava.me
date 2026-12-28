@@ -724,7 +724,12 @@ vec4 phoneEdge(sampler2D map, vec2 uv, vec4 centre) {
     float span = max(max(a.a,b.a),max(c.a,e.a))-min(min(a.a,b.a),min(c.a,e.a));
     vec3 mean = (a.rgb+b.rgb+c.rgb+e.rgb)*0.25;
     float edge = max(span, abs(dot(centre.rgb-mean, vec3(.2126,.7152,.0722))));
-    centre.rgb = mix(centre.rgb, mean, 0.70*smoothstep(.04,.22,edge));
+    float soft = smoothstep(.04,.22,edge);
+    // Upright, the fine detail between those edges is drawn a little harder, less in the deepest
+    // shade and the brightest light. It costs no further tap.
+    if (uCssTexel.x > uCssTexel.y)
+      centre.rgb += (centre.rgb-mean)*((1.0-soft)*min(1.0, 6.0*max(0.0, min(centre.g, 1.0-centre.g))));
+    centre.rgb = mix(centre.rgb, mean, 0.70*soft);
   }
 #endif
   return centre;

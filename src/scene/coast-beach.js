@@ -32,8 +32,9 @@ export const BEACH = Object.freeze({
   torn: Object.freeze([0.26, 0.64]),
   sheet: 0.27,
   // How much of the mirror of film and soaked sand shows, by shot: toward The broken coast's low
-  // sun a wet strip would burn as one bright patch.
-  gleam: Object.freeze({ "The broken coast": 0.1 }),
+  // sun a wet strip would burn as one bright patch. phone: how much of that goes too in an upright
+  // phone's frame (`foamLoose`), whose foot is this sand in shade.
+  gleam: Object.freeze({ "The broken coast": 0.1, phone: 0.85 }),
   // How thick a stone's pebble tiles lie: [feet a tile covers, its turn, its share of grit].
   pebbles: Object.freeze([Object.freeze([4, 0.5, 1]), Object.freeze([2.3, 2.2, 0.62])]),
   // The sea's edge on the sand: the depths over which its own shading gives way to the sea's.

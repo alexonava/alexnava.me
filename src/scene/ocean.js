@@ -22,7 +22,7 @@ import {
   loadCoastImage,
 } from "./coast-detail.js";
 import { BEACH, beachFrameGlsl, beachGeometry, beachGroundGlsl, foamGlsl } from "./coast-beach.js";
-import { coastRockStub, createCoastRock } from "./coast-rock.js";
+import { coastRockStub, createCoastRock, loadCoastRock } from "./coast-rock.js";
 import { createSplashes } from "./coast-splash.js";
 import {
   COAST_SHELF,
@@ -38,7 +38,7 @@ import {
   landGlsl,
   lipDipGlsl,
 } from "./coast-river.js";
-import { createCoastWater } from "./coast-water.js";
+import { createCoastWater, loadCoastWater } from "./coast-water.js";
 import {
   FORM,
   fallsFlowGeometry,
@@ -894,8 +894,10 @@ ${NOISE_GLSL}`,
     tier: rendering?.assetTier ?? rendering?.tier ?? "high",
     renderer: rendering?.renderer,
     compile: rendering?.compilePrograms,
+    load: lib.filmSwitch?.phoneLoad?.("water", rendering, loadCoastWater),
     prepare: ({ beach: heights }) => beach.raise(heights),
     apply({ maps, beach: heights }) {
+      lib.filmSwitch?.phoneShown?.();
       for (const [name, map] of Object.entries(maps)) WATER_MAPS[name].value = map;
       beach.lay(heights);
       WATER_ON.value = 1;
@@ -1063,7 +1065,7 @@ float off=smoothstep(10.,17.,distance(p,${glslVec(...BEACH.plunge.slice(0, 2))})
 if(off>0.){vec3 o=vW+vec3(seaNoise(p*.8+3.)-.5,0.,seaNoise(p.yx*.9+11.)-.5)*2.2;float wide=(seaShadow(o+vec3(1.5,0.,.3),n)+seaShadow(o+vec3(-.5,0.,1.4),n)+seaShadow(o+vec3(-1.2,0.,-.7),n)+seaShadow(o+vec3(.4,0.,-1.6),n)+seaShadow(o,n))/5.;seaSun=mix(seaSun,mix(1.,wide,.62),off);}
 float on=seaSun;vec3 sun=seaKeyColor*on/SEA_PI;
 BeachGround g=beachGroundAt(p,h,pool,flowWet(vW.xz,h));
-vec3 m=beachNormal(n,g.slope);float bare=1.-smoothstep(.01,.10,depth),gleam=mix(${glsl(BEACH.gleam["The broken coast"])},1.,smoothstep(.12,.2,seaKey.y));
+vec3 m=beachNormal(n,g.slope);float bare=1.-smoothstep(.01,.10,depth),gleam=mix(${glsl(BEACH.gleam["The broken coast"])}*(1.-${glsl(BEACH.gleam.phone)}*foamLoose),1.,smoothstep(.12,.2,seaKey.y));
 // The sunlit rock and sand about it lend its shaded side some of their light.
 vec3 c=g.colour*(sun*max(dot(m,seaKey),0.)+beachSky(m,flash)*.9+seaKeyColor*vec3(1.,.86,.72)*(.045/SEA_PI));
 c+=seaGGX(m,E,g.rough*g.rough,.028)*gleam*bare*(1.-.8*b);
@@ -1618,13 +1620,16 @@ export const ROCK_LOOK = Object.freeze({
 // the thin water at the wall. wall: the light its wet stone keeps to, and how far its black joints and bright faces
 // draw in to it. lip: how much of the clear water at the brink covers what is behind, and the white threads that
 // run in it from there. veil: the fine spray between the strands. rag: over how many feet its left side thins into
-// strands, and side: how far in from the sheet's own edge the last of them hangs.
+// strands, and side: how far in from the sheet's own edge the last of them hangs. foot: the size of the water thrown
+// up where it lands (whole, its drops read from here as white beads), and between which places along the lip (feet)
+// it goes with those strands.
 export const FALLS_FACE = Object.freeze({
   wall: Object.freeze([0.07, 0.6]),
   lip: Object.freeze([0.8, 0.75]),
   veil: 0.17,
   rag: 3,
   side: 2.4,
+  foot: Object.freeze([0.75, 0.2, 2]),
 });
 
 // film: where the film may load, the stone's maps may stand packed (film-pack.js): both suns'
@@ -1887,10 +1892,12 @@ vSlateClip=gl_Position;
   const rock = createCoastRock({
     tier,
     renderer: rendering?.renderer,
+    load: lib.filmSwitch?.phoneLoad?.("rock", rendering, loadCoastRock),
     // The stone's seam, 20 ms of a slow laptop's cut, is worked out while it waits for that cut.
     prepare: (stone) => (stone.seam = seamSteps(stone.geometry)),
     apply({ geometry, maps, seam }) {
       drain(seam);
+      lib.filmSwitch?.phoneShown?.();
       if (filmed) {
         stoneMaps = maps;
         stacksLast(geometry, stand);
@@ -2906,7 +2913,7 @@ gl_FragColor=vec4(c*(white+glass),white+glass);
   yield;
   const splash = part("EstateFallsSplash", fallsFootGeometry(tier), 0.7, {
     ...FALLING,
-    vertexShader: `uniform float seaTime,waterOn;
+    vertexShader: `uniform float seaTime,waterOn,fallsFace;
 attribute vec3 aCentre;
 attribute vec4 aCard;
 varying vec3 vW,vPlace;
@@ -2916,7 +2923,8 @@ ${shadowGlsl()}
 ${footVertexGlsl}
 void main(){
 vSeaY=modelMatrix[3].y+${glsl(SEA.level + FORM.pool)};
-vW=footAt((modelMatrix*vec4(aCentre,1.)).xyz,aCard,position.xy,vec3(viewMatrix[0].x,viewMatrix[1].x,viewMatrix[2].x),vSeaY,seaTime,vPlace);vCard=aCard;
+vCard=aCard;if(fallsFace>.5&&abs(aCard.w)>.5)vCard.x*=(abs(aCard.w)<2.5?${glsl(FALLS_FACE.foot[0])}:1.)*(1.-smoothstep(${glsl(FALLS_FACE.foot[1])},${glsl(FALLS_FACE.foot[2])},dot(aCentre.xz-${glslVec(...FORM.lip)},${glslVec(...FORM.across)})));
+vW=footAt((modelMatrix*vec4(aCentre,1.)).xyz,vCard,position.xy,vec3(viewMatrix[0].x,viewMatrix[1].x,viewMatrix[2].x),vSeaY,seaTime,vPlace);
 vSun=seaShadow(vW+vec3(0.,.4,0.),vec3(0.,1.,0.));
 gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.)*waterOn;vSlateClip=gl_Position;
 }`,

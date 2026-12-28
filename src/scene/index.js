@@ -43,11 +43,15 @@ import {
 } from "./film-light.js";
 import {
   afterOpening,
+  FILM_TREE_PHONE_SHOTS,
   FILM_TREE_SHOTS,
   filmFits,
   filmPart,
   filmTurn,
   openingOver,
+  phoneFits,
+  phoneTrial,
+  uprightPhone,
 } from "./film-switch.js";
 import {
   configureGroundShading,
@@ -1117,11 +1121,29 @@ const CUT_WAIT_MS = 60;
       // The film level's tree (film-tree.js), by the rule of every film part (film-switch.js): on
       // strong computers alone, unless the address leaves it out, once the opening is over. Then the
       // shot on screen and the next one say which of its pieces to fetch, and it changes over on a cut.
+      // A phone held upright has a set of its own, for two of the shots (phoneFits()).
       let filmTree = null,
         filmTreeDue = false,
         filmTreeShot = null,
         plainMirror = null;
-      const filmTreeFits = () => filmPart("tree") && filmFits(rendering),
+      const phoneTree = !filmFits(rendering),
+        filmTreeShots = phoneTree ? FILM_TREE_PHONE_SHOTS : FILM_TREE_SHOTS,
+        filmTreeStands = () => !phoneTree || uprightPhone();
+      // A phone's card that gave up is not asked for its detail again: the page's own tree, and the
+      // water at the phone's size, come back.
+      if (phoneTree) {
+        const canvas = renderer.domElement,
+          giveUp = () => {
+            phoneTrial.fail();
+            filmTreeDue = false;
+          };
+        canvas.addEventListener("webglcontextlost", giveUp);
+        subsystemRegistry.register({
+          dispose: () => canvas.removeEventListener("webglcontextlost", giveUp),
+        });
+      }
+      const filmTreeFits = () =>
+          filmPart("tree") && (phoneTree ? phoneFits(rendering) : filmFits(rendering)),
         reportFilmTree = (state) => qualityDebug && (qualityDebug.filmTree = state);
       if (filmTreeFits()) {
         reportFilmTree("waiting");
@@ -1136,22 +1158,29 @@ const CUT_WAIT_MS = 60;
         filmTreeDue = false;
         reportFilmTree("loading");
         import("./film-tree.js")
-          .then(({ createFilmTree }) => {
+          .then(({ createFilmTree, FILM_TREE_SETS }) => {
             if (runtimeDisposed) return;
             filmTree = createFilmTree({
               renderer,
               anisotropy: chooseAnisotropy(8),
               turn: filmTurn,
               link: linkFilmTree,
+              set: FILM_TREE_SETS[phoneTree ? "phone" : "film"],
+              onCard: () => phoneTree && phoneTrial.watch(),
               onLost() {
                 reportFilmTree("loading");
                 showFilmTree(null);
+                if (!phoneTree) return;
+                reportFilmTree("failed");
+                filmTree.dispose();
+                filmTree = null;
+                if (qualityDebug) qualityDebug.filmTreeShown = null;
               },
               onError: () => reportFilmTree("failed"),
               lib: {
                 breeze: TREE_BREEZE,
                 exposure: filmExposure(),
-                shots: FILM_TREE_SHOTS,
+                shots: filmTreeShots,
                 sway: SWAY_VERTEX,
                 tone: FILM_TONE,
                 toneUniform: FILM_TONE_UNIFORM,
@@ -1175,8 +1204,8 @@ const CUT_WAIT_MS = 60;
       }
       // Asks for the pieces the tour comes to, each frame.
       function followFilmTree() {
-        const next = [cinematic.shot?.name, cameraTour?.nextShot?.name].filter((name) =>
-          FILM_TREE_SHOTS.includes(name),
+        const next = [cinematic.shot?.name, cameraTour?.nextShot?.name].filter(
+          (name) => filmTreeShots.includes(name) && filmTreeStands(),
         );
         if (filmTreeDue && next.length) startFilmTree();
         if (!filmTree) return;
@@ -1184,14 +1213,14 @@ const CUT_WAIT_MS = 60;
         if (qualityDebug) {
           qualityDebug.filmTreeShots = filmTree.shots;
           qualityDebug.filmTreeShown = filmTree.shown;
-          if (filmTree.shots.length === FILM_TREE_SHOTS.length) reportFilmTree("ready");
+          if (filmTree.shots.length === filmTreeShots.length) reportFilmTree("ready");
         }
       }
       // The film's tree stands in its own shots alone, and the plain mirrors the tree that stands.
       // In the walk no lens is a shot's, so the page's own tree does.
       function showFilmTree(shot) {
         filmTreeShot = shot;
-        if (filmTree?.show(shot, treeArchitecture, cinematic.shot?.fill))
+        if (filmTree?.show(shot, treeArchitecture, cinematic.shot?.fill, cinematic.shot?.azimuth))
           rendering.invalidateShadows();
         plainGround.plainMirror.value = filmTree?.mirror ?? plainMirror;
       }
@@ -1708,7 +1737,10 @@ const CUT_WAIT_MS = 60;
           shownShot = cinematic.shot;
         }
         if (filmTree) {
-          const shot = filmActive && cinematicApplied ? (cinematic.shot?.name ?? null) : null;
+          const shot =
+            filmActive && cinematicApplied && filmTreeStands()
+              ? (cinematic.shot?.name ?? null)
+              : null;
           if (shot !== filmTreeShot) showFilmTree(shot);
           if (walk?.active) filmTree.giveBack();
         }

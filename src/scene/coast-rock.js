@@ -87,27 +87,57 @@ export async function unpackCoastRock(buffer) {
   return { position, uv, index };
 }
 
+// For each point, the first one that stands at the same place: a table of the places met so
+// far, looked up by the bits of their numbers (a zero has one form only).
+function firstPlaces(position) {
+  const count = position.length / 3,
+    first = new Uint16Array(count),
+    places = Float32Array.from(position, (value) => value + 0),
+    bits = new Uint32Array(places.buffer);
+  let size = 16;
+  while (size < count * 2) size *= 2;
+  const table = new Int32Array(size).fill(-1);
+  for (let i = 0; i < count; i++) {
+    const x = bits[i * 3],
+      y = bits[i * 3 + 1],
+      z = bits[i * 3 + 2];
+    let slot = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
+    slot = (slot ^ (slot >>> 15)) & (size - 1);
+    for (; table[slot] >= 0; slot = (slot + 1) & (size - 1)) {
+      const at = table[slot] * 3;
+      if (bits[at] === x && bits[at + 1] === y && bits[at + 2] === z) break;
+    }
+    if (table[slot] < 0) table[slot] = i;
+    first[i] = table[slot];
+  }
+  return first;
+}
+
 // Smooth normals over each place, summed by area across the charts' seams, as
 // the sheet's bake summed them.
 export function coastRockGeometry({ position, uv, index }) {
   const normal = new Float32Array(position.length),
-    places = new Map(),
-    first = new Uint16Array(position.length / 3);
-  for (let i = 0; i < first.length; i++) {
-    const key = `${position[i * 3]},${position[i * 3 + 1]},${position[i * 3 + 2]}`;
-    if (!places.has(key)) places.set(key, i);
-    first[i] = places.get(key);
-  }
+    first = firstPlaces(position);
+  // Plain numbers all the way: the stone lands as the camera moves, and on a slow phone
+  // small arrays here held a frame for a tenth of a second.
   for (let t = 0; t < index.length; t += 3) {
     const a = index[t] * 3,
       b = index[t + 1] * 3,
       c = index[t + 2] * 3,
-      [ux, uy, uz] = [0, 1, 2].map((k) => position[b + k] - position[a + k]),
-      [vx, vy, vz] = [0, 1, 2].map((k) => position[c + k] - position[a + k]),
-      n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+      ux = position[b] - position[a],
+      uy = position[b + 1] - position[a + 1],
+      uz = position[b + 2] - position[a + 2],
+      vx = position[c] - position[a],
+      vy = position[c + 1] - position[a + 1],
+      vz = position[c + 2] - position[a + 2],
+      nx = uy * vz - uz * vy,
+      ny = uz * vx - ux * vz,
+      nz = ux * vy - uy * vx;
     for (let k = 0; k < 3; k++) {
       const at = first[index[t + k]] * 3;
-      for (let axis = 0; axis < 3; axis++) normal[at + axis] += n[axis];
+      normal[at] += nx;
+      normal[at + 1] += ny;
+      normal[at + 2] += nz;
     }
   }
   for (let i = 0; i < first.length; i++) {

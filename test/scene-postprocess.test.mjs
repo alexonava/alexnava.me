@@ -1063,6 +1063,11 @@ test("the lens reads non-mipmapped frame targets at level zero before its per-pi
   assert.equal((edge.match(/lensSample\(/g) || []).length, 4);
   assert.match(edge, /#ifdef LENS_LOD0\s+if \(max\(uCssTexel.x, uCssTexel.y\) > 1.0 \/ 510.0/);
   assert.match(edge, /centre\.rgb = mix/);
+  assert.match(
+    edge,
+    /if \(uCssTexel\.x > uCssTexel\.y\)\s+centre\.rgb \+=/,
+    "sharper only upright",
+  );
   assert.doesNotMatch(edge, /centre\.a\s*=/);
   const blur = shader.slice(shader.indexOf("vec4 lensBlur("), shader.indexOf("float hash("));
   assert.match(sample, /#ifdef LENS_LOD0\s+return texture2DLodEXT\(map, uv, 0\.0\);/);

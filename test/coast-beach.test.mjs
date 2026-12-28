@@ -74,7 +74,11 @@ test("the beach rides in the sea's own mesh, hidden until it lands, and gives it
   assert.deepEqual([beach.material.blendSrcAlpha, beach.material.blendDstAlpha], [200, 201]);
   // Toward The broken coast's low sun a wet strip shows little of its mirror.
   assert.ok(COAST_SHOTS.some(({ name }) => name in BEACH.gleam));
-  assert.ok(fragment.includes(`gleam=mix(${BEACH.gleam["The broken coast"]},1.,`));
+  assert.ok(
+    fragment.includes(
+      `gleam=mix(${BEACH.gleam["The broken coast"]}*(1.-${BEACH.gleam.phone}*foamLoose),1.,`,
+    ),
+  );
   sea.dispose();
   assert.equal(beach.parent, null);
 });

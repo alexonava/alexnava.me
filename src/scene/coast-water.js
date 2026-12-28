@@ -265,6 +265,7 @@ export async function loadCoastWater(
     lay = layPlanes,
     raise = raiseSeaWaves,
     decode,
+    onCard = () => {},
   } = {},
 ) {
   // Links while the pictures load.
@@ -296,6 +297,7 @@ export async function loadCoastWater(
     }),
     images = Object.fromEntries(names.map((name, i) => [name, pictures[i]])),
     targets = await new Promise((resolve) => {
+      onCard();
       resolve(lay(renderer, images, press, signal));
     }).catch((error) => {
       for (const image of pictures) image?.close?.();

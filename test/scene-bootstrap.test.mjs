@@ -453,10 +453,10 @@ test("the film's tree is asked for by the address and the page's own rule, twice
   const block = between("const filmTreeFits = ", "function startFilmTree()"),
     start = new Function(
       ...["filmPart", "filmFits", "rendering", "afterOpening", "openingOver", "renderer"],
-      ...["qualityDebug", "subsystemRegistry"],
+      ...["qualityDebug", "subsystemRegistry", "phoneTree", "phoneFits"],
       `let filmTreeDue = false; ${block} return () => filmTreeDue;`,
     ),
-    open = (search, saver = () => false) => {
+    open = (search, saver = () => false, phone = null) => {
       let end = null;
       const due = start(
         (part) => filmPart(part, search),
@@ -467,6 +467,8 @@ test("the film's tree is asked for by the address and the page's own rule, twice
         { domElement: {} },
         null,
         { register() {} },
+        phone !== null,
+        () => phone(),
       );
       assert.equal(due(), false, "nothing before the opening's end");
       return { due, end };
@@ -483,6 +485,17 @@ test("the film's tree is asked for by the address and the page's own rule, twice
   saves = true;
   end();
   assert.equal(due(), false, "data saver came on while the opening ran");
+  // A phone goes by its own rule, whatever the film's says.
+  let fits = true;
+  const phone = open("", undefined, () => fits);
+  phone.end();
+  assert.equal(phone.due(), true);
+  assert.equal(open("?film=none", undefined, () => true).end, null);
+  const late = open("", undefined, () => fits);
+  fits = false;
+  late.end();
+  assert.equal(late.due(), false, "the phone's own rule changed while the opening ran");
+  assert.equal(open("", undefined, () => false).end, null);
 });
 
 test("the film terrain is film-scene.js's lazy chunk with explicit hidden preparation", () => {
