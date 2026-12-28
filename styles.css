@@ -2073,8 +2073,80 @@ body.scene-walk-hidden > :not(.scene-shell) {
   }
 }
 
+/* Upright phones over the live scene (hero.js marks the hero and the footer is-over-scene): one
+   shade at each end of the page, the page's whole width, and no ovals, so no patch or edge shows
+   on a plain sky. At the top the scene's own final pass draws it (index.js, postprocess.js
+   TEXT_KNEE.long); at the foot the scene host's, deeper here in place of Contact's oval, with a
+   second, taller one behind the links while they are open. The title card keeps every oval. */
+@media (max-width: 599.98px) and (max-aspect-ratio: 5/7) {
+  .hero-minimal::before {
+    transition: opacity 480ms ease-out;
+  }
+
+  .hero-minimal.is-over-scene::before,
+  .hero-minimal.is-over-scene .hero-intro::before {
+    opacity: 0;
+  }
+
+  /* Closer and lighter: the full one draws a dark cloud about the line on a plain sky. */
+  .hero-minimal.is-over-scene .hero-intro {
+    text-shadow: 0 1px 6px rgba(4, 7, 12, 0.3);
+  }
+
+  .scene-canvas::after {
+    --foot: min(260px, 36vh);
+    background: linear-gradient(
+      180deg,
+      rgba(7, 10, 18, 0) 0,
+      rgba(7, 10, 18, 0.03) calc(0.12 * var(--foot)),
+      rgba(7, 10, 18, 0.13) calc(0.28 * var(--foot)),
+      rgba(7, 10, 18, 0.29) calc(0.47 * var(--foot)),
+      rgba(7, 10, 18, 0.45) calc(0.65 * var(--foot)),
+      rgba(7, 10, 18, 0.56) calc(0.84 * var(--foot)),
+      rgba(7, 10, 18, 0.59) var(--foot)
+    );
+  }
+
+  .site-footer__contact::before {
+    transition: opacity 480ms ease-out;
+  }
+
+  .site-footer.is-over-scene .site-footer__contact::before {
+    opacity: 0;
+  }
+
+  /* The links' shade measures from the footer, not from the row, and lies behind Contact too. */
+  .site-footer.is-over-scene .site-footer__links {
+    position: static;
+    isolation: auto;
+  }
+
+  .site-footer.is-over-scene .site-footer__links::before {
+    --foot: min(420px, 62vh);
+    top: auto;
+    right: calc(-1 * max(20px, env(safe-area-inset-right) + 8px));
+    bottom: calc(100svh - 100lvh - max(30px, 22px + env(safe-area-inset-bottom)));
+    left: calc(-1 * max(20px, env(safe-area-inset-left) + 8px));
+    width: auto;
+    height: calc(var(--foot) + 100lvh - 100svh);
+    transform: none;
+    background: linear-gradient(
+      180deg,
+      rgba(7, 10, 18, 0) 0,
+      rgba(7, 10, 18, 0.02) calc(0.12 * var(--foot)),
+      rgba(7, 10, 18, 0.1) calc(0.28 * var(--foot)),
+      rgba(7, 10, 18, 0.23) calc(0.44 * var(--foot)),
+      rgba(7, 10, 18, 0.34) calc(0.58 * var(--foot)),
+      rgba(7, 10, 18, 0.38) calc(0.72 * var(--foot)),
+      rgba(7, 10, 18, 0.38) var(--foot)
+    );
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .hero-intro::before {
+  .hero-minimal::before,
+  .hero-intro::before,
+  .site-footer__contact::before {
     transition: none;
   }
 }

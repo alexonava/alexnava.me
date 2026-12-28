@@ -88,6 +88,22 @@
     "sight:balanced:1920x1080:The falls:false": {
       "count": 85,
       "sha256": "2bfb8434d7996af58a466f3be604b4da0c1e0069e2f2c22b41db089056df0f7a"
+    },
+    "sight:high:390x844:The falls:false:phone": {
+      "count": 85,
+      "sha256": "5abe9b060ce3e3173dc35ffc9d8b546276abe3c864470fb14c158617092e9469"
+    },
+    "sight:high:390x844:Over the fault:false:phone": {
+      "count": 85,
+      "sha256": "567c314b9675d64ac0f7f6c7e436edbdca495f3db6f5b80e3435101cbf31240f"
+    },
+    "sight:balanced:390x844:The falls:false:phone": {
+      "count": 85,
+      "sha256": "5abe9b060ce3e3173dc35ffc9d8b546276abe3c864470fb14c158617092e9469"
+    },
+    "sight:balanced:390x844:Over the fault:false:phone": {
+      "count": 85,
+      "sha256": "567c314b9675d64ac0f7f6c7e436edbdca495f3db6f5b80e3435101cbf31240f"
     }
   }
 }

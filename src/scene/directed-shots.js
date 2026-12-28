@@ -81,6 +81,35 @@ const PORTRAIT_WIDE = Object.freeze({
   margin: 0.93,
   height: 0.12,
 });
+// A view set down as a photographer sets one, not fitted round a subject: `aim` (x, y, z from its
+// root) seen from `reach` out on bearing `azimuth`, the lens `rise` over the root. Its lens is the
+// one of a DIRECT_PAGE; on longer and shorter pages it opens and closes with their shape, so every
+// phone sees the same width of the scene (cinematic.js `open`).
+const DIRECT_PAGE = Object.freeze([390, 844]);
+export const DIRECT_VIEW = Object.freeze({
+  focus: null,
+  measure(root, shot) {
+    const at = root.getWorldPosition(new Vector3()),
+      target = new Vector3(...shot.aim).add(at);
+    return {
+      points: new Float32Array(target.toArray()),
+      target,
+      cameraY: at.y + shot.rise,
+      footing: at.y,
+      groundAnchor: at,
+      height: 10,
+      region: new Box3().setFromPoints([target]),
+      radius: 10,
+    };
+  },
+  fit: (measured, shot, area, width, height) => ({
+    distance: shot.reach,
+    open: (height * DIRECT_PAGE[0]) / (width * DIRECT_PAGE[1]),
+    radius: measured.radius,
+    region: measured.region,
+    area,
+  }),
+});
 export const DIRECTED_SHOTS = {
   watch: [
     {
@@ -117,6 +146,18 @@ export const DIRECTED_SHOTS = {
         move: { zoom: [44, 38], dollyZoom: true, tilt: GIANT_MOVE.tilt, ease: 0.6 },
       },
       tablet: { anchor: [0.31, 0.54] },
+      // Upright phones: the star at the left, and one great cloud, its rim lit, filling the lower
+      // right down to the evening's glow; the name stands on open sky. The cloud swells in the
+      // dolly zoom while the star keeps its place.
+      phone: {
+        ...DIRECT_VIEW,
+        aim: [2.14, 18.95, -4.75],
+        azimuth: 16.48,
+        reach: 52,
+        rise: 3.9,
+        anchor: [0.5, 0.68],
+        move: { zoom: [39, 35], dollyZoom: true, tilt: [0, 1], pan: [0, -1.3], ease: 0.6 },
+      },
       // Landscape phones fit a little higher, the short frame all sky.
       landscape: { move: null, region: [0.56, 1], anchor: [0.5, 0.62] },
       compact: { move: null, region: [0.56, 1], anchor: [0.5, 0.62] },
@@ -127,8 +168,19 @@ export const DIRECTED_SHOTS = {
   tree: [
     {
       name: "Portrait",
-      // Phones set the tree on the lower third, open sky above it.
+      // Narrow upright frames set the tree on the lower third, open sky above it.
       portrait: PORTRAIT_PHONE,
+      // Upright phones: the tree nearly the page's whole width, the lantern and its image whole
+      // below it, one head of cloud at the right and open sky behind the words. At -52 the trunk
+      // hides a bright flap of the far shore; further round the cloud leaves the frame.
+      phone: {
+        fov: 38,
+        azimuth: -52,
+        height: 0.36,
+        anchor: [0.565, 0.6],
+        margin: 1.07,
+        move: { dolly: [1.05, 0.95], crane: [0, 0.07], tilt: [0, 1.2], ease: 0.6 },
+      },
       // Tablets, portrait monitors and squat windows turn a little further (PORTRAIT_WIDE).
       tablet: { ...PORTRAIT_WIDE },
       tall: { ...PORTRAIT_WIDE },
@@ -245,6 +297,10 @@ export const DIRECTED_SHOTS = {
         margin: 0.5,
         anchor: [0.62, 0.62],
       },
+      // Upright phones: a degree round and a wider lens nearer in, so the lantern stands larger,
+      // the whole head of cloud and the sea stack beside it, the limb over the name. (From -112
+      // the cloud meets the lantern's top.)
+      phone: { azimuth: -114, fov: 40, margin: 0.58, anchor: [0.55, 0.665] },
     },
     {
       name: "Close-up",
@@ -288,6 +344,14 @@ export const DIRECTED_SHOTS = {
         anchor: [0.5, 0.4],
         move: { dolly: [1.1, 0.94], ease: 0.5 },
         margin: 0.92,
+      },
+      // Upright phones: the desktop's own side of the crown from farther back, all of it below
+      // the words on open sky.
+      phone: {
+        fov: 32,
+        anchor: [0.5, 0.63],
+        margin: 0.74,
+        move: { dolly: [1.07, 0.96], crane: [-0.03, 0.03], ease: 0.5 },
       },
       // Landscape phones keep the drift (no room about the name for a move),
       // from higher, so the roots stay below the short frame.
@@ -338,6 +402,22 @@ export const DIRECTED_SHOTS = {
         focus: { width: 0.25, depth: [-0.1, 0.32] },
         anchor: [0.55, 0.66],
         move: { dolly: [0.92, 1.06], ease: 0.6 },
+      },
+      // Upright phones frame the lantern from the root's other side: the trunk and its limb a dark
+      // arch, the lantern burning at its foot on the left, the sun whole over the sea in the
+      // opening. The camera rises over the sand, and the sun's light comes up on the water. (From
+      // -133 to -142 the lantern's own post hides its flame.)
+      phone: {
+        subject: "tree-lantern",
+        region: [0, 1],
+        focus: null,
+        azimuth: -145.5,
+        arc: -4,
+        fov: 53,
+        height: 0.75,
+        margin: 0.6,
+        anchor: [0.31, 0.73],
+        move: { dolly: [1, 0.97], crane: [0.35, 0.8], tilt: [-0.5, 0.5], ease: 0.6 },
       },
       // Landscape phones keep the drift (no room about the name for a move)
       // and the -115° axis.
@@ -397,6 +477,11 @@ export function shotStar(sun, bar = 0) {
 // may take a shot's `tablet` variant over its portrait one: their frame is wider than
 // a phone's, so it reaches further round either side of the subject.
 export const TABLET_WIDTH = 600;
+// Upright phones: narrower than a tablet and at least 7:5 tall, as every phone's page is with its
+// browser's bars (styles.css has the same bounds; a squarish window is no phone). A shot's `phone`
+// variant, over its portrait one, frames them alone; tablets, portrait monitors, squat windows
+// and the narrow squarish ones that stack the hero keep the portrait variant.
+export const isUprightPhone = (width, height) => width < TABLET_WIDTH && 5 * height >= 7 * width;
 const variantShots = new WeakMap();
 export function resolveDirectedShot(shot, width, height) {
   const short = height <= 500,
@@ -407,7 +492,8 @@ export function resolveDirectedShot(shot, width, height) {
   // portrait one, reframes them alone. Tablets, the hero stacked above the subject as
   // on phones, may take a `tablet` variant over the portrait one too.
   const tall = shot.tall && height > width && !stacked,
-    tablet = shot.tablet && stacked && width >= TABLET_WIDTH;
+    tablet = shot.tablet && stacked && width >= TABLET_WIDTH,
+    phone = shot.phone && isUprightPhone(width, height);
   const variant =
     shot.letterbox && letterboxShare(width, height) > 0
       ? shot.letterbox
@@ -417,16 +503,20 @@ export function resolveDirectedShot(shot, width, height) {
           ? shot.tall
           : tablet
             ? shot.tablet
-            : height > width || stacked || squat
-              ? shot.portrait
-              : short && ((width < 600 && shot.compact) || shot.landscape);
+            : phone
+              ? shot.phone
+              : height > width || stacked || squat
+                ? shot.portrait
+                : short && ((width < 600 && shot.compact) || shot.landscape);
   if (!variant) return shot;
   let resolved = variantShots.get(variant);
   if (!resolved)
     variantShots.set(
       variant,
       (resolved =
-        tall || tablet ? { ...shot, ...shot.portrait, ...variant } : { ...shot, ...variant }),
+        tall || tablet || phone
+          ? { ...shot, ...shot.portrait, ...variant }
+          : { ...shot, ...variant }),
     );
   return resolved;
 }

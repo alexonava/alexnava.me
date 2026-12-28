@@ -6,6 +6,7 @@ import {
   fitShotSteps,
   finishShotSteps,
   isStackedLayout,
+  isUprightPhone,
   resolveDirectedShot,
   fitPoses,
   shotPose,
@@ -21,7 +22,7 @@ import {
 export const SHOT_AIR = Object.freeze([1.8, 2]);
 
 // The bootstrap reads the page's layout from here too.
-export { isStackedLayout, PUSH_IN, LETTERBOX, letterboxShare };
+export { isStackedLayout, isUprightPhone, PUSH_IN, LETTERBOX, letterboxShare };
 let preparationTasks, cameraPreparation;
 export const loadPreparationTasks = () =>
   (preparationTasks ||= import("./preparation-tasks.js").then(
@@ -457,6 +458,9 @@ export function createCinematicCamera({
         centerX = lock.area.left + lock.area.width * across,
         centerY = lock.area.top + lock.area.height * down;
       fov = fitted.fov ?? fov;
+      // A view set down for one page (directed-shots.js DIRECT_VIEW) opens its lens by the page's own shape.
+      if (fitted.open)
+        fov = (360 / Math.PI) * Math.atan(Math.tan((fov * Math.PI) / 360) * fitted.open);
       camera.fov =
         height === lock.height
           ? fov

@@ -17,6 +17,7 @@ import {
   letterboxShare,
   createCinematicCamera,
   isStackedLayout,
+  isUprightPhone,
   layoutRect,
   loadPreparationTasks,
   SHOT_AIR,
@@ -115,6 +116,10 @@ import {
   createVisitorHold,
 } from "./runtime.js";
 import { createSceneSubsystemRegistry, runSceneInitialization } from "./subsystem.js";
+
+// Upright phones' one shade behind the words: the band's share there on every shot (postprocess.js
+// finishFrame(), elsewhere whole and on the arc-2 shots alone).
+const PHONE_BAND = 0.5;
 // Narrow compatibility injection for the procedural ground textures. Scene
 // domains import their Three.js dependencies directly.
 const THREE = {
@@ -663,7 +668,11 @@ const CUT_WAIT_MS = 60;
         };
         if (canvas?.width && canvas.height)
           groundContacts.slateAspect.value = canvas.width / canvas.height;
-        box(groundContacts.slateText.value, [".hero h1", ".hero-intro"]);
+        const words = box(groundContacts.slateText.value, [".hero h1", ".hero-intro"]);
+        // On upright phones the words lie across the top of the frame: their box takes its whole
+        // width up to the top edge, so what eases behind them falls once down it, with no sides.
+        if (words.x <= words.z && isUprightPhone(canvas?.width, canvas?.height))
+          Object.assign(words, { x: 0, z: 1, w: 1 });
         box(groundContacts.slateAbout.value, [".site-footer .site-footer__label"]);
       }
       subsystemRegistry.register({
@@ -1838,8 +1847,15 @@ const CUT_WAIT_MS = 60;
             camera,
             lookTarget,
             walking ? walk.frame : cinematic.frame,
-            !walking && width < 900 && isStackedLayout(width, height) && cinematic.shot?.arc === 2,
+            walking
+              ? 0
+              : isUprightPhone(width, height)
+                ? PHONE_BAND
+                : Number(
+                    width < 900 && isStackedLayout(width, height) && cinematic.shot?.arc === 2,
+                  ),
             (cinematicArea?.top || 200) / height,
+            Number(isUprightPhone(width, height)),
           );
         followSun();
         if (qualityDebug)

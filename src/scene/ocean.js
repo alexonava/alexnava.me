@@ -796,6 +796,8 @@ function sharedUniforms(lib, clock) {
     babelLimit: lib.HIGHLIGHT_UNIFORM ?? { value: { x: 4, y: 5 } },
     coastClouds: lib.CLOUD_BREAK_UNIFORM ?? { value: 0 },
     coastUpright: lib.UPRIGHT_SUN_UNIFORM ?? { value: 0 },
+    foamLoose: lib.FOAM_LOOSE_UNIFORM ?? { value: 0 },
+    fallsFace: lib.FALLS_FACE_UNIFORM ?? { value: 0 },
     seaKey: { value: new Vector3(0.71, 0.62, 0.31) },
     seaKeyColor: { value: new Vector3(1, 1, 1) },
     seaFill: { value: new Vector3(0, 1, 0) },
@@ -1612,6 +1614,19 @@ export const ROCK_LOOK = Object.freeze({
   floor: 0.0142,
 });
 
+// The falls seen from before, whole (a phone's frame, `fallsFace`). There the eye looks under the lip and through
+// the thin water at the wall. wall: the light its wet stone keeps to, and how far its black joints and bright faces
+// draw in to it. lip: how much of the clear water at the brink covers what is behind, and the white threads that
+// run in it from there. veil: the fine spray between the strands. rag: over how many feet its left side thins into
+// strands, and side: how far in from the sheet's own edge the last of them hangs.
+export const FALLS_FACE = Object.freeze({
+  wall: Object.freeze([0.07, 0.6]),
+  lip: Object.freeze([0.8, 0.75]),
+  veil: 0.17,
+  rag: 3,
+  side: 2.4,
+});
+
 // film: where the film may load, the stone's maps may stand packed (film-pack.js): both suns'
 // greys in one map, a hue as green and blue over red. `rockPack` says so.
 function cliffFragment(lib, film = false) {
@@ -1625,7 +1640,7 @@ uniform vec2 cliffFlow;
 uniform sampler2D rockCoast, rockCoastHue, rockDay, rockDayHue;
 uniform sampler2D coastAlbedo;
 uniform sampler2D coastDetail;
-uniform float coastAlbedoOn, coastDetailOn, rockOn;
+uniform float coastAlbedoOn, coastDetailOn, rockOn, fallsFace;
 uniform mat4 projectionMatrix;
 varying vec3 vW, vN, vRock;
 uniform sampler2D waterSlabs;
@@ -1705,6 +1720,7 @@ float lap=hs-${glsl(BEACH.pool)},high=.12+.9*pow(seaNoise(vec2(along*.8+3.,seaTi
 if(lap<2.4){c*=1.-.5*(1.-smoothstep(high*.7,high+.45,lap))*wall;vec2 q=vec2(along,hs*1.3-seaTime*.12);
 float rag=.5*seaNoise(q*2.3+seaNoise(q*1.1+7.)*2.)+.3*seaNoise(q*5.9+11.)+.2*seaNoise(q*13.7),froth=smoothstep(.5,.66,rag-.5*max(lap,0.)/high+.1)*(1.-smoothstep(high*.5,high,lap))*wall;
 c=mix(c,${glslVec(...BEACH.foam)}*(seaLight(vec3(0.,1.,0.),0.)*.45),froth*.6*(1.-.9*b));}}}
+if(fallsFace>0.)c*=mix(1.,pow(${glsl(FALLS_FACE.wall[0])}/max(dot(c,vec3(.2126,.7152,.0722)),1e-4),${glsl(FALLS_FACE.wall[1])}),fallsFace*flowWet(vW.xz,hs));
 c*=1.+babelFlash.x*(1.-b)*2.5;
 // The evening's own gold on what the low sun reaches, and broad breaks of cloud over the land.
 if(day>.5){float lit=smoothstep(.12,.6,dot(c,vec3(.2126,.7152,.0722)));c*=mix(vec3(1.),${glslVec(...ROCK_LOOK.gold)},lit);
@@ -1719,7 +1735,7 @@ tau*=1.-${glsl(ROCK_LOOK.airFoot[0])}*exp(-y1*y1/${glsl(ROCK_LOOK.airFoot[1] ** 
 c=mix(c,${glslVec(...ROCK_LOOK.airColour)}+${glslVec(...ROCK_LOOK.airSun)}*pow(max(-dot(E,seaKey),0.),40.),1.-exp(-tau));}
 // The river's last run over the shelf to the lip (riverFalls(): lip xz, half-width; flow), dark fast
 // water whitening at the lip, across the whole shelf (inland of it the terrain paints the river).
-if(cliffRiver.w>0.&&N.y>.35&&vRock.y>-2.7){
+if(cliffRiver.w>0.&&fallsFace<.5&&N.y>.35&&vRock.y>-2.7){
 vec2 rd=vW.xz-cliffRiver.xy;float ra=-dot(rd,cliffFlow),rx=abs(rd.x*cliffFlow.y-rd.y*cliffFlow.x);
 // It stays inside the water's own edges (the cap's and the falls'): past them it painted the banks' slopes
 // as dark mirror water with white streaks.
@@ -2080,6 +2096,20 @@ const COAST_LOOK = Object.freeze({
 // key's bearing, lower, so its warm light rakes the rock and the shadows lie long, in the same
 // evening as the shots that show the sun. It stands behind or above the lens, never in frame.
 const COAST_SUN = Object.freeze({ at: Object.freeze([0.886, 0.242, 0.395]) });
+const FALLS_LOOK = Object.freeze({
+  tone: Object.freeze([1.3, 1.75, 0.3]),
+  ambient: 0.26,
+  hemisphere: 0.45,
+});
+// A little under the night's exposure: the sunlit clifftop lies behind the name.
+const FAULT_LOOK = Object.freeze({
+  tone: Object.freeze([1.3, 1.75, 0.3]),
+  clouds: 1,
+  // An upright frame holds the shadiest of its ground: more sun comes through there.
+  upright: 1,
+  ambient: 0.24,
+  hemisphere: 0.42,
+});
 const BROKEN_COAST_VIEW = Object.freeze({
   aim: Object.freeze([140, -8.75, 115]),
   azimuth: -137.1,
@@ -2127,6 +2157,23 @@ export const COAST_SHOTS = Object.freeze([
       }),
       look: COAST_LOOK.look,
     }),
+    // Upright phones look level from the cliff's edge: the whole sun and its path down the left,
+    // the big stack at the right, broken foam under them and the beach across the foot, which
+    // the tilt keeps in view as the camera pushes in. The night's exposure, as upright before.
+    phone: Object.freeze({
+      aim: Object.freeze([114.83, 12, 128.95]),
+      azimuth: -115.6,
+      reach: 82,
+      rise: 12,
+      fov: 60,
+      anchor: Object.freeze([0.5, 0.3]),
+      move: Object.freeze({
+        dolly: Object.freeze([1.01, 0.973]),
+        tilt: Object.freeze([0, -2]),
+        ease: 0.6,
+      }),
+      look: Object.freeze({ ...COAST_LOOK.look, foam: 1 }),
+    }),
     tablet: BROKEN_COAST_VIEW,
     tall: BROKEN_COAST_VIEW,
     squat: BROKEN_COAST_VIEW,
@@ -2150,11 +2197,7 @@ export const COAST_SHOTS = Object.freeze([
     after: "Lantern study",
     sun: COAST_SUN,
     light: Object.freeze({ ...COAST_LOOK.light, key: 2.4 }),
-    look: Object.freeze({
-      tone: Object.freeze([1.3, 1.75, 0.3]),
-      ambient: 0.26,
-      hemisphere: 0.45,
-    }),
+    look: FALLS_LOOK,
     frameFalls: true,
     aim: Object.freeze([80.5, -8, 82.3]),
     // Upright screens stand farther back, round toward the land and higher, so
@@ -2167,6 +2210,25 @@ export const COAST_SHOTS = Object.freeze([
       rise: 24,
       fovMax: 62,
       shadow: Object.freeze([62, 70]),
+    }),
+    // Upright phones stand before the falls, low over the bay: the wall and the water its whole
+    // height at the frame's foot, the river and the ranges over the lip, sky behind the words.
+    // The lens keeps its own width (fovMax).
+    phone: Object.freeze({
+      aim: Object.freeze([78.4, 3, 80.98]),
+      azimuth: 14.5,
+      reach: 44,
+      rise: 3.1,
+      fov: 43,
+      fovMax: 43,
+      anchor: Object.freeze([0.5, 0.35]),
+      shadow: Object.freeze([80, 82]),
+      move: Object.freeze({
+        dolly: Object.freeze([1.07, 0.98]),
+        crane: Object.freeze([0.15, -0.05]),
+        ease: 0.5,
+      }),
+      look: Object.freeze({ ...FALLS_LOOK, foam: 1, face: 1 }),
     }),
     // Short landscape phones hold it still, farther back, higher and a little
     // wider for their short frame.
@@ -2195,15 +2257,7 @@ export const COAST_SHOTS = Object.freeze([
     sun: COAST_SUN,
     // The low sun only rakes its wide flat plain: the full key keeps the mud golden.
     light: Object.freeze({ ...COAST_LOOK.light, key: 2.4, fill: 0.35 }),
-    // A little under the night's exposure: the sunlit clifftop lies behind the name.
-    look: Object.freeze({
-      tone: Object.freeze([1.3, 1.75, 0.3]),
-      clouds: 1,
-      // An upright frame holds the shadiest of its ground: more sun comes through there.
-      upright: 1,
-      ambient: 0.24,
-      hemisphere: 0.42,
-    }),
+    look: FAULT_LOOK,
     // With the film's water on, the drift brings that sunlit stone, not froth, behind the intro line: its
     // brightest is held lower there, with the text at 5.5:1 or more (postprocess.js TEXT_KNEE).
     shade: Object.freeze({ waterCap: 0.18 }),
@@ -2227,6 +2281,21 @@ export const COAST_SHOTS = Object.freeze([
     rise: 23.25,
     shadow: Object.freeze([85, 72]),
     fov: 58,
+    // Upright phones stand higher and farther back: the stack clear of the words on dark sea, the
+    // lit beach and its wave across the middle, the river running down to it from the corner.
+    phone: Object.freeze({
+      aim: Object.freeze([89.83, 3.96, 88.25]),
+      azimuth: -127.4,
+      rise: 31,
+      fov: 54,
+      anchor: Object.freeze([0.5, 0.47]),
+      move: Object.freeze({
+        dolly: Object.freeze([1.06, 0.95]),
+        crane: Object.freeze([0.3, 0]),
+        ease: 0.6,
+      }),
+      look: Object.freeze({ ...FAULT_LOOK, foam: 1 }),
+    }),
     move: Object.freeze({
       dolly: Object.freeze([1.06, 0.94]),
       crane: Object.freeze([0.3, 0]),
@@ -2277,6 +2346,7 @@ export function coastShot(shot, frame, falls = null) {
     // must not reuse another shot's or another estate's bound measurement.
     landscape: { ...shot.landscape },
     portrait: shot.portrait && { ...shot.portrait },
+    phone: shot.phone && { ...shot.phone },
     tablet: shot.tablet && { ...shot.tablet },
     tall: shot.tall && { ...shot.tall },
     squat: shot.squat && { ...shot.squat },
@@ -2807,7 +2877,7 @@ gl_Position=projectionMatrix*viewMatrix*w*waterOn;vSlateClip=gl_Position;
 }`,
     fragmentShader: `${fallsPars(lib, falls)}
 varying vec3 vW,vN;
-uniform float coastClouds;
+uniform float coastClouds,fallsFace;
 varying vec4 vCourse;
 varying float vSeaY,vLight;
 ${riverSkinGlsl()}
@@ -2815,10 +2885,15 @@ ${flowSkinGlsl}
 ${flowGlsl(tier === "high" ? 192 : 96)}
 void main(){
 float b=slateBehindText(),left=seaTime-vCourse.y-vCourse.z;vec3 E=normalize(cameraPosition-vW),N=normalize(vN);
-Flow o=flowAt(vCourse,vLight,seaTime,vW.y-vSeaY);float fresh=mix(1.,smoothstep(.12,.4,vCourse.y),coastClouds);o.white*=fresh;o.glass*=fresh;if(o.white+o.glass<.004)discard;
+Flow o=flowAt(vCourse,vLight,seaTime,vW.y-vSeaY);float fresh=mix(1.,smoothstep(.12,.4,vCourse.y),coastClouds);o.white*=fresh;o.glass*=fresh;float streak=.5;
+if(fallsFace>0.){float x=vCourse.x,age=vCourse.y,front=step(abs(vCourse.z),.001),lip=1.-smoothstep(.08,.36,age);streak=.6*seaNoise(vec2(x*2.7,left*1.1))+.4*seaNoise(vec2(x*8.3,left*2.7+4.));
+float edge=${glsl(FORM.wet[1])}-${glsl(FALLS_FACE.side)},strand=.62*seaNoise(vec2(x*3.1+9.,left*3.7))+.38*seaNoise(vec2(x*9.7,left*8.3+5.)),side=smoothstep(${glsl(FORM.wet[0])},${glsl(FORM.wet[0] + 1.2)},x)*mix(1.-smoothstep(edge-2.7,edge-.5,x),1.,lip);
+o.white=max(o.white,side*front*max(${glsl(FALLS_FACE.lip[1])}*lip*smoothstep(0.,.08,age)*smoothstep(.45,.75,streak),${glsl(FALLS_FACE.veil)}*(1.-lip)*(.5+streak)));o.glass*=mix(1.,${glsl(FALLS_FACE.lip[0])}*(.6+.8*streak),lip);
+float in_=smoothstep(.12,.42,strand+.62*(edge-x)/${glsl(FALLS_FACE.rag)}-.38*smoothstep(.04,.3,age));o.white*=in_;o.glass*=in_;}
+if(o.white+o.glass<.004)discard;
 o.white*=flowRim(N,E,o.white,vCourse.x,left);seaSun=seaShadow(vW,N);
 vec3 lit=fallsLit(o.white,o.light,E,babelFlash.x*(1.-b)),n=flowSkinNormal(N,vCourse.x,left);n*=dot(n,E)<0.?-1.:1.;
-vec3 clear=riverSkin(n,E,.15,b);
+vec3 clear=riverSkin(n,E,.15,b);if(fallsFace>0.)clear*=.45+1.1*streak;
 float white=o.white*(1.-${glsl(SEA.text)}*b),glass=o.glass*(1.-white);
 vec3 c=(lit*white+clear*glass)/max(white+glass,1e-4);
 c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,white/max(white+glass,1e-4))),vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);

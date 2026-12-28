@@ -26,6 +26,8 @@ import { createLanternMount } from "../src/scene/lantern.js";
 import { FLAME } from "../src/scene/lantern-flame.js";
 import {
   DIRECTED_SHOTS,
+  DIRECT_VIEW,
+  isUprightPhone,
   measureShot,
   resolveDirectedShot,
   SQUAT_LANDSCAPE,
@@ -46,6 +48,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { SOLAR_GLOW_RADIUS } from "../src/scene/solar-body.js";
 import { rangeSkyline } from "./support/ranges.mjs";
+import { beforePhones, subjectRoom } from "./support/phone-framing.mjs";
 
 // The live scene's level plain and terraces.
 const ground = sceneGround;
@@ -175,7 +178,8 @@ for (const tier of ["high", "balanced"])
           for (let angle = 0; angle < DIRECTED_SHOTS[kind].length; angle++) {
             const shot = resolveDirectedShot(DIRECTED_SHOTS[kind][angle], width, height);
             // The fault's shots measure themselves: their aim stays in the safe area.
-            const measured = (shot.measure || watch.measure)(object.root, shot);
+            const measured = (shot.measure || watch.measure)(object.root, shot),
+              room = subjectRoom(shot, area, width, height);
             const camera = new PerspectiveCamera(38, width / height, 0.1, 450);
             const controller = createCinematicCamera({
               camera,
@@ -221,10 +225,10 @@ for (const tier of ["high", "balanced"])
                   height,
                 );
                 assert.ok(
-                  p.x >= area.left - 0.01 &&
-                    p.x <= area.left + area.width + 0.01 &&
-                    p.y >= area.top - 0.01 &&
-                    p.y <= area.top + area.height + 0.01,
+                  p.x >= room.left - 0.01 &&
+                    p.x <= room.left + room.width + 0.01 &&
+                    p.y >= room.top - 0.01 &&
+                    p.y <= room.top + room.height + 0.01,
                   label + " focal region escaped",
                 );
                 minY = Math.min(minY, p.y);
@@ -266,10 +270,22 @@ for (const tier of ["high", "balanced"])
           distances["Close-up"] < distances.Portrait * 0.65,
           `${tier} ${width} close-up backed out to whole tree`,
         );
-        assert.ok(
-          distances["Lantern study"] < distances["Root and lantern"] * 0.65,
-          `${tier} ${width} lantern study repeated the roots view`,
-        );
+        // Upright phones frame Root and lantern on the lantern too, small at the foot of the root's dark
+        // arch: there the two tell apart by the lantern's size and by the side of the root they stand on.
+        if (isUprightPhone(width, height)) {
+          const [study, roots] = [1, 3].map((i) =>
+            resolveDirectedShot(DIRECTED_SHOTS.tree[i], width, height),
+          );
+          assert.ok(
+            sizes["Lantern study"] > sizes["Root and lantern"] * 1.15,
+            `${tier} ${width} lantern ${sizes["Lantern study"].toFixed(3)} beside ${sizes["Root and lantern"].toFixed(3)}`,
+          );
+          assert.ok(Math.abs(study.azimuth - roots.azimuth) >= 30, "from another side");
+        } else
+          assert.ok(
+            distances["Lantern study"] < distances["Root and lantern"] * 0.65,
+            `${tier} ${width} lantern study repeated the roots view`,
+          );
         // Upright frames fit it wider, the root arching over the lantern in frame too (the owner's ask
         // of 2026-10-27), so upright frames hold the lantern at a little over a third of their height.
         assert.ok(
@@ -430,10 +446,23 @@ test("The watch resolves its landscape variant only for short landscape viewport
         `${width}x${height}`,
       );
   }
+  // Upright phones take the phone variant over the portrait one: a view of the sky set down
+  // directly (DIRECT_VIEW), one for every phone, with no stored outline behind it.
+  const phone = resolveDirectedShot(watch, 430, 932);
+  assert.deepEqual({ ...phone }, { ...watch, ...watch.portrait, ...watch.phone });
+  assert.equal(phone.measure, DIRECT_VIEW.measure);
+  assert.equal(phone.fit, DIRECT_VIEW.fit);
+  assert.equal(phone.focus, null);
+  for (const [width, height] of [
+    [390, 664],
+    [360, 740],
+    [599, 839],
+  ])
+    assert.equal(resolveDirectedShot(watch, width, height), phone, `${width}x${height}`);
   // Portrait screens take the portrait variant: turned to -12 and aimed left of centre, the
   // star whole to its right. Portrait monitors keep the prior anchor so far
   // snow stays off the lower name; tablets aim a little further right.
-  const portrait = resolveDirectedShot(watch, 430, 932);
+  const portrait = resolveDirectedShot(beforePhones(watch), 430, 932);
   assert.equal(portrait.azimuth, watch.portrait.azimuth);
   assert.equal(portrait.azimuth, -12);
   assert.ok(portrait.anchor[0] < 0.5);
@@ -713,7 +742,14 @@ test("the ranges frame every tour shot: land under open sky, or none, and clear 
             const highest = Math.min(...crest.map((p) => p.y));
             assert.ok(highest > height / 3, `${label} crest at ${highest.toFixed(1)} px`);
           }
-          if (["Lantern study", "Root and lantern", "The falls", "Over the fault"].includes(name))
+          // Upright phones see the falls from before: there the ranges stand over the lip, under the words.
+          if (name === "The falls" && isUprightPhone(width, height)) {
+            assert.ok(shown.length > 0, label + " shows no mountains");
+            const highest = Math.min(...crest.map((p) => p.y));
+            assert.ok(highest > hero.bottom + 24, `${label} crest at ${highest.toFixed(1)} px`);
+          } else if (
+            ["Lantern study", "Root and lantern", "The falls", "Over the fault"].includes(name)
+          )
             assert.equal(shown.length, 0, label + " shows land");
           // The name and the intro stand clear of every summit: on desktops, and at the opening on short phones too.
           // (Close-up looks up through the crown at low, far land behind its text; its own test holds it on portrait monitors.)
@@ -846,7 +882,10 @@ test("under the milky sky The watch looks up, and every tour shot keeps the star
           controller.setStatus({ kind: subject, status: "ready" });
         }
         const shot = resolveDirectedShot(DIRECTED_SHOTS[kind][angle], width, height),
-          measured = watch.measure(kind === "tree" ? tree.root : watch.root, shot);
+          measured = (shot.measure || watch.measure)(
+            kind === "tree" ? tree.root : watch.root,
+            shot,
+          );
         for (const tourPhase of [0, 0.25, 0.5, 0.75, 1]) {
           controller.apply({ width, height, tourPhase });
           camera.updateMatrixWorld(true);

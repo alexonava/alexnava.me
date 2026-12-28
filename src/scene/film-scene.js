@@ -5,6 +5,8 @@ import { MIST_PARS, MIST_UNIFORMS } from "./drifting-mist.js";
 import {
   CLOUD_BREAK_UNIFORM,
   UPRIGHT_SUN_UNIFORM,
+  FOAM_LOOSE_UNIFORM,
+  FALLS_FACE_UNIFORM,
   COAST_MOOD,
   FLASH_GROUND,
   HIGHLIGHT_GLSL,
@@ -132,6 +134,8 @@ export function createFilmScene({
               HIGHLIGHT_UNIFORM,
               CLOUD_BREAK_UNIFORM,
               UPRIGHT_SUN_UNIFORM,
+              FOAM_LOOSE_UNIFORM,
+              FALLS_FACE_UNIFORM,
               RANGE_MIST,
               OPEN_SEA,
               DIRECTED_SHOTS,
@@ -210,10 +214,10 @@ export function createFilmScene({
       onGroundChange(active);
       settled?.setActive(active);
     },
-    finishFrame(camera, target, frame, phoneDetail = false, textBottom = 0.25) {
+    finishFrame(camera, target, frame, phoneDetail = false, textBottom = 0.25, textLong = 0) {
       if (!active || disposed) return;
       rendering.focusFilmShadow(frame?.shadow || target, frame?.radius || 20);
-      rendering.postprocessPipeline.setTextProtection?.(phoneDetail, textBottom);
+      rendering.postprocessPipeline.setTextProtection?.(phoneDetail, textBottom, textLong);
     },
     update(frame) {
       if (!active || disposed) return false;

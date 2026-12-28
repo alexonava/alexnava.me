@@ -19,10 +19,19 @@ import { resolveDirectedShot } from "../src/scene/directed-shots.js";
 import {
   applyShotTone,
   CLOUD_BREAK_UNIFORM,
+  FALLS_FACE_UNIFORM,
+  FOAM_LOOSE_UNIFORM,
   shotLook,
   UPRIGHT_SUN_UNIFORM,
 } from "../src/scene/film-light.js";
-import { COAST_SHOTS, createFalls, fallsSteps, riverFalls } from "../src/scene/ocean.js";
+import {
+  COAST_SHOTS,
+  createFalls,
+  FALLS_FACE,
+  fallsSteps,
+  riverFalls,
+} from "../src/scene/ocean.js";
+import { PHONES } from "./support/phone-framing.mjs";
 import {
   filmHeight,
   riverChannel,
@@ -75,6 +84,36 @@ test("the cloud's breaks, the lip's blocks and its dips are Over the fault's alo
   const { shade, more, pools } = LAND_EVENING;
   assert.ok(shade > 0 && shade < 0.5, "shade keeps some of the light, and is shade");
   assert.ok(more >= 0 && pools.length > 2);
+});
+
+test("only upright phones tear the foam into drifts and draw the falls' face, set and cleared on the cut", () => {
+  try {
+    for (const shot of COAST_SHOTS)
+      for (const [width, height, phone] of [
+        ...PHONES.map((size) => [...size, 1]),
+        [1440, 900, 0],
+        [820, 1180, 0],
+        [1080, 1920, 0],
+        [844, 390, 0],
+        [500, 500, 0],
+      ]) {
+        const upright = height > width;
+        applyShotTone(shotLook(resolveDirectedShot(shot, width, height), upright));
+        assert.deepEqual(
+          [FOAM_LOOSE_UNIFORM.value, FALLS_FACE_UNIFORM.value],
+          [phone, shot.name === "The falls" ? phone : 0],
+          `${shot.name} ${width}x${height}`,
+        );
+      }
+  } finally {
+    applyShotTone(null);
+  }
+  assert.deepEqual([FOAM_LOOSE_UNIFORM.value, FALLS_FACE_UNIFORM.value], [0, 0]);
+  // The wall stays wet and dark, the lip stays clear water with threads, the spray stays thin.
+  const { wall, lip, veil, rag, side } = FALLS_FACE;
+  assert.ok(wall[0] > 0.03 && wall[0] < 0.15 && wall[1] > 0 && wall[1] < 1);
+  assert.ok(lip.every((share) => share > 0 && share < 1));
+  assert.ok(veil > 0 && veil < 0.35 && rag > 1 && rag < 4 && side < 3);
 });
 
 test("an upright frame of Over the fault has more sun and a warmer shade, by the same view and tone", () => {

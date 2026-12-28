@@ -304,10 +304,16 @@ test("renders keep an even display cadence near 60 Hz: desktops at or above it, 
   );
 });
 
-test("the phone text band shades only a name stacked above the subject", () => {
+test("the text band shades only a name stacked above the subject, half as deep on every phone shot", () => {
+  assert.match(index, /const PHONE_BAND = 0\.5;/);
   assert.match(
     index,
-    /filmScene\.finishFrame\(camera, lookTarget, walking \? walk\.frame : cinematic\.frame, !walking && width < 900 && isStackedLayout\(width, height\) && cinematic\.shot\?\.arc === 2, \(cinematicArea\?\.top \|\| 200\) \/ height\);/,
+    /filmScene\.finishFrame\(camera, lookTarget, walking \? walk\.frame : cinematic\.frame, walking \? 0 : isUprightPhone\(width, height\) \? PHONE_BAND : Number\( ?width < 900 && isStackedLayout\(width, height\) && cinematic\.shot\?\.arc === 2,? ?\), \(cinematicArea\?\.top \|\| 200\) \/ height, Number\(isUprightPhone\(width, height\)\),? ?\);/,
+  );
+  // The words' box spans an upright phone's frame, so the knee behind them has no sides.
+  assert.match(
+    index,
+    /if \(words\.x <= words\.z && isUprightPhone\(canvas\?\.width, canvas\?\.height\)\) Object\.assign\(words, \{ x: 0, z: 1, w: 1 \}\);/,
   );
 });
 
