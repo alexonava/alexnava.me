@@ -469,7 +469,17 @@ float w=gl_Position.w;if(w>260.){float z=260.+70.*(1.-260./w);gl_Position.z=(-pr
 // chunk restates none and the film's water stands in the same air and light as the page's).
 // stone: whether the film's own stacks may stand here (film-rock.js): then the stone's foot and this
 // water draw one line of foam between them (ocean.js filmLapGlsl()), and the froth here begins past it.
-export function filmSeaFragment({ pars, mirror, shore, finish, f0, mask, shade, stone = false }) {
+export function filmSeaFragment({
+  pars,
+  mirror,
+  shore,
+  finish,
+  f0,
+  mask,
+  shade,
+  words = "",
+  stone = false,
+}) {
   const [a, b, c] = WIND.patches,
     { absorb, deep, bed, glow, sky } = FILM_WATER;
   return `${pars}
@@ -564,6 +574,7 @@ glit*=mix(gk*(1.-exp(-gY/gk)),2.*gk*pow(gY/(gY+6.*gk),1.5),over_)/max(gY,1e-5);g
 glit*=mix(vec3(1.),vec3(1.5,1.24,.92),coastStudy*smoothstep(300.,1100.,L));
 glit*=1.-rockHides;
 refl*=mix(vec3(1.),vec3(1.22,1.02,1.42),over_);refl*=1.-${glsl(shade)}*b;glit*=1.-${glsl(shade)}*b;
+${words}
 // The water's own body: light gone down, scattered back up and dyed by its depth; the bed
 // under the shallows; air beaten into it pales it.
 float sunOn=seaSun;seaSun=1.;vec3 down=seaLight(vec3(0.,1.,0.),babelFlash.x*(1.-b))*mix(.5,1.,sunOn);seaSun=sunOn;

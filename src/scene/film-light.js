@@ -178,6 +178,9 @@ applyShotTone(null);
 export const SUN_KEY = Object.freeze({ color: Object.freeze([1, 0.76, 0.48]) });
 // Where the shown sun's road lies on the sea (toward it), when a shot's own light is not the shown sun's (`sun.road`).
 export const SHOT_ROAD = { value: new Vector3(32, 17.8, 14).normalize() };
+// A shot without a road of its own lays it under its own light (`light`, toward it).
+export const setShotRoad = (sun, light) =>
+  (sun?.road ? SHOT_ROAD.value.set(...sun.road) : SHOT_ROAD.value.copy(light)).normalize();
 export const SHOT_KEY = { babelKeyDir: { value: new Vector3(32, 17.8, 14).normalize() } };
 
 // A mutable lantern share the tree's practical multiplies (architecture.js).

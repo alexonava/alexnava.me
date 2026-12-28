@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import { Group, PerspectiveCamera, Texture, NoColorSpace, LinearMipmapLinearFilter } from "three";
+import {
+  Group,
+  PerspectiveCamera,
+  Texture,
+  Vector3,
+  NoColorSpace,
+  LinearMipmapLinearFilter,
+} from "three";
 import {
   CLOUD_PLATES,
   CLOUD_PLATE_LIMITS,
@@ -10,6 +17,7 @@ import {
   loadCloudPlateTexture,
 } from "../src/scene/cloud-plate.js";
 import { CLOUD_GLSL, PLATE_WINDOWS, plateWarp } from "../src/scene/clouds.js";
+import { createSolarBody } from "../src/scene/solar-body.js";
 
 const uniforms = () => ({ uCloudMap: { value: null }, uCloudMix: { value: 0 } });
 // The opening's plate alone, for the owner's single-plate lifecycle.
@@ -358,7 +366,11 @@ test("the decoder bounds bytes and pixels, preserves alpha orientation, and clos
 });
 
 test("the opening's plate takes the page's early request once, and stops one for another file", async () => {
-  const saved = { site: globalThis.BabelSite, fetch: globalThis.fetch };
+  const saved = {
+    site: globalThis.BabelSite,
+    fetch: globalThis.fetch,
+    decode: globalThis.createImageBitmap,
+  };
   const decode = async () => ({ width: 2, height: 1, close() {} });
   const reply = () => new Response(new Uint8Array([1, 2, 3]));
   const fetched = [];
@@ -380,8 +392,26 @@ test("the opening's plate takes the page's early request once, and stops one for
     assert.deepEqual(fetched, ["/moon.webp", "/moon.webp"]);
     assert.equal(stopped, 2, "a request for another tier's file is dropped");
     assert.equal(globalThis.BabelSite.scene.prefetchedSky, null);
+    // The moon has its own: the scene takes it (solar-body.js), and leaves the plate's alone.
+    const sky = early("/sky.webp"),
+      body = createSolarBody({
+        parent: new Group(),
+        camera: new PerspectiveCamera(),
+        position: new Vector3(),
+      });
+    Object.assign(globalThis.BabelSite.scene, {
+      prefetchedSky: sky,
+      prefetchedMoon: early("/images/materials/moon.webp"),
+    });
+    globalThis.createImageBitmap = decode;
+    assert.equal(await body.prepareMoon(), true);
+    assert.deepEqual(fetched, ["/moon.webp", "/moon.webp"], "the moon is not asked for again");
+    assert.equal(globalThis.BabelSite.scene.prefetchedMoon, null);
+    assert.equal(globalThis.BabelSite.scene.prefetchedSky, sky);
+    body.dispose();
   } finally {
     globalThis.fetch = saved.fetch;
+    globalThis.createImageBitmap = saved.decode;
     if (saved.site === undefined) delete globalThis.BabelSite;
     else globalThis.BabelSite = saved.site;
   }

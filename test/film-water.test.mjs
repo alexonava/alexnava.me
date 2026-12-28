@@ -57,6 +57,7 @@ import { FAULT, FAULT_BAKE } from "../src/scene/film-fault.js";
 import { plainFragment, plainSteps } from "../src/scene/film-plain.js";
 import { COAST_RIVER } from "../src/scene/coast-river.js";
 import { unpackFilmRock } from "../src/scene/film-rock.js";
+import { TEXT_KNEE } from "../src/scene/postprocess.js";
 import { filmPart, filmSwitch } from "../src/scene/film-switch.js";
 import {
   cliffUnderFilm,
@@ -124,6 +125,26 @@ test("the sea shader lends whole parts, and the film's sea is built from them", 
   const [open, shut] = braces(filmSeaFragment(parts));
   assert.equal(open, shut);
   assert.throws(() => filmSeaParts("void main(){}"), /seams/);
+  // Upright, the sun's path goes out toward the words in both seas, after their even shade; the
+  // frame's knee then has only dark water to hold, never a flat pale patch.
+  const words = /if\(coastUpright>0\.\)\{float off=.*\}/;
+  for (const text of [sea.material.fragmentShader, filmSeaFragment(parts)]) {
+    const [line] = text.match(words);
+    assert.ok(text.indexOf(line) > text.search(/glit\*=1\.-[\d.]+\*b;/));
+    assert.ok(text.includes("uniform float waterOn,coastClouds,coastUpright;"));
+    const left = (upright, behind) =>
+      Function(
+        "coastUpright",
+        "slateBehind",
+        `const mix=(a,b,t)=>a+(b-a)*t,slateText=0,vSlateClip={};let glit=1;${line.replace("float off", "let off")}return glit;`,
+      )(upright, (_box, _at, reach) => (assert.equal(reach, SEA.words), behind));
+    assert.equal(left(0, 1), 1, "a wide frame keeps its path");
+    assert.equal(left(1, 0), 1, "clear of the words it is whole");
+    assert.equal(left(1, 1), 0, "behind them there is none");
+    assert.ok(left(1, 0.5) < 0.1, "it is out before the knee takes hold");
+  }
+  assert.ok(SEA.words >= TEXT_KNEE.reach);
+  assert.equal(sea.material.uniforms.coastUpright.value, 0);
   assert.equal(sea.film, null, "without the switch nothing of the film's water is asked for");
   sea.dispose();
 });

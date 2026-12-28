@@ -307,6 +307,20 @@ test("The broken coast's sun stands whole over the sea, or wholly behind the bar
   // between the stacks; at the sun's own the great double one hides most of it.
   const short = bearing(EVENING_SUN.at) - bearing(fault.road);
   assert.ok(short > 5 && short < 8, `${short} degrees`);
+  // On an upright tablet it lies as far past it, on the open water beside the words.
+  const over = COAST_SHOTS.find((s) => s.name === "Over the fault"),
+    upright = resolveDirectedShot(over, 820, 1180),
+    past = bearing(upright.sun.road) - bearing(EVENING_SUN.at);
+  assert.ok(past > 5 && past < 8, `${past} degrees`);
+  const { road, ...lit } = upright.sun,
+    { road: wide, ...same } = fault;
+  assert.deepEqual(lit, same, "the light and the shown sun stay");
+  assert.ok(Math.abs(Math.hypot(...road) - Math.hypot(...wide)) < 0.01 && road[1] === wide[1]);
+  for (const size of [
+    [390, 844],
+    [1440, 900],
+  ])
+    assert.equal(resolveDirectedShot(over, ...size).sun, fault);
   // Its star stands over the light's own path on the water, at the other shots' size.
   for (const [x, , z] of [at, under]) assert.deepEqual([x, z], [kx, kz]);
   const across = (2 * Math.asin(SOLAR_RADIUS / reach) * 180) / Math.PI;

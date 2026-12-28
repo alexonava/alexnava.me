@@ -133,11 +133,12 @@ void main() {
 }
 `;
 
-// The moon's picture, read as the sky's plates are (cloud-plate.js); null when it cannot be had.
+// The moon's picture, read as the sky's plates are, from the page's own early request where it
+// made one (cloud-plate.js).
 async function loadMoonMap(signal) {
-  const { loadCloudPlateTexture } = await import("./cloud-plate.js");
+  const { fetchPlate, loadCloudPlateTexture } = await import("./cloud-plate.js");
   return loadCloudPlateTexture(defaultMoonUrl, signal, {
-    fetchImpl: (url, options) => globalThis.fetch(url, options),
+    fetchImpl: (url, options) => fetchPlate(url, { ...options, slot: "prefetchedMoon" }),
     limits: MOON_LIMITS,
   });
 }

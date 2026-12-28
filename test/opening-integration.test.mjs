@@ -239,7 +239,8 @@ function harness({
     },
     atmosphereSystem: { prepareOpening: async () => false, setRevealed() {} },
     // The moon's picture never comes: nothing of the opening waits for it.
-    solarBody: { prepareMoon: () => new Promise(() => {}) },
+    moonAsked: 0,
+    solarBody: { prepareMoon: () => (env.moonAsked++, new Promise(() => {})) },
     shotPlate: () => "watch",
     invalidateContent() {
       invalidations++;
@@ -341,6 +342,7 @@ test("the actual bootstrap reveals on its first presented frames once every shad
   h.owner.step();
   assert.equal(h.owner.state.canvasShown, true);
   assert.deepEqual(h.marks, ["reveal"]);
+  assert.equal(h.env.moonAsked, 1, "the scene hands its moon to the opening, which asks for it");
   h.owner.dispose();
 });
 

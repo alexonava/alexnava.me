@@ -369,25 +369,32 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     }
   }
 
-  // The opening's sky plate, which its reveal waits for, requested once the tier that picks
-  // its file is known rather than after the scene has run. scene/cloud-plate.js takes the
-  // response where its URL matches, once.
-  function prefetchSky(tier) {
-    // The moon's picture, small, which the scene and the title card both read from the cache.
-    if (typeof __BABEL_MOON_PREFETCH_URL__ !== "undefined" && typeof Image === "function")
-      new Image().src = __BABEL_MOON_PREFETCH_URL__;
-    const url =
-      typeof __BABEL_SKY_PREFETCH_URLS__ !== "undefined" ? __BABEL_SKY_PREFETCH_URLS__[tier] : null;
+  // One picture of the opening's, kept for the scene in `site.scene[slot]`. scene/cloud-plate.js
+  // takes the response where its URL matches, once.
+  function prefetchPicture(slot, url) {
     const scene = (site.scene = site.scene || {});
-    if (!url || scene.prefetchedSky || typeof AbortController !== "function") return;
+    if (!url || scene[slot] || typeof AbortController !== "function") return;
     const controller = new AbortController();
     try {
       const response = fetch(url, { signal: controller.signal });
       response.catch(() => {});
-      scene.prefetchedSky = { url, response, abort: () => controller.abort() };
+      scene[slot] = { url, response, abort: () => controller.abort() };
     } catch {
-      // The scene requests its own plate when an early request cannot start.
+      // The scene requests its own picture when an early request cannot start.
     }
+  }
+
+  // The opening's sky plate, which its reveal waits for, and its moon, which it does not, requested
+  // once the tier that picks the plate's file is known rather than after the scene has run.
+  function prefetchSky(tier) {
+    prefetchPicture(
+      "prefetchedSky",
+      typeof __BABEL_SKY_PREFETCH_URLS__ !== "undefined" ? __BABEL_SKY_PREFETCH_URLS__[tier] : null,
+    );
+    prefetchPicture(
+      "prefetchedMoon",
+      typeof __BABEL_MOON_PREFETCH_URL__ !== "undefined" ? __BABEL_MOON_PREFETCH_URL__ : null,
+    );
   }
 
   // What every opening waits for beside the bundle; a hidden tab leaves it to the scene.
@@ -418,8 +425,10 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
   }
 
   function releasePrefetches() {
-    site.scene?.prefetchedSky?.abort();
-    if (site.scene) site.scene.prefetchedSky = null;
+    for (const slot of ["prefetchedSky", "prefetchedMoon"]) {
+      site.scene?.[slot]?.abort();
+      if (site.scene) site.scene[slot] = null;
+    }
     const prefetched = site.scene?.prefetched;
     prefetched?.forEach((entry) => entry.abort());
     prefetched?.clear();

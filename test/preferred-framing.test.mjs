@@ -18,7 +18,9 @@ function framingOnly(value) {
         ([key]) =>
           !["light", "ground", "lens", "look", "sun", "growth", "fill", "shade"].includes(key),
       )
-      .map(([key, item]) => [key, framingOnly(item)]),
+      .map(([key, item]) => [key, framingOnly(item)])
+      // A viewport variant that changes the light alone frames nothing (the sizes below hold it to that).
+      .filter(([key, item]) => key !== "tablet" || Object.keys(item).length > 0),
   );
 }
 

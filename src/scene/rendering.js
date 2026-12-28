@@ -18,7 +18,7 @@ import {
   WebGLRenderer,
 } from "three";
 import { createNightEnvironment } from "./night-environment.js";
-import { FILM_LIGHT, SHOT_KEY, SHOT_ROAD, SUN_KEY } from "./film-light.js";
+import { FILM_LIGHT, setShotRoad, SHOT_KEY, SUN_KEY } from "./film-light.js";
 import { createPostprocessPipeline } from "./postprocess.js";
 import { disposeSceneRuntimeResources } from "./runtime.js";
 import { compilePrograms, linkedPrograms } from "./shader-programs.js";
@@ -476,8 +476,7 @@ export function createSceneRendering({
       else sunOffset.copy(moonOffset);
       shotSunColor = at ? (sun.color ?? SUN_KEY.color) : null;
       SHOT_KEY.babelKeyDir.value.copy(sunOffset).normalize();
-      if (sun?.road) SHOT_ROAD.value.set(...sun.road).normalize();
-      else SHOT_ROAD.value.copy(sunOffset).normalize();
+      setShotRoad(sun, sunOffset);
       environment.setKeyDirection(sunOffset);
       applyLightingTreatment();
       if (filmLighting) {

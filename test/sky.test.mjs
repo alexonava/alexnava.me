@@ -252,6 +252,8 @@ test("the moon takes the star's own place: its picture's light over the sky, sho
     { version } = material;
   controller.show("moon");
   assert.equal(controller.root.visible, false, "no moon without its picture");
+  // A picture's rows run down and the plane's up: read the other way the moon hangs upside down.
+  assert.match(material.fragmentShader, /texture2D\(uMoonMap,clamp\(\.5\+vec2\(q\.x,-q\.y\)\*/);
   assert.equal(await controller.prepareMoon(), true);
   // It landed late: it waits for the next hidden frame or cut, and never pops into this one.
   assert.equal(controller.root.visible, false);
@@ -301,6 +303,8 @@ test("only The watch shows the moon", async () => {
   // Every frame until the reveal and every cut set it, so a lost context's return does too.
   assert.match(index, /if \(!canvasShown\)\s*commitShotSky\(/);
   assert.equal(index.match(/solarBody\.show\(/g).length, 2, "nothing else changes it");
+  // The lens flares for a shown sun alone, never for the moon in its place.
+  assert.match(index, /star: solarBody\.root\.visible \? star : null,\s*sun: Boolean\(starShot\),/);
 });
 
 function skyMaterial(textGuard = null) {

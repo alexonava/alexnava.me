@@ -876,7 +876,27 @@ test("The watch's opening light is the moon: its own picture at its own size, no
     /@supports \(mask-mode: luminance\) \{\s*\.scene-star\.is-moon > \.scene-star__disc \{[^}]*mask: url\("\/images\/materials\/moon\.webp"\)[^;]*luminance;/,
   );
   // Its box is the picture's, the disc's radius being MOON_LOOK.map of its width, and MOON_LOOK.size of the light's.
-  assert.match(disc, new RegExp(`width: ${((50 * MOON_LOOK.size) / MOON_LOOK.map).toFixed(2)}px;`));
+  const box = Object.fromEntries(
+    [...disc.matchAll(/\b(top|left|width|height): (-?[\d.]+)px;/g)].map(([, k, v]) => [k, +v]),
+  );
+  assert.equal(box.width, +((50 * MOON_LOOK.size) / MOON_LOOK.map).toFixed(2));
+  assert.equal(box.height, box.width);
+  for (const side of ["top", "left"])
+    assert.ok(Math.abs(box[side] + box.width / 2) < 0.01, `${side}: it is centred on the light`);
+  // One colour, masked or not, and the scene's own as the frame shows it.
+  const colours = [
+    ...styles.matchAll(
+      /background: rgb\((\d+), (\d+), (\d+)\)(?: url\("\/images\/materials\/moon|;\s*mask)/g,
+    ),
+  ].map((found) => found.slice(1).map((v) => v / 255));
+  assert.equal(colours.length, 2);
+  for (const colour of colours)
+    MOON_LOOK.color.forEach((v, i) =>
+      assert.ok(
+        Math.abs(Math.min(v, 1) - colour[i]) < 0.06,
+        `${colour} against ${MOON_LOOK.color}`,
+      ),
+    );
   h.sceneLoader.star({ ...STAR });
   h.frame();
   assert.equal(h.star.classList.contains("is-moon"), false);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import { BufferAttribute, BufferGeometry, PlaneGeometry } from "three";
+import { BufferAttribute, BufferGeometry, PlaneGeometry, Vector3 } from "three";
 import {
   COAST_RIVER,
   COAST_SHELF,
@@ -19,6 +19,8 @@ import { resolveDirectedShot } from "../src/scene/directed-shots.js";
 import {
   applyShotTone,
   CLOUD_BREAK_UNIFORM,
+  setShotRoad,
+  SHOT_ROAD,
   shotLook,
   UPRIGHT_SUN_UNIFORM,
 } from "../src/scene/film-light.js";
@@ -98,6 +100,30 @@ test("an upright frame of Over the fault has more sun and a warmer shade, by the
   const { warm } = LAND_EVENING;
   assert.ok(warm[0] + warm[1] <= 1 && warm[2] <= 1);
   assert.match(landGlsl(), /if\(coastUpright>0\.\)\{/, "a wide frame keeps its own clouds");
+});
+
+test("a shot's own path on the sea ends with it: the next lies under its own light again", () => {
+  const light = new Vector3(3, 4, 0),
+    { road } = COAST_SHOTS.find(({ name }) => name === "Over the fault").sun,
+    first = SHOT_ROAD.value.clone();
+  try {
+    setShotRoad({ road }, light);
+    assert.ok(SHOT_ROAD.value.distanceTo(new Vector3(...road).normalize()) < 1e-9);
+    for (const sun of [null, { at: [1, 0, 0] }]) {
+      setShotRoad({ road }, light);
+      setShotRoad(sun, light);
+      assert.ok(SHOT_ROAD.value.distanceTo(new Vector3(0.6, 0.8, 0)) < 1e-9);
+    }
+    assert.deepEqual(light.toArray(), [3, 4, 0], "the light itself is only read");
+  } finally {
+    SHOT_ROAD.value.copy(first);
+  }
+  const rendering = readFileSync(new URL("../src/scene/rendering.js", import.meta.url), "utf8");
+  // Set with the light itself, whatever the shot.
+  assert.match(
+    rendering,
+    /babelKeyDir\.value\.copy\(sunOffset\)\.normalize\(\);\s*setShotRoad\(sun, sunOffset\);/,
+  );
 });
 
 test("the water dips at the lip only, and never rises over the river", () => {

@@ -50,13 +50,14 @@ function release(texture) {
   texture.image?.close?.();
 }
 
-// main.js requests the opening's plate beside the scene's scripts (scene.prefetchedSky). The
-// first plate asked for takes its response where the URL matches, and stops it otherwise.
-function fetchPlate(url, { signal }) {
+// main.js requests the opening's plate and its moon beside the scene's scripts
+// (scene.prefetchedSky, and prefetchedMoon for solar-body.js). The first picture asked for from
+// `slot` takes its response where the URL matches, and stops it otherwise.
+export function fetchPlate(url, { signal, slot = "prefetchedSky" }) {
   const scene = globalThis.BabelSite?.scene,
-    early = scene?.prefetchedSky;
+    early = scene?.[slot];
   if (!early) return globalThis.fetch(url, { signal });
-  scene.prefetchedSky = null;
+  scene[slot] = null;
   if (early.url !== url) {
     early.abort();
     return globalThis.fetch(url, { signal });

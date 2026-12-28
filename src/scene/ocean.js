@@ -211,6 +211,7 @@ export const landFactor = (d) => smooth(SHORE.shelf, SHORE.shelf + SHORE.hills, 
 // margin: how far inland the sea still draws. text: how much of
 // the foam keeps behind the text (as the stream's); shade: how much of the mirror and the
 // sun's road does (the frame's own knee, postprocess.js TEXT_KNEE, holds the text's 5:1).
+// words: how far about the words the sun's path goes out in an upright frame (pathOffWords()).
 // colour: the share of the sky's colour its mirror keeps.
 export const SEA = Object.freeze({
   level: -12,
@@ -293,8 +294,14 @@ export const SEA = Object.freeze({
   margin: 2,
   text: 0.9,
   shade: 0.35,
+  words: 0.42,
   colour: 0.72,
 });
+// In an upright frame Over the fault's words stand over the sun's path on the sea. There the path
+// goes out toward them (SEA.words, wider than the frame's own knee reaches) and leaves the dark waves:
+// held under the knee instead, it lay behind the name as one flat pale patch.
+const pathOffWords = (sea = SEA) =>
+  `if(coastUpright>0.){float off=1.-slateBehind(slateText,vSlateClip.xy/vSlateClip.w*.5+.5,${glsl(sea.words)});off*=off;glit*=mix(1.,off*off,coastUpright);}`;
 
 // Restated from the entry (ocean.test.mjs holds them equal): depth-layers.js
 // DEPTH_LAYER.ground.
@@ -513,7 +520,7 @@ function seaFragment(sea, lib, film = false) {
 uniform float seaTime, seaFine;
 uniform vec4 uMist, babelFlash, seaFalls, seaSheet;
 uniform sampler2D waterWaves;
-uniform float waterOn,coastClouds;
+uniform float waterOn,coastClouds,coastUpright;
 uniform mat4 projectionMatrix;
 varying vec3 vSeaW;
 varying vec4 vSlateClip;
@@ -617,6 +624,7 @@ float gY=dot(glit,vec3(.2126,.7152,.0722)),gk=mix(${glsl(glitter.knee)},${glsl(g
 glit*=1.-rockHides;
 // Behind the text the water lies in a broad, even shade.
 refl*=1.-${glsl(sea.shade)}*b;glit*=1.-${glsl(sea.shade)}*b;
+${pathOffWords(sea)}
 // In shadow the water keeps SEA.shaded of the light it scatters: the sunlit water about it lends
 // it the rest, so a shadow on the sea is darker water, never another colour.
 float sunOn=seaSun;seaSun=1.;
@@ -699,13 +707,14 @@ export function filmSeaParts(fragment, sea = SEA, film = false) {
     f0: sea.f0,
     mask: sea.mask,
     shade: sea.shade,
+    words: pathOffWords(sea),
     stone: film,
     // (The film river takes the ripple noise the page's own sea no longer needs.)
     pars: `${fragment.slice(0, main)}\n${flowNoiseGlsl("seaFlowD", "seaHash")}\n`,
     mirror: fragment.slice(mirror, mirrorEnd),
     shore: stacksSurfGlsl(STACKS, sea, film, false),
     // What the evening's broken cloud lets through to the land about the river (film-fault.js).
-    land: landGlsl().replace("uniform float coastClouds,", "uniform float "),
+    land: landGlsl().replace("uniform float coastClouds,coastUpright;\n", ""),
     finish: fragment.slice(finish),
   };
 }
@@ -2085,6 +2094,9 @@ const COAST_SUN = Object.freeze({ at: Object.freeze([0.886, 0.242, 0.395]) });
 // The evening's one sun, as every shot shows it (directed-shots.js EVENING_SUN, which this chunk
 // cannot import; test/coast-framing.test.mjs holds the two together).
 const EVENING_STAR = Object.freeze({ at: Object.freeze([0.52, 0.025, 0.85]), reach: 190 });
+// Over the fault's: the rock keeps the coast's light, and the sun's path lies on the sea along `road`.
+const faultSun = (...road) =>
+  Object.freeze({ ...COAST_SUN, star: EVENING_STAR, road: Object.freeze(road) });
 const BROKEN_COAST_VIEW = Object.freeze({
   aim: Object.freeze([140, -8.75, 115]),
   azimuth: -137.1,
@@ -2196,14 +2208,13 @@ export const COAST_SHOTS = Object.freeze([
   Object.freeze({
     ...COAST_LOOK,
     name: "Over the fault",
-    // The rock keeps the coast's light; the sun's path lies on the sea toward the evening sun, 6.5
-    // degrees short of its bearing (52), where the water lies open between the stacks (nearer it
-    // most of the path is behind the great double one), as high as that light, so it reaches the frame.
-    sun: Object.freeze({
-      ...COAST_SUN,
-      star: EVENING_STAR,
-      road: Object.freeze([0.597, 0.242, 0.765]),
-    }),
+    // The path lies toward the evening sun, 6.5 degrees short of its bearing (52), where the water
+    // lies open between the stacks (nearer it most of the path is behind the great double one), as
+    // high as the coast's light, so it reaches the frame.
+    sun: faultSun(0.597, 0.242, 0.765),
+    // An upright tablet has its words there: its path lies as far past the sun's bearing (65),
+    // on the open water beside them.
+    tablet: Object.freeze({ sun: faultSun(0.41, 0.242, 0.879) }),
     // The low sun only rakes its wide flat plain: the full key keeps the mud golden.
     light: Object.freeze({ ...COAST_LOOK.light, key: 2.4, fill: 0.35 }),
     // A little under the night's exposure: the sunlit clifftop lies behind the name.

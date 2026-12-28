@@ -102,6 +102,7 @@ function createContext({
   modulePreloads = [SHARED_CHUNK],
   openingPreloads = [OPENING_CHUNK],
   skyUrls,
+  moonUrl,
   prefetch = false,
   prefetchLantern = false,
   selection,
@@ -358,6 +359,7 @@ function createContext({
   // The lazy chunks every opening imports, and each tier's opening sky plate.
   if (openingPreloads) context.__BABEL_SCENE_OPENING_PRELOADS__ = openingPreloads;
   if (skyUrls) context.__BABEL_SKY_PREFETCH_URLS__ = skyUrls;
+  if (moonUrl) context.__BABEL_MOON_PREFETCH_URL__ = moonUrl;
   // The build defines the hashed model manifest in the UI bundle; fetch is
   // recorded and left pending, as a download in flight.
   if (prefetch) {
@@ -1209,6 +1211,7 @@ test("scene loader preloads the entry's static chunks beside the module script, 
 const EARLY = {
   ...CAPABLE,
   skyUrls: { high: "/images/materials/sky.webp", balanced: "/images/materials/sky-balanced.webp" },
+  moonUrl: "/images/materials/moon.webp",
   workerProbe: true,
 };
 const answerProbe = async (harness, capabilities = {}) => {
@@ -1229,18 +1232,20 @@ test("a live visit probes as the script runs, and downloads the scene from the p
     "modulepreload:/scripts/scene.js",
     `modulepreload:${OPENING_CHUNK}`,
     "fetch:/images/materials/sky.webp",
+    "fetch:/images/materials/moon.webp",
   ]);
   assert.equal(harness.scripts.length, 0, "nothing runs yet");
   harness.dispatchDOMContentLoaded();
   await harness.flushIdleCallbacks();
   assert.equal(harness.workers.length, 1, "the gate takes the same probe");
   assert.deepEqual(
-    harness.events.slice(4),
+    harness.events.slice(5),
     ["script", `fetch:${ARCHITECTURE_URLS.high.tree}`],
     "and asks for nothing twice",
   );
-  const { prefetchedSky } = harness.context.window.BabelSite.scene;
+  const { prefetchedSky, prefetchedMoon } = harness.context.window.BabelSite.scene;
   assert.equal(prefetchedSky.url, "/images/materials/sky.webp");
+  assert.equal(prefetchedMoon.url, "/images/materials/moon.webp", "the scene takes this one");
   assert.equal(harness.fetches[0].options.signal.aborted, false);
 });
 
@@ -1276,7 +1281,7 @@ test("a settled title card or a hidden tab asks for nothing early", async () => 
   await loadMainWithQuality(forced.context);
   await answerProbe(forced, { softwareRenderer: true });
   assert.equal(forced.links.length, 3);
-  assert.equal(forced.fetches.length, 1);
+  assert.equal(forced.fetches.length, 2);
   // A preference or a hidden tab during the probe stops the head start.
   for (const interrupt of [
     (harness) => harness.motionQuery.setMatches(true),
@@ -1312,8 +1317,13 @@ test("the opening's sky plate and chunks wait for the tier, and a failed scene r
   assert.equal(await failed.context.window.BabelSite.ensureSceneReady(), false);
   assert.ok(failed.fetches.every(({ options }) => options.signal.aborted));
   assert.equal(failed.context.window.BabelSite.scene.prefetchedSky, null);
+  assert.equal(failed.context.window.BabelSite.scene.prefetchedMoon, null);
   assert.equal(await failed.context.window.BabelSite.ensureSceneReady(), true);
-  assert.equal(failed.fetches.at(-1).url, "/images/materials/sky.webp", "a retry asks again");
+  assert.deepEqual(
+    failed.fetches.slice(-2).map(({ url }) => url),
+    ["/images/materials/sky.webp", "/images/materials/moon.webp"],
+    "a retry asks again",
+  );
 });
 
 test("without a build-defined chunk list the scene loader adds no preload", async () => {
