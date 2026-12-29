@@ -15,7 +15,8 @@ import { PHONES, beforePhones } from "./support/phone-framing.mjs";
 const approved = JSON.parse(
   readFileSync(new URL("./support/preferred-framing-approved.json", import.meta.url), "utf8"),
 );
-// The owner's ask of 2026-12-27: each shot framed for the phone. Those views alone, over the before.
+// The owner's ask of 2026-12-27: each shot framed for the phone. Those views alone, over the before,
+// and The watch's own for sideways phones, squarish windows and low ones (`watch`).
 const phones = JSON.parse(
   readFileSync(new URL("./support/phone-framing-approved.json", import.meta.url), "utf8"),
 );
@@ -60,7 +61,7 @@ test("all eight cameras retain the selected before framing and every viewport va
     ]) {
       assert.equal(isUprightPhone(width, height), false);
       assert.deepEqual(
-        beforePhones(resolveDirectedShot(framingOnly(shot), width, height)),
+        beforePhones(resolveDirectedShot(beforePhones(framingOnly(shot)), width, height)),
         resolveDirectedShot(approved.shots[index], width, height),
         `${shot.name} ${width}x${height}`,
       );
@@ -84,13 +85,12 @@ test("upright phones, and they alone, take each shot's own phone framing over th
     assert.equal(fit, direct ? DIRECT_VIEW.fit : undefined, name);
     for (const [width, height] of [...PHONES, [599, 839], [480, 672], [320, 454]]) {
       assert.equal(isUprightPhone(width, height), true);
-      const { measure, fit, phone, ...view } = resolveDirectedShot(
-        framingOnly(shot),
-        width,
-        height,
-      );
+      const view = resolveDirectedShot(framingOnly(shot), width, height);
+      assert.equal(view.measure, measure);
+      assert.equal(view.fit, fit);
+      for (const key of ["measure", "fit"]) delete view[key];
       assert.deepEqual(
-        view,
+        beforePhones(view),
         { ...approved.shots[index], ...approved.shots[index].portrait, ...own },
         `${name} ${width}x${height}`,
       );
@@ -118,4 +118,35 @@ test("upright phones, and they alone, take each shot's own phone framing over th
       [undefined, undefined, 1, undefined],
     ],
   );
+});
+
+test("The watch takes its own view on sideways phones, squarish windows and low ones, and nowhere else", () => {
+  const watch = DIRECTED_SHOTS.watch[0];
+  for (const [key, own] of Object.entries(phones.watch)) {
+    const { measure, fit, ...view } = watch[key];
+    assert.deepEqual(view, own, key);
+    assert.equal(measure, key === "low" ? undefined : DIRECT_VIEW.measure, key);
+    assert.equal(fit, key === "low" ? undefined : DIRECT_VIEW.fit, key);
+  }
+  for (const [key, sizes] of Object.entries({
+    landscape: "667x375 740x360 844x390 932x430 1200x480 1440x500",
+    compact: "568x320 599x360",
+    squat: "700x500 599x499 440x300 640x520 760x501 760x750",
+    square: "500x500 599x501 500x680 590x800 600x779 1000x1000 1024x1300",
+    low: "761x640 900x600 999x990 1024x600 1280x720 1366x768 1536x730 1600x900 1920x950 1700x1000",
+    // What the owner picked stays: desktops, tablets held either way and portrait monitors.
+    portrait: "1080x1920 1200x1600",
+    tablet: "600x780 768x1024 820x1180 834x1194 1024x1366",
+    phone: "390x844 390x664 320x454",
+    base: "1440x900 1280x800 1680x1050 1920x1080 1920x1200 2560x1080 2560x1440 3440x1440 1024x768 1180x820 1366x1024",
+  }))
+    for (const size of sizes.split(" ")) {
+      const [width, height] = size.split("x").map(Number),
+        over = ["tablet", "phone"].includes(key) ? watch.portrait : {};
+      assert.deepEqual(
+        { ...resolveDirectedShot(watch, width, height) },
+        { ...watch, ...over, ...watch[key] },
+        `${size} takes ${key}`,
+      );
+    }
 });

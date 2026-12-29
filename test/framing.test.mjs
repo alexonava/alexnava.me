@@ -352,30 +352,35 @@ test("The watch resolves its landscape variant only for short landscape viewport
     [1440, 500],
     [780, 499],
   ]) {
-    // Landscape phones keep the giant's view from the terrace, fitted from a little higher up
-    // the stored outline (the short frame all sky), and drift.
+    // Landscape phones have a view of their own set down directly (DIRECT_VIEW): the moon beside
+    // the words, the far cloud behind it, and only the lens moves (test/cloud-words.test.mjs).
     const shot = resolveDirectedShot(watch, width, height);
-    assert.notEqual(shot, watch);
-    assert.equal(shot.height, watch.height);
-    assert.equal(shot.azimuth, watch.azimuth);
-    assert.equal(shot.region, watch.landscape.region);
-    assert.ok(shot.region[0] > watch.region[0]);
-    // No room about the name for a move: landscape phones keep the drift.
-    assert.equal(shot.move, null);
-    assert.equal(shot.fov, watch.fov);
+    assert.deepEqual({ ...shot }, { ...watch, ...watch.landscape });
+    assert.equal(shot.measure, DIRECT_VIEW.measure);
+    assert.equal(shot.fit, DIRECT_VIEW.fit);
+    assert.deepEqual(Object.keys(shot.move).sort(), ["ease", "zoom"]);
     assert.equal(resolveDirectedShot(watch, width, height), shot, "each variant is built once");
   }
   // Desktops, cut to 2.39:1 or not, take the base shot: it has no letterbox variant.
   for (const [width, height] of [
-    [1440, 501],
     [2560, 1080],
     [1440, 900],
     [1024, 768],
     [1992, 1020],
   ])
     assert.equal(resolveDirectedShot(watch, width, height), watch);
-  // Squarish short windows (narrower than SQUAT_LANDSCAPE) take its squat variant: aimed further
-  // left, still, the star whole inside the right edge; every landscape phone is wider.
+  // Low ones, a browser's bars above the page, keep all of it but where its look up begins.
+  for (const [width, height] of [
+    [1440, 501],
+    [1366, 768],
+    [1920, 950],
+  ])
+    assert.deepEqual(
+      { ...resolveDirectedShot(watch, width, height) },
+      { ...watch, move: { ...watch.move, tilt: [-3, watch.move.tilt[1]] } },
+    );
+  // Squarish short windows (narrower than SQUAT_LANDSCAPE) take its squat variant, the sideways
+  // phone's view from higher up; every landscape phone is wider.
   assert.equal(SQUAT_LANDSCAPE, 1.55);
   for (const [width, height] of [
     [599, 499],
@@ -385,8 +390,7 @@ test("The watch resolves its landscape variant only for short landscape viewport
     [760, 499],
   ]) {
     const shot = resolveDirectedShot(watch, width, height);
-    assert.equal(shot.azimuth, watch.squat.azimuth ?? watch.azimuth);
-    assert.equal(shot.move, null);
+    assert.deepEqual({ ...shot }, { ...watch, ...watch.squat });
     assert.equal(resolveDirectedShot(watch, width, height), resolveDirectedShot(watch, 700, 480));
   }
   for (const [width, height] of [
@@ -482,15 +486,14 @@ test("The watch resolves its landscape variant only for short landscape viewport
   assert.equal(tablet.azimuth, portrait.azimuth);
   assert.ok(tablet.anchor[0] > portrait.anchor[0] && tablet.anchor[0] < 0.5);
   assert.equal(resolveDirectedShot(watch, 768, 1024), tablet, "tablets share one variant");
-  // Landscape phones under 600px wide take a compact variant: a drift, a little nearer the
-  // star's bearing.
+  // Landscape phones under 600px wide take a compact variant: the moon a little further right, clear
+  // of the words.
   for (const [width, height] of [
     [568, 320],
     [599, 360],
   ]) {
     const shot = resolveDirectedShot(watch, width, height);
-    assert.equal(shot.azimuth, watch.compact.azimuth ?? watch.azimuth);
-    assert.equal(shot.move, null);
+    assert.deepEqual({ ...shot }, { ...watch, ...watch.compact });
     assert.equal(resolveDirectedShot(watch, width, height), shot);
   }
   // Shots with a move give landscape phones a drift-only variant: Portrait and
@@ -505,7 +508,7 @@ test("The watch resolves its landscape variant only for short landscape viewport
   }
 });
 
-test("every moving shot holds still on landscape phones and keeps a move on desktops and portrait", () => {
+test("every moving shot of the tree holds still on landscape phones, and each keeps a move on desktops and portrait", () => {
   for (const shot of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree]) {
     if (!shot.move) {
       // Shots outside the tour keep the old drift everywhere.
@@ -517,12 +520,13 @@ test("every moving shot holds still on landscape phones and keeps a move on desk
       [932, 430],
       [667, 375],
       [568, 320],
-    ])
-      assert.equal(
-        resolveDirectedShot(shot, width, height).move,
-        null,
-        `${shot.name} ${width}x${height}`,
-      );
+    ]) {
+      // No room about the name for a move there; The watch's lens alone closes in, on the moon.
+      const { move } = resolveDirectedShot(shot, width, height),
+        label = `${shot.name} ${width}x${height}`;
+      if (shot.name === "The watch") assert.deepEqual(move, { zoom: [17, 15.2], ease: 0.6 }, label);
+      else assert.equal(move, null, label);
+    }
     for (const [width, height] of [
       [1440, 900],
       [2560, 1080],

@@ -1368,6 +1368,27 @@ test("compositor preparation restores targets and settles false after compile or
   }
 });
 
+test("one target's programs linked are not enough: a failed link on either keeps the opening waiting", async () => {
+  // Which batch fails to link: none, the off-screen target's, the canvas's.
+  for (const failed of [-1, 0, 1]) {
+    const { pipeline } = createRecordedPipeline(GRADING_ONLY),
+      { renderer } = pipeline.composer;
+    let batch = -1;
+    const programs = new Map();
+    renderer.properties = { get: (material) => ({ currentProgram: programs.get(material) }) };
+    renderer.compile = (objects) => {
+      batch++;
+      const program = { isReady: () => true, diagnostics: { runnable: batch !== failed } },
+        materials = new Set(objects.children.map(({ material }) => material));
+      for (const material of materials) programs.set(material, program);
+      return materials;
+    };
+    assert.equal(await pipeline.compile(), failed < 0, `batch ${failed}`);
+    assert.equal(batch, 1, "both were handed over");
+    pipeline.dispose();
+  }
+});
+
 test("a lost context cancels remaining preparation from an earlier generation", async () => {
   const { pipeline } = createRecordedPipeline(GRADING_ONLY);
   const renderer = pipeline.composer.renderer;

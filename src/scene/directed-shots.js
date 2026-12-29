@@ -93,8 +93,9 @@ const PORTRAIT_WIDE = Object.freeze({
 });
 // A view set down as a photographer sets one, not fitted round a subject: `aim` (x, y, z from its
 // root) seen from `reach` out on bearing `azimuth`, the lens `rise` over the root. Its lens is the
-// one of a DIRECT_PAGE; on longer and shorter pages it opens and closes with their shape, so every
-// phone sees the same width of the scene (cinematic.js `open`).
+// one of its `page` (a DIRECT_PAGE unless it names its own); on longer and shorter pages it opens
+// and closes with their shape, so every phone sees the same width of the scene (cinematic.js
+// `open`).
 const DIRECT_PAGE = Object.freeze([390, 844]);
 export const DIRECT_VIEW = Object.freeze({
   focus: null,
@@ -112,13 +113,33 @@ export const DIRECT_VIEW = Object.freeze({
       radius: 10,
     };
   },
-  fit: (measured, shot, area, width, height) => ({
-    distance: shot.reach,
-    open: (height * DIRECT_PAGE[0]) / (width * DIRECT_PAGE[1]),
-    radius: measured.radius,
-    region: measured.region,
-    area,
-  }),
+  fit(measured, shot, area, width, height) {
+    const page = shot.page ?? DIRECT_PAGE;
+    return {
+      distance: shot.reach,
+      open: (height * page[0]) / (width * page[1]),
+      radius: measured.radius,
+      region: measured.region,
+      area,
+    };
+  },
+});
+// The watch on phones turned sideways, where the name stands at the frame's upper left and Contact
+// at its lower left: the moon beside them, large and whole, and the far cloud, lit through, filling
+// the right. It aims at the moon itself (world.js SUN_POSITION, from the watch's root), so the moon
+// holds its place while the lens closes in and the cloud swells away from the words. The clouds keep
+// their height in the sky wherever the lens stands and the moon does not, so from up here (22 over
+// the root) it lies low beside that cloud, and the great one, which stood behind the words, stays
+// above the frame.
+const WATCH_SIDEWAYS = Object.freeze({
+  ...DIRECT_VIEW,
+  page: Object.freeze([844, 390]),
+  aim: Object.freeze([-72.25, 54.5, -11.9]),
+  azimuth: 9.4,
+  reach: 112,
+  rise: 22,
+  anchor: Object.freeze([0.24, 0.42]),
+  move: Object.freeze({ zoom: Object.freeze([17, 15.2]), ease: 0.6 }),
 });
 export const DIRECTED_SHOTS = {
   watch: [
@@ -169,11 +190,25 @@ export const DIRECTED_SHOTS = {
         anchor: [0.5, 0.74],
         move: { zoom: [33, 29], dollyZoom: true, tilt: [0, 1], pan: [0, -1.3], ease: 0.6 },
       },
-      // Landscape phones fit a little higher, the short frame all sky.
-      landscape: { move: null, region: [0.56, 1], anchor: [0.5, 0.62] },
-      compact: { move: null, region: [0.56, 1], anchor: [0.5, 0.62] },
-      // Squarish short windows aim further left, so the star stays whole inside the right edge.
-      squat: { move: null, anchor: [0.35, 0.54] },
+      landscape: { ...WATCH_SIDEWAYS },
+      compact: { ...WATCH_SIDEWAYS, anchor: [0.32, 0.42] },
+      // Squarish windows, short or not: the same view, the moon under the words where they stand
+      // across the page (`square`).
+      squat: {
+        ...WATCH_SIDEWAYS,
+        rise: 24,
+        anchor: [0.3, 0.37],
+        move: { ...WATCH_SIDEWAYS.move, zoom: [14.5, 13] },
+      },
+      square: {
+        ...WATCH_SIDEWAYS,
+        page: [1, 1],
+        anchor: [0.18, 0.57],
+        move: { ...WATCH_SIDEWAYS.move, zoom: [21, 19] },
+      },
+      // Low windows set the name higher in the frame, where the great cloud's lit foot would open
+      // behind it: they open looking lower, and rise to the same view.
+      low: { move: { zoom: [46, 36], dollyZoom: true, tilt: [-3, 2.5], ease: 0.6 } },
     },
   ],
   tree: [
@@ -521,6 +556,25 @@ export const TABLET_WIDTH = 600;
 // variant, over its portrait one, frames them alone; tablets, portrait monitors, squat windows
 // and the narrow squarish ones that stack the hero keep the portrait variant.
 export const isUprightPhone = (width, height) => width < TABLET_WIDTH && 5 * height >= 7 * width;
+// Squarish windows that stack the hero: narrower than a tablet and no phone, or a tablet's width
+// and under 1.3 times as tall (every tablet held upright is taller). A shot's `square` variant
+// frames them alone; that shot's `squat` one also takes the landscape windows that set the name at
+// the top as they do (isSmallWindow: over 500px tall, up to styles.css's 760px wide).
+export const isSquareWindow = (width, height) =>
+  isStackedLayout(width, height) &&
+  !isUprightPhone(width, height) &&
+  (width < TABLET_WIDTH || 10 * height < 13 * width);
+const isSmallWindow = (width, height) =>
+  !isStackedLayout(width, height) && width > height && height > 500 && width <= 760;
+// Low windows: landscape ones over 500px tall that are 1.7 times as wide as tall, up to 1000px tall
+// (a laptop's browser, its bars showing), and the small ones too narrow for the widescreen bars.
+// The name stands higher in their frame. A shot's `low` variant frames them alone.
+export const isLowWindow = (width, height) =>
+  width > 760 &&
+  width > height &&
+  height > 500 &&
+  height <= 1000 &&
+  (width >= 1.7 * height || width < LETTERBOX.minWidth);
 const variantShots = new WeakMap();
 export function resolveDirectedShot(shot, width, height) {
   const short = height <= 500,
@@ -532,28 +586,34 @@ export function resolveDirectedShot(shot, width, height) {
   // on phones, may take a `tablet` variant over the portrait one too.
   const tall = shot.tall && height > width && !stacked,
     tablet = shot.tablet && stacked && width >= TABLET_WIDTH,
-    phone = shot.phone && isUprightPhone(width, height);
+    phone = shot.phone && isUprightPhone(width, height),
+    square = shot.square && isSquareWindow(width, height),
+    low = shot.low && isLowWindow(width, height);
   const variant =
     shot.letterbox && letterboxShare(width, height) > 0
       ? shot.letterbox
-      : squat && shot.squat
+      : shot.squat && (squat || (shot.square && isSmallWindow(width, height)))
         ? shot.squat
-        : tall
-          ? shot.tall
-          : tablet
-            ? shot.tablet
-            : phone
-              ? shot.phone
-              : height > width || stacked || squat
-                ? shot.portrait
-                : short && ((width < 600 && shot.compact) || shot.landscape);
+        : square
+          ? shot.square
+          : low
+            ? shot.low
+            : tall
+              ? shot.tall
+              : tablet
+                ? shot.tablet
+                : phone
+                  ? shot.phone
+                  : height > width || stacked || squat
+                    ? shot.portrait
+                    : short && ((width < 600 && shot.compact) || shot.landscape);
   if (!variant) return shot;
   let resolved = variantShots.get(variant);
   if (!resolved)
     variantShots.set(
       variant,
       (resolved =
-        tall || tablet || phone
+        !square && (tall || tablet || phone)
           ? { ...shot, ...shot.portrait, ...variant }
           : { ...shot, ...variant }),
     );

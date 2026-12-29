@@ -385,15 +385,25 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
   }
 
   // The opening's sky plate, which its reveal waits for, and its moon, which it does not, requested
-  // once the tier that picks the plate's file is known rather than after the scene has run.
+  // once the tier that picks the plate's file is known rather than after the scene has run. The
+  // moon's goes out as the plate's answer begins: asked for together, the scene's WebGL context
+  // took twice as long to make on a slowed phone. A plate already taken or let go by then leaves
+  // the moon to the scene.
   function prefetchSky(tier) {
     prefetchPicture(
       "prefetchedSky",
       typeof __BABEL_SKY_PREFETCH_URLS__ !== "undefined" ? __BABEL_SKY_PREFETCH_URLS__[tier] : null,
     );
-    prefetchPicture(
-      "prefetchedMoon",
-      typeof __BABEL_MOON_PREFETCH_URL__ !== "undefined" ? __BABEL_MOON_PREFETCH_URL__ : null,
+    const sky = site.scene.prefetchedSky;
+    sky?.response.then(
+      () => {
+        if (site.scene.prefetchedSky !== sky) return;
+        prefetchPicture(
+          "prefetchedMoon",
+          typeof __BABEL_MOON_PREFETCH_URL__ !== "undefined" ? __BABEL_MOON_PREFETCH_URL__ : null,
+        );
+      },
+      () => {},
     );
   }
 

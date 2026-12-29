@@ -42,6 +42,8 @@ import {
 import { CLOUD_GLSL, cloudDrift, PLATE_WINDOWS } from "../src/scene/clouds.js";
 import { MIST_UNIFORMS, setMistLights } from "../src/scene/drifting-mist.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
+import { DIRECTED_SHOTS, resolveDirectedShot, shotStar } from "../src/scene/directed-shots.js";
+import { COAST_SHOTS } from "../src/scene/ocean.js";
 import { flat, source } from "./support/code.mjs";
 
 test("the star's two parts and its resources survive repeated transitions", () => {
@@ -323,6 +325,106 @@ test("a moon's picture that failed is asked for once more, and no more", async (
   const cut = index.slice(index.indexOf("cinematic.shot !== shownShot"));
   const ask = cut.indexOf("if (shownShot) void solarBody.prepareMoon();");
   assert.ok(ask > 0 && ask < cut.indexOf("shownShot = cinematic.shot;"));
+});
+
+test("a moon still on its way is given eight seconds, then given up", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal = null;
+  const slow = bodyWith((asked) => {
+    signal = asked;
+    return new Promise((_, reject) =>
+      asked.addEventListener("abort", () => reject(new Error("too late"))),
+    );
+  });
+  const pending = slow.prepareMoon();
+  t.mock.timers.tick(7999);
+  assert.equal(signal.aborted, false, "a slow line still has its moon");
+  t.mock.timers.tick(1);
+  assert.equal(signal.aborted, true, "a dead one does not hold the request");
+  assert.equal(await pending, false);
+  slow.dispose();
+});
+
+// index.js commitShotSky(), run as it is written about a real solar body: the scene's other parts
+// stand by, noting nothing but the mist's lights.
+async function skyCommitter() {
+  const index = source("src/scene/index.js"),
+    start = index.indexOf("      function commitShotSky("),
+    end = index.indexOf("\n      }\n", start) + 9;
+  assert.ok(start > 0 && end > start);
+  const world = source("src/scene/world.js").match(
+      /SUN_POSITION: Object\.freeze\((\[[^\]]+\])\)/,
+    )[1],
+    WORLD = { SUN_POSITION: JSON.parse(world), SUN_DIRECTION: [0, 1, 0] },
+    camera = new PerspectiveCamera(),
+    solarBody = createSolarBody({
+      parent: new Group(),
+      camera,
+      position: new Vector3(...WORLD.SUN_POSITION),
+      loadMoon: async () => ({ dispose() {} }),
+    }),
+    mist = [];
+  await solarBody.prepareMoon();
+  camera.position.set(12, -3, 40);
+  const scope = {
+    applyShotTone: () => false,
+    rendering: { setShotSun: () => false, refreshEnvironment() {} },
+    plainGround: { plainState: { value: { x: 0 } } },
+    setPlainShot() {},
+    shotStar,
+    camera,
+    solarBody,
+    sunEye: new Vector3(),
+    sunAt: new Vector3(),
+    WORLD,
+    setMistLights: (...lights) => mist.push(lights),
+    atmosphereSystem: { commitSky: () => false },
+    shotPlate: () => "watch",
+    followSun() {},
+    canvasShown: true,
+  };
+  const commit = new Function(
+    ...Object.keys(scope),
+    `let starShot = null, mistMoonlit = false, environmentDirty = false;
+    ${index.slice(start, end)}
+    return commitShotSky;`,
+  )(...Object.values(scope));
+  return { commit, solarBody, camera, mist, home: WORLD.SUN_POSITION };
+}
+
+test("each cut stands its own sun in the sky, lit by it or not, and The watch's moon back in its place", async () => {
+  const { commit, solarBody, camera, home } = await skyCommitter(),
+    { uniforms } = solarBody.root.getObjectByName("solar-glow").material,
+    place = () => solarBody.root.position.toArray(),
+    watch = (label) => {
+      commit(null, 0, null, "The watch");
+      assert.deepEqual(place(), home, `${label}: the moon in its own place`);
+      assert.deepEqual([solarBody.root.visible, uniforms.uMoon.value], [true, 1], label);
+    };
+  watch("the opening");
+  const drawnOnly = [];
+  for (const base of [...DIRECTED_SHOTS.tree, ...COAST_SHOTS])
+    for (const [width, height] of [
+      [1440, 900],
+      [390, 844],
+      [844, 390],
+    ]) {
+      const { name, sun } = resolveDirectedShot(base, width, height),
+        label = `${name} ${width}x${height}`;
+      if (!sun?.at && !sun?.star) continue;
+      if (!sun.at) drawnOnly.push(name);
+      commit(sun, 0, null, name);
+      const { at, reach } = shotStar(sun, 0),
+        want = new Vector3(...at).normalize().multiplyScalar(reach).add(camera.position);
+      assert.ok(solarBody.root.position.distanceTo(want) < 1e-6, `${label}: its sun's place`);
+      assert.deepEqual([solarBody.root.visible, uniforms.uMoon.value], [true, 0], label);
+      watch(`after ${label}`);
+    }
+  assert.ok(drawnOnly.includes("Portrait"), "a sun drawn without its light is among them");
+  // A shot with neither shows neither.
+  commit(null, 0, null, "Lantern study");
+  assert.equal(solarBody.root.visible, false);
+  solarBody.dispose();
 });
 
 test("only The watch shows the moon", async () => {

@@ -543,9 +543,10 @@ test("large height changes, rotation, a moved hero and still framing refit at on
     f.apply(w, h, tourPhase);
     // A refit shows the move's own lens (without a tour, the breath's phase 0
     // on its first frame), never one scaled to a kept fit.
-    // The phone's view of The watch opens that lens by the page's shape alone.
+    // A phone's view of The watch opens that lens by the page's shape alone.
     const pose = shotPose(f.controller.shot, tourPhase === null ? 0 : (tourPhase ?? 0.3)),
-      own = f.controller.shot.fit ? opened(pose.fov, (h * 390) / (w * 844)) : pose.fov,
+      [across, down] = f.controller.shot.page ?? [390, 844],
+      own = f.controller.shot.fit ? opened(pose.fov, (h * across) / (w * down)) : pose.fov,
       refit = f.controller.frame !== locked && Math.abs(f.camera.fov - own) < 1e-9;
     f.dispose();
     return refit;
@@ -1582,10 +1583,19 @@ test("cooperative preparation preserves all sixty original delivered-tier camera
       createCameraPreparation,
     );
   assert.equal(Object.keys(baseline.signatures).length, 60);
-  assert.deepEqual(withoutPhones(signatures), baseline.signatures);
-  // With the phones' own views only the phone's change, each to its own recording.
-  assert.equal(Object.keys(baseline.phones).length, 10);
-  assert.ok(Object.keys(baseline.phones).every((key) => key.endsWith(":390x844")));
+  // The watch's former view on sideways phones went with its stored outline.
+  const gone = Object.fromEntries(
+    ["high", "balanced"].flatMap((tier) =>
+      ["844x390", "650x400"].map((size) => [`${tier}:watch:0:${size}`, null]),
+    ),
+  );
+  assert.deepEqual(withoutPhones(signatures), { ...baseline.signatures, ...gone });
+  // With the phones' own views only the phone's change, each to its own recording, and The watch's
+  // on the two sideways ones.
+  assert.equal(Object.keys(baseline.phones).length, 14);
+  assert.ok(
+    Object.keys(baseline.phones).every((key) => /:390x844$|:watch:0:(844x390|650x400)$/.test(key)),
+  );
   assert.deepEqual(signatures(), { ...baseline.signatures, ...baseline.phones });
 });
 

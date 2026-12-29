@@ -110,5 +110,48 @@
         "ease": 0.6
       }
     }
-  ]
+  ],
+  "watch": {
+    "landscape": {
+      "focus": null,
+      "page": [844, 390],
+      "aim": [-72.25, 54.5, -11.9],
+      "azimuth": 9.4,
+      "reach": 112,
+      "rise": 22,
+      "anchor": [0.24, 0.42],
+      "move": { "zoom": [17, 15.2], "ease": 0.6 }
+    },
+    "compact": {
+      "focus": null,
+      "page": [844, 390],
+      "aim": [-72.25, 54.5, -11.9],
+      "azimuth": 9.4,
+      "reach": 112,
+      "rise": 22,
+      "anchor": [0.32, 0.42],
+      "move": { "zoom": [17, 15.2], "ease": 0.6 }
+    },
+    "squat": {
+      "focus": null,
+      "page": [844, 390],
+      "aim": [-72.25, 54.5, -11.9],
+      "azimuth": 9.4,
+      "reach": 112,
+      "rise": 24,
+      "anchor": [0.3, 0.37],
+      "move": { "zoom": [14.5, 13], "ease": 0.6 }
+    },
+    "square": {
+      "focus": null,
+      "page": [1, 1],
+      "aim": [-72.25, 54.5, -11.9],
+      "azimuth": 9.4,
+      "reach": 112,
+      "rise": 22,
+      "anchor": [0.18, 0.57],
+      "move": { "zoom": [21, 19], "ease": 0.6 }
+    },
+    "low": { "move": { "zoom": [46, 36], "dollyZoom": true, "tilt": [-3, 2.5], "ease": 0.6 } }
+  }
 }

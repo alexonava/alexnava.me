@@ -45,7 +45,14 @@ export function cameraPreparationSignatures(api, factory = null) {
             root = kind === "tree" ? tree.root : watch,
             shot = resolveDirectedShot(base, width, height),
             measured = (shot.measure ?? measure)(root, shot),
-            digest = createHash("sha256");
+            digest = createHash("sha256"),
+            key = `${tier}:${kind}:${angle}:${width}x${height}`;
+          // A form of The watch whose stored outline is gone cannot be fitted (opening-outline.js).
+          if (!measured) {
+            signatures[key] = null;
+            controller.dispose();
+            continue;
+          }
           controller.setSubject("watch", watch);
           controller.setSubject("tree", tree.root);
           controller.setStatus({ kind: "watch", status: "ready" });
@@ -88,7 +95,7 @@ export function cameraPreparationSignatures(api, factory = null) {
             );
           }
           digest.update(JSON.stringify(records));
-          signatures[`${tier}:${kind}:${angle}:${width}x${height}`] = digest.digest("hex");
+          signatures[key] = digest.digest("hex");
           controller.dispose();
         }
     tree.dispose();

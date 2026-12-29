@@ -24,6 +24,7 @@ import { createCinematicCamera, cinematicSafeArea } from "../src/scene/cinematic
 import {
   DIRECTED_SHOTS,
   DIRECT_VIEW,
+  isSquareWindow,
   isUprightPhone,
   measureShot,
   resolveDirectedShot,
@@ -65,8 +66,8 @@ function decode(points) {
 }
 
 // Every form resolveDirectedShot() gives The watch over the window sizes its outline was baked
-// for (280 to 4000 CSS px wide and 280 to 2600 tall, every 20 px), by outline key. Upright phones'
-// form is set down directly (DIRECT_VIEW) and needs none.
+// for (280 to 4000 CSS px wide and 280 to 2600 tall, every 20 px), by outline key. The forms set
+// down directly (DIRECT_VIEW: phones held either way, squarish windows) need none.
 const variants = new Map(),
   direct = [];
 for (let width = 280; width <= 4000; width += 20)
@@ -80,11 +81,21 @@ const stored = (tier, key) =>
 
 test("every form The watch takes has one stored outline per tier, and nothing else is stored", () => {
   assert.equal(DIRECTED_SHOTS.watch[0].name, "The watch");
-  assert.ok(variants.size >= 3, "its desktop, portrait and short landscape forms");
-  assert.ok(direct.length > 0, "its phone form");
+  assert.equal(variants.size, 2, "its desktop and portrait forms");
+  assert.equal(
+    new Set(direct.map(([shot]) => shot)).size,
+    5,
+    "phones' and squarish windows' forms",
+  );
   for (const [shot, width, height] of direct) {
     assert.equal(shot.measure, DIRECT_VIEW.measure);
-    assert.ok(isUprightPhone(width, height), `${width}x${height} is an upright phone`);
+    assert.ok(
+      isUprightPhone(width, height) ||
+        isSquareWindow(width, height) ||
+        height <= 500 ||
+        width <= 760,
+      `${width}x${height} is a phone or a small window`,
+    );
   }
   assert.equal(OPENING_OUTLINES.length, TIERS.length * variants.size, "one per tier and form");
   for (const tier of TIERS)
