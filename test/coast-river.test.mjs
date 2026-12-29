@@ -89,7 +89,7 @@ test("the cloud's breaks, the lip's blocks and its dips are Over the fault's alo
   assert.ok(more >= 0 && pools.length > 2);
 });
 
-test("only upright phones tear the foam into drifts and draw the falls' face, set and cleared on the cut", () => {
+test("only upright phones tear the foam into drifts, set and cleared on the cut", () => {
   try {
     for (const shot of COAST_SHOTS)
       for (const [width, height, phone] of [
@@ -104,7 +104,7 @@ test("only upright phones tear the foam into drifts and draw the falls' face, se
         applyShotTone(shotLook(resolveDirectedShot(shot, width, height), upright));
         assert.deepEqual(
           [FOAM_LOOSE_UNIFORM.value, FALLS_FACE_UNIFORM.value],
-          [phone, shot.name === "The falls" ? phone : 0],
+          [phone, 0],
           `${shot.name} ${width}x${height}`,
         );
       }

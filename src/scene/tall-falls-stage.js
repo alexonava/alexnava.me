@@ -130,10 +130,11 @@ export function createFallsStage({
     const at = shots.indexOf(shot);
     if (at >= 0) shots.splice(at, 1);
   }
+  // Last in the coast's list, after its own shots stand there: the camera and each shot's sharpness go by
+  // the place in the list, so none of theirs may move. The tour goes by name (camera-tour.js TOUR_ORDER).
   function join() {
-    if (!active || !ready || shots.includes(shot)) return;
-    const next = shots.findIndex(({ name }) => name === "Over the fault");
-    shots.splice(next < 0 ? shots.length : next, 0, shot);
+    if (!active || !ready || !shots.length || shots.includes(shot)) return;
+    shots.push(shot);
     tour?.prepareNext?.();
   }
   async function fetchSet(want) {
@@ -222,6 +223,7 @@ export function createFallsStage({
     // Each frame, before it is drawn.
     frame({ shot: name } = {}) {
       look();
+      join();
       const on = Boolean(active && ready && name === shot.name);
       if (on) clock.tick(performance.now());
       if (on === (before !== null)) return on;

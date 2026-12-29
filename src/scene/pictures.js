@@ -155,7 +155,7 @@ export function createPictureDecoder({
         worker.onmessage = ({ data }) => settle(data.id, data.bitmap, data.strips);
         worker.onerror = stop;
         scene.decodePicture = decode;
-        // The lazy chunks' own way to it (steps.js stage(), film-tree.js).
+        // The lazy chunks' own way to it (steps.js stage()).
         scene.sendPicture = sendPicture;
       } catch {
         worker = null;

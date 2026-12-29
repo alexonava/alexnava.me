@@ -1,5 +1,5 @@
-import { loadPlainShape, plainPropMeshes } from "./plain-shape.js";
-import { Box3, BufferAttribute, BufferGeometry, Group, Mesh, Sphere, Vector3 } from "three";
+import { loadPlainLift } from "./plain-shape.js";
+import { Box3, BufferAttribute, BufferGeometry, Mesh, Sphere, Vector3 } from "three";
 import { COAST_ALBEDO, loadCoastImage } from "./coast-detail.js";
 import {
   FALLS_SHOT,
@@ -16,8 +16,6 @@ import {
   createCliff,
   fallsSteps,
   createSea,
-  FALLS,
-  SPRAY_FIT,
   FLOW_RMS,
   landFactor,
   riverFalls,
@@ -79,9 +77,7 @@ const ease = (a, b, value) => {
 export const TRUNK = [3.9, -0.05];
 
 // How far the tree is set into the soil below its lowest vertex (estate-layout.js
-// ESTATE.tree.sink, restated as TREE_FOOTING is): prop-scale.js seats the tree
-// on that toe, so without it every resting root would hang 0.3 above the
-// footing. Sunk, the resting roots enter the soil 0.1-0.15 deep.
+// ESTATE.tree.sink, restated as TREE_FOOTING is).
 export const TREE_SINK = 0.45;
 
 // The knoll under the tree. The dune falls away from the footing to the
@@ -224,7 +220,7 @@ const SHADE = { reach: 0.8, plate: [3.6, 7.5], soilLift: 0.3, band: 1.4 };
 // The fine root grid's 0.75 lattice under the tree, in world x/z: its first
 // vertex, pitch, and columns x rows of vertices (tree-relative x -8.6..15.4,
 // z -12.1..11.15). ROOT_RESTS and ROOT_SHADE are baked on it by
-// tools/bake-root-shade.mjs against both authored tree variants.
+// offline against both authored tree variants.
 export const ROOT_LATTICE = Object.freeze({ x: 46.5, z: 24, pitch: 0.75, cols: 33, rows: 32 });
 // The lattice value at a world x/z, linear over the fine grid's own triangles
 // (diagonal b-d, as liftSampler()), 0 beyond it: the analytic surface and the
@@ -939,11 +935,6 @@ export function riverWithin(x, z, within) {
   }
   return false;
 }
-// Whether x/z lies within margin units of the water: the river's wobbled
-// shore or a puddle zone's radius (the litter's keepouts).
-export const nearWater = (x, z, margin) =>
-  riverWithin(x, z, 1 + margin / RIVER.width) ||
-  PUDDLE_ZONES.some((zone) => zoneDistance(zone, x, z) < zone.radius + margin);
 // The centreline at distance s downstream: [x, z, flow x, flow z].
 export function riverPoint(s) {
   let k = 1;
@@ -1158,7 +1149,7 @@ export function riverCarve(x, z, base, foot) {
 export const KEY_LIGHT = Object.freeze([32, 17.8, 14].map((v, _, all) => v / Math.hypot(...all)));
 
 // Entry lips where the sunk roots leave the soil, measured on both authored
-// tree variants (tools/bake-root-shade.mjs): where a root's underside lies
+// tree variants: where a root's underside lies
 // within 0.12 above the knoll, the soil rises to 0.035 above it in a small,
 // round-topped lip that tapers toward each arch, never lifting soil into the
 // space under an arch, burying no root vertex by more than 0.2 and keeping the
@@ -1174,7 +1165,7 @@ for (const [col, row, lift] of ROOT_RESTS) BANKS[row * ROOT_LATTICE.cols + col] 
 // The bank's lift at a world x/z (0 beyond the lattice).
 export const rootBankLift = (x, z) => latticeAt(BANKS, x, z);
 
-// Baked on the same lattice (tools/bake-root-shade.mjs), 6 bits a vertex in
+// Baked on the same lattice, 6 bits a vertex in
 // SHADE_ALPHABET, row by row, 0 neutral: sky occlusion from the tree over the
 // banked soil (96 cosine-weighted rays), moon-key occlusion (a 0.02 rad cone
 // about KEY_LIGHT, the trunk and roots only) and the lantern's (`lamp`: 16
@@ -1343,41 +1334,6 @@ export const rootOcclusion = (x, z) => [
   latticeAt(LAMP, x, z),
 ];
 
-// Where a root lies within [-0.2, 1.3] of the soil, on a 0.25 grid from the
-// lattice's first vertex (base64 bits, row by row): the tufts there collapse
-// and no litter lands.
-// prettier-ignore
-export const ROOT_COVER = Object.freeze({ cols: 97, rows: 94, bits: [
-    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    "AAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAMABAAAAAAAAAAAA4IEBAAAAAAAAAAAAwI8DAAAAAAAA",
-    "AAAAAP8HAAAAAAAAAAAAAPwHAAAAAAAAAAAAAPgPAAAAAAAAAAAAAMAfAAAAAAAAAAAAAAB/AAAA",
-    "AAAAAAAAAAD8AAAAAAAAAAAAAAD4AQAAAAAAAAAAAADwAwAAAAAAAAAAAADgDwAAAAAAAAAAAADA",
-    "HwAAAAAAAAAAAACAPwAAAAAAAAAAAAAAfwAAAAAAAAAAAAAA/gAAAAAAAAAAAAQA/gAGAAAAAAAA",
-    "ABwA/AEUAAAAAAAAAHgA+AMoAAAAAAAAAOAB+AdQAAAAAAAAAMAH8A+gAAAAAAAAAAAf4B8AAwAA",
-    "AAAAAAB84B8ABgAAAAAAAADwwR8AGAAAAAAAAADghz8AMAAAAAAAAACAD38AYAAAAAAAAAAAP/8A",
-    "wAAAAAAAAAAAfP4BgA8AAAAAAAAA+P4DAD8OAAAAAAAA4P8PAPx/AAAAAAAAwP8fAPj/AQAAAAAA",
-    "4P8/AOD/DwAAAOAD/v9/AMD/PwAAAAD/////AYD//wAAAADwH/z/B4D//wAAAAAAALj/H4D//wAA",
-    "AAAAAID/PwD+/wAAAAAAAAD/fwAA/wAAAAAAAADo/wAAAAAAAAAAAACA/wEAAAAAAAAAAAAA/4MA",
-    "AAAAAAAAAAAA/g8DAAAAAAAAAAAA/B8MAAAAAAAAAAAA8H8wAAAAAAAAAAAAAP7BAAAAAAAAAAAA",
-    "APAPAwAAAAAAAAAAAOA/BgAAAAAAAAAAAMD/GAAAAAAAAAAAAAD/YwAAAAAAAAAAAAD+hwEAAAAA",
-    "AAAAAAD4HwYAAAAAAAAAgAPwPxwAAAAAAAAAgAfA/zAAAAAAAAAAgB8A/0EAAAAAAAAAgDMA/AMA",
-    "AAAAAAAAgCcA+AcAAAAAAAAAwH8A4B8AAAAAAAAAgD8AgD8AAAAAAAAAgH8AAH4AAAAAAAAAgH8A",
-    "APgBAAAAAAAAAP8AAOADAAAAAAAAAP8AAMAPAAAAAAAAgP8AAIAfAAAAAAAAgP8AAAA+AAAAAAAA",
-    "4P8BAAA8AAAAAAAA8P8BAAAQAAAAAAAA+P8DAAAAAAAAAAAA+MMDAAAAAAAAAAAAAAAHAAAAAAAA",
-    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-].join("") });
-const COVER = Uint8Array.from(globalThis.atob?.(ROOT_COVER.bits) ?? "", (ch) => ch.charCodeAt(0));
-export function rootCovered(x, z) {
-  const col = Math.round((x - ROOT_LATTICE.x) / 0.25),
-    row = Math.round((z - ROOT_LATTICE.z) / 0.25);
-  if (!(col >= 0 && row >= 0 && col < ROOT_COVER.cols && row < ROOT_COVER.rows)) return false;
-  const bit = row * ROOT_COVER.cols + col;
-  return Boolean(COVER[bit >> 3] & (1 << (bit & 7)));
-}
-
 const RAD = Math.PI / 180;
 const KNOLL_LOBES = ROOT_KNOLL.lobes.map(([heading, reach, half, side, end]) => [
   Math.cos(heading * RAD),
@@ -1534,7 +1490,7 @@ export function rootSupportLifts(x, z, baseHeight, banks = true) {
 }
 
 // The supported ground at x/z, the river's channel included; banks false leaves
-// out the soil banks (what tools/bake-root-shade.mjs measures them against).
+// out the soil banks.
 export function rootSupportHeight(x, z, baseHeight, banks = true) {
   const [base, knoll, relief, bank, channel] = rootSupportLifts(x, z, baseHeight, banks);
   return base + knoll + relief + bank + channel;
@@ -1930,9 +1886,9 @@ function treeVeil(d, h, aa) {
     root = `(1.0-smoothstep(${n(flare[0])}, ${n(flare[1])}, ${d}))*(1.0-smoothstep(${n(flare[2])}, ${n(flare[3])}, ${h}))`;
   return `max(max(${trunk}, ${limbs}), ${root})`;
 }
-// The supplied lantern in its own units (lantern.js LANTERN_AUTHORING_HEIGHT
+// The supplied lantern in its own units (LANTERN_AUTHORING_HEIGHT
 // 2.48, drawn 1.98 tall): the light sits at its luminous centre (`glow`, and
-// `scale` the drawn size), and the flame (lantern-flame.js FLAME and
+// `scale` the drawn size), and the flame (FLAME and
 // FLAME_BASE) stands on the wick at 0.49, 0.30 tall and 0.047 wide, its fire
 // in the FLAME colours at gain 1.6, with lanternFire's light held in the
 // glass: a halo [strength, half-width, centre and height as fractions of the
@@ -2306,7 +2262,7 @@ ${
     // Through the clear globe the sky and, without the flame module, a faint glow (with it, the flame's image carries the glass's light); the dark cage with the flame-lit inner faces of its posts and the roof's underside.
     vec3 slateGlassC = slateSkyW*.8+slateLamp*(.03*(1.0-smoothstep(.5, 1.0, slateGlobe))+.02*exp(-3.0*slateGlobe*slateGlobe))*(1.0-step(.01, slateFlame.x));
     vec3 slateCageC = vec3(.012, .013, .026)+slateLamp*(1.0-${glsl(LANTERN_GLINT.image)}*slateRough)*(.25*exp(-pow2((slateAX-.37)/(.018+slateAA.x))-pow2((ly-.8)/.55))*step(.3, ly)*step(ly, 1.52)+${glsl(0.12 * LANTERN_IMAGE.roof)}/slateSWG*exp(-pow2((ly-1.49)/(.02+slateAA.y))))*(1.0-smoothstep(.44-slateAA.x, .44+slateAA.x, slateAX));
-    // The v3 flame (lantern-flame.js lanternFire): blue cup, dark vapour cone, yellow-white core, yellow body, orange-red tip, at
+    // The v3 flame (lanternFire): blue cup, dark vapour cone, yellow-white core, yellow body, orange-red tip, at
     // the flame's own draught (slateFlame): its height, and its lean, which grows up the flame. Its ends sit MIRROR_FLAME.inset
     // pixel footprints (fp) inside the flame's.
     float fp = slatePx*(slateView+slateLT)/${glsl(LANTERN_IMAGE.scale)};
@@ -2846,12 +2802,11 @@ function fading(rendering, hidden = true) {
 }
 // Whether a change to the ground can land now without showing mid-shot: before
 // the reveal or during the canvas's fade-in over the title card, on a tour cut
-// under the dissolve's kept frame, while the tour waits on a shot's last frame for
-// this very ground (The watch, which shows none; index.js GROUND_WAIT_S), or on
-// any frame while the tour is not running.
+// under the dissolve's kept frame, while The watch hides all that stands on the
+// ground (index.js `hidden`), or on any frame while the tour is not running.
 function unseen(rendering, tour) {
   const early = fading(rendering);
-  return () => !tour?.running || tour.transition.cut || tour.waiting === true || early();
+  return () => !tour?.running || tour.transition.cut || tour.hidden === true || early();
 }
 // Whether the canvas is still hidden or within `ms` of the reveal, early in
 // its fade-in, while it is still mostly transparent over the title card.
@@ -2870,10 +2825,13 @@ function earlyFade(rendering, ms) {
 // a pop on shots that open at the tree.
 export const SHADING_EARLY = 150;
 // How long the shaded program's link is waited on before the switch's draw takes what
-// remains of it: past its slowest measured compile on an integrated GPU (about 5 s), and
-// within The watch's 6 s hold plus the tour's 6 s wait for the ground (index.js
-// GROUND_WAIT_S) after a Watch opening; a slower link cuts over the placeholder ground.
+// remains of it: past its slowest measured compile on an integrated GPU (about 5 s). The watch
+// holds on meanwhile.
 export const LINK_WAIT_MS = 12000;
+// How long the tour's first cut to the coast waits for the film's own stone and water once the
+// page's stand, and for the shore's first draws out of sight.
+const FILM_JOIN_MS = 6000,
+  JOIN_DRAW_MS = 4000;
 // A driver that has not met the program goes on compiling its own code in the background once
 // the link reports ready, and a first draw inside that time waits it out: 0.5 to 0.65 s after a
 // link of 5 s, on both NVIDIA's and AMD's drivers, on the cut to the first ground shot. So the
@@ -2891,239 +2849,6 @@ export function driverWait(linkMs, left = LINK_WAIT_MS - linkMs) {
 function cutDeadline(began) {
   const shown = performance.getEntriesByName?.("babel:reveal", "mark").at(-1)?.startTime;
   return (began - shown < LINK_WAIT_MS ? shown : began) + LINK_WAIT_MS - 500;
-}
-
-// The estate tufts (estate-ground-detail.js) on the film terrain: a blade
-// where a root covers the soil, in the trunk's deep cavity (sky occlusion
-// over TUFTS.cull) or in the stream's water collapses to a point under the ground; the rest rise and
-// fall with the knoll, its relief and the lips, and those in the tree's shade
-// darken.
-export const TUFTS = Object.freeze({ cull: 0.6, shade: 0.75 });
-function settleTufts(growth, liftAt) {
-  const p = growth.geometry.attributes.position,
-    color = growth.geometry.attributes.color,
-    grass = growth.geometry.attributes.aGrass,
-    stride = growth.geometry.userData.bladeVertices ?? 4;
-  let culled = 0;
-  // `stride` vertices per blade; the first two straddle its foot.
-  for (let i = 0; i + stride - 1 < p.count; i += stride) {
-    const x = (p.getX(i) + p.getX(i + 1)) / 2,
-      z = (p.getZ(i) + p.getZ(i + 1)) / 2,
-      lift = liftAt(x, z);
-    const [sky] = rootOcclusion(x, z);
-    if (rootCovered(x, z) || sky > TUFTS.cull || streamRadius(x, z) < 1.02) {
-      const y = (p.getY(i) + p.getY(i + 1)) / 2 + lift - 0.05;
-      for (let k = i; k < i + stride; k++) {
-        p.setXYZ(k, x, y, z);
-        grass?.setX(k, 0);
-      }
-      culled++;
-      continue;
-    }
-    if (lift) for (let k = i; k < i + stride; k++) p.setY(k, p.getY(k) + lift);
-    if (color && sky > 0.02)
-      for (let k = i; k < i + stride; k++)
-        color.setXYZ(
-          k,
-          color.getX(k) * (1 - TUFTS.shade * sky),
-          color.getY(k) * (1 - TUFTS.shade * sky),
-          color.getZ(k) * (1 - TUFTS.shade * sky),
-        );
-  }
-  p.needsUpdate = true;
-  if (color) color.needsUpdate = true;
-  if (grass) grass.needsUpdate = true;
-  growth.geometry.computeBoundingSphere();
-  return culled;
-}
-
-// Sparse dark litter in the root crooks: pebbles (flattened octahedra), bark
-// flakes (bent quads) and a few twigs (tapering, kinked prisms, never under
-// 0.04 wide), seeded beside the roots, in their shade, clear of the lantern,
-// the puddles, the roots themselves and the open ground. Its colours follow the
-// ground's albedo (the slate tile's mean, about 0.23 of the ground colour), so
-// it reads dark. One draw with the tufts' material.
-export const LITTER = Object.freeze({
-  count: 50,
-  twigs: 16,
-  twigChance: 0.3,
-  seed: 40127,
-  pebbleShare: 0.62,
-  beside: Object.freeze([0.05, 0.75]),
-  near: Object.freeze([0.12, 0.85]),
-  sky: Object.freeze([0.12, 0.9]),
-  lantern: 2.2,
-  puddle: 0.5,
-  spacing: 0.22,
-  shade: 0.5,
-  albedo: 0.23,
-  pebble: Object.freeze([0.035, 0.1]),
-  flake: Object.freeze([0.1, 0.28]),
-  twig: Object.freeze([0.45, 1.05]),
-  twigWidth: Object.freeze([0.055, 0.075]),
-  minWidth: 0.04,
-  tone: Object.freeze({ pebble: Object.freeze([0.3, 0.5]), flake: 0.28, twig: 0.34 }),
-  // Small stones among the roots and about the trunk's base: rounded, a cool
-  // grey `tone` times the soil's mean (they catch the light the dark slate
-  // swallows), `size` wide, sunk `sink` of their height, their bumps eased
-  // smoothly over them (`round`: the falloff's sharpness between the 42
-  // points that carry them).
-  // Most lie beside a resting root (`beside` beyond its half-width); the rest
-  // in the crooks `crook` from the trunk, within `among` of a root. Never
-  // under a root or an arch, nor at the lantern or a puddle.
-  stones: Object.freeze({
-    count: 40,
-    seed: 52817,
-    rootShare: 0.6,
-    size: Object.freeze([0.12, 0.3]),
-    height: Object.freeze([0.5, 0.75]),
-    sink: Object.freeze([0.3, 0.5]),
-    beside: Object.freeze([0.1, 0.55]),
-    crook: Object.freeze([2.6, 6]),
-    among: 1.4,
-    spacing: 0.5,
-    tone: Object.freeze([1.1, 2.3]),
-    tint: Object.freeze([0.94, 1, 1.1]),
-    round: 12,
-  }),
-  // The fine pieces on their own seed, after the stones: fallen leaves (curled,
-  // cupped ovals, `leafSize` long, dull brown `leafTone` rgb, darker in the
-  // shade), soil clods (flattened lumps, `clodTone` times the litter's base)
-  // and grit (tiny flattened octahedra, `gravelTone` times its grey, a few
-  // `pale` ones lighter). They lie in the tree shots' foreground: `arc` degrees
-  // about the tree (atan2(z, x)), `reach` units out, on the soil (never under a
-  // root, at the lantern's foot or in the water). Leaves keep near the roots
-  // (`leafNear`: acceptance in the open). Balanced draws GROWTH.balanced of
-  // them (estate-ground-detail.js).
-  fine: Object.freeze({
-    seed: 61331,
-    counts: Object.freeze({ leaves: 220, clods: 200, gravel: 2000 }),
-    arc: Object.freeze([-175, -55]),
-    reach: Object.freeze([2, 16]),
-    lantern: 0.45,
-    puddle: 0.15,
-    leafNear: 0.45,
-    leafSize: Object.freeze([0.12, 0.22]),
-    leafTone: Object.freeze([0.17, 0.14, 0.1]),
-    clod: Object.freeze([0.035, 0.09]),
-    clodTone: Object.freeze([0.85, 1.3]),
-    grit: Object.freeze([0.012, 0.036]),
-    gravelTone: Object.freeze([0.5, 1.3]),
-    pale: Object.freeze([0.03, 1.8]),
-  }),
-});
-// A unit icosphere, the stones' shape: two subdivisions (162 vertices, 320
-// faces); its first 42 vertices are the once-subdivided sphere's, which carry
-// each stone's bumps (LITTER.stones.round).
-const ICOSPHERE = (() => {
-  const t = (1 + Math.sqrt(5)) / 2,
-    vertices = [
-      [-1, t, 0],
-      [1, t, 0],
-      [-1, -t, 0],
-      [1, -t, 0],
-      [0, -1, t],
-      [0, 1, t],
-      [0, -1, -t],
-      [0, 1, -t],
-      [t, 0, -1],
-      [t, 0, 1],
-      [-t, 0, -1],
-      [-t, 0, 1],
-    ].map((v) => v.map((c) => c / Math.hypot(...v)));
-  const faces = [
-    [0, 11, 5],
-    [0, 5, 1],
-    [0, 1, 7],
-    [0, 7, 10],
-    [0, 10, 11],
-    [1, 5, 9],
-    [5, 11, 4],
-    [11, 10, 2],
-    [10, 7, 6],
-    [7, 1, 8],
-    [3, 9, 4],
-    [3, 4, 2],
-    [3, 2, 6],
-    [3, 6, 8],
-    [3, 8, 9],
-    [4, 9, 5],
-    [2, 4, 11],
-    [6, 2, 10],
-    [8, 6, 7],
-    [9, 8, 1],
-  ];
-  const middle = new Map(),
-    mid = (a, b) => {
-      const key = a < b ? `${a},${b}` : `${b},${a}`;
-      if (!middle.has(key)) {
-        const m = vertices[a].map((c, k) => c + vertices[b][k]);
-        vertices.push(m.map((c) => c / Math.hypot(...m)));
-        middle.set(key, vertices.length - 1);
-      }
-      return middle.get(key);
-    };
-  const split = (list) =>
-    list.flatMap(([a, b, c]) => {
-      const ab = mid(a, b),
-        bc = mid(b, c),
-        ca = mid(c, a);
-      return [
-        [a, ab, ca],
-        [b, bc, ab],
-        [c, ca, bc],
-        [ab, bc, ca],
-      ];
-    });
-  const once = split(faces),
-    bumps = vertices.length;
-  return { vertices, faces: split(once), bumps };
-})();
-// Distance from x/z to the nearest root-covered cell, up to limit (Infinity beyond).
-function coverDistance(x, z, limit) {
-  let best = Infinity;
-  const reach = Math.ceil(limit / 0.25);
-  for (let i = -reach; i <= reach; i++)
-    for (let j = -reach; j <= reach; j++) {
-      const d = Math.hypot(i, j) * 0.25;
-      if (d < best && d <= limit && rootCovered(x + i * 0.25, z + j * 0.25)) best = d;
-    }
-  return best;
-}
-function buildNow(steps) {
-  for (;;) {
-    const next = steps.next();
-    if (next.done) return next.value;
-  }
-}
-
-// Match r160's non-indexed normal calculation, including its Float32 write
-// before normalization, but leave a scheduling point every few triangles.
-function* litterNormals(geometry) {
-  const position = geometry.attributes.position,
-    normal = new BufferAttribute(new Float32Array(position.count * 3), 3),
-    a = new Vector3(),
-    b = new Vector3(),
-    c = new Vector3(),
-    cb = new Vector3(),
-    ab = new Vector3();
-  geometry.setAttribute("normal", normal);
-  for (let i = 0; i < position.count; i += 3) {
-    a.fromBufferAttribute(position, i);
-    b.fromBufferAttribute(position, i + 1);
-    c.fromBufferAttribute(position, i + 2);
-    cb.subVectors(c, b);
-    ab.subVectors(a, b);
-    cb.cross(ab);
-    for (let k = 0; k < 3; k++) normal.setXYZ(i + k, cb.x, cb.y, cb.z);
-    if (i % 1536 === 0) yield;
-  }
-  for (let i = 0; i < position.count; i++) {
-    a.fromBufferAttribute(normal, i).normalize();
-    normal.setXYZ(i, a.x, a.y, a.z);
-    if (i % 2048 === 0) yield;
-  }
-  normal.needsUpdate = true;
 }
 
 function* geometryBounds(geometry, keepBox = false) {
@@ -3145,1304 +2870,6 @@ function* geometryBounds(geometry, keepBox = false) {
   sphere.radius = Math.sqrt(radiusSq);
   if (keepBox) geometry.boundingBox = box;
   geometry.boundingSphere = sphere;
-}
-
-function* litterAttribute(values, size) {
-  const array = new Float32Array(values.length);
-  for (let start = 0; start < values.length; start += 8192) {
-    for (let i = start, end = Math.min(values.length, start + 8192); i < end; i++)
-      array[i] = values[i];
-    yield;
-  }
-  return new BufferAttribute(array, size);
-}
-
-export function* litterSteps(surface, groundColor) {
-  let seed = LITTER.seed;
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const L = LITTER,
-    positions = [],
-    colors = [],
-    placed = [];
-  const base = [groundColor.r, groundColor.g, groundColor.b].map((value) => value * L.albedo);
-  const tone = (k, warm) => [
-    base[0] * k * (1 + 0.1 * warm),
-    base[1] * k,
-    base[2] * k * (1 - 0.15 * warm),
-  ];
-  // `normals` (one per corner) keeps a piece smooth-shaded; without them its
-  // faces take their own flat normals. `color` is one rgb or one per corner.
-  // Thousands of pieces go through here as the roots settle, under the reveal's
-  // fade-in: plain pushes, and `smooth` as flat (first vertex, normals) pairs.
-  const smooth = [];
-  const triangle = (a, b, c, color, normals = null) => {
-    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-    if (Array.isArray(color[0])) {
-      const [p, q, r] = color;
-      colors.push(p[0], p[1], p[2], q[0], q[1], q[2], r[0], r[1], r[2]);
-    } else
-      colors.push(
-        color[0],
-        color[1],
-        color[2],
-        color[0],
-        color[1],
-        color[2],
-        color[0],
-        color[1],
-        color[2],
-      );
-    if (normals) smooth.push(positions.length / 3 - 3, normals);
-  };
-  const ground = (x, z, fallback) => {
-    const y = surface(x, z);
-    return Number.isFinite(y) ? y : fallback;
-  };
-  const { x: left, z: top, pitch, cols, rows } = ROOT_LATTICE;
-  let twigs = 0;
-  for (let attempt = 0; placed.length < L.count && attempt < 20000; attempt++) {
-    if (attempt % 16 === 0) yield;
-    // A point beside a root line where it meets the soil, stepped off one side.
-    const line = ROOT_LINES[Math.floor(random() * ROOT_LINES.length)],
-      s = Math.floor(random() * (line.length - 1));
-    const [ax, az, ah, as] = line[s],
-      [bx, bz, bh, bs] = line[s + 1],
-      t = random();
-    if (as + (bs - as) * t < 0.45) continue;
-    const hx = bx - ax,
-      hz = bz - az,
-      hl = Math.hypot(hx, hz),
-      side = random() < 0.5 ? -1 : 1;
-    const off = ah + (bh - ah) * t + L.beside[0] + random() * (L.beside[1] - L.beside[0]);
-    const x = TREE_FOOTING.x + ax + hx * t - (hz / hl) * off * side,
-      z = TREE_FOOTING.z + az + hz * t + (hx / hl) * off * side;
-    if (
-      x < left + 1 ||
-      z < top + 1 ||
-      x > left + (cols - 1) * pitch - 1 ||
-      z > top + (rows - 1) * pitch - 1
-    )
-      continue;
-    if (Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) < L.lantern) continue;
-    if (nearWater(x, z, L.puddle)) continue;
-    if (streamDistance(x, z) < 0) continue;
-    // Beside a real root, never under one.
-    const near = rootCovered(x, z) ? 0 : coverDistance(x, z, L.near[1]);
-    if (!(near >= L.near[0] && near <= L.near[1])) continue;
-    const [sky] = rootOcclusion(x, z);
-    if (sky < L.sky[0] || sky > L.sky[1]) continue;
-    if (placed.some(([px, pz]) => Math.hypot(px - x, pz - z) < L.spacing)) continue;
-    const y = surface(x, z);
-    if (!Number.isFinite(y)) continue;
-    const kind =
-      twigs < L.twigs && random() < L.twigChance
-        ? "twig"
-        : random() < L.pebbleShare
-          ? "pebble"
-          : "flake";
-    const yaw = random() * Math.PI * 2,
-      cy = Math.cos(yaw),
-      sy = Math.sin(yaw),
-      dim = 1 - L.shade * sky;
-    if (kind === "pebble") {
-      const a = L.pebble[0] + random() * (L.pebble[1] - L.pebble[0]),
-        b = a * (0.65 + 0.35 * random()),
-        h = a * (0.35 + 0.25 * random());
-      const color = tone(
-        (L.tone.pebble[0] + random() * (L.tone.pebble[1] - L.tone.pebble[0])) * dim,
-        random() * 0.6,
-      );
-      pebbleDome(
-        a,
-        b,
-        h,
-        random,
-        (u, w, lift) => {
-          const tx = u * cy - w * sy,
-            tz = u * sy + w * cy;
-          return [x + tx, Math.max(ground(x + tx, z + tz, y), y) + lift, z + tz];
-        },
-        [cy, sy],
-        color,
-        triangle,
-      );
-    } else if (kind === "flake") {
-      const length = L.flake[0] + random() * (L.flake[1] - L.flake[0]),
-        width = length * (0.35 + 0.25 * random()),
-        curl = 0.012 + random() * 0.03;
-      const point = (u, w, lift) => {
-        const tx = u * cy - w * sy,
-          tz = u * sy + w * cy;
-        return [x + tx, ground(x + tx, z + tz, y) + 0.012 + lift, z + tz];
-      };
-      const q = [
-        point(-length / 2, -width / 2, 0),
-        point(-length / 2, 0, curl),
-        point(-length / 2, width / 2, 0),
-        point(length / 2, -width / 2, 0),
-        point(length / 2, 0, curl),
-        point(length / 2, width / 2, 0),
-      ];
-      const color = tone(L.tone.flake * (0.8 + 0.4 * random()) * dim, 1);
-      triangle(q[0], q[3], q[1], color);
-      triangle(q[1], q[3], q[4], color);
-      triangle(q[1], q[4], q[2], color);
-      triangle(q[2], q[4], q[5], color);
-    } else {
-      // Roughly along the root, kinked every second segment, some with a short fork.
-      const length = L.twig[0] + random() * (L.twig[1] - L.twig[0]);
-      const width = L.twigWidth[0] + random() * (L.twigWidth[1] - L.twigWidth[0]),
-        turn = 0.6 * (random() - 0.5);
-      const hx2 = (hx / hl) * Math.cos(turn) - (hz / hl) * Math.sin(turn),
-        hz2 = (hx / hl) * Math.sin(turn) + (hz / hl) * Math.cos(turn);
-      const color = tone(L.tone.twig * (0.85 + 0.3 * random()) * dim, 0.6);
-      const stick = (sx, sz, dx0, dz0, span, wa, wb, segments, kink) => {
-        const rings = [];
-        let px = sx,
-          pz = sz,
-          dx = dx0,
-          dz = dz0;
-        for (let k = 0; k <= segments; k++) {
-          if (k && k % 2 === 0) {
-            const bend = kink * (random() - 0.5),
-              c = Math.cos(bend),
-              s2 = Math.sin(bend);
-            [dx, dz] = [dx * c - dz * s2, dx * s2 + dz * c];
-          }
-          const w = Math.max(L.minWidth, wa + (wb - wa) * (k / segments)),
-            gy = ground(px, pz, y) + w * 0.4;
-          rings.push([
-            [px - (dz * w) / 2, gy - w * 0.3, pz + (dx * w) / 2],
-            [px + (dz * w) / 2, gy - w * 0.3, pz - (dx * w) / 2],
-            [px, gy + w * 0.5, pz],
-          ]);
-          px += (dx * span) / segments;
-          pz += (dz * span) / segments;
-        }
-        for (let k = 0; k < segments; k++)
-          for (let e = 0; e < 3; e++) {
-            const p0 = rings[k][e],
-              p1 = rings[k][(e + 1) % 3],
-              p2 = rings[k + 1][e],
-              p3 = rings[k + 1][(e + 1) % 3];
-            triangle(p0, p2, p1, color);
-            triangle(p1, p2, p3, color);
-          }
-      };
-      const sx = x - (hx2 * length) / 2,
-        sz = z - (hz2 * length) / 2;
-      stick(sx, sz, hx2, hz2, length, width, width * 0.6, 6, 0.7);
-      if (random() < 0.5) {
-        const at = 0.35 + 0.3 * random(),
-          fork = random() < 0.5 ? 1 : -1,
-          angle = 0.5 + 0.3 * random();
-        const fx = hx2 * Math.cos(angle) - fork * hz2 * Math.sin(angle),
-          fz = fork * hx2 * Math.sin(angle) + hz2 * Math.cos(angle);
-        stick(
-          sx + hx2 * length * at,
-          sz + hz2 * length * at,
-          fx,
-          fz,
-          length * 0.3,
-          width * 0.7,
-          width * 0.6,
-          2,
-          0.4,
-        );
-      }
-      twigs++;
-    }
-    placed.push([x, z, kind]);
-  }
-  // The small stones, on their own seed after the litter (which they keep
-  // clear of): rounded, smooth-shaded, a little darker where they meet the soil.
-  const S = L.stones,
-    stones = [],
-    litterVertices = positions.length / 3,
-    stoneNormals = [];
-  let stoneSeed = S.seed;
-  const draw = () => (stoneSeed = (Math.imul(stoneSeed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const between = ([a, b]) => a + draw() * (b - a);
-  for (let attempt = 0; stones.length < S.count && attempt < 20000; attempt++) {
-    if (attempt % 8 === 0) yield;
-    let x, z;
-    if (draw() < S.rootShare) {
-      // Beside a resting root, stepped off one side.
-      const line = ROOT_LINES[Math.floor(draw() * ROOT_LINES.length)],
-        s = Math.floor(draw() * (line.length - 1));
-      const [ax, az, ah, as] = line[s],
-        [bx, bz, bh, bs] = line[s + 1],
-        t = draw();
-      if (as + (bs - as) * t < 0.7) continue;
-      const hx = bx - ax,
-        hz = bz - az,
-        hl = Math.hypot(hx, hz),
-        side = draw() < 0.5 ? -1 : 1,
-        off = ah + (bh - ah) * t + between(S.beside);
-      x = TREE_FOOTING.x + ax + hx * t - (hz / hl) * off * side;
-      z = TREE_FOOTING.z + az + hz * t + (hx / hl) * off * side;
-    } else {
-      // In a crook about the trunk's base.
-      const turn = draw() * Math.PI * 2,
-        r = between(S.crook);
-      x = TREE_FOOTING.x + TRUNK[0] + Math.cos(turn) * r;
-      z = TREE_FOOTING.z + TRUNK[1] + Math.sin(turn) * r;
-    }
-    const width = between(S.size),
-      depth = width * between([0.7, 1]),
-      height = width * between(S.height),
-      sunk = between(S.sink),
-      yaw = draw() * Math.PI * 2,
-      tone = between(S.tone),
-      jitter = draw() * 1e4;
-    if (
-      x < left + 1 ||
-      z < top + 1 ||
-      x > left + (cols - 1) * pitch - 1 ||
-      z > top + (rows - 1) * pitch - 1
-    )
-      continue;
-    if (Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) < L.lantern) continue;
-    if (nearWater(x, z, L.puddle)) continue;
-    if (streamDistance(x, z) < 0) continue;
-    // Clear of every root and arch above it (the stone's own reach), yet among them.
-    if (rootCovered(x, z)) continue;
-    const near = coverDistance(x, z, S.among);
-    if (!(near > width * 0.6 + 0.1 && near <= S.among)) continue;
-    if (stones.some(([px, pz]) => Math.hypot(px - x, pz - z) < S.spacing)) continue;
-    if (placed.some(([px, pz]) => Math.hypot(px - x, pz - z) < L.spacing + width / 2)) continue;
-    const y = surface(x, z);
-    if (!Number.isFinite(y)) continue;
-    const [sky] = rootOcclusion(x, z),
-      dim = 1 - L.shade * sky,
-      cy = Math.cos(yaw),
-      sy = Math.sin(yaw);
-    // Its bumps on the 42 coarse points, eased smoothly over the sphere between
-    // them (S.round: the falloff's sharpness), so it reads as a rounded stone,
-    // never a faceted nugget.
-    const bumps = ICOSPHERE.vertices
-      .slice(0, ICOSPHERE.bumps)
-      .map((v, k) => [v, 0.86 + 0.26 * dripHash(Math.floor(jitter) + k, 7)]);
-    const shape = ICOSPHERE.vertices.map((v) => {
-      let sum = 0,
-        weight = 0;
-      for (const [p, b] of bumps) {
-        const w = Math.exp(S.round * (v[0] * p[0] + v[1] * p[1] + v[2] * p[2] - 1));
-        sum += w * b;
-        weight += w;
-      }
-      const bump = sum / weight;
-      return [v[0] * bump, v[1] * bump, v[2] * bump];
-    });
-    const world = shape.map(([vx, vy, vz]) => {
-      const px = (vx * width) / 2,
-        pz = (vz * depth) / 2;
-      return [
-        x + px * cy - pz * sy,
-        y + (vy * height) / 2 + height * (0.5 - sunk),
-        z + px * sy + pz * cy,
-      ];
-    });
-    // Smooth normals: the mean of the faces about each vertex.
-    const normals = world.map(() => [0, 0, 0]);
-    for (const [a, b, c] of ICOSPHERE.faces) {
-      const [ax, ay, az] = world[a],
-        [bx, by, bz] = world[b],
-        [qx, qy, qz] = world[c];
-      const ux = bx - ax,
-        uy = by - ay,
-        uz = bz - az,
-        vx = qx - ax,
-        vy = qy - ay,
-        vz = qz - az;
-      const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-      for (const k of [a, b, c]) for (let e = 0; e < 3; e++) normals[k][e] += n[e];
-    }
-    for (const n of normals) {
-      const length = Math.hypot(...n) || 1;
-      for (let e = 0; e < 3; e++) n[e] /= length;
-    }
-    const grey = (0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2]) * tone * dim;
-    for (const face of ICOSPHERE.faces)
-      for (const k of face) {
-        positions.push(...world[k]);
-        stoneNormals.push(...normals[k]);
-        // A little darker toward the soil it is sunk in.
-        const shade = grey * (0.62 + 0.38 * Math.min(1, Math.max(0, (normals[k][1] + 0.4) / 1.2)));
-        colors.push(...S.tint.map((t) => shade * t));
-      }
-    stones.push([x, z, width]);
-  }
-  const fineStart = positions.length / 3;
-  const pieces = yield* fineLitterSteps(
-    surface,
-    base,
-    stones,
-    triangle,
-    () => positions.length / 3,
-  );
-  const geometry = new BufferGeometry();
-  let finished = false;
-  try {
-    geometry.setAttribute("position", yield* litterAttribute(positions, 3));
-    geometry.setAttribute("color", yield* litterAttribute(colors, 3));
-    // The growth material's wind and sky lean (estate-ground-detail.js): none here.
-    geometry.setAttribute(
-      "aGrass",
-      new BufferAttribute(new Float32Array((positions.length / 3) * 2), 2),
-    );
-    yield* litterNormals(geometry);
-    geometry.attributes.normal.array.set(stoneNormals, litterVertices * 3);
-    const normalArray = geometry.attributes.normal.array;
-    for (let i = 0; i < smooth.length; i += 2) {
-      if (i % 512 === 0) yield;
-      const first = smooth[i] * 3,
-        normals = smooth[i + 1];
-      for (let k = 0; k < 3; k++)
-        for (let e = 0; e < 3; e++) normalArray[first + k * 3 + e] = normals[k][e];
-    }
-    yield* geometryBounds(geometry);
-    geometry.userData.litter = placed;
-    // The stones' vertices follow the litter's.
-    geometry.userData.stones = stones;
-    geometry.userData.litterVertices = litterVertices;
-    // The fine pieces' vertices [first, end): balanced draws a share of them.
-    geometry.userData.fine = [fineStart, positions.length / 3];
-    // Each fine piece's first vertex, in order.
-    geometry.userData.finePieces = pieces;
-    finished = true;
-    return geometry;
-  } finally {
-    if (!finished) geometry.dispose();
-  }
-}
-
-// A rounded pebble or clod, half-width `a` by `b`, `h` high: a top, a ring
-// at PEBBLE_DOME.ring of its width and a ring sunk into the soil, each ring of
-// PEBBLE_DOME.sides jittered points, smooth-shaded from its ellipsoid's normals
-// and a little darker toward the soil. A piece at least `large` wide (one the
-// lens can come close to) takes `round` points a ring, so its outline never
-// reads as a polygon, and its rings follow its ellipsoid at `profile` degrees
-// up from the sunk ring, so its side never bends at one ring into a flat cone
-// (a faceted nugget); one at least `widest` wide (45-90 px near the lens on a
-// portrait monitor) takes `smooth` points a ring. A grain at least `mid` wide
-// takes `midSides`, so a bank stone near the lens on a wide screen is never a
-// hexagon. The jitter of every ring eases between the `sides` drawn, so every
-// piece takes the same draws and the scatter keeps its places. `at(u, w,
-// lift)` places a local point (u along its yaw) on the ground; `turn` is
-// [cos, sin] of that yaw.
-export const PEBBLE_DOME = Object.freeze({
-  sides: 6,
-  round: 12,
-  large: 0.035,
-  ring: 0.62,
-  jitter: 0.18,
-  full: 0.035,
-  widest: 0.05,
-  smooth: 16,
-  mid: 0.02,
-  midSides: 9,
-  profile: Object.freeze([35, 65]),
-});
-function pebbleDome(a, b, h, random, at, [cy, sy], rgb, triangle) {
-  const { sides, round, large, full, widest, smooth, mid, midSides, ring, jitter, profile } =
-      PEBBLE_DOME,
-    spin = random() * Math.PI,
-    drawn = () => Array.from({ length: sides }, () => 1 + jitter * (random() * 2 - 1)),
-    upperJitter = drawn(),
-    lowerJitter = drawn(),
-    n =
-      Math.max(a, b) >= widest
-        ? smooth
-        : Math.max(a, b) >= large
-          ? round
-          : Math.max(a, b) >= mid
-            ? midSides
-            : sides;
-  // The jitter `k` sides round from the first drawn point, eased between them.
-  const eased = (drawnJitter, k) => {
-    const i = Math.floor(k),
-      f = k - i,
-      s = f * f * (3 - 2 * f);
-    return drawnJitter[i % sides] * (1 - s) + drawnJitter[(i + 1) % sides] * s;
-  };
-  const point = (r, y, m, offset, drawnJitter) => {
-    const k = (m * sides) / n + offset,
-      t = spin + (k * 2 * Math.PI) / sides,
-      j = eased(drawnJitter, k - offset),
-      u = Math.cos(t) * a * r * j,
-      w = Math.sin(t) * b * r * j;
-    // The ellipsoid's normal (its centre at the sunk ring), turned to the world.
-    const nu = u / (a * a),
-      ny = (y + h * 0.15) / (h * h),
-      nw = w / (b * b),
-      l = Math.hypot(nu, ny, nw) || 1;
-    return [at(u, w, y), [(nu * cy - nw * sy) / l, ny / l, (nu * sy + nw * cy) / l]];
-  };
-  // The rings from the sunk one up: a small piece's at PEBBLE_DOME.ring; a large
-  // one's on its ellipsoid (centre at the sunk ring, 1.15 h high), each turned a
-  // little further and its jitter eased from the sunk ring's to the upper's.
-  const top = [at(0, 0, h), [0, 1, 0]],
-    shape =
-      Math.max(a, b) < full
-        ? [[ring, h * 0.8, 0.5, 1]]
-        : profile.map((degrees, i) => {
-            const e = (degrees * Math.PI) / 180;
-            return [
-              Math.cos(e),
-              -h * 0.15 + h * 1.15 * Math.sin(e),
-              (i + 1) * 0.25,
-              Math.min(1, (i + 1) / (profile.length - 1 || 1)),
-            ];
-          }),
-    blend = (share) => upperJitter.map((v, k) => lowerJitter[k] + (v - lowerJitter[k]) * share),
-    rings = [
-      Array.from({ length: n }, (_, m) => point(1, -h * 0.15, m, 0, lowerJitter)),
-      ...shape.map(([r, y, offset, share]) =>
-        Array.from({ length: n }, (_, m) => point(r, y, m, offset, blend(share))),
-      ),
-    ];
-  const shade = (normal) => {
-    const k = 0.68 + 0.32 * Math.max(0, normal[1]);
-    return [rgb[0] * k, rgb[1] * k, rgb[2] * k];
-  };
-  const face = (p, q, r) =>
-    triangle(p[0], q[0], r[0], [shade(p[1]), shade(q[1]), shade(r[1])], [p[1], q[1], r[1]]);
-  for (let k = 0; k < n; k++) {
-    const k1 = (k + 1) % n,
-      upper = rings.at(-1);
-    face(top, upper[k1], upper[k]);
-    for (let i = rings.length - 1; i > 0; i--) {
-      const [above, below] = [rings[i], rings[i - 1]];
-      face(above[k], above[k1], below[k1]);
-      face(above[k], below[k1], below[k]);
-    }
-  }
-}
-
-// A fallen leaf (LITTER.fine's, and the banks' debris): a cupped oval on a
-// midrib, `length` long and `width` wide, its rim raised by `cup` and its
-// ends by `curl`, both as drawn times FALLEN_LEAF.lie (damp leaves lie nearly
-// flat, so a low lens never looks under a raised rim), `rise` above the
-// surface `at(u, w, lift)` places it on. Toward its stalk and tip, where its
-// outline narrows, the rim is raised less, as its half-width over the widest
-// to the power `ends`, so a low lens never sees a long dark underside along
-// the near rim. Its normals lean out from its middle by `round` of their
-// offset over its length and its rim is `rim` as light as its midrib, so it
-// shades over like a curled leaf, never flat as a card.
-export const FALLEN_LEAF = Object.freeze({
-  lie: 0.5,
-  ends: 1.5,
-  round: 1.2,
-  rim: 0.8,
-  // Its outline: [along the midrib, half-width] from stalk to tip, so its edge
-  // curves as a leaf's, never a card's straight sides.
-  outline: Object.freeze(
-    [
-      [0.12, 0.3],
-      [0.3, 0.46],
-      [0.5, 0.48],
-      [0.7, 0.4],
-      [0.88, 0.24],
-    ].map((station) => Object.freeze(station)),
-  ),
-});
-function fallenLeaf(at, length, width, cup, curl, rise, rgb, triangle) {
-  const { lie, ends, round, rim, outline } = FALLEN_LEAF,
-    lift = (u) => rise + curl * lie * (2 * u - 1) ** 2,
-    widest = Math.max(...outline.map(([, half]) => half)),
-    raise = (half) => cup * lie * (half / widest) ** ends;
-  const [[, A], ...rest] = [[0, 0], ...outline, [1, 0]].map(([u, half]) => [
-      at((u - 0.5) * length, -half * width, lift(u) + raise(half)),
-      at((u - 0.5) * length, 0, lift(u)),
-      at((u - 0.5) * length, half * width, lift(u) + raise(half)),
-    ]),
-    [, T] = rest.pop(),
-    middle = new Set(rest.map(([, M]) => M));
-  const centre = rest[outline.findIndex(([u]) => u === 0.5)][1],
-    normal = ([px, , pz]) => {
-      const n = [((px - centre[0]) / length) * round, 1, ((pz - centre[2]) / length) * round],
-        l = Math.hypot(...n);
-      return n.map((v) => v / l);
-    },
-    edge = rgb.map((c) => c * rim),
-    tone = (v) => (middle.has(v) ? rgb : edge),
-    faces = [
-      [A, rest[0][1], rest[0][0]],
-      [A, rest[0][2], rest[0][1]],
-    ];
-  for (let k = 1; k < rest.length; k++) {
-    const [L1, M1, R1] = rest[k - 1],
-      [L2, M2, R2] = rest[k];
-    faces.push([L1, M1, M2], [L1, M2, L2], [M1, R1, R2], [M1, R2, M2]);
-  }
-  const [L, M, R] = rest.at(-1);
-  faces.push([L, M, T], [M, R, T]);
-  for (const [a, b, c] of faces)
-    triangle(a, b, c, [tone(a), tone(b), tone(c)], [normal(a), normal(b), normal(c)]);
-}
-
-// The fine litter (LITTER.fine), appended through `triangle(a, b, c, rgb)`:
-// leaves, clods and grit interleaved, so a draw range cut thins all three.
-// A loose grain's burial is independent of the placement random stream.
-// Keep 40–85% of its original height exposed, with the lower ring in soil.
-export function loosePebbleBurial(x, z, kind = 0) {
-  let hash =
-    Math.imul(Math.floor(x * 4096), 374761393) ^
-    Math.imul(Math.floor(z * 4096), 668265263) ^
-    Math.imul(kind | 0, 1274126177);
-  hash = Math.imul(hash ^ (hash >>> 13), 1274126177);
-  return 0.15 + 0.45 * (((hash ^ (hash >>> 16)) >>> 0) / 4294967296);
-}
-
-function* fineLitterSteps(surface, base, stones, triangle, vertices) {
-  const pieces = [];
-  const F = LITTER.fine;
-  let seed = F.seed;
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const between = ([a, b]) => a + random() * (b - a);
-  const left = { ...F.counts },
-    grey = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2];
-  const { x: lx, z: lz, pitch, cols, rows } = ROOT_LATTICE;
-  for (let attempt = 0; attempt < 30000 && left.leaves + left.clods + left.gravel > 0; attempt++) {
-    if (attempt % 16 === 0) yield;
-    let pick = random() * (left.leaves + left.clods + left.gravel);
-    const kind = (pick -= left.gravel) < 0 ? "gravel" : pick < left.clods ? "clod" : "leaf";
-    const turn = (between(F.arc) * Math.PI) / 180,
-      r = Math.sqrt(between([F.reach[0] ** 2, F.reach[1] ** 2]));
-    const x = TREE_FOOTING.x + TRUNK[0] + Math.cos(turn) * r,
-      z = TREE_FOOTING.z + TRUNK[1] + Math.sin(turn) * r;
-    if (
-      x < lx + 1 ||
-      z < lz + 1 ||
-      x > lx + (cols - 1) * pitch - 1 ||
-      z > lz + (rows - 1) * pitch - 1
-    )
-      continue;
-    if (Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) < F.lantern) continue;
-    if (nearWater(x, z, F.puddle)) continue;
-    // Clear of a root by a quarter unit, so no piece reaches under its edge.
-    if (riverWithin(x, z, 1.05) || coverDistance(x, z, 0.25) <= 0.25 || streamDistance(x, z) < 0)
-      continue;
-    if (stones.some(([px, pz, w]) => Math.hypot(px - x, pz - z) < w * 0.6)) continue;
-    if (kind === "leaf" && coverDistance(x, z, 0.8) > 0.8 && random() > F.leafNear) continue;
-    const y = surface(x, z);
-    if (!Number.isFinite(y)) continue;
-    const ground = (px, pz) => {
-      const h = surface(px, pz);
-      return Number.isFinite(h) ? h : y;
-    };
-    const [sky] = rootOcclusion(x, z),
-      dim = 1 - LITTER.shade * sky,
-      yaw = random() * Math.PI * 2,
-      cy = Math.cos(yaw),
-      sy = Math.sin(yaw);
-    const at = (u, w, lift) => {
-      const tx = u * cy - w * sy,
-        tz = u * sy + w * cy;
-      return [x + tx, ground(x + tx, z + tz) + lift, z + tz];
-    };
-    pieces.push(vertices());
-    if (kind === "leaf") {
-      // A cupped oval on a midrib, curled along its length.
-      const length = between(F.leafSize),
-        width = length * between([0.45, 0.62]),
-        cup = width * between([0.12, 0.3]),
-        curl = length * between([0.05, 0.22]),
-        age = random(),
-        rgb = F.leafTone.map(
-          (c, k) => c * (0.6 + 0.6 * age) * dim * (k === 1 ? 1 - 0.15 * age : 1),
-        );
-      fallenLeaf(at, length, width, cup, curl, 0.008, rgb, triangle);
-      left.leaves--;
-    } else {
-      // A rounded, jittered dome: a soil clod or a grain of grit.
-      const clod = kind === "clod",
-        a = between(clod ? F.clod : F.grit),
-        b = a * between([0.6, 1]),
-        h = a * between(clod ? [0.35, 0.55] : [0.4, 0.75]);
-      let rgb;
-      if (clod) {
-        const k = between(F.clodTone) * dim;
-        rgb = base.map((c) => c * k);
-      } else {
-        const k = (random() < F.pale[0] ? F.pale[1] : between(F.gravelTone)) * grey * dim,
-          warm = random() * 0.2;
-        rgb = [k * (1 + warm), k, k * (1 - warm)];
-      }
-      const buried = clod ? 0 : h * loosePebbleBurial(x, z);
-      pebbleDome(a, b, h, random, (u, w, lift) => at(u, w, lift - buried), [cy, sy], rgb, triangle);
-      left[clod ? "clods" : "gravel"]--;
-    }
-  }
-  return pieces;
-}
-
-// The river's rushes (drawn with the grass material, estate-ground-detail.js,
-// so they sway): clumps of thin, bowed stems on either bank, `bank`
-// normalised radii out, within `reach` units along the river of where it
-// passes the lantern but never within `clear` units of it, where the lantern
-// and its image stand between the banks. Each stem is a tapering 4-row strip
-// as a grass blade; `heads` of them carry a slim brown seed head near the top.
-export const RUSHES = Object.freeze({
-  seed: 90417,
-  clumps: 11,
-  stems: Object.freeze([18, 32]),
-  bank: Object.freeze([1.08, 1.45]),
-  reach: 9,
-  clear: 2.2,
-  lantern: 0.7,
-  height: Object.freeze([0.35, 0.9]),
-  width: Object.freeze([0.008, 0.013]),
-  heads: 0.12,
-  base: Object.freeze([0.045, 0.06, 0.04]),
-  tip: Object.freeze([0.12, 0.13, 0.085]),
-  head: Object.freeze([0.075, 0.055, 0.04]),
-  sway: 0.08,
-  up: 0.35,
-});
-export function* rushSteps(surface) {
-  const R = RUSHES;
-  let seed = R.seed;
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const between = ([a, b]) => a + random() * (b - a);
-  const { strip, geometry } = stemStrips();
-  let clumps = 0;
-  for (let attempt = 0; clumps < R.clumps && attempt < 400; attempt++) {
-    yield;
-    // A point on either bank within R.reach units of where the river passes
-    // the lantern, but not within R.clear of it, where the lantern and its
-    // image stand between the banks.
-    const along = (random() * 2 - 1) * R.reach;
-    if (Math.abs(along) < R.clear) continue;
-    const [px, pz, fx, fz] = riverPoint(RIVER_NEAR + along),
-      out = (random() < 0.5 ? -1 : 1) * between(R.bank) * RIVER.width,
-      cx = px - fz * out,
-      cz = pz + fx * out;
-    if (riverWithin(cx, cz, 1.05) || rootCovered(cx, cz)) continue;
-    if (Math.hypot(cx - LANTERN_FOOT.x, cz - LANTERN_FOOT.z) < R.lantern) continue;
-    plantClump(
-      R,
-      random,
-      between,
-      surface,
-      strip,
-      [cx, cz, Math.atan2(fx * Math.sign(out), -fz * Math.sign(out))],
-      (x, z) => riverWithin(x, z, 1.02),
-    );
-    clumps++;
-  }
-  const out = geometry();
-  out.userData.clumps = clumps;
-  return out;
-}
-
-// Reeds on the stream's banks (the owner's pick of 2026-10-10: "make the ground
-// more interesting"): the rushes' clumps (RUSHES' stems, heads and sway), on
-// their own seed, `bank` normalised radii out on either bank from where the
-// stream leaves the roots (`from` units along) to `before` units short of its
-// mouth, leaning off the water, clear of the lantern (`lantern`), the roots and
-// the river's own rushes.
-export const STREAM_REEDS = Object.freeze({
-  seed: 31877,
-  clumps: 9,
-  stems: Object.freeze([10, 22]),
-  bank: Object.freeze([1.15, 1.6]),
-  from: 2.6,
-  before: 1.2,
-  lantern: 1.6,
-  height: Object.freeze([0.3, 0.75]),
-});
-// The stream's course at distance s along it: [x, z, flow x, flow z, half-width].
-function streamPoint(s, line = STREAM_LINES[0]) {
-  const p = line.points;
-  let k = 1;
-  while (k < p.length - 1 && p[k][2] < s) k++;
-  const [ax, az, s0] = p[k - 1],
-    [bx, bz, s1] = p[k],
-    t = Math.min(1, Math.max(0, (s - s0) / (s1 - s0))),
-    len = Math.hypot(bx - ax, bz - az);
-  return [
-    ax + (bx - ax) * t,
-    az + (bz - az) * t,
-    (bx - ax) / len,
-    (bz - az) / len,
-    (line.widths[k - 1] + (line.widths[k] - line.widths[k - 1]) * t) / 2,
-  ];
-}
-// A clump's stems (RUSHES' recipe) about cx, cz, leaning toward `outward`
-// (radians in x/z) give or take a radian; `inWater(x, z)` drops a stem.
-function plantClump(R, random, between, surface, strip, [cx, cz, outward], inWater) {
-  const stems = Math.round(between(R.stems));
-  for (let n = 0; n < stems; n++) {
-    const spread = 0.12 * Math.sqrt(random()),
-      at = random() * Math.PI * 2,
-      x = cx + Math.cos(at) * spread,
-      z = cz + Math.sin(at) * spread,
-      y = surface(x, z);
-    if (!Number.isFinite(y) || inWater(x, z)) continue;
-    const height = between(R.height),
-      width = between(RUSHES.width),
-      lean = height * between([0.05, 0.3]),
-      // They lean off the water, give or take a radian.
-      turn = outward + (random() - 0.5) * 2,
-      lx = Math.cos(turn),
-      lz = Math.sin(turn),
-      tone = 0.8 + 0.4 * random();
-    const rows = RUSH_ROWS.map((t) => {
-      const bend = lean * t * t;
-      return [x + lx * bend, y - 0.02 + height * t - bend * bend * 0.4, z + lz * bend, -lz, lx];
-    });
-    strip(
-      rows,
-      [1, 0.9, 0.7, 0.15].map((k) => width * k),
-      RUSH_ROWS.map((t) => RUSHES.base.map((b, k) => (b + (RUSHES.tip[k] - b) * t) * tone)),
-      RUSH_ROWS.map((t) => t * t * height * RUSHES.sway),
-    );
-    if (random() < RUSHES.heads) {
-      const lerp = (k) => rows[2].map((c, e) => (e < 3 ? c + (rows[3][e] - c) * k : c));
-      const sway = 0.8 * 0.8 * height * RUSHES.sway;
-      strip(
-        [lerp(0.15), lerp(0.85)],
-        [width * 1.7, width * 1.5],
-        [RUSHES.head, RUSHES.head.map((c) => c * 0.8)],
-        [sway, sway * 1.2],
-      );
-    }
-  }
-}
-const RUSH_ROWS = [0, 0.35, 0.7, 1];
-// Crossed tapering strips for stems and heads, indexed, with the grass
-// material's colour and sway; geometry() builds the mesh's geometry.
-function stemStrips() {
-  const positions = [],
-    colors = [],
-    grass = [],
-    indices = [];
-  const flat = (points, widths, rgbs, sways) => {
-    const start = positions.length / 3;
-    points.forEach(([px, py, pz, ax, az], row) => {
-      const w = widths[row] / 2;
-      positions.push(px - ax * w, py, pz - az * w, px + ax * w, py, pz + az * w);
-      colors.push(...rgbs[row], ...rgbs[row].map((c) => c * 0.9));
-      grass.push(sways[row], RUSHES.up, sways[row], RUSHES.up);
-    });
-    for (let row = 0; row + 1 < points.length; row++) {
-      const a = start + row * 2;
-      indices.push(a, a + 1, a + 3, a, a + 3, a + 2);
-    }
-  };
-  const strip = (points, widths, rgbs, sways) => {
-    flat(points, widths, rgbs, sways);
-    flat(
-      points.map(([px, py, pz, ax, az]) => [px, py, pz, -az, ax]),
-      widths,
-      rgbs,
-      sways,
-    );
-  };
-  const geometry = () => {
-    const out = new BufferGeometry();
-    out.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-    out.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
-    out.setAttribute("aGrass", new BufferAttribute(new Float32Array(grass), 2));
-    out.setIndex(indices);
-    out.computeVertexNormals();
-    out.computeBoundingSphere();
-    return out;
-  };
-  return { strip, geometry };
-}
-export function plantReeds(surface) {
-  const R = STREAM_REEDS,
-    line = STREAM_LINES[0];
-  let seed = R.seed;
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const between = ([a, b]) => a + random() * (b - a);
-  const { strip, geometry } = stemStrips();
-  const mouth = line.length - R.before;
-  let clumps = 0;
-  for (let attempt = 0; clumps < R.clumps && attempt < 400; attempt++) {
-    const s = between([R.from, mouth]),
-      [px, pz, fx, fz, half] = streamPoint(s),
-      side = random() < 0.5 ? -1 : 1,
-      out = side * between(R.bank) * half,
-      cx = px - fz * out,
-      cz = pz + fx * out;
-    if (streamRadius(cx, cz) < R.bank[0] - 0.05 || riverWithin(cx, cz, 1.3)) continue;
-    if (rootCovered(cx, cz) || coverDistance(cx, cz, 0.3) <= 0.3) continue;
-    if (Math.hypot(cx - LANTERN_FOOT.x, cz - LANTERN_FOOT.z) < R.lantern) continue;
-    plantClump(
-      R,
-      random,
-      between,
-      surface,
-      strip,
-      [cx, cz, Math.atan2(fx * side, -fz * side)],
-      (x, z) => streamRadius(x, z) < 1.04,
-    );
-    clumps++;
-  }
-  const out = geometry();
-  out.userData.clumps = clumps;
-  return out;
-}
-
-// The water's banks (the owner's picks of 2026-10-10): gravel bars on the
-// inside of the stream's bends, a fan of gravel where it leaves the river
-// and a gravel shore along the river where the lantern shots see it, with
-// leaves and twigs caught at the waterline and in the eddies behind the
-// stream's stones. On their own seed, as the fine litter's domes and leaves
-// (PEBBLE_DOME, LITTER.fine's leaf), a separate draw of the grass material,
-// never under a root or at the lantern's foot.
-// - gravel: `count` pebbles `size` wide (`coarse` near the water), on the
-//   stream's inside banks (side under -`inside`, between `stream` normalised
-//   radii), the delta (river radii `delta` within `fan` units of the mouth) and
-//   the river's near bank (river radii `river`, within `reach` units along of
-//   where it passes the lantern but not within `clear` of it); `tone` times
-//   the soil's grey, darker (`wet`) at the water. None lies in the river: a
-//   pebble inside `shore` river radii (its own width past the waterline) is
-//   left out, its draws still taken, so the rest keep their places.
-// - debris: `count` leaves and twigs at the stream's waterline (radii
-//   `waterline`) and `eddy` of them in the slack water just behind each stone;
-//   as the gravel, one inside `shore` river radii is left out, its draws still
-//   taken, so none lies on the river where the stream leaves it.
-export const WATER_BANKS = Object.freeze({
-  seed: 47713,
-  gravel: Object.freeze({
-    count: 1600,
-    size: Object.freeze([0.014, 0.038]),
-    coarse: Object.freeze([0.03, 0.07]),
-    tone: Object.freeze([1.2, 2.6]),
-    wet: 0.5,
-    inside: 0.12,
-    stream: Object.freeze([0.88, 1.55]),
-    delta: Object.freeze([0.8, 1.3]),
-    fan: 2.4,
-    river: Object.freeze([1.0, 1.4]),
-    reach: 7,
-    clear: 1.6,
-    lantern: 0.9,
-    shore: 1.04,
-  }),
-  debris: Object.freeze({
-    count: 60,
-    eddy: 2,
-    waterline: Object.freeze([0.92, 1.12]),
-    twigs: 0.3,
-    twig: Object.freeze([0.18, 0.42]),
-  }),
-  // A few leaves drifting down the stream: `count` of LITTER.fine's leaves,
-  // `size` long, carried at `speed` of its flow from its mouth on the river up
-  // to where it sinks under the roots, wandering `wander` of its half-width across and turning
-  // slowly, shrinking in and out over the first and last `fade` units.
-  drift: Object.freeze({
-    count: 8,
-    size: Object.freeze([0.1, 0.17]),
-    speed: 0.45,
-    wander: 0.45,
-    fade: 0.9,
-  }),
-});
-// A few pieces at a time (settleRoots() builds it in idle slices).
-export function* bankSteps(surface, groundColor) {
-  const B = WATER_BANKS,
-    G = B.gravel,
-    D = B.debris,
-    F = LITTER.fine,
-    line = STREAM_LINES[0];
-  let seed = B.seed;
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const between = ([a, b]) => a + random() * (b - a);
-  const base = [groundColor.r, groundColor.g, groundColor.b].map((v) => v * LITTER.albedo),
-    grey = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2];
-  const positions = [],
-    colors = [],
-    normals = [],
-    pieces = [];
-  const triangle = (a, b, c, rgb, n) => {
-    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-    const [p, q, r] = Array.isArray(rgb[0]) ? rgb : [rgb, rgb, rgb];
-    colors.push(p[0], p[1], p[2], q[0], q[1], q[2], r[0], r[1], r[2]);
-    normals.push(n[0][0], n[0][1], n[0][2], n[1][0], n[1][1], n[1][2], n[2][0], n[2][1], n[2][2]);
-  };
-  // Test each emitted triangle against the covered root cells, including its
-  // edges and interior. Testing only the piece's centre misses overhanging
-  // leaves and gravel. Rollback after construction keeps the seeded draws.
-  const finishPiece = (start, clear = true) => {
-    if (!clear) {
-      positions.length = colors.length = normals.length = start;
-      return false;
-    }
-    for (let i = start; i < positions.length; i += 9) {
-      const p = [0, 3, 6].map((k) => [positions[i + k], positions[i + k + 2]]),
-        xs = p.map(([x]) => x),
-        zs = p.map(([, z]) => z),
-        col0 = Math.floor((Math.min(...xs) - ROOT_LATTICE.x - 0.126) / 0.25),
-        col1 = Math.ceil((Math.max(...xs) - ROOT_LATTICE.x + 0.126) / 0.25),
-        row0 = Math.floor((Math.min(...zs) - ROOT_LATTICE.z - 0.126) / 0.25),
-        row1 = Math.ceil((Math.max(...zs) - ROOT_LATTICE.z + 0.126) / 0.25);
-      for (let row = row0; row <= row1; row++)
-        for (let col = col0; col <= col1; col++) {
-          const x = ROOT_LATTICE.x + col * 0.25,
-            z = ROOT_LATTICE.z + row * 0.25;
-          if (
-            !rootCovered(x, z) ||
-            Math.max(...xs) < x - 0.126 ||
-            Math.min(...xs) > x + 0.126 ||
-            Math.max(...zs) < z - 0.126 ||
-            Math.min(...zs) > z + 0.126
-          )
-            continue;
-          const separate = p.some(([ax, az], k) => {
-            const [bx, bz] = p[(k + 1) % 3],
-              nx = az - bz,
-              nz = bx - ax,
-              projections = p.map(([px, pz]) => (px - x) * nx + (pz - z) * nz),
-              reach = 0.126 * (Math.abs(nx) + Math.abs(nz));
-            return Math.min(...projections) > reach || Math.max(...projections) < -reach;
-          });
-          if (!separate) {
-            positions.length = colors.length = normals.length = start;
-            return false;
-          }
-        }
-    }
-    return true;
-  };
-  const water = G.lantern;
-  const [mx, mz] = streamPoint(line.length);
-  // The bend at distance s along the course (STREAM_LINES' bends).
-  const bendAt = (at) => {
-    const p = line.points;
-    let k = 1;
-    while (k < p.length - 1 && p[k][2] < at) k++;
-    const t = Math.min(1, Math.max(0, (at - p[k - 1][2]) / (p[k][2] - p[k - 1][2])));
-    return line.bends[k - 1] + (line.bends[k] - line.bends[k - 1]) * t;
-  };
-  // A candidate near a kind of bank, [x, z, how near the water, weight], or
-  // null: on the stream's inside banks (a point bar), about its mouth (the
-  // delta) or on the river's banks by the lantern. Each kind measures only
-  // its own water.
-  const candidate = () => {
-    const pick = random();
-    if (pick < 0.6) {
-      const at = between([STREAM_REEDS.from, line.length]),
-        [px, pz, fx, fz, half] = streamPoint(at),
-        out = (random() < 0.5 ? -1 : 1) * between([G.stream[0] - 0.1, G.stream[1] + 0.1]) * half,
-        // Its side through the bend before measuring: out is to the flow's left.
-        guess = -Math.sign(out) * bendAt(at);
-      if (random() > ease(G.inside, 0.5, -guess)) return null;
-      const x = px - fz * out,
-        z = pz + fx * out;
-      if (Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) < water) return null;
-      const r = streamRadius(x, z),
-        { side } = streamPlace();
-      if (r < G.stream[0] || r > G.stream[1] || side > -G.inside) return null;
-      if (Math.hypot(x - mx, z - mz) < G.fan + 1 && riverRadius(x, z) < G.river[0] - 0.12)
-        return null;
-      return [x, z, 1 - ease(G.stream[0], G.stream[1], r)];
-    }
-    if (pick < 0.85) {
-      const turn = random() * Math.PI * 2,
-        reach = G.fan * Math.sqrt(random()),
-        x = mx + Math.cos(turn) * reach,
-        z = mz + Math.sin(turn) * reach;
-      if (random() > 1 - reach / G.fan) return null;
-      const rr = riverRadius(x, z);
-      if (rr < G.delta[0] || rr > G.delta[1] || streamRadius(x, z) < G.stream[0]) return null;
-      if (Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) < water) return null;
-      return [x, z, 1 - ease(G.delta[0], G.delta[1], rr)];
-    }
-    const along = (random() * 2 - 1) * G.reach;
-    if (Math.abs(along) < G.clear || random() > 0.55) return null;
-    const [px, pz, fx, fz] = riverPoint(RIVER_NEAR + along),
-      out = (random() < 0.5 ? -1 : 1) * between(G.river) * RIVER.width,
-      x = px - fz * out,
-      z = pz + fx * out;
-    if (Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) < water) return null;
-    const rr = riverRadius(x, z);
-    if (rr < G.river[0] || rr > G.river[1] || streamRadius(x, z) < G.stream[0]) return null;
-    return [x, z, 1 - ease(G.river[0], G.river[1], rr)];
-  };
-  const groundAt = (x, z, fallback) => {
-    const y = surface(x, z);
-    return Number.isFinite(y) ? y : fallback;
-  };
-  let placed = 0,
-    drawn = 0;
-  for (let attempt = 0; placed < G.count && attempt < G.count * 8; attempt++) {
-    const spot = candidate();
-    if (!spot) continue;
-    const [x, z, wet] = spot;
-    if (rootCovered(x, z) || coverDistance(x, z, 0.2) <= 0.2) continue;
-    const y = surface(x, z);
-    if (!Number.isFinite(y)) continue;
-    const coarse = random() < 0.25 + 0.5 * wet,
-      a = between(coarse ? G.coarse : G.size),
-      b = a * between([0.6, 1]),
-      h = a * between([0.35, 0.7]),
-      yaw = random() * Math.PI * 2,
-      cy = Math.cos(yaw),
-      sy = Math.sin(yaw),
-      [sky] = rootOcclusion(x, z),
-      k = between(G.tone) * grey * (1 - G.wet * wet * 0.5) * (1 - LITTER.shade * sky),
-      warm = random() * 0.25;
-    const at = (u, w, lift) => {
-      const tx = u * cy - w * sy,
-        tz = u * sy + w * cy;
-      return [x + tx, groundAt(x + tx, z + tz, y) + lift, z + tz];
-    };
-    const dry = riverRadius(x, z) >= G.shore,
-      start = positions.length;
-    pebbleDome(
-      a,
-      b,
-      h,
-      random,
-      at,
-      [cy, sy],
-      [k * (1 + warm), k, k * (1 - warm)],
-      dry ? (p, q, r, rgb, n) => triangle(p, q, r, rgb, n) : () => {},
-    );
-    if (dry && finishPiece(start)) {
-      pieces.push(start / 3);
-      drawn++;
-    }
-    if (++placed % 64 === 0) yield;
-  }
-  // Leaves and twigs at the waterline, and in the eddy behind each stone.
-  const foot = groundAt(LANTERN_FOOT.x, LANTERN_FOOT.z, 0);
-  const debris = [];
-  let floating = 0;
-  for (const [dx, dz] of STREAMS.stones.list) {
-    const sx = LANTERN_FOOT.x + dx,
-      sz = LANTERN_FOOT.z + dz;
-    for (let n = 0; n < D.eddy; n++) debris.push([sx, sz, true]);
-  }
-  for (
-    let attempt = 0;
-    debris.length < D.count + STREAMS.stones.list.length * D.eddy && attempt < 4000;
-    attempt++
-  ) {
-    const s = between([STREAM_REEDS.from, line.length - 0.6]),
-      [px, pz, fx, fz, half] = streamPoint(s),
-      out = (random() < 0.5 ? -1 : 1) * between(D.waterline) * half,
-      x = px - fz * out,
-      z = pz + fx * out;
-    if (Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) < water + 0.4) continue;
-    // Its whole footprint clear of the roots, as the gravel.
-    if (rootCovered(x, z) || coverDistance(x, z, 0.2) <= 0.2) continue;
-    debris.push([x, z, false]);
-  }
-  yield;
-  for (const [sx, sz, eddy] of debris) {
-    let x = sx,
-      z = sz;
-    if (eddy) {
-      // Just downstream of the stone, in its slack water.
-      const [, , fx, fz] = streamPoint(streamAlong(sx, sz)),
-        back = Math.sign(STREAMS.flow) * between([0.12, 0.35]),
-        across = between([-0.12, 0.12]);
-      x += fx * back - fz * across;
-      z += fz * back + fx * across;
-    }
-    const ground = surface(x, z);
-    if (!Number.isFinite(ground)) continue;
-    // Afloat where the water stands over the bed (at its level there), else on the bank.
-    const y = Math.max(
-        ground,
-        streamRadius(x, z) < 1 ? foot + streamLevel(streamAlongAt, streamLength) + 0.004 : ground,
-      ),
-      yaw = random() * Math.PI * 2,
-      cy = Math.cos(yaw),
-      sy = Math.sin(yaw),
-      at = (u, w, lift) => [x + u * cy - w * sy, y + lift, z + u * sy + w * cy],
-      dry = riverRadius(x, z) >= G.shore,
-      draw = dry ? triangle : () => {};
-    const start = positions.length;
-    if (random() < D.twigs) {
-      // A twig: a long, thin, rounded stick.
-      const length = between(D.twig),
-        k = between([0.6, 0.9]);
-      pebbleDome(
-        length / 2,
-        0.012,
-        0.018,
-        random,
-        at,
-        [cy, sy],
-        F.leafTone.map((c) => c * k),
-        draw,
-      );
-      if (dry && finishPiece(start, eddy || streamRadius(x, z) >= 0.85)) {
-        pieces.push(start / 3);
-        floating++;
-      }
-      continue;
-    }
-    const length = between(F.leafSize),
-      width = length * between([0.45, 0.62]),
-      cup = width * between([0.12, 0.3]),
-      age = random(),
-      // Darker than the litter's leaves: wet, and lit by the lantern beside the water.
-      rgb = F.leafTone.map((c, k) => c * (0.32 + 0.33 * age) * (k === 1 ? 1 - 0.15 * age : 1));
-    fallenLeaf(at, length, width, cup, 0, 0.006, rgb, draw);
-    if (dry && finishPiece(start, eddy || streamRadius(x, z) >= 0.85)) {
-      pieces.push(start / 3);
-      floating++;
-    }
-  }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geometry.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
-  geometry.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
-  geometry.setAttribute(
-    "aGrass",
-    new BufferAttribute(new Float32Array((positions.length / 3) * 2), 2),
-  );
-  geometry.computeBoundingSphere();
-  geometry.userData.gravel = drawn;
-  geometry.userData.debris = floating;
-  // Balanced draws GROWTH.balanced of the pieces (estate-ground-detail.js).
-  geometry.userData.fine = [0, positions.length / 3];
-  geometry.userData.finePieces = pieces;
-  return geometry;
-}
-// The drifting leaves (WATER_BANKS.drift): one small mesh whose leaves
-// update(time) moves down the stream on the drips' clock (settleRoots()), so
-// they hold still with the drips (reduced motion, a visitor pause). `foot`
-// is the lantern's foot's height: they ride the water at its level there
-// (streamLevel()).
-export function driftLeaves(foot) {
-  const D = WATER_BANKS.drift,
-    F = LITTER.fine,
-    line = STREAM_LINES[0],
-    from = STREAM_REEDS.from,
-    run = line.length - 0.4 - from;
-  let seed = WATER_BANKS.seed + 7;
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const between = ([a, b]) => a + random() * (b - a);
-  // Each leaf: its local corners (u along, w across, lift), phase, yaw and turning rate.
-  const leaves = Array.from({ length: D.count }, () => {
-    const length = between(D.size),
-      width = length * between([0.45, 0.62]),
-      cup = width * between([0.12, 0.3]),
-      age = random(),
-      // Darker than the litter's leaves: wet, and lit by the lantern beside the water.
-      rgb = F.leafTone.map((c, k) => c * (0.32 + 0.33 * age) * (k === 1 ? 1 - 0.15 * age : 1));
-    const [[, A], [L1, M1, R1], [L2, M2, R2], [, T]] = [
-      [0, 0],
-      [0.3, 0.46],
-      [0.65, 0.4],
-      [1, 0],
-    ].map(([u, h]) => [
-      [(u - 0.5) * length, -h * width, cup],
-      [(u - 0.5) * length, 0, 0],
-      [(u - 0.5) * length, h * width, cup],
-    ]);
-    return {
-      corners: [
-        A,
-        M1,
-        L1,
-        A,
-        R1,
-        M1,
-        L1,
-        M1,
-        M2,
-        L1,
-        M2,
-        L2,
-        M1,
-        R1,
-        R2,
-        M1,
-        R2,
-        M2,
-        L2,
-        M2,
-        T,
-        M2,
-        R2,
-        T,
-      ],
-      rgb,
-      phase: random(),
-      yaw: random() * Math.PI * 2,
-      spin: (random() - 0.5) * 0.4,
-      sway: random() * Math.PI * 2,
-    };
-  });
-  const count = leaves.length * 24,
-    positions = new Float32Array(count * 3),
-    colors = new Float32Array(count * 3),
-    normals = new Float32Array(count * 3);
-  leaves.forEach(({ rgb }, i) => {
-    for (let v = 0; v < 24; v++) {
-      colors.set(rgb, (i * 24 + v) * 3);
-      normals.set([0, 1, 0], (i * 24 + v) * 3);
-    }
-  });
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new BufferAttribute(colors, 3));
-  geometry.setAttribute("normal", new BufferAttribute(normals, 3));
-  geometry.setAttribute("aGrass", new BufferAttribute(new Float32Array(count * 2), 2));
-  let last = NaN;
-  function update(time) {
-    if (time === last) return;
-    last = time;
-    leaves.forEach(({ corners, phase, yaw, spin, sway }, i) => {
-      const along = from + ((((phase * run + time * STREAMS.flow * D.speed) % run) + run) % run),
-        [px, pz, fx, fz, half] = streamPoint(along),
-        scale = ease(0, D.fade, along - from) * ease(0, D.fade, from + run - along),
-        across = D.wander * half * Math.sin(time * 0.3 + sway),
-        x = px - fz * across,
-        z = pz + fx * across,
-        turn = yaw + time * spin,
-        c = Math.cos(turn),
-        si = Math.sin(turn);
-      corners.forEach(([u, w, lift], v) => {
-        positions.set(
-          [
-            x + (u * c - w * si) * scale,
-            foot + streamLevel(along, line.length) + 0.006 + lift * scale,
-            z + (u * si + w * c) * scale,
-          ],
-          (i * 24 + v) * 3,
-        );
-      });
-    });
-    geometry.attributes.position.needsUpdate = true;
-  }
-  update(0);
-  geometry.computeBoundingSphere();
-  // Its bounds hold the whole run of the stream, wherever the leaves are.
-  const [x0, x1, z0, z1] = STREAMS_BOX;
-  geometry.boundingSphere.center.set((x0 + x1) / 2, foot + STREAMS.bed.level, (z0 + z1) / 2);
-  geometry.boundingSphere.radius = Math.hypot(x1 - x0, z1 - z0) / 2 + 0.5;
-  geometry.userData.update = update;
-  return geometry;
-}
-// How far along the stream's course the nearest point to x/z lies.
-function streamAlong(x, z, line = STREAM_LINES[0]) {
-  let best = Infinity,
-    along = 0;
-  const p = line.points;
-  for (let k = 1; k < p.length; k++) {
-    const [ax, az, s0] = p[k - 1],
-      ex = p[k][0] - ax,
-      ez = p[k][1] - az,
-      h = Math.min(1, Math.max(0, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez))),
-      d = Math.hypot(x - ax - ex * h, z - az - ez * h);
-    if (d < best) {
-      best = d;
-      along = s0 + h * Math.hypot(ex, ez);
-    }
-  }
-  return along;
 }
 
 // The ground draws only with its ancestors shown, and The watch hides the environment and with
@@ -4641,11 +3068,7 @@ export function settleRoots(
   lib = null,
 ) {
   let landed = ground.geometry === terrain,
-    resolveReady,
-    openingPreparing = false,
-    opening = null,
-    rootDetails = Promise.resolve(true);
-  const openingState = { terrain: false, details: false, foreground: false, failed: false };
+    resolveReady;
   const liftAt = terrainLift(terrain),
     material = ground.material,
     landHeight = filmHeight(groundHeight, true),
@@ -4673,126 +3096,35 @@ export function settleRoots(
     // Until the stone stands the walk keeps to the plain behind the shelf.
     shore: (x, z) => (landed ? coastDistance(x, z) - (stoneHere() ? 0 : SHORE.shelf) : Infinity),
     ready: new Promise((resolve) => (resolveReady = resolve)),
-    openingState,
   });
-  const growth = ground.parent?.getObjectByName("estate-ground-growth");
-  let tuftsSettled = false;
-  const extras = [];
-  let buildRoots = () => Promise.resolve(true);
-  if (growth?.geometry.attributes.position) {
-    if (landed) {
-      settleTufts(growth, liftAt);
-      tuftsSettled = true;
-    }
-    // They join the scene only where that cannot show mid-shot (unseen(): in the fade-in, on a cut or while the tour is still).
-    const unseenNow = unseen(rendering, tour),
-      landable = () => landed && active && (hiddenOpening() || unseenNow());
-    // The stones the water left and the grass at its edges (plain-ground.js, plain-props.bin), under the grass's own
-    // material, in every shot. They replace the litter, the rushes, the reeds, the bank gravel, the drifting leaves,
-    // the growth's own blades and the foreground's scattered field. Without the file the ground stands bare.
-    buildRoots = () =>
-      Promise.resolve(terrain.userData.plainShape?.props ?? null)
-        .then(
-          (props) =>
-            new Promise((resolve) => {
-              if (!live) return resolve(false);
-              growth.userData.bare = true;
-              growth.userData.retier?.();
-              if (!props) return resolve(true);
-              const built = plainPropMeshes(props, growth.material);
-              (function land() {
-                if (!live) {
-                  built.forEach((mesh) => mesh.geometry.dispose());
-                  return resolve(false);
-                }
-                if (!landable()) return nextFrame(land);
-                for (const mesh of built) ground.parent.add(mesh);
-                extras.push(...built);
-                invalidate();
-                resolve(true);
-              })();
-            }),
-        )
-        .catch(() => false);
-  }
   const renderer = rendering.renderer,
     scene = rendering.homeScene,
     early = earlyFade(rendering, SHADING_EARLY);
-  const hiddenOpening = () =>
-    (openingPreparing || rendering.openingPreparing === true) &&
-    !renderer?.domElement?.parentNode?.classList?.contains("is-ready");
-  const allowed = () =>
-    hiddenOpening() ||
-    !tour?.running ||
-    tour.transition.cut ||
-    tour.waiting === true ||
-    (parallel && early());
+  // Unseen: nothing that stands on the ground is on screen (The watch shows the sky alone:
+  // `tour.hidden`), a cut lands it, or no tour runs.
+  const unseenNow = () => !tour?.running || Boolean(tour.transition.cut) || tour.hidden === true,
+    allowed = () => unseenNow() || (parallel && early());
   // The river and the sea keep one pace, so the falls' run and the river stay joined.
   const pace = () => coastPace(lib?.COAST_MOOD);
   const clock = dripClock(RIPPLE_TIME, motionHeld(), pace),
     keyWorld = new Vector3(),
     keyTarget = new Vector3();
-  const lampAt = new Vector3(),
-    eye = new Vector3(),
-    lean = new Vector3(),
-    origin = new Vector3();
   let live = true,
     active = lib?.active ?? true,
     checking = false,
     probe = null,
     linking = false,
     linked = "",
-    linkingState = "",
     clocked = false,
-    lamp = null,
-    sought = -Infinity,
-    aimed = null,
-    aim = null,
+    joining = false,
     parallel = false;
-  // The lantern's light (found by its place, as the mirror finds it among the
-  // point lights; looked for at most once a second while missing).
-  function lantern() {
-    const near = (light) =>
-      light.parent &&
-      Math.hypot(light.getWorldPosition(lampAt).x - LANTERN_FOOT.x, lampAt.z - LANTERN_FOOT.z) <
-        0.3;
-    if (lamp && near(lamp)) return lamp;
-    lamp = null;
-    const now = performance.now();
-    if (now - sought < 1000) return null;
-    sought = now;
-    scene?.traverse((object) => {
-      if (!lamp && object.isPointLight && near(object)) lamp = object;
-    });
-    if (lamp) lamp.getWorldPosition(lampAt);
-    return lamp;
-  }
   if (land)
     Object.assign(land, {
       level: film(LANTERN_FOOT.x, LANTERN_FOOT.z) + PUDDLE_MIRROR.water,
-      lantern,
     });
-  // Per draw of the shaded ground: the key's view direction (the live light,
-  // so it matches three's own), the drips, and the flame's draught: the flame
-  // module (lantern-flame.js) keeps its flicker on the lantern root, beside the
-  // light; without it the mirror shows no flame.
+  // Per draw of the shaded ground: the key's view direction (the live light, so it matches
+  // three's own) and the drips.
   function beforeRender(_renderer, _scene, camera) {
-    // Optional coast maps never hold the reveal and only enter on an unseen
-    // tour cut. A cached map can rejoin after the film was withdrawn.
-    const revealed = Boolean(renderer?.domElement?.parentNode?.classList?.contains("is-ready"));
-    for (const part of shore)
-      part.take?.({
-        revealed,
-        running: Boolean(tour?.running),
-        cut: Boolean(tour?.transition.cut),
-        eye: camera.matrixWorld.elements.slice(12, 15),
-      });
-    if (active && landed && coastShots.length && !shotList.includes(coastShots[0]) && landShots())
-      tour?.prepareNext?.();
-    if (shore[1]?.film && globalThis.BabelSite?.sceneDebug)
-      globalThis.BabelSite.sceneDebug.filmRock = shore[1].film;
-    if (shore[0]?.film && globalThis.BabelSite?.sceneDebug)
-      globalThis.BabelSite.sceneDebug.filmWater = shore[0].film;
     const sun = rendering.lights?.sun;
     if (sun?.target)
       keyWorld
@@ -4800,31 +3132,7 @@ export function settleRoots(
         .sub(keyTarget.setFromMatrixPosition(sun.target.matrixWorld));
     else keyWorld.set(...KEY_LIGHT);
     KEY_VIEW.value.copy(keyWorld).transformDirection(camera.matrixWorldInverse);
-    const light = lantern(),
-      flame = light?.parent.children.find((child) => child.userData?.lanternFlicker);
-    const flicker = flame?.userData.lanternFlicker.value,
-      draught = FLAME_DRAUGHT.value;
-    if (flicker) {
-      origin.setFromMatrixPosition(flame.matrixWorld);
-      lean
-        .set(flicker[2], 0, flicker[3])
-        .applyMatrix4(flame.matrixWorld)
-        .sub(origin)
-        .divideScalar(LANTERN_IMAGE.scale);
-      draught[0] = flicker[1];
-      draught[2] = lean.x;
-      draught[3] = lean.z;
-    } else draught.fill(0);
-    // A drip into the lantern's puddle falls near its image, as this camera
-    // sees it when the drip lands.
-    camera.getWorldPosition(eye);
-    const drip = dripAt(clock.tick(performance.now()), (n) => {
-      if (aimed !== n) {
-        aimed = n;
-        aim = light ? mirrorPoint(eye, lampAt) : null;
-      }
-      return aim;
-    });
+    const drip = dripAt(clock.tick(performance.now()));
     DRIP.value[3] = drip ? 1 : 0;
     if (drip) [DRIP.value[0], DRIP.value[1], DRIP.value[2]] = drip;
   }
@@ -4840,18 +3148,30 @@ export function settleRoots(
         : stale.material.dispose(),
     );
   };
-  // The fault's own shots (ocean.js COAST_SHOTS) join the tree's list, and
-  // with it the tour, while the sea stands.
+  // The coast's shots (ocean.js COAST_SHOTS) join their list, and with it the tour, while the sea stands.
   const coastShots =
       shore.length && lib.DIRECTED_SHOTS
         ? COAST_SHOTS.map((shot) => coastShot(shot, ground.parent, falls))
         : [],
-    shotList = lib?.DIRECTED_SHOTS?.tree;
-  // Each frame's word from the film: once the page shows, nothing more lands under its cover. Nothing is
-  // scattered about the camera: the wet plain is an open, calm floor.
-  height.updateForeground = (frame = {}) => {
-    if (frame.revealed) openingPreparing = false;
-    tallFalls?.frame(frame);
+    shotList = lib?.DIRECTED_SHOTS?.coast;
+  // Each frame's word from the film, whatever shot is on: the shore's parts load once the page
+  // shows, and take their place where that cannot be seen. The sky's shot draws nothing of them, so
+  // they are ready, drawn once ahead, by its cut to the coast.
+  height.updateForeground = ({ revealed = false, camera = null, shot = null } = {}) => {
+    tallFalls?.frame({ shot });
+    if (!live || !active || !landed) return;
+    const state = {
+      revealed,
+      running: Boolean(tour?.running),
+      cut: Boolean(tour?.transition.cut),
+      hidden: tour?.hidden === true,
+      eye: camera?.matrixWorld.elements.slice(12, 15) ?? null,
+    };
+    for (const part of shore) part.take?.(state);
+    const debug = globalThis.BabelSite?.sceneDebug;
+    if (debug && shore[1]?.film) debug.filmRock = shore[1].film;
+    if (debug && shore[0]?.film) debug.filmWater = shore[0].film;
+    joinShots();
   };
   // The falls (tall-falls-stage.js) stand by themselves. Their chunk and files are asked for once the
   // opening is over, on every tier: their picture is theirs alone, and their shot waits for it.
@@ -4889,36 +3209,39 @@ export function settleRoots(
             filmSwitch.openingOver(renderer?.domElement?.parentNode),
           )
         : null;
-  height.prepareOpening = () => {
-    openingPreparing = true;
-    if (opening) return opening;
-    opening = (async () => {
-      if (!live || (await height.ready) === false) return false;
-      openingState.terrain = true;
-      const details = await rootDetails;
-      if (!live || !details) return false;
-      openingState.details = openingState.foreground = true;
-      return true;
-    })().then(
-      (ready) => {
-        openingState.failed = !ready;
-        return ready;
-      },
-      () => {
-        openingState.failed = true;
-        return false;
-      },
-    );
-    if (!checking) check();
-    return opening;
-  };
-  // The fault's shots join the tour once its stone (coast-rock.js) and its water (coast-water.js) are here.
+  // The coast's shots join the tour once its stone (coast-rock.js) and its water (coast-water.js)
+  // stand, and the film's own where it may load, for which the tour waits FILM_JOIN_MS at the most:
+  // later than that they land on a cut.
   const stoneHere = () => shore.length > 0 && shore.every((part) => part.ready !== false),
+    filmDue = () => shore.some((part) => part.filmDue === true),
     landShots = () => {
       if (!stoneHere()) return false;
       for (const shot of coastShots) if (!shotList.includes(shot)) shotList.push(shot);
+      tour?.coastReady?.(true);
       return true;
     };
+  let stoodAt = null;
+  function joinShots() {
+    if (joining || !coastShots.length || shotList.includes(coastShots[0]) || !stoneHere()) return;
+    const now = performance.now();
+    stoodAt ??= now;
+    if (tour?.running && filmDue() && now - stoodAt < FILM_JOIN_MS) return;
+    if (typeof renderer?.render !== "function" || !tour?.running) return void landShots();
+    joining = true;
+    const meshes = [ground],
+      late = now + JOIN_DRAW_MS;
+    for (const { mesh } of shore)
+      mesh.traverse((object) => object.material && object.visible && meshes.push(object));
+    drawAhead(rendering, meshes, {
+      parent: ground.parent,
+      valid: () => live && active && landed && performance.now() < late,
+    })
+      .catch(() => {})
+      .then(() => {
+        joining = false;
+        if (live && active && landed) landShots();
+      });
+  }
   const landShore = () => {
     if (!shore.length || shore[0].mesh.parent || !ground.parent) return;
     falls?.layRiver(terrain);
@@ -4926,7 +3249,6 @@ export function settleRoots(
       ground.parent.add(part.mesh);
       part.setActive?.(true);
     }
-    landShots();
     if (lib.OPEN_SEA) lib.OPEN_SEA.value = 1;
     if (globalThis.BabelSite?.sceneDebug) globalThis.BabelSite.sceneDebug.sea = "ready";
   };
@@ -4945,6 +3267,7 @@ export function settleRoots(
     }
     for (const shot of coastShots)
       if (shotList.includes(shot)) shotList.splice(shotList.indexOf(shot), 1);
+    if (coastShots.length) tour?.coastReady?.(false);
     if (lib?.OPEN_SEA) lib.OPEN_SEA.value = 0;
     if (globalThis.BabelSite?.sceneDebug) delete globalThis.BabelSite.sceneDebug.sea;
     if (material.userData.slateRoot === shadeGround) {
@@ -4971,12 +3294,7 @@ export function settleRoots(
       if (previousRock) material.userData.coastRockUniforms = previousRock;
       else delete material.userData.coastRockUniforms;
     }
-    for (const mesh of extras.splice(0)) {
-      mesh.removeFromParent();
-      mesh.geometry.dispose();
-    }
   });
-  rootDetails = buildRoots();
   const shadedKey = () => {
     material.userData.slateRoot = shadeGround;
     const key = material.customProgramCacheKey?.();
@@ -4998,7 +3316,6 @@ export function settleRoots(
     const state = programState(),
       key = shadedKey();
     release();
-    linkingState = state;
     // Only a slate that takes the shading has a new program, and only where
     // programs link in parallel; otherwise the switch's draw links it.
     parallel =
@@ -5054,8 +3371,7 @@ export function settleRoots(
         renderer.setRenderTarget?.(previous);
       }
     };
-    const atOnce = hiddenOpening(),
-      first = Promise.resolve(submit(atOnce ? [stand, ...waiting] : [stand]));
+    const first = Promise.resolve(submit([stand]));
     const rest = async () => {
       const links = [first];
       for (let i = 0; i < waiting.length; i += 2) {
@@ -5065,7 +3381,7 @@ export function settleRoots(
       }
       await Promise.all(links);
     };
-    stand.userData.settled = (atOnce || !waiting.length ? first : rest()).catch(() => {});
+    stand.userData.settled = (waiting.length ? rest() : first).catch(() => {});
     // A link still pending after LINK_WAIT_MS is left to the switch's draw.
     const land = () => {
       if (probe !== stand) return;
@@ -5078,7 +3394,7 @@ export function settleRoots(
     };
     // Then what lands is drawn once out of sight, a mesh at a time, while the cut can wait for it.
     const draw = () => {
-      if (typeof renderer.render !== "function" || hiddenOpening()) return land();
+      if (typeof renderer.render !== "function") return land();
       const late = cutDeadline(began);
       drawAhead(rendering, [stand, ...waiting], {
         parent: ground.parent,
@@ -5111,11 +3427,6 @@ export function settleRoots(
   function commit() {
     ground.geometry = terrain;
     landed = true;
-    // The wet plain's own grass leaves the tufts undrawn (`bare`, above): nothing to settle then.
-    if (!tuftsSettled && !growth?.userData.bare && growth?.geometry.attributes.position) {
-      settleTufts(growth, liftAt);
-      tuftsSettled = true;
-    }
     material.userData.slateRoot = shadeGround;
     material.needsUpdate = true;
     // The water first shows now: its drips start in a calm gap.
@@ -5148,18 +3459,9 @@ export function settleRoots(
       return nextFrame(check);
     }
     const container = renderer?.domElement?.parentNode;
-    if (
-      !linking &&
-      !linked &&
-      (hiddenOpening() || !container || container.classList?.contains("is-ready"))
-    )
-      link();
-    // A hidden opening commits while the program still links: nothing draws the ground
-    // before the opening's own shader warm-up, which waits for it, and the terrain's
-    // details build meanwhile.
-    const ready = linked || (linking && hiddenOpening() ? linkingState : "");
-    if (ready && allowed()) {
-      if (ready === programState()) return commit();
+    if (!linking && !linked && (!container || container.classList?.contains("is-ready"))) link();
+    if (linked && allowed()) {
+      if (linked === programState()) return commit();
       linked = "";
     }
     checking = true;
@@ -5287,7 +3589,7 @@ export function filmHeight(baseHeight, land = false) {
 // The film terrain's surface before the root supports (filmHeight()), a few
 // rows at a time. Returns its sampler: height, and optionally the shading
 // normal, at x/z.
-function* coarseSurface(baseHeight, EARTH) {
+export function* coarseSurface(baseHeight, EARTH) {
   // Beyond the blend the base term is exactly the plain's level; its swell is
   // not evaluated there.
   const groundHeight = filmHeight(baseHeight);
@@ -5368,12 +3670,6 @@ function* coarseSurface(baseHeight, EARTH) {
     return height;
   }
   return sample;
-}
-
-// That surface built at once (tools/bake-root-shade.mjs measures the roots
-// against it).
-export function terrainSurface(groundHeight, EARTH = { width: 384, subdivisions: 128 }) {
-  return buildNow(coarseSurface(groundHeight, EARTH));
 }
 
 // The film terrain, a few vertices at a time: the coarse dune grid, then a
@@ -6327,16 +4623,11 @@ export function createEarthGeometry(
       : earthSteps(groundHeight, EARTH);
   if (!rendering) return drain(steps);
   // Fetched beside the build, so it is here when the build ends.
-  const shape = prepareOnly
-    ? loadPlainShape(rendering.assetTier ?? rendering.tier ?? "high")
-    : null;
+  const lift = prepareOnly ? loadPlainLift() : null;
   const allowed = unseen(rendering, tour);
   return inPageSlices(steps, rendering, cancelled)
     .then(async (geometry) => {
-      if (geometry && shape) {
-        liftPlain(geometry, await shape.lift);
-        geometry.userData.plainShape = shape;
-      }
+      if (geometry && lift) liftPlain(geometry, await lift);
       return geometry;
     })
     .then(

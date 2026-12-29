@@ -83,12 +83,12 @@ async function startDrawing(inWorker, { beforeDrawn = () => {} } = {}) {
   };
 }
 
-test("the worker bridge preserves the lantern kind, place and warmth, then clears it for the sun", async () => {
+test("the worker bridge preserves the light's place and warmth, then clears it", async () => {
   const h = await startDrawing(true);
-  const lantern = { x: 700, y: 520, radius: 24, kind: "lantern" };
+  const low = { x: 700, y: 520, radius: 24 };
   const sun = { x: 1188, y: 498, radius: 26.5 };
   for (const input of [
-    { star: lantern, warm: 0.4 },
+    { star: low, warm: 0.4 },
     { star: sun, warm: 1 },
     { star: null, warm: 0 },
   ]) {
@@ -99,10 +99,10 @@ test("the worker bridge preserves the lantern kind, place and warmth, then clear
   h.drawing.dispose();
 });
 
-test("worker and in-page drawing receive the same lantern light", async () => {
+test("worker and in-page drawing receive the same light", async () => {
   const worker = await startDrawing(true);
   const page = await startDrawing(false);
-  const input = { star: { x: 360, y: 540, radius: 21, kind: "lantern" }, warm: 0.75 };
+  const input = { star: { x: 360, y: 540, radius: 21 }, warm: 0.75 };
   worker.drawing.light(input);
   page.drawing.light(input);
   await worker.flush();

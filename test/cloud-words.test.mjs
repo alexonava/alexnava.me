@@ -15,8 +15,7 @@ import {
 } from "../src/scene/cinematic.js";
 import { PLATE_WINDOWS } from "../src/scene/clouds.js";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
-import { watchMeasure } from "../src/scene/opening-star.js";
-import { MOON_LOOK, SOLAR_RADIUS } from "../src/scene/solar-body.js";
+import { watchMeasure } from "../src/scene/opening-watch.js";
 import { sceneGround } from "./support/ground.mjs";
 import { beforePhones } from "./support/phone-framing.mjs";
 
@@ -89,7 +88,6 @@ function follow([width, height, hero, words, nav], shot, pad = 0) {
     controller.setSubject("watch", root);
     controller.setStatus({ kind: "watch", status: "ready" });
     let cloud = 0;
-    const moons = [];
     for (let step = 0; step <= 10; step++) {
       controller.apply({ width, height, tourPhase: step / 10 });
       camera.updateMatrixWorld(true);
@@ -111,22 +109,13 @@ function follow([width, height, hero, words, nav], shot, pad = 0) {
             up = degrees(Math.asin(view.y));
           for (const drift of [-1, 0, 1]) cloud = Math.max(cloud, cloudAt(from + drift, up));
         }
-      const at = MOON.clone().project(camera),
-        depth = -MOON.clone().applyMatrix4(camera.matrixWorldInverse).z;
-      moons.push({
-        x: ((at.x + 1) * width) / 2,
-        y: ((1 - at.y) * height) / 2,
-        radius: (((SOLAR_RADIUS * camera.projectionMatrix.elements[5]) / depth) * height) / 2,
-      });
     }
     controller.dispose();
-    return { cloud, moons };
+    return { cloud };
   } finally {
     DIRECTED_SHOTS.watch[0] = kept;
   }
 }
-// The drawn moon is larger than its body (solar-body.js MOON_LOOK).
-const drawn = ({ radius }) => radius * MOON_LOOK.size;
 const label = ([width, height]) => `${width}x${height}`;
 const watch = DIRECTED_SHOTS.watch[0];
 
@@ -139,23 +128,14 @@ test("the clouds' recording is of the plate The watch wears, as its window lays 
   );
   assert.deepEqual(cover.window, { ...PLATE_WINDOWS.watch });
   assert.ok(cloudAt(-10, 30) >= 5 && cloudAt(10, 14) >= 5, "the great cloud and the far one");
-  assert.equal(cloudAt(0, 14), 0, "the moon's own sky");
+  assert.equal(cloudAt(0, 14), 0, "the open sky");
 });
 
-test("sideways phones and squarish windows read The watch's words on open sky, the moon whole beside them", () => {
+test("sideways phones and squarish windows read The watch's words on open sky", () => {
   for (const layout of [...SIDEWAYS, ...SQUARISH]) {
     const [width, height, , words, nav] = layout,
-      { cloud, moons } = follow(layout, watch, SIDEWAYS.includes(layout) ? 8 : 0);
+      { cloud } = follow(layout, watch, SIDEWAYS.includes(layout) ? 8 : 0);
     assert.equal(cloud, 0, `${label(layout)}: cloud behind the words`);
-    for (const moon of moons) {
-      const r = drawn(moon),
-        where = `${label(layout)}: the moon at ${moon.x.toFixed()}, ${moon.y.toFixed()}`;
-      assert.ok(r > 0.1 * Math.min(width, height), `${where} is large`);
-      assert.ok(moon.x > r && moon.x < width - r && moon.y > r && moon.y < height - r, where);
-      // Off the words and off Contact, at the lower left.
-      assert.ok(moon.x - r > words[2] || moon.y - r > words[3], `${where} meets the words`);
-      assert.ok(moon.x - r > 90 || moon.y + r < nav, `${where} meets Contact`);
-    }
     // The desktop's own framing there lays them on the great cloud's lit side.
     const wide = { ...watch, landscape: null, compact: null, squat: null, square: null };
     if (width < 1440)
@@ -165,15 +145,10 @@ test("sideways phones and squarish windows read The watch's words on open sky, t
 
 test("low windows open The watch under the great cloud, only its dark foot by the name", () => {
   for (const layout of LOW) {
-    const { cloud, moons } = follow(layout, watch),
+    const { cloud } = follow(layout, watch),
       [width, height, , words] = layout,
       bar = letterboxShare(width, height) * height;
     assert.ok(cloud <= 7, `${label(layout)}: lit cloud (${cloud}) behind the words`);
-    for (const moon of moons) {
-      const r = drawn(moon);
-      assert.ok(moon.x - r > words[2] && moon.x + r < width, `${label(layout)}: the moon`);
-      assert.ok(moon.y - r > bar && moon.y + r < height - bar, `${label(layout)}: the moon`);
-    }
     assert.ok(follow(layout, beforePhones(watch)).cloud >= 10, `${label(layout)}: as it was`);
   }
 });

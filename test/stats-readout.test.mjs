@@ -83,7 +83,6 @@ function rig(costs = {}) {
     tier: "balanced",
     step: 0,
     sharp: "0 of 3",
-    tree: "ready",
     pictures: "in a worker",
     done: null,
   };
@@ -148,7 +147,7 @@ test("each visit has its line, each change of the ratio its reason, and each hol
   const [state, holds] = it.text;
   assert.match(state, /^\d+ fps {2}longest \d+ ms\nThe broken coast {2}\d+ s\n/);
   assert.match(state, /page 402x660 @3 {2}660\ndrawn 402x1092 @1\.00\nsharper 0 of 3\n/);
-  assert.match(state, /balanced, governor step 0\ntree ready\ndecoding in a worker\nparallel\+$/);
+  assert.match(state, /balanced, governor step 0\ndecoding in a worker\nparallel\+$/);
   const lines = holds.split("\n");
   assert.deepEqual(lines.slice(0, 5), [
     "view        ratio  fr late  typ  p95 card",

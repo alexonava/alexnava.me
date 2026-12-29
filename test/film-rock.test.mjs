@@ -424,7 +424,7 @@ test("the stacks' script and files both wait for the opening's end", async () =>
   // Data saver may come on, or the line prove slow, while the opening runs, so the fetch asks again.
   assert.match(
     source,
-    /const fetchFilm = \(\) => \{ ?if \(!filmWanted\("rock", lib, rendering\)\) return; void import\("\.\/film-rock\.js"\)/,
+    /const fetchFilm = \(\) => \{ ?if \(!\(filmComes = filmWanted\("rock", lib, rendering\)\)\) return; void import\("\.\/film-rock\.js"\)/,
   );
   assert.match(
     source,

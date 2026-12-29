@@ -1772,7 +1772,7 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   assert.match(sky, /return weight > 1e-4 \? sum \/ weight : own;/);
   assert.match(
     shader,
-    /turnPrev = smoothstep\([0-9.]+, [0-9.]+, uProgress\);\s*if \(foot > 0\.0\) \{\s*prevTexel\.rgb = mix\(prevTexel\.rgb, starSky\(prevUv, uStarPrev\.xy, uStarPrev\.z, aspect, prevTexel\.rgb\), foot \* turnPrev \* uStarSun\.y\);/,
+    /turnPrev = smoothstep\([0-9.]+, [0-9.]+, uProgress\);\s*if \(foot > 0\.0\) \{\s*prevTexel\.rgb = mix\(prevTexel\.rgb, starSky\(prevUv, uStarPrev\.xy, uStarPrev\.z, aspect, prevTexel\.rgb\), foot \* turnPrev\);/,
   );
   assert.match(shader, /w = mix\(w, min\(w, turnPrev\), foot\);/);
   // The incoming star turns as one when the outgoing frame's nearest layer over its disc turns.
@@ -1788,32 +1788,23 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   // Only the disc runs ahead: its glow comes with the sky about it, never as a ring on the old sky.
   assert.ok(DISSOLVE_SOFT.disc[0] >= 1 && DISSOLVE_SOFT.disc[1] < DISSOLVE_SOFT.foot[1]);
   assert.ok(
-    shader.includes(
-      `smoothstep(${DISSOLVE_SOFT.disc[0]}, ${DISSOLVE_SOFT.disc[1]}, away), uStarSun.x)`,
-    ),
+    shader.includes(`smoothstep(${DISSOLVE_SOFT.disc[0]}, ${DISSOLVE_SOFT.disc[1]}, away))`),
   );
-  // Of the moon only the lit face turns so, both ways, never a patch of its own blue sky about it.
   assert.match(
     shader,
-    /float moonFace\(vec3 c, float r\) \{\s*return \(1\.0 - smoothstep\(1\.9, 2\.014, r\)\) \* smoothstep\(-0\.17, -0\.07, c\.r - c\.b\);/,
-  );
-  assert.match(shader, /float foot = mix\(moonFace\(texel\.rgb, away\), /);
-  assert.match(shader, /float foot = mix\(moonFace\(prevTexel\.rgb, away\), /);
-  assert.match(
-    shader,
-    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, disc \* uPrevScale, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
+    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, uStar\.z \* uPrevScale, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
   );
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tPrev, prevUv\)\.a\)\)/);
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tDiffuse, vUv\)\.a\)\)/);
   // In film the kept frame dissolves through the outgoing shot's lens: its focus,
-  // and its heat, fringes and kept rect (LENS_FX).
+  // and its fringes and kept rect (LENS_FX).
   assert.match(
     shader,
-    /w = smoothstep\(start, start \+ span, uProgress\);\s*vec4 prevTexel = uLayered > 0\.5 \? lensView\(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uStarSun\.y, uFlamePrev, uKeepPrev, guard\) : lensSample\(tPrev, prevUv\);[\s\S]*?texel = mix\(prevTexel, texel, w\);\s*protection = mix\(uTextProtectionFrom, uTextProtection, w\);/,
+    /w = smoothstep\(start, start \+ span, uProgress\);\s*vec4 prevTexel = uLayered > 0\.5 \? lensView\(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uKeepPrev, guard\) : lensSample\(tPrev, prevUv\);[\s\S]*?texel = mix\(prevTexel, texel, w\);\s*protection = mix\(uTextProtectionFrom, uTextProtection, w\);/,
   );
   assert.match(
     shader,
-    /vec4 texel = uLayered > 0\.5 \? lensView\(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uStarSun\.x, uFlame, uKeep, guard\) : lensSample\(tDiffuse, vUv\);/,
+    /vec4 texel = uLayered > 0\.5 \? lensView\(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uKeep, guard\) : lensSample\(tDiffuse, vUv\);/,
   );
   assert.match(
     shader,
@@ -1830,7 +1821,7 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   pipeline.dispose();
 });
 
-test("the lens's heat, fringes and flare live in the final pass, in film, off the text; the heat and fringes off the kept banks", () => {
+test("the lens's fringes and flare live in the final pass, in film, off the text; the fringes off the kept banks", () => {
   const { capture, frame, pipeline } = createRecordedPipeline(
     {
       tier: "high",
@@ -1842,30 +1833,20 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   const final = pipeline.passes.vignetteGrain.uniforms;
   // No new pass: the scene, bloom, grading and the final pass.
   assert.equal(pipeline.composer.passes.length, 4);
-  assert.ok(Object.isFrozen(LENS_FX) && Object.isFrozen(LENS_FX.heat));
-  for (const part of ["heat", "aberration", "flare"]) assert.ok("on" in LENS_FX[part], part);
-  // The star has no heat of its own (a clipped disc shows none); the lantern's flame keeps
-  // its plume.
-  assert.deepEqual(Object.keys(LENS_FX.heat).sort(), ["flame", "flameShots", "octaves", "on"]);
-  // Outside film it is off; in film each part follows its switch, and the heat's
-  // octaves follow the tier.
-  assert.deepEqual(final.uLens.value.toArray().slice(0, 3), [0, 0, 0]);
+  assert.ok(Object.isFrozen(LENS_FX));
+  for (const part of ["aberration", "flare"]) assert.ok("on" in LENS_FX[part], part);
+  // Outside film it is off; in film each part follows its switch.
+  assert.deepEqual(final.uLens.value.toArray(), [0, 0]);
   pipeline.setFilmTreatment(true);
   assert.deepEqual(final.uLens.value.toArray(), [
-    LENS_FX.heat.on ? 1 : 0,
     LENS_FX.aberration.on ? 1 : 0,
     LENS_FX.flare.on ? 1 : 0,
-    LENS_FX.heat.octaves.high,
   ]);
-  pipeline.setQualityProfile({ tier: "balanced", postprocessGrading: true });
-  assert.equal(final.uLens.value.w, LENS_FX.heat.octaves.balanced);
-  assert.ok(LENS_FX.heat.octaves.balanced < LENS_FX.heat.octaves.high, "phones pay less");
 
   // Sources: [x, y, size, on] or none; the kept rect turns from the frame's
   // top-left shares to UV with y up, and none is an empty box.
-  pipeline.setLensSources({ star: [0.8, 0.7, 0.04, 1], flame: null, keep: [0, 0, 0.6875, 0.4889] });
+  pipeline.setLensSources({ star: [0.8, 0.7, 0.04, 1], keep: [0, 0, 0.6875, 0.4889] });
   assert.deepEqual(final.uStar.value.toArray(), [0.8, 0.7, 0.04, 1]);
-  assert.deepEqual(final.uFlame.value.toArray(), [0, 0, 0, 0]);
   const keep = final.uKeep.value.toArray();
   assert.deepEqual([keep[0], keep[2], keep[3]], [0, 0.6875, 1]);
   assert.ok(Math.abs(keep[1] - (1 - 0.4889)) < 1e-9);
@@ -1873,20 +1854,12 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   capture();
   assert.deepEqual(final.uStarPrev.value.toArray(), [0.8, 0.7, 0.04, 1]);
   assert.deepEqual(final.uKeepPrev.value.toArray(), keep);
-  pipeline.setLensSources({ flame: [0.6, 0.3, 0.1, 1] });
+  pipeline.setLensSources();
   pipeline.setTransition({ capture: false, cut: true, progress: 0.4, zoom: 0.01 });
   frame();
   assert.deepEqual(final.uStar.value.toArray(), [0, 0, 0, 0]);
   assert.deepEqual(final.uKeep.value.toArray(), [2, 2, -1, -1]);
   assert.deepEqual(final.uStarPrev.value.toArray(), [0.8, 0.7, 0.04, 1], "the dissolve keeps it");
-  assert.deepEqual(final.uFlame.value.toArray(), [0.6, 0.3, 0.1, 1]);
-  assert.deepEqual(final.uFlamePrev.value.toArray(), [0, 0, 0, 0]);
-
-  // The heat flows on the film's clock, which holds with the scene.
-  pipeline.setFilmTime(12.5);
-  assert.equal(final.uLensTime.value, 12.5);
-  pipeline.setFilmTime(3600 + 2);
-  assert.equal(final.uLensTime.value, 2);
 
   // The text boxes are the ground's own objects, lent once.
   const contacts = {
@@ -1899,16 +1872,9 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
     assert.equal(final[name], contacts[name], name);
 
   const shader = pipeline.passes.vignetteGrain.material.fragmentShader;
-  // Behind the text and inside the kept rect the lens is open 0: no drift, no fringe.
+  // Behind the text and inside the kept rect the lens is open 0: no fringe.
   assert.match(shader, /float open = \(1\.0 - guard\) \* \(1\.0 - lensKeep\(keep, v, 0\.0\)\);/);
-  assert.match(
-    shader,
-    /if \(uLens\.x > 0\.0 && open > 0\.0\) q \+= lensHeat\(v, flame\) \* \(uLens\.x \* open\);/,
-  );
-  assert.match(shader, /vec2 s = lensFringe\(v, star, sun\) \* \(uLens\.y \* open\);/);
-  // The heat is the flame's alone.
-  const heat = shader.slice(shader.indexOf("vec2 lensHeat("), shader.indexOf("vec2 lensFringe("));
-  assert.doesNotMatch(heat, /vec4 star|\bstar\.[xyzw]/);
+  assert.match(shader, /vec2 s = lensFringe\(v, star\) \* \(uLens\.x \* open\);/);
   // The flare keeps off the text but crosses the kept banks (the owner's call of 2026-10-25,
   // "Ghosts on desktops too").
   assert.match(shader, /color = 1\.0 - \(1\.0 - color\) \* exp\(-flare \* \(1\.0 - guard\)\);/);
@@ -2042,7 +2008,7 @@ test("the sun through the lens: the aureole past the sun's own, no ghosts, no ra
   // Each frame's flare goes with its own star's turn in the dissolve.
   assert.match(
     shader,
-    /if \(uProgress < 1\.0\) flare = lensFlare\(prevUv, uStarPrev\) \* uStarSun\.y \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
+    /if \(uProgress < 1\.0\) flare = lensFlare\(prevUv, uStarPrev\) \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
   );
   pipeline.dispose();
 });
@@ -2354,13 +2320,10 @@ test("no pass draws behind the bars: the rows they hide, past the lens's reach, 
     "the cleared bars and the shader's rows are one colour",
   );
 
-  // The focus's disc (and its near softening) and the heat above the flame read further.
+  // The focus's disc (and its near softening) reads further.
   pipeline.setLens({ blur: 8, near: 2 });
   assert.equal(firstRow(), first - 16);
   pipeline.setLens(null);
-  pipeline.setLensSources({ flame: [0.5, 0.5, 0.5, 1] });
-  assert.ok(firstRow() <= first - Math.floor(1.5 * LENS_FX.heat.flame.amount * 0.5 * 900));
-  pipeline.setLensSources();
   assert.equal(firstRow(), first);
 
   // The kept frame is whole (the incoming star is looked up in it, bar or not); the dissolve
@@ -2405,7 +2368,7 @@ test("no pass draws behind the bars: the rows they hide, past the lens's reach, 
   pipeline.setLensSources({ star: [0, 0, 0, 0] });
   assert.equal(firstRow(), first, "a star behind the lens draws nothing");
   pipeline.setLensSources();
-  assert.equal(firstRow(), 0, "a star no shot places (the walk's) may stand anywhere");
+  assert.equal(firstRow(), first, "nor does a shot without one");
   pipeline.setLensSources({ star: [0.7, 0.5, 0.02, 1] });
   FLASH_UNIFORMS.babelFlashLight.value.w = 0.4;
   assert.equal(firstRow(), 0);
@@ -2530,17 +2493,14 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   assert.doesNotMatch(shader, /uWeave|vUv \+ uWeave/);
   assert.equal(final.uWeave, undefined);
   // The scene adds it to the shot's lens shift (cinematic.js rewrites that on every applied
-  // frame), before the lens reads its sources, and only while a shot is applied in film or
-  // the walk drives (walk.js resets its projection on every frame too).
+  // frame), before the lens reads its sources, and only while a shot is applied in film.
   // Never a view offset: it rebuilds the projection and drops the shot's shift.
   const index = flat(source("src/scene/index.js"));
   const weaveAt = index.indexOf(
-    "const weave = filmActive && (cinematicApplied || walking) ? post.weaveOffset?.() : null;",
+    "const weave = filmActive && cinematicApplied ? post.weaveOffset?.() : null;",
   );
   assert.ok(index.includes("const { width, height } = viewport;"), "one size snapshot per frame");
-  assert.ok(weaveAt > index.indexOf("const cinematicApplied = !walking && cinematic.apply("));
-  const walkAt = index.indexOf("walk.update(deltaSeconds, width, height);");
-  assert.ok(walkAt >= 0 && weaveAt > walkAt, "after the walk updates the same frame's camera");
+  assert.ok(weaveAt > index.indexOf("const cinematicApplied = cinematic.apply("));
   assert.ok(
     index.includes("shift[8] += (2 * weave[0]) / width; shift[9] += (2 * weave[1]) / height;"),
   );

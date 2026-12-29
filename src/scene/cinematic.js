@@ -127,18 +127,18 @@ export function createCinematicCamera({
   getSafeArea,
   getGroundY,
   // How a subject is measured for a shot: the model itself (measureShot), or a
-  // stored measurement (the watch's, opening-star.js watchMeasure()). A shot
+  // stored measurement (the watch's, opening-watch.js watchMeasure()). A shot
   // with its own measure and fit (ocean.js coastShot()) frames itself.
   measure = measureShot,
   measureSteps,
 }) {
   let watch = null,
-    tree = null,
+    coast = null,
     disposed = false,
     started = null,
     applied = false,
     preparation;
-  let status = { watch: "pending", tree: "pending" };
+  let status = { watch: "pending", coast: "pending" };
   const target = new Vector3(),
     aim = new Vector3();
   // The fit in use: { shot, measured, fitted, width, height, area, areaKey }.
@@ -253,23 +253,27 @@ export function createCinematicCamera({
   function resolved() {
     if (status.watch === "fallback" || status.watch === "procedural") return "orbit";
     if (!watch || status.watch !== "ready") return null;
-    if (selected === "watch") return "watch";
-    if (tree && status.tree === "ready") return "tree";
-    return ["fallback", "procedural"].includes(status.tree) ? "watch" : null;
+    // The watch stands in until the coast's views have joined.
+    return selected === "coast" && controller.isAvailable("coast") ? "coast" : "watch";
   }
   const controller = {
     get selected() {
       return selected;
     },
+    // The angle on screen (The watch's while it stands in for another).
     get angle() {
-      return angle;
+      return resolved() === selected ? angle : 0;
     },
     isAvailable(kind) {
       return (
         !disposed &&
         Boolean(watch) &&
         status.watch === "ready" &&
-        (kind === "watch" || (kind === "tree" && Boolean(tree) && status.tree === "ready"))
+        (kind === "watch" ||
+          (kind === "coast" &&
+            Boolean(coast) &&
+            status.coast === "ready" &&
+            DIRECTED_SHOTS.coast.length > 0))
       );
     },
     setPreviewShot(kind, nextAngle) {
@@ -297,7 +301,7 @@ export function createCinematicCamera({
       }
       preparation ||= factory(
         controller,
-        () => [watch, tree],
+        () => ({ watch, coast }),
         DIRECTED_SHOTS,
         resolveDirectedShot,
         getSafeArea,
@@ -333,7 +337,7 @@ export function createCinematicCamera({
       measurements.clear();
       fits.clear();
       if (kind === "watch") watch = root;
-      else tree = root;
+      else coast = root;
     },
     setStatus(record) {
       if (!disposed) status[record.kind] = record.status;
@@ -348,7 +352,8 @@ export function createCinematicCamera({
       prepare,
     }) {
       if (disposed) return false;
-      const view = resolved();
+      const view = resolved(),
+        at = view === selected ? angle : 0;
       if (!view || view === "orbit") {
         if (applied) {
           if (fog) Object.assign(fog, originalFog);
@@ -360,18 +365,18 @@ export function createCinematicCamera({
       }
       // Hidden openings finish the same cached fit cooperatively. Visible
       // cuts and resizes retain the synchronous fallback below.
-      if (prepare && controller.prepare(view, angle, width, height) === "pending") {
+      if (prepare && controller.prepare(view, at, width, height) === "pending") {
         prepare();
         return false;
       }
       started ??= elapsedSeconds;
-      const root = view === "tree" ? tree : watch;
+      const root = view === "coast" ? coast : watch;
       root.updateWorldMatrix(true, true);
       // Fitted for the page (phonePageArea()): a canvas taller than it shows more below.
       const area = getSafeArea(width, height),
         page = area.page ?? height;
       const shot = resolveDirectedShot(
-        DIRECTED_SHOTS[view][angle] || DIRECTED_SHOTS[view][0],
+        DIRECTED_SHOTS[view][at] || DIRECTED_SHOTS[view][0],
         width,
         page,
       );
@@ -500,7 +505,7 @@ export function createCinematicCamera({
       if (disposed) return false;
       disposed = true;
       preparation?.cancel();
-      watch = tree = null;
+      watch = coast = null;
       lock = currentShot = null;
       measurements.clear();
       fits.clear();

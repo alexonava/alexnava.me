@@ -28,7 +28,6 @@ import {
   terrainHeight,
 } from "../src/scene/terrain-build.js";
 import { configureGroundShading } from "../src/scene/mud-ground.js";
-import { WALK, integrate, land } from "../src/scene/walk.js";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
 import { coastStone } from "./support/coast-stone.mjs";
 
@@ -75,7 +74,7 @@ test.after(() => {
   material.dispose();
 });
 
-test("the complete rendered river has a physical metre bed, a separate same-draw cap, and unchanged walking clearance", () => {
+test("the complete rendered river has a physical metre bed, a separate same-draw cap", () => {
   assert.ok(inland.length > 150, "cover the whole inland course, not only the old root rectangle");
   assert.equal(terrain.groups.length, 0);
   assert.ok(prefix > 0 && prefix < terrain.index.count);
@@ -102,17 +101,6 @@ test("the complete rendered river has a physical metre bed, a separate same-draw
         Math.abs(water - actual.point.y - channel.depth(x, z)) < 0.035,
         `physical channel depth at ${x},${z}`,
       );
-      assert.ok(
-        actual.point.y + WALK.eye - 0.6 - water > 1.3,
-        "maximum landing dip leaves the eye above the water",
-      );
-      const body = { x, y: actual.point.y + 0.3, z, vx: 0, vy: -10, vz: 0, grounded: false };
-      for (let tick = 0; tick < 120 && !body.grounded; tick++) {
-        integrate(body, { x: 0, z: 0 }, false, 1 / 60);
-        land(body, actual.point.y);
-        assert.ok(body.y + WALK.eye - 0.6 > water + 1.3, "descending eye clears the water");
-      }
-      assert.equal(body.y, actual.point.y);
       deep++;
     }
   }
@@ -229,7 +217,7 @@ test("the old foreground river is dry ground and the broad water stays six units
 });
 
 for (const tier of ["high", "balanced"])
-  test(`${tier} actual coastal bed and closed head continue the inland water without submerging a landing eye`, async () => {
+  test(`${tier} actual coastal bed and closed head continue the inland water over their cut bed`, async () => {
     const drop = riverFalls(RIVER_LINE),
       cliff = await coastStone(tier),
       fall = fallsRunGeometry(fallsFrame(drop, terrain.userData.riverCoastHeight).start, SEA.level),
@@ -249,10 +237,6 @@ for (const tier of ["high", "balanced"])
         assert.ok(
           upper.point.y - solid.point.y > 1,
           "the incoming head is a volume above its cut rock bed",
-        );
-        assert.ok(
-          solid.point.y + WALK.eye - 0.6 > upper.point.y + 0.5,
-          "actual coastal landing keeps the eye clear",
         );
         samples++;
       }

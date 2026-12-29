@@ -58,58 +58,6 @@ measurements ship, a convex hull of points per variant; the model is no longer
 published. Its source, scripts, reports, QA renders and last delivered GLBs are
 in `Assets/Architecture/tower-v2`.
 
-## Supplied tree and lantern
-
-The tree and lantern in `images/architecture/{tree,lantern}-{high,balanced}.glb`
-are Meshy models supplied by Alex Nava, optimized locally without new
-generation. Original files and preparation records are in
-`Assets/Architecture/tree-v2` and `Assets/Architecture/lantern`, and the
-lantern's packaging in `Assets/Architecture/lantern/v2`. Each GLB records its
-own preparation: the tree's `asset.generator` names a Blender reduction and
-the tree-v2 packaging; the lantern's `scenes[0].extras.packaging` names the
-Node script `package-lantern-v2.mjs`, which kept the first version's positions
-byte for byte and quantized its normals and texture coordinates. It encoded the
-colour and metal-roughness maps, and the balanced tier's normal map, as WebP
-from the supplied source; the emission map as lossless WebP of the first
-version's PNG pixels; and kept the first version's JPEG as the high tier's
-normal map.
-
-The tree ships at 47,997 (high) and 27,999 (balanced) triangles, with
-`KHR_mesh_quantization` geometry and embedded WebP colour, metal-roughness and
-normal maps. The lantern in the site was rebuilt in code and in Blender inside
-the supplied lantern's outline and height: 5,842 triangles on both tiers, with
-quantized geometry and two embedded WebP maps of path-traced light: the
-evening's on the iron (1024 on high, 512 on balanced) and the flame's (512).
-
-The stand-in lantern, the iron post lantern the scene shows until the
-supplied lantern commits and keeps if it fails, is built in code
-(`src/scene/architecture.js`) and is part of neither model.
-
-The lantern's stored outline (`src/scene/opening-lantern.js`) is measured from
-the supplied lantern's geometry, the same on both tiers: its convex hull and
-its luminous centre, which place a Lantern study opening's loading light.
-`tools/bake-lantern-outline.mjs` derives it from the delivered GLBs.
-
-The delivered tree keeps that model's outline and pose. Its bark, crown and maps
-were sculpted and baked in Blender by the site's own scripts, kept with the full
-model in the owner's `Assets/Film standard 20261222`.
-
-## Supplied Meshy rocks
-
-The film's scattered stones in `images/architecture/{lichen-rock,weathered-stone}-{high,balanced}.glb`
-come from two Meshy models supplied by Alex Nava on 2026-09-23:
-`Meshy_AI_Lichen_Rock_0923090020_texture.glb` (SHA-256
-`1c3cf68198b3397c910eb8f51c1c162392d5491ba33de58610ace25d5868cbd0`) and
-`Meshy_AI_Weathered_Stone_0923090028_texture.glb` (SHA-256
-`c279db21dbd95ba2f4abf08cab1b471627498bf094a6d823df06afdbd4cdf4a2`).
-
-Each was scaled to unit height, decimated in Blender to 2,990 (high) and 1,194
-(balanced) triangles with new UVs, and its color, normal and ambient occlusion
-re-baked by Cycles. Each GLB carries embedded WebP colour and normal maps (1024
-high, 512 balanced), stored tangents and `KHR_mesh_quantization` geometry; none
-has a separate occlusion map. Scripts, reports and QA renders are in
-`Assets/Architecture/rocks-v1`; none are published.
-
 ## Real mountains (elevation data)
 
 The film's mountains, `images/materials/ranges.webp` and `ranges-balanced.webp`,
@@ -136,8 +84,7 @@ private `Assets/Architecture/mountains-v2`; the scripts, records and previews ar
 
 The film's ground, `images/materials/plain-*`: its form, ripples, light, stones,
 grass and reflections were modelled and baked by this project in Blender and
-NumPy. No other maker's photograph, scan or model is in them but the site's own
-tree and lantern, whose reflections and shadows they hold. The tools are in
+NumPy. No other maker's photograph, scan or model is in them. The tools are in
 `Assets/Film standard 20261222/ground/source`; none are published.
 
 ## Slate ground

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createCameraTour, TOUR_IDLE } from "../src/scene/camera-tour.js";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
+import { COAST_SHOTS, FALLS_SHOT } from "../src/scene/ocean.js";
 import { createSceneFrameScheduler, createVisitorHold } from "../src/scene/runtime.js";
+
+DIRECTED_SHOTS.coast.push(COAST_SHOTS[0], FALLS_SHOT, COAST_SHOTS[1]);
 
 function createFrameHarness() {
   let nextId = 1;
@@ -135,7 +138,7 @@ const dissolving = ({ transition }) => transition.progress > 0.2 && transition.p
 test("a visitor pause settles a tour dissolve in one frame, then stops rendering", () => {
   const scene = createSceneHarness();
   const blend = scene.runUntil(dissolving);
-  assert.equal(blend.shot, "Portrait");
+  assert.equal(blend.shot, "The broken coast");
   assertHandshakes(scene.drawn);
 
   assert.equal(scene.setVisitorPaused(true), true);
@@ -145,7 +148,7 @@ test("a visitor pause settles a tour dissolve in one frame, then stops rendering
   scene.run(100);
   assert.equal(scene.drawn.length, count + 1);
   clear(scene.drawn.at(-1));
-  assert.equal(scene.drawn.at(-1).shot, "Portrait", "the incoming shot shows clear");
+  assert.equal(scene.drawn.at(-1).shot, "The broken coast", "the incoming shot shows clear");
   assert.equal(scene.visitorHold.held, true);
   assert.equal(scene.scheduler.getState().held, true);
   assert.equal(scene.frames.pending, 0, "drift, clouds and the tour stop drawing");
@@ -170,15 +173,15 @@ test("unpausing resumes the same shot from the clear paused frame without a time
   const resumed = scene.drawn.at(-1);
   assert.equal(resumed.deltaSeconds, 0, "no giant delta after a long pause");
   assert.equal(resumed.elapsedSeconds, paused.elapsedSeconds);
-  assert.equal(resumed.shot, "Portrait");
+  assert.equal(resumed.shot, "The broken coast");
   clear(resumed);
   scene.run(2);
   // The interrupted dissolve does not replay.
   for (const frame of scene.drawn.slice(-2)) clear(frame);
   const capture = scene.runUntil(({ transition }) => transition.capture);
-  assert.equal(capture.shot, "Portrait");
+  assert.equal(capture.shot, "The broken coast");
   scene.run(1);
-  assert.equal(scene.drawn.at(-1).shot, "Lantern study", "the next cut completes");
+  assert.equal(scene.drawn.at(-1).shot, "The falls", "the next cut completes");
   assertHandshakes(scene.drawn);
   assert.equal(scene.frames.pending, 1, "animation continues");
 
@@ -205,7 +208,7 @@ test("a pause on the capture frame keeps the outgoing shot, then captures again 
   assert.equal(resumed.deltaSeconds, 0);
   assert.equal(resumed.transition.capture, true, "the resumed frame captures again");
   scene.run(1);
-  assert.equal(scene.drawn.at(-1).shot, "Portrait");
+  assert.equal(scene.drawn.at(-1).shot, "The broken coast");
   assert.equal(scene.drawn.at(-1).transition.cut, true);
   assertHandshakes(scene.drawn.slice(scene.drawn.indexOf(resumed)));
   scene.scheduler.dispose();

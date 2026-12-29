@@ -16,8 +16,8 @@
 // the fibres read a shade whiter in the lamp. The scene's star stands behind it and its
 // light comes through: an inverse-square falloff on the sheet and a wider glow scattered
 // inside it, thinned where the fibres lie thick, so they stand out dark against it, and
-// warmed through the paper's colour, with the film's red-orange halation about its heart;
-// in a lantern opening the lantern's light, which flickers as a candle does. The tear is
+// warmed through the paper's colour, with the film's red-orange halation about its heart.
+// The tear is
 // the stylesheet's tear, with a paler, thinner lip and a fringe of long, loose fibres
 // pulled from it; the left half's lip lies a little proud and shades the right half's edge.
 // Opening, each half is drawn aside on the stylesheet's timing, turning outward about its
@@ -41,8 +41,7 @@ const TILE = 768;
 // dim moonlight from the upper left and the night's ambient; the lamp (its colour, its
 // place as fractions of the window's width and height and its height above the sheet as a
 // fraction of the window's height, and its gain); the night behind the sheet; the star's
-// clipped warm white and its strength, or in a lantern opening the lantern glass's deeper amber (the
-// owner's pick of 2026-10-26, "Lantern glass") and its; the sheet's transmittance, its
+// clipped warm white and its strength; the sheet's transmittance, its
 // relief and long waves (px); how far its light falls away toward the window's edges, 0 to
 // 1; and the exposure.
 const PAPER = Object.freeze({
@@ -56,21 +55,12 @@ const PAPER = Object.freeze({
   sky: [0.01, 0.01, 0.016],
   star: [1, 0.88, 0.66],
   starGain: 7,
-  moonLight: [1, 0.95, 0.86],
-  moonGain: 4,
-  lantern: [1, 0.5, 0.2],
-  lanternGain: 4.5,
   thin: 0.5,
   relief: 0.5,
   cockle: 6,
   edge: 0.2,
   exposure: 0.85,
 });
-// A lantern's light flickers as the scene's candle does: redrawn this many times a second
-// while it is lit behind the closed doors, few enough to leave the scene's preparation its
-// pace (24 cost the lantern opening about 4% of its time to the reveal), enough for a
-// flicker no quicker than candle() (below).
-const FLICKER_FPS = 15;
 // The loading star's redraws come at most this often (light()).
 const LIGHT_MS = 250;
 // The opening, on the stylesheet's timing (styles.css .scene-doors): its length, how far
@@ -483,30 +473,6 @@ async function texture(gl, url) {
   return tex;
 }
 
-// A candle's flicker at `t` seconds, about 1 and never past 1 ± 0.22: a slow sway in two
-// beats and a quicker unrest of smooth noise, as a flame breathes in still air. The paper's
-// lamp and the tone curve take most of it, so through the sheet it reads as a gentle
-// breath of the glow.
-export function candle(t) {
-  const hash = (k) => {
-    const v = Math.sin(k * 127.1 + 311.7) * 43758.5453;
-    return v - Math.floor(v);
-  };
-  const noise = (x) => {
-    const i = Math.floor(x),
-      f = x - i,
-      s = f * f * (3 - 2 * f);
-    return 2 * (hash(i) + (hash(i + 1) - hash(i)) * s) - 1;
-  };
-  return (
-    1 +
-    0.075 * Math.sin(2 * Math.PI * 0.33 * t + 1.1) +
-    0.065 * Math.sin(2 * Math.PI * 0.87 * t + 2.3) +
-    0.055 * noise(t * 3.1) +
-    0.025 * noise(t * 6.7 + 40)
-  );
-}
-
 // cubic-bezier(x1, y1, x2, y2) at time x, solved for its parameter by Newton steps.
 export function bezier([x1, y1, x2, y2], x) {
   if (x <= 0) return 0;
@@ -650,23 +616,11 @@ export async function createPaperDoors(
       // measure; the glow scattered in the sheet and the film's halation follow the frame.
       const frameSize = Math.sqrt(width * tall);
       const depth = Math.min(Math.max(2.2 * star.radius, 0.035 * frameSize), 0.06 * frameSize);
-      // The moon is too dim to flare red in the film (w: the halation's share).
-      const moon = star.kind === "moon";
-      gl.uniform4f(uniforms.uStar, star.x, star.y, depth, moon ? 0.15 : 1);
-      const flame = star.kind === "lantern" ? candle(performance.now() / 1000) : 1;
-      gl.uniform2f(
-        uniforms.uHalo,
-        Math.min(1.3 * depth, 0.06 * frameSize) * (0.6 + 0.4 * flame),
-        0.11 * frameSize,
-      );
-      // Ember to star: deep and dim at first, warm white and full at the reveal; a lantern's to its
-      // glass's amber, flickering as a candle does.
-      const lantern = star.kind === "lantern",
-        tint = lantern ? PAPER.lantern : moon ? PAPER.moonLight : PAPER.star,
-        heat =
-          warm *
-          warm *
-          (lantern ? PAPER.lanternGain * flame : moon ? PAPER.moonGain : PAPER.starGain);
+      gl.uniform4f(uniforms.uStar, star.x, star.y, depth, 1);
+      gl.uniform2f(uniforms.uHalo, Math.min(1.3 * depth, 0.06 * frameSize), 0.11 * frameSize);
+      // Ember to star: deep and dim at first, warm white and full at the reveal.
+      const tint = PAPER.star,
+        heat = warm * warm * PAPER.starGain;
       gl.uniform3f(
         uniforms.uStarLight,
         tint[0] * heat,
@@ -701,24 +655,8 @@ export async function createPaperDoors(
     }
   }
 
-  // While a lantern's light is lit behind the closed doors the sheet redraws FLICKER_FPS
-  // times a second for its flicker; the opening draws every frame of its own.
-  let flickering = 0;
-  let flickered = 0;
-  const flickers = () => !opening && !lost && !disposed && star?.kind === "lantern" && warm > 0;
-  function flicker(now) {
-    flickering = 0;
-    if (!flickers()) return;
-    if (now - flickered >= 1000 / FLICKER_FPS - 1) {
-      flickered = now;
-      draw();
-    }
-    flickering = frame(flicker);
-  }
-
   function schedule() {
     if (!pending && !opening && !lost && !disposed) pending = frame(draw);
-    if (!flickering && flickers()) flickering = frame(flicker);
   }
 
   const onLostContext = (event) => {
@@ -732,16 +670,14 @@ export async function createPaperDoors(
   if (gl.getError() !== gl.NO_ERROR) throw new Error("paper doors: the first frame failed");
 
   return {
-    // The star's (or a lantern opening's flame's) place and warmth from the loading line
+    // The star's place and warmth from the loading line
     // (ui/scene-doors.js light()).
     // It redraws at most every LIGHT_MS for it: the scene reports the star on each of its
     // hidden opening frames, which must not share the GPU with a redraw of the paper.
     light(next) {
       const valid =
         next?.star && [next.star.x, next.star.y, next.star.radius].every(Number.isFinite);
-      star = valid
-        ? { x: next.star.x, y: next.star.y, radius: next.star.radius, kind: next.star.kind }
-        : null;
+      star = valid ? { x: next.star.x, y: next.star.y, radius: next.star.radius } : null;
       warm = valid ? Math.min(1, Math.max(0, Number(next.warm) || 0)) : 0;
       if (lightTimer) return;
       const wait = Math.max(0, lastLight + LIGHT_MS - Date.now());
@@ -759,8 +695,7 @@ export async function createPaperDoors(
     open() {
       if (opening) return opening.done;
       if (pending) cancel(pending);
-      if (flickering) cancel(flickering);
-      pending = flickering = 0;
+      pending = 0;
       const start = performance.now();
       const turn = (OPENING.turn * Math.PI) / 180;
       let last = start;
@@ -803,7 +738,6 @@ export async function createPaperDoors(
       disposed = true;
       clearTimeout(lightTimer);
       if (pending) cancel(pending);
-      if (flickering) cancel(flickering);
       canvas.removeEventListener?.("webglcontextlost", onLostContext);
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     },

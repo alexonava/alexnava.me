@@ -188,7 +188,7 @@ test("the falls join the tour in their place once ready, and are seen alone", as
   assert.deepEqual(names(shots), ["The broken coast", "Over the fault"]);
   await settled();
   assert.equal(stage.status, "ready");
-  assert.deepEqual(names(shots), ["The broken coast", "The falls", "Over the fault"]);
+  assert.deepEqual(names(shots), ["The broken coast", "Over the fault", "The falls"]);
   const all = camera.layers.mask;
   assert.equal(stage.frame({ shot: "The broken coast" }), false);
   assert.equal(camera.layers.mask, all);
@@ -252,7 +252,7 @@ test("a lost context takes the shot off the tour until all of it is made again",
   stage.frame({ shot: "The broken coast" });
   assert.deepEqual(names(shots), ["The broken coast", "Over the fault"]);
   await settled();
-  assert.deepEqual(names(shots), ["The broken coast", "The falls", "Over the fault"]);
+  assert.deepEqual(names(shots), ["The broken coast", "Over the fault", "The falls"]);
   stage.dispose();
 });
 
@@ -267,4 +267,16 @@ test("each of the falls' files keeps within the size its reader takes", () => {
     assert.ok(file(`falls-${name}.webp`).length <= map);
   assert.ok(file("falls-form.bin").length <= most);
   assert.equal(FALLS_AIM.length + FALLS_EYE.length, 6);
+});
+
+test("the falls never move a coast shot's place in the list, whichever stands first", async () => {
+  const { stage, shots } = stageWith(),
+    coast = shots.splice(0);
+  await settled();
+  stage.frame({ shot: "The watch" });
+  assert.deepEqual(names(shots), [], "they wait for the coast's own shots");
+  shots.push(...coast);
+  stage.frame({ shot: "Over the fault" });
+  assert.deepEqual(names(shots), ["The broken coast", "Over the fault", "The falls"]);
+  stage.dispose();
 });

@@ -3,7 +3,6 @@
 // has been given (17 to 29 ms on a slow laptop).
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   BoxGeometry,
@@ -120,30 +119,6 @@ test("the shadows a cut first draws find the programs linked ahead for them", as
     assert.deepEqual(kinds(linked.slice(before)), [], sky ? "from the sky" : "from the ground");
     place.remove(rocks);
   }
-});
-
-test("the film's tree brings its shadow's program with its own", async () => {
-  const { frame, linked, rendering } = realRendering(),
-    place = new Group(),
-    page = new Mesh(new BoxGeometry(), new MeshStandardMaterial({ map: new Texture() })),
-    film = new Mesh(new BoxGeometry(), new ShaderMaterial());
-  page.castShadow = film.castShadow = true;
-  place.add(page, new PointLight());
-  rendering.homeScene.add(place);
-  // As index.js links it, before it hangs in the scene.
-  const index = await readFile(new URL("../src/scene/index.js", import.meta.url), "utf8");
-  assert.match(index, /return rendering\.compileShaders\(60000, mesh, mesh\);/);
-  assert.equal(await rendering.compileShaders(), true);
-  assert.equal(await rendering.compileShaders(60000, film, film), true);
-  place.visible = false;
-  frame();
-  const before = linked.length;
-  // The first cut from The watch shows it in the page's tree's place: no caster has a picture now.
-  page.layers.disableAll();
-  place.add(film);
-  place.visible = true;
-  frame();
-  assert.deepEqual(kinds(linked.slice(before)), []);
 });
 
 test("a cut draws the sky's light again with the programs the first capture linked", async () => {

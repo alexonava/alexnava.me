@@ -13,7 +13,6 @@ import {
   Color,
   SrcAlphaFactor,
   UnsignedByteType,
-  Vector3,
   Vector4,
   WebGLRenderTarget,
   ZeroFactor,
@@ -125,7 +124,7 @@ export function* plainSteps(land, shape = FILM_PLAIN) {
     aRiver: new Float32Array(list.length * 4),
     // The way it runs (x, z), its depth, and whether this point is its surface.
     aFlow: new Float32Array(list.length * 4),
-    // How much of the sky, the sun and the lantern the roots keep off.
+    // How much of the sky and the sun the ground's own shade keeps off.
     aShade: new Float32Array(list.length * 3),
   };
   for (let i = 0; i < list.length; i++) {
@@ -216,30 +215,25 @@ const crossing = ([patch, tile, turn, strength], i) => {
   return `{vec4 x=mix(${at("c0")},${at("c1")},wn);float k=kc*${glsl(strength)};vc+=max(x.z-dot(x.xy,x.xy),0.)*k*k;gc+=x.xy*${mat(turn + RIVER_RIPPLES.turned[patch])}*k*${vec(tile.map((feet) => Math.sqrt(tile[0] * tile[1]) / feet))};}`;
 };
 
-export const plainFragment = ({ pars, land = "" }, { foot }, shape = FILM_PLAIN) => {
+export const plainFragment = ({ pars, land = "" }, shape = FILM_PLAIN) => {
   const turned = (a) => `mat2(${[Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)].map(glsl)})`;
   return `${pars}
 uniform sampler2D pSand,pStone;${WIND_MAP}
-uniform vec4 pLamp,pLampColor,pLip;uniform vec3 pFogColor;uniform vec2 pFog;
+uniform vec4 pLip;uniform vec3 pFogColor;uniform vec2 pFog;
 varying vec3 vN,vShade;varying vec4 vRiver,vFlow;
-const vec2 FOOT=${vec([foot.x, foot.z])};
 ${riverGlsl}${faultGlsl()}${land}
 // Slopes come back in the ground's own x and z whatever way a tile is turned.
 vec4 sandAt(vec2 p,mat2 m,float size){vec4 s=texture2D(pSand,m*p/size);s.xy=((s.xy-.5)*${glsl(2 * STEEP[0])})*m;return s;}
 vec4 stoneAt(vec2 p,mat2 m,float size){vec4 s=texture2D(pStone,m*p/size);s.xy=((s.xy-.5)*${glsl(2 * STEEP[1])})*m;return s;}
 // The ground's own light: the page's strengths, without the coast's division by pi.
-vec3 landLight(vec3 n,vec3 P,float sky,float lamp){
-vec3 c=seaKeyColor*max(dot(n,seaKey),0.)*seaSun*.36+(seaFillColor*max(dot(n,seaFill),0.)+seaAmbient+mix(seaHemiGround,seaHemiSky,.5*n.y+.5)+seaEnv(n,1.)*2.)*sky*1.95;
-vec3 l=pLamp.xyz-P;float d=length(l);
-return c+pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*(.08+.92*max(dot(n,l/max(d,.01)),0.))*lamp*2.3;}
+vec3 landLight(vec3 n,float sky){
+return seaKeyColor*max(dot(n,seaKey),0.)*seaSun*.36+(seaFillColor*max(dot(n,seaFill),0.)+seaAmbient+mix(seaHemiGround,seaHemiSky,.5*n.y+.5)+seaEnv(n,1.)*2.)*sky*1.95;}
 // What a ray leaving P along R meets: the sky.
 vec3 mirrored(vec3 R,float rough){return seaEnv(normalize(R+vec3(0.,.012,0.)),clamp(rough,0.,1.))*(1.+babelFlash.y*(1.-slateBehindText()));}
 void main(){
 vec3 P=vSeaW,V=P-cameraPosition;float L=length(V);V/=max(L,1e-4);vec3 E=-V,n=normalize(vN);
 vec2 p=P.xz;float b=slateBehindText(),fp=max(length(dFdx(p)),length(dFdy(p)));
-float sky=1.-vShade.x,lampOn=1.-vShade.z,near=1.-smoothstep(.02,.12,fp);
-// The lantern keeps the sky off the ground under its foot.
-{vec2 q=abs(p-FOOT);float e=length(max(q-.3,0.));sky*=1.-.55*exp(-e*4.5);}
+float sky=1.-vShade.x,near=1.-smoothstep(.02,.12,fp);
 float lipOn=step(1.5,vFlow.w);
 seaSun=seaShadow(vFlow.w>.5?P+vec3(0.,.9*pLip.w*(1.-smoothstep(2.,9.,length(p-pLip.xy))),0.):P,n);
 float toLip=length(p-pLip.xy),rapid=pLip.w*(1.-smoothstep(3.,27.,toLip));
@@ -303,15 +297,13 @@ vec2 bs=mix(mix(z0.xy*.6*(1.-smoothstep(.015,.08,fp)),k1.xy*.5,mid),k0.xy*.62,bi
 float hollow=mix(1.,mix(.45,1.,smoothstep(.0,.35,max(k0.z,k1.z*.8))),max(big,mid));
 vec4 cz=texture(wWind,vec3((q+seaKey.xz*D*.6)/4.1+vec2(seaTime*.011,0.),${WIND_LAYER.slopeC}.));float net=mix(1.,.75+.45*pow(clamp(1.75-cz.w,0.,1.6),3.),smoothstep(.1,.5,D)*near);
 vec3 absorb=exp(-(D+.05)*(1.+run*run*.6)*vec3(.46,.37,.66));
-float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,P,sky,lampOn);down=mix(k,vec3(dot(k,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75*coastStudy)*net;}
+float sunOn=seaSun;vec3 down;{vec3 k=landLight(Nb,sky);down=mix(k,vec3(dot(k,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75*coastStudy)*net;}
 // (Under a low eye the bed is lost, and the sand at its edge is dark with water.)
-vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,mix(.30,1.25,day),coastStudy*(1.-smoothstep(.2,.6,E.y)))+mix(vec3(.030,.035,.021),vec3(.019,.012,.019),low_)*landLight(vec3(0.,1.,0.),P,sky,0.)*(1.-absorb.g);
+vec3 body=bed*hollow*down*absorb*mix(.58,.74,smoothstep(.05,.6,D))*mix(1.,mix(.30,1.25,day),coastStudy*(1.-smoothstep(.2,.6,E.y)))+mix(vec3(.030,.035,.021),vec3(.019,.012,.019),low_)*landLight(vec3(0.,1.,0.),sky)*(1.-absorb.g);
 // (Beside the falls its bed is the brown of the rock it runs over.)
 body*=mix(vec3(1.),vec3(1.26,.92,.88)*mix(1.,.55,smoothstep(.12,.8,D)),low_*day);
 vec3 refl=mirrored(normalize(R),.10+1.1*s);
 vec3 glit=seaGGX(N,E,sqrt(v+.0012),.02);float gY=dot(glit,vec3(.2126,.7152,.0722));glit*=2.2*(1.-exp(-gY/2.2))/max(gY,1e-5);
-// The flame on the ripples.
-{vec3 l=pLamp.xyz-P;float d=length(l);l/=max(d,.01);float nh=max(dot(N,normalize(l+E)),0.),a2=v*2.+.0016;glit+=pLampColor.rgb*pow(clamp(1.-d/pLamp.w,0.,1.),pLampColor.w)*exp(-(1.-nh)*2./a2)*(.05+F)*.5*lampOn;}
 // (From a low eye the page's sky is one red glow: there the river takes its brightness alone, brown gold on the
 // crests that lean to it under the low sun, slate under the higher one, and near black behind them.)
 vec3 seen=refl*F*mix(vec3(1.),mix(mix(vec3(1.25,1.02,.84),vec3(.24,.22,.25),smoothstep(.05,.27,R.y)),vec3(2.6),smoothstep(.25,.75,-V.y)),coastStudy);
@@ -331,7 +323,7 @@ white=mix(white,cover*.55,smoothstep(.05,.3,fp));
 // current carries, broad to fine, thickest where they gather and by the banks.
 if(low_>0.){vec2 wq=vec2(along-seaTime*2.2,over_);wq.y+=.55*(seaNoise(wq*vec2(.33,.5)+4.)-.5)+.22*(seaNoise(wq*vec2(1.1,1.6))-.5);float a_=seaNoise(wq*vec2(.23,1.05)+7.),b_=seaNoise(wq*vec2(.55,2.6)+2.),c_=seaNoise(wq*vec2(1.5,5.6)+5.),d_=seaNoise(wq*vec2(4.7,13.));float e_=.27*a_+.34*b_+.23*c_+.16*d_+.06*smoothstep(1.2,.2,inset);white=mix(white,smoothstep(.685,0.775,e_)*smoothstep(.05,.45,rim)*(.45+.95*d_*(.5+c_)),low_);}
 vec3 Nf=n;
-c=mix(c,mix(landLight(Nf,P,sky,lampOn),vec3(dot(landLight(Nf,P,sky,lampOn),vec3(.2126,.7152,.0722)))*vec3(1.14,1.02,.90),.7)*.2*(.50+.75*mix(f.y,f2.y,.5))*(1.-.5*b),white*.82);
+c=mix(c,mix(landLight(Nf,sky),vec3(dot(landLight(Nf,sky),vec3(.2126,.7152,.0722)))*vec3(1.14,1.02,.90),.7)*.2*(.50+.75*mix(f.y,f2.y,.5))*(1.-.5*b),white*.82);
 // It thins out over its banks to a bare shine on the damp sand (the page's own river lies under it,
 // so it never lets the ground through).
 T=mix(0.,max(1.-smoothstep(.0,.30,vFlow.z),smoothstep(.35,1.,vRiver.w)),lipOn);c*=1.-T;
@@ -370,14 +362,12 @@ export function createPlain({ name, geometry, own, glsl: lent, land, tiles, ligh
         ...own,
         pSand: { value: tiles[0] },
         pStone: { value: tiles[1] },
-        pLamp: { value: new Vector4(0, 0, 0, 1) },
-        pLampColor: { value: new Vector4(0, 0, 0, 1) },
         pLip: { value: new Vector4(lip?.[0] ?? 0, lip?.[1] ?? 0, 0, lip ? 1 : 0) },
         pFogColor: { value: new Color(0, 0, 0) },
         pFog: { value: { x: 1e5, y: 2e5 } },
       },
       vertexShader: plainVertex,
-      fragmentShader: plainFragment(lent, land),
+      fragmentShader: plainFragment(lent),
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
@@ -392,22 +382,13 @@ export function createPlain({ name, geometry, own, glsl: lent, land, tiles, ligh
       extensions: { derivatives: true },
     }),
     mesh = new Mesh(geometry, material),
-    relight = light(material, material.uniforms),
-    at = new Vector3();
+    relight = light(material, material.uniforms);
   mesh.name = name;
   mesh.frustumCulled = false;
   mesh.matrixAutoUpdate = false;
   mesh.onBeforeRender = (renderer, scene) => {
     relight();
-    const { pLamp, pLampColor, pFogColor, pFog } = material.uniforms,
-      lamp = land.lantern?.();
-    if (lamp) {
-      lamp.getWorldPosition(at);
-      pLamp.value.set(at.x, at.y, at.z, lamp.distance || 100);
-      const { r, g, b } = lamp.color,
-        k = lamp.visible ? lamp.intensity : 0;
-      pLampColor.value.set(r * k, g * k, b * k, lamp.decay);
-    }
+    const { pFogColor, pFog } = material.uniforms;
     if (scene.fog) {
       pFogColor.value.copy(scene.fog.color);
       pFog.value.x = scene.fog.near;

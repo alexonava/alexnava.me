@@ -21,7 +21,7 @@ import {
   SUN_KEY,
 } from "../src/scene/film-light.js";
 import { NIGHT_SKY } from "../src/scene/night-environment.js";
-import { COAST_SHOTS, SEA } from "../src/scene/ocean.js";
+import { COAST_SHOTS, FALLS_SHOT, SEA } from "../src/scene/ocean.js";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const tidy = (value) =>
@@ -58,7 +58,7 @@ const fogOf = ({ fogNear, fogFar }) => [fogNear, fogFar];
 export function frozenLight() {
   const { world, tiers } = sceneConstants(),
     shots = {};
-  for (const shot of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree, ...COAST_SHOTS]) {
+  for (const shot of [...DIRECTED_SHOTS.watch, COAST_SHOTS[0], FALLS_SHOT, COAST_SHOTS[1]]) {
     const light = shotLight(shot),
       look = shotLook(shot),
       at = unit(shot.sun?.at ?? world.SUN_DIRECTION),

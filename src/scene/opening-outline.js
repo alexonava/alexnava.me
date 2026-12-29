@@ -1,4 +1,4 @@
-// The watch's stored outline (opening-star.js watchMeasure()): do not edit, The watch's framing is
+// The watch's stored outline (opening-watch.js watchMeasure()): do not edit, The watch's framing is
 // this fit. Baked from the lookout's models (images/architecture/tower-*.glb, in the history before
 // the owner left the lookout out on 2026-10-20) and kept as data: its focal outline per model tier
 // and shot variant (outlineKey()), each measureShot() result for the lookout with its root at the

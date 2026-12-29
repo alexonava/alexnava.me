@@ -4,31 +4,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, ShaderLib } from "three";
+import { MeshStandardMaterial, ShaderLib } from "three";
 import { HORIZON_AIR_UNIFORM } from "../src/scene/film-light.js";
-import {
-  ESTATE,
-  estateLantern,
-  estatePathDistance,
-  estatePoint,
-} from "../src/scene/estate-layout.js";
-import { streamRadius } from "../src/scene/terrain-build.js";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
-import {
-  createRockScatter,
-  estateContacts,
-  PEBBLE_UNDER,
-  ROCK_CLUSTERS,
-  ROCK_LIB,
-  rockKeepouts,
-} from "../src/scene/rock-scatter.js";
-import {
-  createRocks,
-  createRockLayout,
-  rockClear,
-  rockFootprints,
-  writeRockContacts,
-} from "../src/scene/rock-build.js";
+import { COAST_SHOTS } from "../src/scene/ocean.js";
 import {
   configureGroundShading,
   createSlateContacts,
@@ -63,333 +42,6 @@ import { flat as flatCode, source } from "./support/code.mjs";
 import { createStoneDetailController } from "../src/scene/stone-detail.js";
 
 const flat = () => 0;
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-test("rock placement is seeded, clear of the estate and every directed shot, and adds one pebble per tall rock", () => {
-  const a = rockFootprints(ROCK_LIB),
-    b = rockFootprints(ROCK_LIB);
-  assert.deepEqual(a, b);
-  const tall = ROCK_CLUSTERS.filter(([, , , , , height]) => height >= PEBBLE_UNDER).length;
-  const pebbles = a.filter((rock) => rock.pebble),
-    stones = a.filter((rock) => rock.stream);
-  assert.equal(a.length - pebbles.length - stones.length, ROCK_CLUSTERS.length);
-  // The plain has its own stones (plain-shape.js): none of these at the lantern or in the stream.
-  assert.equal(stones.length, 0);
-  assert.ok(!a.some((rock) => rock.lanternStone));
-  assert.ok(pebbles.length >= tall - 1 && pebbles.length <= tall, `${pebbles.length} pebbles`);
-  for (const rock of a) {
-    // Generated pebbles pass every keep-out; the authored clusters clear the
-    // watch's terrace and the tree (the lantern stones are placed at the lantern's foot).
-    if (rock.pebble) assert.ok(rockClear(ROCK_LIB, rock.x, rock.z, rock.radius), rock.id);
-    else if (rock.stream) {
-      // In the stream's water, clear of the lantern's footing.
-      assert.ok(streamRadius(rock.x, rock.z) < 1, `${rock.id} out of the water`);
-      assert.ok(
-        Math.hypot(rock.x - estateLantern().x, rock.z - estateLantern().z) > 1.8,
-        `${rock.id} at the lantern`,
-      );
-      assert.ok(rock.height < 0.3, `${rock.id} takes a contact slot`);
-    } else if (!rock.lanternStone) {
-      assert.ok(
-        Math.hypot(rock.x - ESTATE.watch.x, rock.z - ESTATE.watch.z) >
-          ESTATE.watch.clear + rock.radius,
-        rock.id,
-      );
-      assert.ok(
-        Math.hypot(rock.x - ESTATE.tree.x, rock.z - ESTATE.tree.z) >
-          ESTATE.tree.clear + rock.radius,
-        rock.id,
-      );
-      assert.ok(estatePathDistance(rock.x, rock.z) > ESTATE.path.clear + rock.radius, rock.id);
-    }
-    for (const other of a) {
-      if (other !== rock)
-        assert.ok(
-          Math.hypot(rock.x - other.x, rock.z - other.z) > 0.5 * (rock.radius + other.radius),
-          `${rock.id}/${other.id}`,
-        );
-    }
-  }
-  // The growth keep-outs cover every rock and pebble the placement makes.
-  const keepouts = rockKeepouts();
-  for (const rock of a)
-    assert.ok(
-      keepouts.some(
-        (zone) =>
-          Math.hypot(rock.x - zone.x, rock.z - zone.z) + (rock.pebble ? 0 : rock.radius) <=
-          zone.radius + 1e-9,
-      ),
-      rock.id,
-    );
-  // A point between a directed shot's camera and its subject is refused.
-  const portrait = ROCK_LIB.DIRECTED_SHOTS.tree.find((shot) => shot.name === "Portrait");
-  const inWedge = estatePoint("tree", portrait.azimuth, 30);
-  assert.equal(rockClear(ROCK_LIB, inWedge.x, inWedge.z, 0.5), false);
-});
-
-test("rocks sit on the terrain and fill the ground's contact slots after the tree and lantern", () => {
-  const slope = (x, z) => 0.1 * x - 0.05 * z;
-  const layout = createRockLayout(ROCK_LIB, { groundHeight: slope });
-  assert.equal(layout.length, rockFootprints(ROCK_LIB).length);
-  for (const rock of layout) {
-    assert.ok(rock.y <= slope(rock.x, rock.z), `${rock.id} is buried at its base`);
-    assert.ok(rock.y > slope(rock.x, rock.z) - rock.height, `${rock.id} is not swallowed`);
-    assert.ok(rock.matrix.elements.every(Number.isFinite));
-  }
-  const contacts = estateContacts();
-  assert.equal(contacts.length, SLATE_CONTACTS * 4);
-  assert.deepEqual(
-    [...contacts.slice(0, 2)],
-    [Math.fround(ESTATE.tree.x), Math.fround(ESTATE.tree.z)],
-  );
-  assert.ok(
-    contacts.slice(8).every((value) => value === 0),
-    "rock slots stay empty until the rocks load",
-  );
-  writeRockContacts(contacts, layout);
-  const filled = layout.filter((rock) => rock.height >= 0.3).length;
-  // Every rock 0.3 or taller has a slot of its own after the tree and lantern.
-  assert.ok(filled <= SLATE_CONTACTS - 2, `${filled} rocks for ${SLATE_CONTACTS - 2} slots`);
-  assert.ok(contacts[8 + 4 * (filled - 1) + 3] > 0);
-  assert.equal(contacts[3], Math.fround(0.22), "the tree contact is kept");
-});
-
-function fakeAsset() {
-  const scene = new Group();
-  scene.add(new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial()));
-  return scene;
-}
-
-test("the rock scatter waits for the reveal, film, tree and tier, loads its chunk once and commits on a cut", async () => {
-  const statuses = [];
-  let loads = 0;
-  const load = async () => {
-    loads++;
-    return { createRocks };
-  };
-  const parent = new Group();
-  const loadAsset = async () => ({ scene: fakeAsset() });
-  // The low tier (the static title card) never fetches the chunk.
-  for (const options of [{ tier: "low" }]) {
-    const idle = createRockScatter({ ...options, parent, groundHeight: flat, load, loadAsset });
-    idle.setFilmActive(true);
-    idle.setTreeStatus("ready");
-    idle.setRevealed();
-    await tick();
-    assert.equal(loads, 0);
-    idle.dispose();
-  }
-  const contacts = estateContacts(),
-    textGuard = createSlateContacts();
-  const rocks = createRockScatter({
-    tier: "balanced",
-    parent,
-    groundHeight: flat,
-    load,
-    loadAsset,
-    contacts,
-    textGuard,
-    compile: () => true,
-    onStatus: (status) => statuses.push(status.status),
-  });
-  rocks.setFilmActive(true);
-  await tick();
-  assert.equal(loads, 0, "the tree channel has not settled");
-  rocks.setTreeStatus("loading");
-  rocks.setTreeStatus("fallback");
-  rocks.setTreeStatus("ready");
-  await tick();
-  assert.equal(loads, 0, "nothing loads before the reveal");
-  rocks.setRevealed();
-  for (let i = 0; i < 4; i++) await tick();
-  assert.equal(loads, 1);
-  const root = parent.getObjectByName("film-rocks");
-  assert.equal(root.children.length, 2, "one instanced mesh per stone");
-  assert.ok(root.children.every((mesh) => mesh.count === 0));
-  // Balanced draws the moon's shadow map too: its rocks cast into it and take the tree's.
-  assert.ok(root.children.every((mesh) => mesh.castShadow && mesh.receiveShadow));
-  assert.equal(root.visible, false);
-  assert.ok(contacts[8 + 3] > 0, "rock contacts are written before they show");
-  // The stones read the ground's text boxes: the shot's lamplight knee behind
-  // the name and intro (architecture.js ROCK_TEXT_LIGHTS).
-  for (const mesh of root.children) {
-    const shader = {
-      uniforms: {},
-      vertexShader: ShaderLib.physical.vertexShader,
-      fragmentShader: ShaderLib.physical.fragmentShader,
-    };
-    mesh.material.onBeforeCompile(shader);
-    assert.equal(shader.uniforms.slateText, textGuard.slateText);
-    assert.ok(
-      shader.fragmentShader.includes("float babelStoneBehind = babelStone*slateBehind(slateText,"),
-    );
-  }
-  // The link is queued, then the instances land on a tour cut.
-  assert.equal(rocks.take({ cut: false, running: true, nowMs: 0 }), false);
-  assert.equal(
-    rocks.take({ cut: false, running: true, nowMs: 1000 }),
-    false,
-    "queued, not yet linked",
-  );
-  await tick();
-  assert.equal(
-    rocks.take({ cut: false, running: true, nowMs: 1016 }),
-    false,
-    "linked, waiting for a cut",
-  );
-  assert.equal(root.visible, false);
-  assert.deepEqual(rocks.footprints, [], "no solids for the walk until they show");
-  assert.equal(rocks.take({ cut: true, running: true, nowMs: 1032 }), true);
-  assert.equal(rocks.committed, true);
-  assert.equal(root.visible, true);
-  assert.ok(
-    root.children.every((mesh) => mesh.count === mesh.instanceMatrix.count && mesh.count > 0),
-  );
-  // The walk's solids (walk.js): every placed rock, the same list each frame.
-  const placed = rocks.footprints;
-  assert.equal(
-    placed.length,
-    root.children.reduce((sum, mesh) => sum + mesh.count, 0),
-  );
-  assert.equal(rocks.footprints, placed);
-  assert.ok(placed.every(({ x, z, half, height }) => [x, z, half, height].every(Number.isFinite)));
-  assert.deepEqual(statuses, ["loading", "ready"]);
-  rocks.setFilmActive(false);
-  assert.equal(root.visible, false);
-  assert.equal(rocks.dispose(), true);
-  assert.equal(rocks.dispose(), false);
-  assert.equal(root.parent, null);
-});
-
-test("rock downloads overlap queued film terrain while placement takes its root-aware height", async () => {
-  for (const [terrainHeight, expected] of [
-    [(x, z) => x + z, "terrain"],
-    [undefined, "analytic"],
-  ]) {
-    let downloads = 0,
-      release;
-    const parent = new Group();
-    const rocks = createRockScatter({
-      tier: "high",
-      parent,
-      groundHeight: flat,
-      load: async () => ({ createRocks }),
-      loadAsset: async () => {
-        downloads++;
-        return { scene: fakeAsset() };
-      },
-      terrain: () =>
-        new Promise((resolve) => {
-          release = resolve;
-        }),
-    });
-    rocks.setFilmActive(true);
-    rocks.setTreeStatus("ready");
-    rocks.setRevealed();
-    for (let i = 0; i < 4; i++) await tick();
-    assert.equal(downloads, 2, "both assets load while terrain is still queued");
-    const root = parent.getObjectByName("film-rocks");
-    assert.ok(
-      root.children.every(
-        (mesh) =>
-          mesh.count === 0 &&
-          mesh.instanceMatrix.array[12] === 0 &&
-          mesh.instanceMatrix.array[14] === 0,
-      ),
-      "no layout before terrain settles",
-    );
-    assert.equal(rocks.take({ cut: true, nowMs: 5000 }), false);
-    assert.deepEqual(rocks.footprints, [], "no solids for the walk yet");
-    // The earth comparison's film has no root supports: the analytic ground.
-    release(terrainHeight);
-    for (let i = 0; i < 4; i++) await tick();
-    const layout = createRockLayout(ROCK_LIB, {
-      groundHeight: expected === "terrain" ? terrainHeight : flat,
-    });
-    assert.equal(root.children.length, 2);
-    for (const mesh of root.children) {
-      const type = mesh.name.slice("film-rocks-".length),
-        placed = layout.filter((rock) => rock.type === type);
-      placed.forEach((rock, i) =>
-        assert.deepEqual(
-          Array.from(mesh.instanceMatrix.array.slice(i * 16, (i + 1) * 16)),
-          Array.from(new Float32Array(rock.matrix.elements)),
-        ),
-      );
-    }
-    rocks.dispose();
-  }
-});
-
-test("the stones' programs are drawn once, one stone each and out of sight, when their lights are lit", async () => {
-  for (const early of [true, false]) {
-    const drawn = [],
-      linked = [],
-      parent = new Group();
-    let release;
-    const rocks = createRockScatter({
-      tier: "balanced",
-      parent,
-      groundHeight: flat,
-      load: async () => ({ createRocks }),
-      loadAsset: async () => ({ scene: fakeAsset() }),
-      terrain: () => new Promise((resolve) => (release = resolve)),
-      compile: (root) => linked.push(root.visible),
-      ahead: async (meshes, valid) => {
-        drawn.push(meshes.map(({ count }) => count));
-        assert.equal(valid(), true);
-        await tick();
-        throw new Error("the card is lost");
-      },
-    });
-    rocks.setFilmActive(true);
-    rocks.setTreeStatus("ready");
-    if (early) rocks.warm();
-    rocks.setRevealed();
-    for (let i = 0; i < 4; i++) await tick();
-    if (!early) {
-      assert.deepEqual(linked, [], "not under lights that will change");
-      rocks.warm();
-      rocks.warm();
-      await tick();
-    }
-    assert.deepEqual([linked, drawn], [[true], [[1, 1]]], "before the ground stands");
-    await tick();
-    const root = parent.getObjectByName("film-rocks");
-    assert.equal(root.visible, false);
-    assert.ok(root.children.every(({ count }) => count === 0));
-    release(flat);
-    for (let i = 0; i < 4; i++) await tick();
-    rocks.take({ cut: false, running: true, nowMs: 0 });
-    rocks.take({ cut: false, running: true, nowMs: 1000 });
-    for (let i = 0; i < 4; i++) await tick();
-    assert.equal(rocks.take({ cut: true, running: true, nowMs: 2000 }), true);
-    assert.ok(root.children.every(({ count }) => count > 1));
-    rocks.dispose();
-  }
-});
-
-test("a failed stone leaves no rocks and reports a fallback", async () => {
-  const statuses = [];
-  const parent = new Group();
-  const rocks = createRocks(ROCK_LIB, {
-    parent,
-    groundHeight: flat,
-    tier: "high",
-    loadAsset: async (url, { role }) => {
-      if (role === "weathered-stone") throw new Error("404");
-      return { scene: fakeAsset() };
-    },
-    urls: { high: { "lichen-rock": "/a.glb", "weathered-stone": "/b.glb" } },
-    onStatus: (status) => statuses.push(status.status),
-  });
-  for (let i = 0; i < 4; i++) await tick();
-  assert.deepEqual(statuses, ["fallback"]);
-  assert.equal(parent.getObjectByName("film-rocks").children.length, 0);
-  assert.equal(rocks.take({ cut: true }), false);
-  rocks.dispose();
-});
 
 const FILM_CHUNKS = [
   "#include <lights_physical_pars_fragment>",
@@ -1477,116 +1129,39 @@ test("no shot burns or flattens the plain; the subject's place is written in pla
   }
 });
 
-test("Portrait takes the whole look on its plain (a moonlit clearing, low mist, the gloss of rain); the wide shots the rain's mist and gloss", (t) => {
+test("The watch takes the rain's light mist, gloss and pools on its plain, and a cut away leaves none", (t) => {
   const contacts = createSlateContacts(),
     target = { x: 55.1, y: 9, z: 36.1 },
-    clear = contacts.slateClear.value,
-    light = contacts.slateClearLight.value,
-    shade = contacts.slateClearShade.value,
-    mist = contacts.slateMist.value,
-    gloss = contacts.slateGloss.value,
-    shadow = contacts.slateShadowFade.value;
+    { slateMist, slateGloss, slatePools, slateClearShade, slateShadowFade } = contacts;
   // The ranges read the same mist: their feet meet the plain's. It is one
   // object for the module, so it goes off again however this test ends.
-  assert.equal(contacts.slateMist, RANGE_MIST);
+  assert.equal(slateMist, RANGE_MIST);
   t.after(() => slateCalmFor(contacts, null, 60, target));
   const off = () => {
-    assert.equal(shade.w, 0, "no clearing");
-    assert.equal(mist.w, 0, "no mist");
-    assert.equal(gloss.z, 0, "no gloss");
-    assert.deepEqual({ ...shadow }, { x: 0, y: 0 }, "the moon's shadow whole");
-    assert.equal(contacts.slatePools.value, 0, "no rain pools");
+    assert.equal(slateMist.value.w, 0, "no mist");
+    assert.equal(slateGloss.value.z, 0, "no gloss");
+    assert.equal(slateClearShade.value.w, 0, "no clearing");
+    assert.equal(slatePools.value, 0, "no rain pools");
+    assert.deepEqual({ ...slateShadowFade.value }, { x: 0, y: 0 }, "the shadow whole");
   };
   off();
-  const shots = Object.values(DIRECTED_SHOTS).flat(),
-    names = (test) => shots.filter(({ ground }) => test(ground ?? {})).map(({ name }) => name);
-  assert.deepEqual(
-    names((g) => g.clearing || g.shadow),
-    ["Portrait"],
-  );
-  // Water stands after the rain on Portrait's plain (the owner's pick of 2026-10-23) and,
-  // since the look leaned toward the Graphics concepts (2026-10-27), wherever the rain's gloss lies.
-  assert.deepEqual(
-    names((g) => g.pools),
-    ["The watch", "Portrait", "Lantern study", "Root and lantern"],
-  );
-  // After the rain every wide shot takes the gloss and a light mist; the close
-  // shot (Close-up) keeps the plain as it is.
-  const rainy = ["The watch", "Portrait", "Lantern study", "Root and lantern"];
-  assert.deepEqual(
-    names((g) => g.mist),
-    rainy,
-  );
-  assert.deepEqual(
-    names((g) => g.gloss),
-    rainy,
-  );
-  const portrait = DIRECTED_SHOTS.tree.find((shot) => shot.name === "Portrait"),
-    look = portrait.ground;
-  for (const shot of shots) {
-    slateCalmFor(contacts, portrait, 60, target);
+  const [watch] = DIRECTED_SHOTS.watch,
+    { mist, gloss, pools } = watch.ground;
+  slateCalmFor(contacts, watch, 60, target);
+  const on = slateMist.value;
+  assert.deepEqual([on.x, on.y, on.z, on.w], [...mist.color, mist.amount]);
+  assert.ok(on.w > 0 && on.w < 1);
+  assert.deepEqual({ ...slateGloss.value }, { x: gloss.film, y: gloss.gain, z: 1, w: 0 });
+  assert.equal(slatePools.value, pools);
+  // The coast's own shots lay none of it, and without a frame the look goes with the calm.
+  for (const shot of COAST_SHOTS) {
+    slateCalmFor(contacts, watch, 60, target);
     slateCalmFor(contacts, shot, 60, target);
-    if (shot === portrait) continue;
-    assert.equal(shade.w, 0, shot.name + ": no clearing");
-    assert.deepEqual({ ...shadow }, { x: 0, y: 0 }, shot.name + ": the moon's shadow whole");
-    assert.equal(
-      contacts.slatePools.value,
-      shot.ground?.pools ?? 0,
-      shot.name + ": its own rain pools",
-    );
-    const rain = shot.ground;
-    if (!rain) {
-      off();
-      continue;
-    }
-    // A lighter mist than Portrait's, warm grey where its is moonlit blue; Portrait's
-    // gloss, untinted, so the plain keeps its warmth.
-    assert.deepEqual([mist.x, mist.y, mist.z], rain.mist.color);
-    assert.ok(
-      mist.x / mist.z > look.mist.color[0] / look.mist.color[2],
-      shot.name + " mist warmer",
-    );
-    assert.ok(mist.w > 0 && mist.w < look.mist.amount, shot.name + " mist " + mist.w);
-    assert.deepEqual(
-      [gloss.x, gloss.y, gloss.z, gloss.w],
-      [look.gloss.film, look.gloss.gain, 1, 0],
-    );
-    assert.equal(rain.clearing, undefined);
+    assert.equal(slateMist.value.w, shot.ground?.mist?.amount ?? 0, shot.name);
+    assert.equal(slatePools.value, shot.ground?.pools ?? 0, shot.name);
   }
-  slateCalmFor(contacts, portrait, 60, target);
-  // The clearing stands toward the lens, on the shot's bearing.
-  const yaw = (portrait.azimuth * Math.PI) / 180;
-  assert.ok(Math.abs(clear.x - (target.x + Math.cos(yaw) * look.clearing.toward)) < 1e-9);
-  assert.ok(Math.abs(clear.y - (target.z + Math.sin(yaw) * look.clearing.toward)) < 1e-9);
-  assert.deepEqual([clear.z, clear.w], look.clearing.radius);
-  assert.deepEqual(
-    [light.x, light.y, light.z, light.w],
-    [...look.clearing.light, look.clearing.rest],
-  );
-  assert.deepEqual([shade.x, shade.y, shade.z, shade.w], [...look.clearing.shade, 1]);
-  // The clearing is the moon's own light (no colour, no lift); beyond it the
-  // cloud's shadow takes the moon and leaves the sky's light; no shade near the lens.
-  assert.deepEqual(look.clearing.light, [1, 1, 1]);
-  assert.ok(look.clearing.rest > 0.3 && look.clearing.rest < 1, "the cloud's shadow");
-  assert.equal(look.clearing.shade[0], 0);
-  assert.deepEqual([mist.x, mist.y, mist.z, mist.w], [...look.mist.color, look.mist.amount]);
-  assert.ok(look.mist.color[2] > look.mist.color[0], "the mist is moonlit, cool");
-  // Portrait's gloss mirrors the sky as it is: no gain, no tint.
-  assert.deepEqual([gloss.x, gloss.y, gloss.z, gloss.w], [look.gloss.film, 1, 1, 0]);
-  // The plain's sun is baked with the crown's own shadow in it (plain-light), so the look thins none.
-  assert.equal(look.shadow, undefined);
-  assert.deepEqual([shadow.x, shadow.y], [0, 0]);
-  // Its rain pools fill the slate's low texels (its level about the detail map's 0.5 mean,
-  // never a sheet over all of it), far enough out to reach the plain behind the tree.
-  assert.equal(contacts.slatePools.value, look.pools);
-  assert.ok(look.pools > 0.5 && look.pools < 1);
-  assert.equal(contacts.slateSoft.value, 1);
-  assert.ok(SLATE_LOOK.pools.far[0] >= 60 && SLATE_LOOK.pools.far[1] > SLATE_LOOK.pools.far[0]);
-  // Without a frame the look goes with the calm.
-  slateCalmFor(contacts, portrait, 0, target);
-  off();
-  slateCalmFor(contacts, portrait, 60, target);
-  slateCalmFor(contacts, null, 60, target);
+  slateCalmFor(contacts, watch, 60, target);
+  slateCalmFor(contacts, watch, 0, target);
   off();
 });
 
@@ -1648,7 +1223,7 @@ test("the look's shading changes nothing until a shot asks for it", () => {
       .flat()
       .filter(({ ground }) => ground?.soft)
       .map(({ name }) => name),
-    ["Portrait", "Root and lantern"],
+    [],
   );
   assert.equal(shader.uniforms.slateMist, RANGE_MIST);
   // The moon's shadow fades from the subject only under a look (slateShadowFade.y > 0). On the
@@ -1832,16 +1407,6 @@ test("the drifting mist lies below its ceiling on every film material, after its
     assert.equal(shader.uniforms[name], MIST_UNIFORMS[name]);
   assert.match(material.customProgramCacheKey(), /\|mist$/);
   assert.equal(mistHook(material), material, "hooked once");
-  // Every film material that stands in it: the tree and the rocks
-  // (materialFor), the lantern, the growth and litter, the ground and the ranges.
-  const architecture = flatCode(source("src/scene/architecture.js"));
-  assert.ok(architecture.includes("return mistHook(material);"));
-  assert.ok(architecture.includes("mistHook(new MeshStandardMaterial({ color: 0x45413d"));
-  assert.ok(
-    flatCode(source("src/scene/estate-ground-detail.js")).includes(
-      "stampDepthLayer(mistHook(material), DEPTH_LAYER.ground)",
-    ),
-  );
   const hills = source("src/scene/hill-silhouette.js");
   assert.equal(hills.match(/\$\{MIST_RANGES\}if\(uMist/g).length, 1);
   // The drift runs on drawn, unpaused frames (at most 0.1 s a step), along a bounded
@@ -1889,5 +1454,5 @@ test("the drifting mist lies below its ceiling on every film material, after its
   assert.equal(MIST_UNIFORMS.mistDrift.value.w, 0);
   const index = flatCode(source("src/scene/index.js"));
   assert.ok(index.includes("setMistShot(cinematic.shot?.name, filmActive && cinematicApplied);"));
-  assert.ok(index.includes("update(frame) { advanceMist(frame); advanceTreeBreeze(frame); }"));
+  assert.match(index, /update: advanceMist\b/);
 });

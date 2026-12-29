@@ -1568,7 +1568,7 @@ export function createFilmWater({
       tries--;
       status = "waiting";
     },
-    take({ revealed: open = false, running = true, cut = false, eye = null } = {}) {
+    take({ revealed: open = false, running = true, cut = false, hidden = false, eye = null } = {}) {
       if (open) revealed = true;
       start();
       // The words' shade draws in and lets out again over a second and a half, never at a cut.
@@ -1602,8 +1602,8 @@ export function createFilmWater({
           linked.clear();
         }
       }
-      if (landed || disposed || !active || status !== "ready" || (running && !cut && !jumped))
-        return false;
+      if (landed || disposed || !active || status !== "ready") return false;
+      if (running && !cut && !hidden && !jumped) return false;
       fitCliff();
       // The cliff paints no water on its lip while the film's own runs over it.
       const run = land?.run?.();

@@ -59,8 +59,8 @@ const draw = between(
   "visitorHold?.frameRendered();",
 );
 const reveal = between("const sceneShown =", "// A paused visitor keeps the first revealed frame.");
-// From the ground wait (GROUND_WAIT_S) through the tour's update.
-const tour = between("const groundPending =", "const tourTransition =");
+// The tour's update.
+const tour = between("const tourPhase =", "const transition =");
 const apply =
   between("cinematic.apply({", "});", source.indexOf("function updateSceneFrame")) + "});";
 const deferred = () => {
@@ -87,8 +87,6 @@ function harness({
     marks = [],
     poses = [],
     snapshots = [],
-    maps = deferred(),
-    rocks = deferred(),
     timers = new Map();
   let nextTimer = 1,
     draws = 0,
@@ -96,8 +94,8 @@ function harness({
     redraws = 0,
     budgetTakes = 0;
   const cinematic = {
-    current: "tree",
-    angle: 1,
+    current: "watch",
+    angle: 0,
     ready: true,
     frame: {},
     get shot() {
@@ -127,7 +125,7 @@ function harness({
               return remainingBudget;
             },
           },
-    opening: { view: "tree", angle: 1 },
+    opening: { view: "watch", angle: 0 },
     site: {
       shared: { createOpeningPreparation },
       sceneLoader: {
@@ -137,14 +135,13 @@ function harness({
     },
     qualityDebug: {},
     OPENING_FRAME_MS: 40,
-    GROUND_WAIT_S: 6,
+    toursCuts: 0,
     filmActive: false,
     // A fitted camera has already loaded this shared helper; keep its import
     // resolved while the resource owners below remain independently async.
     loadPreparationTasks: () => ({
       then(callback) {
         callback({
-          createOpeningFlame: () => () => null,
           createOpeningPresentation: realPresentation
             ? createOpeningPresentation
             : () => ({
@@ -158,19 +155,7 @@ function harness({
       },
     }),
     predictLoaderStar() {},
-    openingFlame: null,
     environmentDirty: false,
-    BufferAttribute: null,
-    BufferGeometry: null,
-    Mesh: null,
-    Object3D: null,
-    PerspectiveCamera: null,
-    Vector3: null,
-    createCinematicCamera: null,
-    DIRECTED_SHOTS: null,
-    resolveDirectedShot: null,
-    lensSource: null,
-    LANTERN_SCALE: null,
     firstFrameDrawn: true,
     frameStart: 0,
     get timestamp() {
@@ -212,25 +197,14 @@ function harness({
     state: { profile: { tier: "high" } },
     elapsedTime: 0,
     reducedMotion: false,
-    walk: null,
     cameraProfile: { fov: 45 },
-    filmScene: {
-      openingState: {},
-      prepareOpening(frame) {
-        const next = deferred();
-        cohorts.push({ ...next, frame });
-        return next.promise;
-      },
-    },
-    groundTextures: { prepareOpening: () => maps.promise, ensureProcedural() {}, update() {} },
-    rockScatter: { committed: true, prepareOpening: () => rocks.promise, setRevealed() {} },
+    filmScene: { openingState: {} },
+    groundTextures: { update() {} },
     hillSilhouette: { setRevealed() {} },
     pictures: { start() {} },
     sharpness: { drawn() {} },
     frameBegan: 0,
     statsReadout: null,
-    groundContacts: { slateRockContact: { value: 0 } },
-    lanternMount: { committed: true },
     shaderWarmup: { pending: 0 },
     renderer: { extensions: { has: () => parallel } },
     rendering: {
@@ -241,10 +215,14 @@ function harness({
         draws++;
       },
     },
-    atmosphereSystem: { prepareOpening: async () => false, setRevealed() {} },
-    // The moon's picture never comes: nothing of the opening waits for it.
-    moonAsked: 0,
-    solarBody: { prepareMoon: () => (env.moonAsked++, new Promise(() => {})) },
+    atmosphereSystem: {
+      prepareOpening(frame) {
+        const next = deferred();
+        cohorts.push({ ...next, frame });
+        return next.promise;
+      },
+      setRevealed() {},
+    },
     shotPlate: () => "watch",
     invalidateContent() {
       invalidations++;
@@ -266,7 +244,6 @@ function harness({
     `with(env) {
     ${bridge}
     ${setup}
-    Object.assign(architectureStatus, { watch: "ready", tree: "ready", lantern: "ready" });
     if (earlyFrame) { elapsedTime = setupSeconds / 2; ${readiness} }
     elapsedTime = setupSeconds;
     ${begin}
@@ -286,8 +263,6 @@ function harness({
     owner,
     cohorts,
     warms,
-    maps,
-    rocks,
     failures,
     marks,
     poses,
@@ -305,8 +280,6 @@ function harness({
       return redraws;
     },
     async prepare(index = 0) {
-      maps.resolve(true);
-      rocks.resolve(true);
       cohorts[index].resolve(true);
       await flush();
     },
@@ -346,7 +319,6 @@ test("the actual bootstrap reveals on its first presented frames once every shad
   h.owner.step();
   assert.equal(h.owner.state.canvasShown, true);
   assert.deepEqual(h.marks, ["reveal"]);
-  assert.equal(h.env.moonAsked, 1, "the scene hands its moon to the opening, which asks for it");
   h.owner.dispose();
 });
 
@@ -474,7 +446,7 @@ test("a pending hidden fit invalidates the old opening and waits before coverage
     pending = false;
     h.owner.step();
     assert.equal(h.cohorts.length, 1);
-    assert.equal(h.cohorts[0].frame.camera, h.env.camera);
+    assert.equal(h.cohorts[0].frame, "watch", "the shot's own sky plate");
   } finally {
     h.owner.dispose();
   }
@@ -533,7 +505,6 @@ test("a hidden refit retires the old warm-up and cannot reveal before its latest
   await h.warm(1);
   h.owner.step();
   assert.equal(h.owner.state.canvasShown, true);
-  assert.equal(h.cohorts[1].frame.viewport.width, 390);
   assert.ok(h.poses.every((pose) => pose.tourPhase === 0));
   h.owner.dispose();
 });
@@ -673,29 +644,19 @@ test("successful final shader callbacks cannot settle after either opening deadl
 });
 
 test("late asset and frame settlements cannot forgive an expired idle deadline", async (t) => {
-  for (const last of ["subjects", "lantern", "materials", "rocks", "terrain"]) {
+  for (const last of ["subjects", "sky"]) {
     await t.test(last, async () => {
       const h = harness();
       try {
-        if (last === "lantern") h.env.lanternMount.committed = false;
         if (last !== "subjects") h.owner.step();
-        if (last === "terrain") {
-          h.maps.resolve(true);
-          h.rocks.resolve(true);
-          await flush();
-        }
         h.env.elapsedTime = 14.9;
         h.owner.observe();
         assert.deepEqual(h.failures, []);
         h.env.elapsedTime = 15.1;
         h.env.rendering.openingProgress = 1;
-        if (last === "subjects" || last === "lantern") {
-          h.env.lanternMount.committed = true;
-          h.owner.step();
-        } else {
-          if (last === "materials") h.maps.resolve(true);
-          if (last === "rocks") h.rocks.resolve(true);
-          if (last === "terrain") h.cohorts[0].resolve(true);
+        if (last === "subjects") h.owner.step();
+        else {
+          h.cohorts[0].resolve(true);
           await flush();
         }
         assert.deepEqual(h.failures, [{ stage: "opening", reason: "stalled" }]);

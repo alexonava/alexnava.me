@@ -1,9 +1,4 @@
-import {
-  bankSteps,
-  litterSteps,
-  poolFieldSteps,
-  rushSteps,
-} from "../../src/scene/terrain-build.js";
+import { coarseSurface, poolFieldSteps } from "../../src/scene/terrain-build.js";
 
 // The lazy chunks build in steps (generators) that the scene spreads over idle
 // slices; tests take each build at once.
@@ -14,7 +9,8 @@ export function drain(steps) {
   }
 }
 
-export const scatterLitter = (surface, groundColor) => drain(litterSteps(surface, groundColor));
-export const plantRushes = (surface) => drain(rushSteps(surface));
-export const scatterBanks = (surface, groundColor) => drain(bankSteps(surface, groundColor));
 export const poolField = (heights, w, h, at) => drain(poolFieldSteps(heights, w, h, at));
+
+// The dune grid with the roots' supports, built at once.
+export const terrainSurface = (groundHeight, EARTH = { width: 384, subdivisions: 128 }) =>
+  drain(coarseSurface(groundHeight, EARTH));

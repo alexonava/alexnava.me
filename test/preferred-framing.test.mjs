@@ -35,10 +35,11 @@ function framingOnly(value) {
   );
 }
 
-test("all eight cameras retain the selected before framing and every viewport variant", () => {
+test("the three selected cameras retain the selected before framing and every viewport variant", () => {
   assert.equal(approved.source, "046ba230f9cdc273a76210a1272eb8e8417d2296");
-  const shots = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree, ...COAST_SHOTS];
-  assert.equal(shots.length, 8);
+  const shots = [...DIRECTED_SHOTS.watch, ...COAST_SHOTS];
+  // (The falls' lens is the owner's of 2026-12-29: tall-falls.test.mjs.)
+  assert.equal(shots.length, 3);
   assert.deepEqual(framingOnly(shots.map(beforePhones)), approved.shots);
   for (const [index, shot] of shots.entries()) {
     for (const [width, height] of [
@@ -70,7 +71,7 @@ test("all eight cameras retain the selected before framing and every viewport va
 });
 
 test("upright phones, and they alone, take each shot's own phone framing over the before", () => {
-  const shots = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree, ...COAST_SHOTS];
+  const shots = [...DIRECTED_SHOTS.watch, ...COAST_SHOTS];
   assert.deepEqual(
     phones.shots.map((shot) => shot.name),
     shots.map((shot) => shot.name),
@@ -109,12 +110,11 @@ test("upright phones, and they alone, take each shot's own phone framing over th
       `${name}: its sun`,
     );
   }
-  // The foam's drifts on the three coast shots, the falls' own face where they are seen from before.
+  // The foam's drifts on the two coast shots; neither sees the falls from before.
   assert.deepEqual(
     COAST_SHOTS.map(({ look, phone }) => [look.foam, look.face, phone.look.foam, phone.look.face]),
     [
       [undefined, undefined, 1, undefined],
-      [undefined, undefined, 1, 1],
       [undefined, undefined, 1, undefined],
     ],
   );

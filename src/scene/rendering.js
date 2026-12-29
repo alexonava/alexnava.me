@@ -232,7 +232,7 @@ export function createSceneRendering({
       if (image && image.complete !== false) maps.add(value);
     };
     objects.traverseVisible((object) => {
-      // On no layer at all it is never drawn (the page's tree under the film's, film-tree.js).
+      // On no layer at all it is never drawn.
       if (object.layers?.mask === 0) return;
       for (const material of [object.material].flat()) {
         if (!material || materials.has(material)) continue;
@@ -331,7 +331,7 @@ export function createSceneRendering({
     if (root !== homeScene) homeScene.traverseVisible(probeCaster);
     // Three keys these programs too by the scene's fog and lights, though they read neither: it
     // draws shadows with no fog, and with the lights of the frame before, so a cut from the sky
-    // (The watch), which hides the lantern's, looks for them without it. A key that misses links
+    // (The watch), which hides the ground's, looks for them without it. A key that misses links
     // the program again inside the cut, and waits there for all the card has been given.
     const lights = [];
     homeScene.traverse((object) => object.isLight && object.visible && lights.push(object));

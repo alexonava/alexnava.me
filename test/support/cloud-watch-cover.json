@@ -7,7 +7,7 @@
     "alt": [3, 54],
     "band": [0.03, 0.9],
     "sun": 180,
-    "moon": true
+    "bare": true
   },
   "from": -80,
   "rows": [

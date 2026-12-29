@@ -78,7 +78,7 @@ vec3 R=reflect(V,N);R.y=abs(R.y)+.01;float s=sqrt(v),F=.02+.98*pow(max(1.-ne,1e-
 vec3 B=refract(V,N,.75);float lean=min(length(B.xz)/max(-B.y,.2),1.4);vec2 way=normalize(B.xz+1e-6)*lean;way=vec2(dot(way,up),dot(way,ac));
 float D1=max(-faultHeight(texture2D(waterRiver,faultUv(at+way*D0*.8)).b),0.),D=mix(D0,D1,.6*smoothstep(0.,.12,D0));
 vec4 bed=faultBed(faultUv(at+way*D),-.5);
-float cloud=cloudBreak(P.xz),share=bed.a*min(seaKey.y/.242,1.4)*mix(.25,1.,cloud),keepSun=seaSun;vec3 key=seaKeyColor*.36*seaSun;seaSun=0.;vec3 sky3=landLight(vec3(0.,1.,0.),P,sky,lampOn);seaSun=keepSun;
+float cloud=cloudBreak(P.xz),share=bed.a*min(seaKey.y/.242,1.4)*mix(.25,1.,cloud),keepSun=seaSun;vec3 key=seaKeyColor*.36*seaSun;seaSun=0.;vec3 sky3=landLight(vec3(0.,1.,0.),sky);seaSun=keepSun;
 sky3=mix(sky3,vec3(dot(sky3,vec3(.2126,.7152,.0722)))*vec3(1.06,1.,.92),.6)*mix(.66,1.,cloud);
 // The ripples gather what light comes down into moving threads on the bed.
 vec4 cz=texture(wWind,vec3((w+vec2(.2,.3)*t)/2.6+.2,${WIND_LAYER.slopeC}.)),cy=texture(wWind,vec3(mat2(.6,.8,-.8,.6)*(w-vec2(.2,.1)*t)/3.7,${WIND_LAYER.slopeC}.));

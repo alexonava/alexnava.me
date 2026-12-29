@@ -1,15 +1,9 @@
-// The estate's anchors in world x/z: the one place the watch, tree and lantern
-// positions live. The ground shading, tufts, rocks and the tree and lantern
-// builders read them here, and nothing reads the tree or lantern geometry, so
-// replacement models only need these points. helpers.js restates the watch's and
-// the tree's terraces (lift, flat and blend radii); a test holds the two equal.
-// watch: the raised terrace at the origin that The watch looks up from (its lens
-// stands at its foot; directed-shots.js), under the opening's sky.
-// clear: keep-out radius for scattered rocks. root: the root contact's radius
-// (rock-scatter.js estateContacts()). sink: how far prop-scale.js sets the tree
-// into the soil below its lowest vertex (terrain-build.js TREE_SINK restates it).
-// trunk: the trunk's base centre from the tree's anchor (terrain-build.js TRUNK
-// restates it), where the walk's tree stands (walk.js).
+// The estate's anchors in world x/z. The watch stands on the raised terrace at the origin that The
+// watch looks up from (directed-shots.js). The knoll at `tree` and the clearing at `lantern` shape
+// the ground, its river and its shading, though nothing stands on either any more; the coast's
+// levels are set from the knoll's ground. helpers.js restates the terraces (lift, flat and blend
+// radii); a test holds the two equal. clear and root: radii the ground's shading keeps. sink and
+// trunk: where the knoll's soil met the tree (terrain-build.js TREE_SINK and TRUNK restate them).
 export const ESTATE = Object.freeze({
   watch: Object.freeze({ x: 0, z: 0, lift: 1.36, flat: 9, blend: 20, clear: 16 }),
   tree: Object.freeze({

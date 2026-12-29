@@ -35,16 +35,7 @@ import {
   stackWaterlineProfile,
 } from "../src/scene/ocean.js";
 import { FORM, flight } from "../src/scene/falls-flow.js";
-import {
-  dripClock,
-  filmHeight,
-  RAPIDS_AT,
-  riverAt,
-  riverChannel,
-  RIVER_LINE,
-  riverPoint,
-} from "../src/scene/terrain-build.js";
-import { COAST_RIVER } from "../src/scene/coast-river.js";
+import { dripClock, filmHeight, riverChannel, RIVER_LINE } from "../src/scene/terrain-build.js";
 import { MIST_UNIFORMS } from "../src/scene/drifting-mist.js";
 import { SOLAR_LOOK, SOLAR_RADIUS } from "../src/scene/solar-body.js";
 import {
@@ -53,7 +44,6 @@ import {
 } from "./support/preferred-coast-signatures.mjs";
 import { coastStone } from "./support/coast-stone.mjs";
 import { PHONES, beforePhones } from "./support/phone-framing.mjs";
-import { lipBlockSteps, setBackSteps } from "../src/scene/film-falls.js";
 import { unpackFilmRock } from "../src/scene/film-rock.js";
 
 const drain = (steps) => {
@@ -79,7 +69,7 @@ const layouts = [
 
 for (const tier of ["high", "balanced"])
   for (const shifted of [false, true])
-    for (const shotName of ["The falls", "Over the fault"])
+    for (const shotName of ["Over the fault"])
       test(`${tier} ${shotName} retains the selected before camera through the complete move${shifted ? " in a transformed estate" : ""}`, () => {
         const estate = new Group(),
           watch = new Mesh(new BoxGeometry(10, 30, 10), new MeshBasicMaterial()),
@@ -108,17 +98,17 @@ for (const tier of ["high", "balanced"])
           shot = coast.find((base) => base.name === shotName),
           camera = new PerspectiveCamera(45, 1, 0.1, 450);
         estate.add(falls.mesh);
-        DIRECTED_SHOTS.tree.push(...coast);
+        DIRECTED_SHOTS.coast.push(...coast);
         let area;
         const observation = createCoastObservation();
         const controller = createCinematicCamera({
           camera,
-          selected: "tree",
+          selected: "coast",
           getSafeArea: () => area,
         });
         for (const [kind, root] of [
           ["watch", watch],
-          ["tree", tree],
+          ["coast", tree],
         ]) {
           controller.setSubject(kind, root);
           controller.setStatus({ kind, status: "ready" });
@@ -165,7 +155,7 @@ for (const tier of ["high", "balanced"])
           // for a second estate. The two wide shots keep their original lenses.
           area = cinematicSafeArea(844, 390, layouts[1][2], layouts[1][3]);
           for (const bound of coast) {
-            assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(bound)));
+            assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(bound)));
             controller.apply({ width: 844, height: 390, tourPhase: 0.5 });
             estate.updateWorldMatrix(true, true);
             assert.equal(controller.shot.name, bound.name);
@@ -175,16 +165,13 @@ for (const tier of ["high", "balanced"])
               ) < 1e-8,
               `${bound.name} keeps its own estate's target`,
             );
-            if (!bound.frameFalls)
-              assert.equal(camera.fov, bound.fov, `${bound.name} keeps its lens`);
+            assert.equal(camera.fov, bound.fov, `${bound.name} keeps its lens`);
             assert.equal(controller.shot.hold, bound.hold);
             assert.equal(controller.shot.move, null, "short-landscape variant remains still");
           }
-          for (const [width, height, hero, nav] of shotName === "The falls"
-            ? layouts
-            : layouts.slice(0, 4)) {
+          for (const [width, height, hero, nav] of layouts.slice(0, 4)) {
             area = cinematicSafeArea(width, height, hero, nav);
-            assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+            assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
             let lens;
             for (let i = 0; i <= 40; i++) {
               controller.apply({ width, height, elapsedSeconds: i, tourPhase: i / 40 });
@@ -193,53 +180,25 @@ for (const tier of ["high", "balanced"])
               observation.add(width, height, i, camera.fov, ...camera.position.toArray());
               lens ??= camera.fov;
               assert.equal(camera.fov, lens, "one stable lens through the whole move");
-              let sheetTop = Infinity,
-                sheetBottom = -Infinity,
-                visibleTop = Infinity,
-                visibleBottom = -Infinity,
-                vertex = 0;
+              let vertex = 0;
               for (const local of points) {
                 const ndc = local.clone().applyMatrix4(estate.matrixWorld).project(camera),
                   sx = ((ndc.x + 1) * width) / 2,
                   sy = ((1 - ndc.y) * height) / 2;
                 // The camera is held to the before by what the water's new form cannot move.
-                if (vertex >= sheetCount) observation.add(sx, sy, ndc.z);
-                if (vertex++ < sheetCount) {
-                  sheetTop = Math.min(sheetTop, sy);
-                  sheetBottom = Math.max(sheetBottom, sy);
-                  if (local.y >= SEA.level) {
-                    visibleTop = Math.min(visibleTop, sy);
-                    visibleBottom = Math.max(visibleBottom, sy);
-                  }
-                }
+                if (vertex++ >= sheetCount) observation.add(sx, sy, ndc.z);
                 assert.ok(
                   ndc.z > -1 && ndc.z < 1,
                   `${width}x${height} phase ${i / 40}: ${ndc.toArray()} eye ${camera.position.toArray()} target ${controller.target.toArray()}`,
                 );
-                // The falls frames its full envelope. The selected wide bay
-                // view's crop is verified against its before-camera signature.
-                if (shot.frameFalls)
-                  assert.ok(
-                    sx >= area.left &&
-                      sx <= area.left + area.width &&
-                      sy >= area.top &&
-                      sy <= area.top + area.height,
-                    `${width}x${height} phase ${i / 40}: ${sx},${sy} outside ${JSON.stringify(area)}`,
-                  );
+                // The selected wide bay view's crop is verified against its before-camera signature.
               }
-              if (width >= 1280 && shotName === "The falls")
-                assert.ok(
-                  sheetBottom - sheetTop >= area.height * 0.35,
-                  "the full falling sheet remains a readable close view",
-                );
-              if ([390, 820, 1080].includes(width) && shotName === "The falls")
-                assert.ok((visibleBottom - visibleTop) / area.height > 0.12);
             }
           }
           assertCoastObservation(`projection:${tier}:${shotName}:${shifted}`, observation.finish());
         } finally {
           for (const bound of coast)
-            DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(bound), 1);
+            DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(bound), 1);
           controller.dispose();
           falls.dispose();
           watch.geometry.dispose();
@@ -247,56 +206,6 @@ for (const tier of ["high", "balanced"])
           watch.material.dispose();
         }
       });
-
-test("the selected before Falls composition resolves on tablets and tall screens, and stands under the phones' own", () => {
-  const falls = COAST_SHOTS.find((s) => s.name === "The falls"),
-    shot = beforePhones(falls);
-  for (const [width, height] of [
-    [820, 1180],
-    [1080, 1920],
-    [700, 480],
-    [1920, 1080],
-    [1440, 900],
-  ])
-    assert.deepEqual(
-      beforePhones(resolveDirectedShot(falls, width, height)),
-      { ...resolveDirectedShot(shot, width, height) },
-      `${width}x${height}`,
-    );
-  for (const [width, height] of [
-    [390, 844],
-    [360, 780],
-    [414, 896],
-    [820, 1180],
-    [1080, 1920],
-  ]) {
-    const view = resolveDirectedShot(shot, width, height);
-    assert.deepEqual(
-      [view.aim, view.azimuth, view.reach, view.rise, view.fovMax],
-      [[80.5, -8, 82.3], -55, 44, 24, 62],
-    );
-    assert.equal(view.anchor, undefined);
-    if (width === 820) assert.equal(view.fov, 34);
-  }
-  for (const [width, height] of [[700, 480]]) {
-    const view = resolveDirectedShot(shot, width, height);
-    assert.deepEqual(
-      [view.aim, view.azimuth, view.reach, view.rise, view.fovMax],
-      [[80.5, -8, 82.3], -55, 44, 24, 62],
-    );
-  }
-  for (const [width, height] of [
-    [1920, 1080],
-    [2560, 1080],
-    [1440, 900],
-  ]) {
-    const view = resolveDirectedShot(shot, width, height);
-    assert.deepEqual(
-      [view.aim, view.azimuth, view.reach, view.rise, view.fovMax],
-      [[80.5, -8, 82.3], -44, 33, 10.25, 48],
-    );
-  }
-});
 
 test("The broken coast's sun stands whole over the sea, or wholly behind the bar, through the whole move", () => {
   const estate = new Group(),
@@ -344,22 +253,22 @@ test("The broken coast's sun stands whole over the sea, or wholly behind the bar
   assert.ok(across > 1.6 && across < 2, `${across} degrees`);
   // A shot whose sun has no star of its own keeps the light's direction.
   assert.deepEqual(shotStar({ at: [1, 2, 3] }, 0.2), { at: [1, 2, 3], reach: 118 });
-  DIRECTED_SHOTS.tree.push(shot);
+  DIRECTED_SHOTS.coast.push(shot);
   let area;
   const controller = createCinematicCamera({
     camera,
-    selected: "tree",
+    selected: "coast",
     getSafeArea: () => area,
   });
   try {
     for (const [kind, root] of [
       ["watch", watch],
-      ["tree", tree],
+      ["coast", tree],
     ]) {
       controller.setSubject(kind, root);
       controller.setStatus({ kind, status: "ready" });
     }
-    assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+    assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
     const hidden = [];
     for (const [width, height] of [
       [1920, 1080],
@@ -418,7 +327,7 @@ test("The broken coast's sun stands whole over the sea, or wholly behind the bar
     }
     assert.deepEqual(hidden, ["1500x1000", "1024x768", "1280x1024"]);
   } finally {
-    DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+    DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(shot), 1);
     controller.dispose();
     tree.geometry.dispose();
     tree.material.dispose();
@@ -438,13 +347,13 @@ for (const tier of ["high", "balanced"])
       camera = new PerspectiveCamera(45, 1, 0.1, 450),
       ray = new Raycaster(),
       area = cinematicSafeArea(390, 844, layouts[0][2], layouts[0][3]),
-      controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area });
+      controller = createCinematicCamera({ camera, selected: "coast", getSafeArea: () => area });
     estate.position.y = -6.8;
     estate.add(coast, watch, tree);
-    DIRECTED_SHOTS.tree.push(shot);
+    DIRECTED_SHOTS.coast.push(shot);
     for (const [kind, root] of [
       ["watch", watch],
-      ["tree", tree],
+      ["coast", tree],
     ]) {
       controller.setSubject(kind, root);
       controller.setStatus({ kind, status: "ready" });
@@ -495,7 +404,7 @@ for (const tier of ["high", "balanced"])
           ) < 1e-8,
         );
       }
-      assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+      assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
       for (let phase = 0; phase <= 1; phase += 0.125) {
         controller.apply({ width: 390, height: 844, tourPhase: phase });
         camera.updateMatrixWorld();
@@ -571,7 +480,7 @@ for (const tier of ["high", "balanced"])
         );
       }
     } finally {
-      DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+      DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(shot), 1);
       controller.dispose();
       for (const mesh of [coast, watch, tree]) mesh.geometry.dispose();
       material.dispose();
@@ -579,21 +488,11 @@ for (const tier of ["high", "balanced"])
   });
 
 for (const tier of ["high", "balanced"])
-  for (const shotName of ["The falls", "Over the fault"])
-    for (const [width, height, hero, nav, shifted, phone] of shotName === "The falls"
-      ? [
-          [...layouts[0], false],
-          [...layouts[3], false],
-          [...layouts[4], false],
-          [...layouts[5], false],
-          [...layouts[4], true],
-          [...layouts[5], true],
-          [...layouts[0], false, true],
-        ]
-      : [
-          [...layouts[0], false],
-          [...layouts[0], false, true],
-        ])
+  for (const shotName of ["Over the fault"])
+    for (const [width, height, hero, nav, shifted, phone] of [
+      [...layouts[0], false],
+      [...layouts[0], false, true],
+    ])
       test(`${tier} ${width}x${height} ${shotName} ${phone ? "keeps the phone's own" : "retains the before"} framing of the brink, curtain and plunge${shifted ? " in a transformed estate" : ""}`, async () => {
         const context = { window: { BabelSite: {} } };
         vm.runInNewContext(
@@ -626,7 +525,11 @@ for (const tier of ["high", "balanced"])
           shot = coastShot(phone ? own : beforePhones(own), estate, falls),
           camera = new PerspectiveCamera(45, 1, 0.1, 450),
           area = cinematicSafeArea(width, height, hero, nav),
-          controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area }),
+          controller = createCinematicCamera({
+            camera,
+            selected: "coast",
+            getSafeArea: () => area,
+          }),
           ray = new Raycaster(),
           targets = [];
         estate.position.set(shifted ? 13 : 0, -6.8, shifted ? -9 : 0);
@@ -647,10 +550,10 @@ for (const tier of ["high", "balanced"])
               y = age === FORM.fall ? FORM.pool + 0.05 : flight(b, age)[1];
             targets.push(new Vector3(x, SEA.level + y, z));
           }
-        DIRECTED_SHOTS.tree.push(shot);
+        DIRECTED_SHOTS.coast.push(shot);
         for (const [kind, root] of [
           ["watch", watch],
-          ["tree", tree],
+          ["coast", tree],
         ]) {
           controller.setSubject(kind, root);
           controller.setStatus({ kind, status: "ready" });
@@ -658,31 +561,21 @@ for (const tier of ["high", "balanced"])
         const observation = createCoastObservation();
         let sights = 0,
           hidden = 0;
-        // The landing line: all of it, and its half toward the river's right bank (lower b).
-        const landing = [0, 0],
-          landed = [0, 0];
         try {
-          assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+          assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
           for (let phase = 0; phase <= 16; phase++) {
             controller.apply({ width, height, tourPhase: phase / 16 });
             camera.updateMatrixWorld();
             estate.updateWorldMatrix(true, true);
             observation.add(phase, camera.fov, ...camera.position.toArray());
             const inverseEstate = estate.matrixWorld.clone().invert();
-            for (const [n, local] of targets.entries()) {
+            for (const local of targets) {
               const world = local.clone().applyMatrix4(estate.matrixWorld),
                 direction = world.clone().sub(camera.position);
               ray.set(camera.position, direction.clone().normalize());
               ray.far = direction.length() - 0.08;
               sights++;
-              const seen = !ray.intersectObject(cliff).length,
-                along = n - (ages.length - 1) * (across + 1);
-              if (!seen) hidden++;
-              for (const half of [0, 1])
-                if (along >= 0 && (!half || along <= across / 2)) {
-                  landed[half]++;
-                  if (seen) landing[half]++;
-                }
+              if (ray.intersectObject(cliff).length) hidden++;
               // The mesh includes the cliff's own shelf. Inland of that shelf,
               // check the live terrain sampler too: fitting a point inside the
               // viewport does not establish that foreground land leaves it visible.
@@ -704,17 +597,10 @@ for (const tier of ["high", "balanced"])
             `sight:${tier}:${width}x${height}:${shotName}:${shifted}${phone ? ":phone" : ""}`,
             observation.finish(),
           );
-          // The old cliff hid none of the sheet in The falls and 64% in Over the fault, seen from behind the brink.
-          const most = shotName === "The falls" ? 0.025 : 0.71;
-          assert.ok(hidden <= sights * most, `the stone hides ${hidden} of ${sights} sight lines`);
-          // The owner's lines of 2026-12-24: where it lands stays in view.
-          if (shotName === "The falls" && (width === 1920 || phone))
-            assert.ok(
-              landing[0] >= landed[0] * 0.9 && landing[1] >= landed[1] * 0.85,
-              `the landing shows ${landing} of ${landed}`,
-            );
+          // The old cliff hid 64% of the sheet, seen from behind the brink.
+          assert.ok(hidden <= sights * 0.71, `the stone hides ${hidden} of ${sights} sight lines`);
         } finally {
-          DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+          DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(shot), 1);
           controller.dispose();
           falls.dispose();
           for (const mesh of [cliff, watch, tree]) mesh.geometry.dispose();
@@ -723,7 +609,7 @@ for (const tier of ["high", "balanced"])
       });
 
 // The phones' own views of the coast (2026-12-27), on every phone and through every phase of their moves.
-test("upright phones see the coast whole: the falls from before, a stack and the sun, a stack over the beach", async () => {
+test("upright phones see the coast whole: a stack and the sun, a stack over the beach", async () => {
   const stone = await coastStone("balanced"),
     estate = new Group(),
     material = new MeshBasicMaterial({ side: 2 }),
@@ -735,16 +621,16 @@ test("upright phones see the coast whole: the falls from before, a stack and the
   estate.add(cliff, watch, tree);
   estate.updateWorldMatrix(true, true);
   const coast = COAST_SHOTS.map((base) => coastShot(base, estate));
-  DIRECTED_SHOTS.tree.push(...coast);
+  DIRECTED_SHOTS.coast.push(...coast);
   let area;
   const controller = createCinematicCamera({
     camera,
-    selected: "tree",
+    selected: "coast",
     getSafeArea: () => area,
   });
   for (const [kind, root] of [
     ["watch", watch],
-    ["tree", tree],
+    ["coast", tree],
   ]) {
     controller.setSubject(kind, root);
     controller.setStatus({ kind, status: "ready" });
@@ -760,12 +646,6 @@ test("upright phones see the coast whole: the falls from before, a stack and the
     const far = centers.map(([x, z]) => Math.hypot(x - point.x, z - point.z));
     stacks[far.indexOf(Math.min(...far))].push(point);
   }
-  const water = [];
-  for (const age of [0.02, 0.12, 0.28, 0.45, 0.62, FORM.fall])
-    for (let i = 0; i <= 16; i++) {
-      const [x, y, z] = flight(FORM.wet[0] + ((FORM.wet[1] - FORM.wet[0]) * i) / 16, age);
-      water.push(new Vector3(x, SEA.level + Math.max(y, FORM.pool), z));
-    }
   const words = 177,
     bounds = (points, width, height) => {
       const b = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
@@ -799,22 +679,20 @@ test("upright phones see the coast whole: the falls from before, a stack and the
           { right: 299, bottom: words },
           { top: page - 78 },
         );
-        assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+        assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
         for (let phase = 0; phase <= 1; phase += 0.125) {
           controller.apply({ width, height, tourPhase: phase });
           camera.updateMatrixWorld();
-          const falls = shot.name === "The falls",
-            b = bounds(falls ? water : great, width, height),
+          const b = bounds(great, width, height),
             at = `${shot.name} ${width}x${page} of ${height} at ${phase}: ${JSON.stringify(b)}`;
           assert.deepEqual(controller.shot.move, shot.phone.move, at);
-          // Whole on the page, clear of the words over it; the falls land beside Contact on a short one.
+          // Whole on the page, clear of the words over it.
           assert.ok(b.left > 0 && b.right < width, at);
-          assert.ok(b.top > words + 16 && b.bottom < page - (falls ? 6 : 40), at);
+          assert.ok(b.top > words + 16 && b.bottom < page - 40, at);
           // And large: the phone's own subject, not a detail of a wider view.
-          assert.ok(b.right - b.left > width * (falls ? 0.45 : 0.22), at);
-          if (falls) assert.ok(b.bottom - b.top > page * 0.25, at);
+          assert.ok(b.right - b.left > width * 0.22, at);
           // A page wider for its height than the tall phones' cuts none of the stacks beside it at its edge.
-          else if (page < 2.08 * width)
+          if (page < 2.08 * width)
             for (const [k, stack] of stacks.entries()) {
               if (!stack.length) continue;
               const { left, right } = bounds(stack, width, height);
@@ -826,121 +704,9 @@ test("upright phones see the coast whole: the falls from before, a stack and the
         }
       }
   } finally {
-    for (const shot of coast) DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+    for (const shot of coast) DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(shot), 1);
     controller.dispose();
     for (const mesh of [cliff, watch, tree]) mesh.geometry.dispose();
     material.dispose();
   }
 });
-
-// The lead's ruling of 2026-12-24: the water's landing stays in view. The delivered stone's rim stands before it, and
-// the river's banks, whose picture lifts them on the card: here each point of them stands as high as it could.
-// The full-detail water (?film=water) lands on the same line, with stones of its own at its foot.
-for (const [tier, film] of [
-  ["high", false],
-  ["balanced", false],
-  ["high", true],
-])
-  test(`${tier} The falls shows at least 90 % of the line the water lands on and 85 % of its right half, past stone and banks${film ? " and the film's own blocks" : ""}, from 3 s to its end`, async () => {
-    const channel = riverChannel(filmHeight(() => 0, true)),
-      stone = await coastStone(tier),
-      material = new MeshBasicMaterial({ side: 2 }),
-      estate = new Group(),
-      cliff = new Mesh(stone, material),
-      watch = new Mesh(new BoxGeometry(10, 30, 10), material),
-      tree = new Mesh(new BoxGeometry(10, 20, 10), material),
-      falls = createFalls({
-        lib: {
-          MIST_UNIFORMS,
-          FLASH_GROUND: { babelFlash: { value: new Color() } },
-          RANGE_MIST: { value: { x: 0, y: 0, z: 0, w: 0 } },
-          SLATE_TEXT_GUARD: "",
-          MIST_PARS: "",
-        },
-        clock: dripClock({ value: 0 }),
-        rendering: { homeScene: new Scene(), tier },
-        drop: riverFalls(RIVER_LINE),
-        height: Object.assign((x, z) => channel.bed(x, z), { water: channel.water }),
-        river: { riverAt, riverPoint, from: RAPIDS_AT.s },
-      }),
-      banks = new Mesh(falls.banks.geometry.clone(), material),
-      shot = coastShot(
-        COAST_SHOTS.find(({ name }) => name === "The falls"),
-        estate,
-        falls,
-      ),
-      camera = new PerspectiveCamera(45, 1, 0.1, 450),
-      ray = new Raycaster(),
-      line = Array.from({ length: 61 }, (_, i) => {
-        const [x, y, z] = flight(FORM.wet[0] + ((FORM.wet[1] - FORM.wet[0]) * i) / 60, FORM.fall);
-        return new Vector3(x, y + SEA.level, z);
-      });
-    let area;
-    const controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area });
-    const p = banks.geometry.attributes.position;
-    for (let i = 0; i < p.count; i++)
-      p.setY(i, p.getY(i) + COAST_RIVER.height[0] + COAST_RIVER.height[1]);
-    banks.geometry.computeBoundingSphere();
-    assert.ok(p.count > 1000);
-    const solids = [cliff, banks];
-    if (film) {
-      drain(setBackSteps(stone, SEA.level))();
-      solids.push(
-        new Mesh(drain(lipBlockSteps(await filmStone("rock-side"), SEA.level)), material),
-      );
-    }
-    estate.add(...solids, watch, tree, falls.mesh);
-    DIRECTED_SHOTS.tree.push(shot);
-    try {
-      for (const [kind, root] of [
-        ["watch", watch],
-        ["tree", tree],
-      ]) {
-        controller.setSubject(kind, root);
-        controller.setStatus({ kind, status: "ready" });
-      }
-      for (const [width, height, hero, nav] of [layouts[3], layouts[2], layouts[0]]) {
-        estate.position.y = width < 768 ? -6.8 : -7.5;
-        area = cinematicSafeArea(width, height, hero, nav);
-        assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
-        controller.apply({ width, height, tourPhase: 0 });
-        const from = 3 / controller.shot.hold,
-          open = 1 - 2 * letterboxShare(width, height);
-        assert.ok(from > 0 && from < 1);
-        for (let i = 0; i <= 8; i++) {
-          controller.apply({ width, height, tourPhase: from + ((1 - from) * i) / 8 });
-          camera.updateMatrixWorld();
-          estate.updateWorldMatrix(true, true);
-          const sights = line.map((local) => {
-              const world = local.clone().applyMatrix4(estate.matrixWorld),
-                ndc = world.clone().project(camera),
-                far = world.distanceTo(camera.position);
-              if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > open || Math.abs(ndc.z) > 1)
-                return false;
-              ray.set(camera.position, world.sub(camera.position).normalize());
-              ray.far = far - 0.05;
-              return !ray.intersectObjects(solids, false).length;
-            }),
-            // Toward the river's right bank: the owner's red lines (lower b).
-            right = sights.slice(0, 31),
-            seen = sights.filter(Boolean).length;
-          assert.ok(
-            seen / line.length >= 0.9,
-            `${width}x${height}: ${seen} of ${line.length} in view at step ${i}`,
-          );
-          assert.ok(
-            right.filter(Boolean).length / right.length >= 0.85,
-            `${width}x${height}: ${right.filter(Boolean).length} of ${right.length} on the right at step ${i}`,
-          );
-        }
-      }
-    } finally {
-      DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
-      controller.dispose();
-      falls.dispose();
-      for (const { geometry } of solids) geometry.dispose();
-      watch.geometry.dispose();
-      tree.geometry.dispose();
-      material.dispose();
-    }
-  });

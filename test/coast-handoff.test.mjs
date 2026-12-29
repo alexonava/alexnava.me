@@ -5,7 +5,6 @@ import { COAST_SHOTS, createCliff, riverFalls } from "../src/scene/ocean.js";
 import {
   createEarthGeometry,
   dripClock,
-  filmHeight,
   RIVER_LINE,
   settleRoots,
 } from "../src/scene/terrain-build.js";
@@ -221,18 +220,21 @@ test("the coast's shots join the tour in the first draw its stone and water are 
     tour = {
       running: true,
       transition: { cut: true },
-      // The tour already has the shots when it is asked to look again.
-      prepareNext: () => asked.push(tree.length),
+      // The tour already has the shots when it is told of them.
+      coastReady: (ready) => asked.push(ready ? tree.length : 0),
     };
   globalThis.requestAnimationFrame = (task) => frames.push(task);
   configureGroundShading(material, true, { detail: { isTexture: true } });
   root.add(ground);
   const height = settleRoots(terrain, ground, renderingFor("balanced"), base, () => {}, tour, {
       ...lib,
-      DIRECTED_SHOTS: { tree },
+      DIRECTED_SHOTS: { coast: tree },
       shore: { coastRock: {}, falls: null, land: null, parts: [sea, stone] },
     }),
-    draw = () => ground.onBeforeRender(null, root, camera);
+    draw = () => {
+      height.updateForeground({ revealed: true, camera });
+      ground.onBeforeRender(null, root, camera);
+    };
   try {
     for (let k = 0; k < 3; k++) {
       for (const task of frames.splice(0)) task(performance.now());
@@ -250,9 +252,10 @@ test("the coast's shots join the tour in the first draw its stone and water are 
     );
     assert.deepEqual(asked, [COAST_SHOTS.length]);
     draw();
-    assert.deepEqual(asked, [COAST_SHOTS.length], "asked once, not at every draw");
+    assert.deepEqual(asked, [COAST_SHOTS.length], "told once, not at every draw");
     height.setActive(false);
     assert.deepEqual(tree, []);
+    assert.equal(asked.at(-1), 0, "and told as they leave");
   } finally {
     terrain.dispose();
     if (oldFrame) globalThis.requestAnimationFrame = oldFrame;

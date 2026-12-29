@@ -24,7 +24,7 @@ import {
   TEXT_NEAR,
 } from "./film-light.js";
 import { SKY_CODE, SKY_MARK, SKY_SHARE_GLSL } from "./depth-layers.js";
-import { MOON_LOOK, SOLAR_AUREOLE_GLSL, SOLAR_LOOK } from "./solar-body.js";
+import { SOLAR_AUREOLE_GLSL, SOLAR_LOOK } from "./solar-body.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -44,12 +44,11 @@ void main() {
 
 // The motion-picture film look (the owner's ask of 2026-10-14, "lean in slightly further to
 // go for a motion picture film look"), in film only; each part switches off with its `on`.
-// - `halation`: the warm glow film stock bleeds about bright lights (the star, the
-//   lantern's flame): the bloom's own light (its composite, already drawn on high; no pass
+// - `halation`: the warm glow film stock bleeds about bright lights (the star):
+//   the bloom's own light (its composite, already drawn on high; no pass
 //   of its own) laid over the frame again in `color` times `strength`, only as far as that
 //   light is warm: its red's lead over its blue, as a share of its red, eases in across
-//   `warm`, so cool moon glints and moonlit bark keep their colour (the review of
-//   2026-10-14). It rolls off as a second exposure does (its light over one more than its
+//   `warm`, so cool glints keep their colour. It rolls off as a second exposure does (its light over one more than its
 //   brightest channel, then screened), so it warms what lies under it and never burns it
 //   out. None where bloom is off (balanced).
 // - `print`: a print film's toe, the blacks lifted `lift` toward `tint` (cool, milky)
@@ -347,10 +346,7 @@ export const DISSOLVE_BRUSH = Object.freeze({
 // turns as one when the outgoing frame's nearest layer over its disc turns, whole by `arrive` of
 // that turn, so it lights the frame it enters and never hangs there as a flat grey disc. Only the disc does
 // (`disc` [whole within, none by]): its glow comes with the sky about it, or it would
-// stand on the old sky as a ring. The moon has no glow, so of its round (`moon` [whole within, none
-// by], in its own radii) only the lit face turns so, told from its blue sky by red less blue
-// (`face` [sky, moon]), or a patch of its own sky would stand about it on the other frame; going,
-// it fades straight into the frame that comes. `on`: 0 keeps the hard mask.
+// stand on the old sky as a ring. `on`: 0 keeps the hard mask.
 export const DISSOLVE_SOFT = Object.freeze({
   on: 1,
   radius: 0.03,
@@ -360,8 +356,6 @@ export const DISSOLVE_SOFT = Object.freeze({
   ring: 3.3,
   arrive: 0.6,
   disc: Object.freeze([1.1, 2.2]),
-  moon: Object.freeze([1, 1.06]),
-  face: Object.freeze([-0.17, -0.07]),
   leave: Object.freeze([0.2, 0.9]),
 });
 
@@ -402,42 +396,21 @@ const textShade = (shade, into = new Vector4()) => {
 // The lens (the owner's pick of the Eye breakdown, 2026-10-09), all of it in the
 // final pass, in film only; each part switches off with its `on`.
 export const LENS_FX = Object.freeze({
-  // Heat shimmer: the frame's UV drifts on flowing noise in a plume above the
-  // lantern's flame in the shots that look at it (`flameShots`; `plume` world
-  // units tall, `width` wide at the flame). `amount` is the drift (world units),
-  // `scale` the noise's frequency (per unit), `rise` its upward flow a second and
-  // `boil` its churn; `octaves` per tier. (The star has none: a clipped disc shows none.)
-  heat: Object.freeze({
-    on: 1,
-    flame: Object.freeze({
-      amount: 0.012,
-      plume: 1.9,
-      width: 0.16,
-      scale: 7,
-      rise: 0.9,
-      boil: 0.8,
-    }),
-    flameShots: Object.freeze(["Lantern study", "Root and lantern"]),
-    octaves: Object.freeze({ high: 2, balanced: 1 }),
-  }),
   // Chromatic aberration: red read outward and blue inward, growing with the
   // square of the distance from the frame's centre to `edge` CSS px apart at a
   // 1600x900 frame's corners (scaled with the frame's diagonal), and `star` px
   // apart across the star's edge: a film lens (the owner's ask of
-  // 2026-10-13, "more lens artifacts"), stronger about the sun. The moon has none: a thin
-  // coloured line round so crisp an edge reads as a fault, not as a lens (2026-12-27).
+  // 2026-10-13, "more lens artifacts"), stronger about the sun.
   aberration: Object.freeze({ on: 1, edge: 1.2, star: 1 }),
   // The sun through the lens (the owner's pick of 2026-10-25, "As a camera sees it", "just a tight
   // ball of brightness", no rays), only while a shot's own sun is in frame: the aureole's far part,
   // past where the sun draws it (solar-body.js SOLAR_LOOK, from its `near` on). Its light adds as
-  // light does to film, never past white. The moon causes none: too dim beside the evening sky for
-  // the lens to scatter (2026-12-27; the ghosts The watch showed under its sun went with that sun,
-  // and over bark, stone and dark water they read as stains, the ruling of 2026-12-24).
+  // light does to film, never past white.
   flare: Object.freeze({ on: 1 }),
   // None of it reaches the text: it eases out over `text[0]` of the screen's
   // smaller side about the name and intro, and `text[1]` about Contact.
   text: Object.freeze([0.1, 0.05]),
-  // Nor do the heat and the fringes reach The watch's upper-left sky on
+  // Nor do the fringes reach The watch's upper-left sky on
   // desktop landscape frames: the frame's share [x0, y0, x1, y1] from its top-left corner, kept
   // whole, with the lens easing in over `keepSoft` frame heights beyond it. The flare's light
   // crosses them (the owner's call of 2026-10-25, "Ghosts on desktops too"). Looking up toward
@@ -451,11 +424,9 @@ export const LENS_FX = Object.freeze({
   keepStar: 3,
 });
 
-// How far the final pass reads from a pixel's own place, at most (hiddenShare()): the heat's drift
-// in the flame's world units (two octaves of lensFlow()), the fringe as a share of the frame's
+// How far the final pass reads from a pixel's own place, at most (hiddenShare()): the fringe as a share of the frame's
 // diagonal, and the last CSS px: the star's fringe, the edge taps and their filtering.
 const LENS_REACH = Object.freeze({
-  heat: 1.5 * LENS_FX.heat.flame.amount,
   fringe: (0.5 * LENS_FX.aberration.edge) / 1835.76,
   taps: 4,
 });
@@ -467,38 +438,18 @@ const lensNumber = (value) => (Number.isInteger(value) ? value.toFixed(1) : Stri
 // A page with a side under this many CSS pixels has its edges resolved in the lens (phoneEdge()).
 const SMALL_PAGE = 510;
 const lensVec3 = (values) => `vec3(${values.map(lensNumber).join(", ")})`;
-// The fringes come in over this span about the moon, in the star's radii.
-const LENS_MOON = [0.1, 1.5].map((past) => Number((MOON_LOOK.size + past).toFixed(3)));
-const LENS_FLAME = LENS_FX.heat.flame,
-  LENS_FLARE = LENS_FX.flare;
+const LENS_FLARE = LENS_FX.flare;
 const LENS_GLSL = `
 uniform vec4 uStar;
 uniform vec4 uStarPrev;
-uniform vec4 uFlame;
-uniform vec4 uFlamePrev;
 uniform vec4 uKeep;
 uniform vec4 uKeepPrev;
-uniform vec4 uLens;
-uniform vec2 uStarSun;
-uniform float uLensTime;
+uniform vec2 uLens;
 uniform vec4 slateText;
 uniform float uTextNear;
 uniform vec4 slateAbout;
 uniform float slateAspect;
 
-float lensHash(vec3 p) {
-  p = fract(p * .1031);
-  p += dot(p, p.yzx + 33.33);
-  return fract((p.x + p.y) * p.z);
-}
-float lensNoise(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(lensHash(i), lensHash(i + vec3(1.0, 0.0, 0.0)), f.x),
-                 mix(lensHash(i + vec3(0.0, 1.0, 0.0)), lensHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-             mix(mix(lensHash(i + vec3(0.0, 0.0, 1.0)), lensHash(i + vec3(1.0, 0.0, 1.0)), f.x),
-                 mix(lensHash(i + vec3(0.0, 1.0, 1.0)), lensHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
-}
 // The frame in frame heights: (its aspect, 1).
 vec2 lensAspect() {
   return vec2(uCssTexel.y / uCssTexel.x, 1.0);
@@ -513,28 +464,9 @@ float lensKeep(vec4 r, vec2 v, float grow) {
   float d = length(max(max(r.xy - v, v - r.zw), 0.0) * lensAspect());
   return 1.0 - smoothstep(grow, grow + ${lensNumber(LENS_FX.keepSoft)}, d);
 }
-// Two drifts of flowing noise, about -1..1; a second octave on high.
-vec2 lensFlow(vec3 q) {
-  vec2 o = vec2(lensNoise(q), lensNoise(q + vec3(17.3, 9.1, 3.7))) - 0.5;
-  if (uLens.w > 1.5)
-    o += 0.5 * (vec2(lensNoise(q * 2.3 + 5.1), lensNoise(q * 2.3 + vec3(1.7, 31.4, 8.2))) - 0.5);
-  return o * 2.0;
-}
-// The heat's drift at v in UV: a plume above the flame flowing up.
-vec2 lensHeat(vec2 v, vec4 flame) {
-  vec2 aspect = lensAspect(), o = vec2(0.0);
-  if (flame.w > 0.0) {
-    vec2 d = (v - flame.xy) * aspect / flame.z;
-    float width = ${lensNumber(LENS_FLAME.width)} + 0.22 * max(d.y, 0.0);
-    float m = flame.w * exp(-d.x * d.x / (width * width)) * smoothstep(-0.12, 0.2, d.y) * (1.0 - smoothstep(${lensNumber(LENS_FLAME.plume * 0.45)}, ${lensNumber(LENS_FLAME.plume)}, d.y));
-    if (m > 0.001)
-      o += m * ${lensNumber(LENS_FLAME.amount)} * flame.z * lensFlow(vec3(d.x * ${lensNumber(LENS_FLAME.scale)}, (d.y - uLensTime * ${lensNumber(LENS_FLAME.rise)}) * ${lensNumber(LENS_FLAME.scale)}, uLensTime * ${lensNumber(LENS_FLAME.boil)}));
-  }
-  return o / aspect;
-}
 // The aberration's shift at v in UV (red reads it outward, blue inward): half
 // the fringe, from the frame's centre and across the star's edge.
-vec2 lensFringe(vec2 v, vec4 star, float sun) {
+vec2 lensFringe(vec2 v, vec4 star) {
   vec2 aspect = lensAspect(), c = (v - 0.5) * aspect;
   float corner = 0.25 * (aspect.x * aspect.x + 1.0);
   float frame = length(1.0 / uCssTexel) / 1835.76;
@@ -542,27 +474,23 @@ vec2 lensFringe(vec2 v, vec4 star, float sun) {
   if (star.w > 0.0) {
     vec2 d = (v - star.xy) * aspect / star.z;
     float r = length(d);
-    px += d / max(r, 1e-4) * (${lensNumber(LENS_FX.aberration.star * 0.5)} * star.w * sun * smoothstep(0.95, 1.25, r) * (1.0 - smoothstep(1.7, 2.6, r)));
-    px *= mix(smoothstep(${LENS_MOON.map(lensNumber).join(", ")}, r), 1.0, sun);
+    px += d / max(r, 1e-4) * (${lensNumber(LENS_FX.aberration.star * 0.5)} * star.w * smoothstep(0.95, 1.25, r) * (1.0 - smoothstep(1.7, 2.6, r)));
   }
   return px * uCssTexel;
 }
-// The scene through the lens at uv (screen position v): the heat's drift, the
-// shot's focus, then the aberration's fringes, all eased off behind the text
+// The scene through the lens at uv (screen position v): the shot's focus, then the aberration's fringes, all eased off behind the text
 // and the kept banks.
-vec4 lensView(sampler2D map, vec2 uv, vec2 v, float blur, float nearCap, vec3 ground, vec4 star, float sun, vec4 flame, vec4 keep, float guard) {
+vec4 lensView(sampler2D map, vec2 uv, vec2 v, float blur, float nearCap, vec3 ground, vec4 star, vec4 keep, float guard) {
   // No early return: the focus's taps stay in uniform control flow.
   float open = (1.0 - guard) * (1.0 - lensKeep(keep, v, 0.0));
-  vec2 q = uv;
-  if (uLens.x > 0.0 && open > 0.0) q += lensHeat(v, flame) * (uLens.x * open);
-  vec4 texel = lensBlur(map, q, blur, nearCap, ground);
-  if (uLens.y > 0.0) {
-    vec2 s = lensFringe(v, star, sun) * (uLens.y * open);
-    vec4 centre = blur > 0.0 ? lensSample(map, q) : texel;
+  vec4 texel = lensBlur(map, uv, blur, nearCap, ground);
+  if (uLens.x > 0.0) {
+    vec2 s = lensFringe(v, star) * (uLens.x * open);
+    vec4 centre = blur > 0.0 ? lensSample(map, uv) : texel;
     // Blurred sky and ranges keep their focus: only sharp layers fringe there.
     float sharp = blur > 0.0 ? step(0.5, centre.a) : 1.0;
-    texel.r += (lensSample(map, q + s).r - centre.r) * sharp;
-    texel.b += (lensSample(map, q - s).b - centre.b) * sharp;
+    texel.r += (lensSample(map, uv + s).r - centre.r) * sharp;
+    texel.b += (lensSample(map, uv - s).b - centre.b) * sharp;
   }
   return texel;
 }
@@ -625,20 +553,14 @@ const VIGNETTE_GRAIN_SHADER = {
     uGrainTime: { value: 0 },
     // The gate weave (FILM_LOOK.weave): the frame's offset in UV.
     // The lens (LENS_FX): its sources on screen, as (x, y) in UV, a size in frame
-    // heights (the star's radius; a world unit at the flame) and whether it is on,
+    // heights (the star's radius) and whether it is on,
     // and the kept rect, for the live frame and the kept one.
     uStar: { value: new Vector4(0, 0, 0, 0) },
     uStarPrev: { value: new Vector4(0, 0, 0, 0) },
-    // Whether each frame's star is a sun, which flares and fringes in the lens, where the moon
-    // does neither: live, kept.
-    uStarSun: { value: new Vector2(0, 0) },
-    uFlame: { value: new Vector4(0, 0, 0, 0) },
-    uFlamePrev: { value: new Vector4(0, 0, 0, 0) },
     uKeep: { value: new Vector4(2, 2, -1, -1) },
     uKeepPrev: { value: new Vector4(2, 2, -1, -1) },
-    // Heat, aberration and flare on (1) or off, and the heat's octaves.
-    uLens: { value: new Vector4(0, 0, 0, 1) },
-    uLensTime: { value: 0 },
+    // Aberration and flare on (1) or off.
+    uLens: { value: new Vector2(0, 0) },
     // The text boxes the lens keeps off (index.js lends the ground's).
     slateText: { value: { x: 2, y: 2, z: -1, w: -1 } },
     uTextNear: TEXT_NEAR,
@@ -827,10 +749,6 @@ float starTurn(sampler2D other, vec2 c, float r, vec2 aspect) {
   float start = 3.0 * uStagger.x * clamp(code, 0.0, 1.0);
   return smoothstep(start, start + uStagger.y, uProgress);
 }
-// How much of a frame's colour c, r of the light's radii from the moon, is its lit face (DISSOLVE_SOFT.moon).
-float moonFace(vec3 c, float r) {
-  return (1.0 - smoothstep(${DISSOLVE_SOFT.moon.map((edge) => lensNumber(Number((edge * MOON_LOOK.size).toFixed(3)))).join(", ")}, r)) * smoothstep(${DISSOLVE_SOFT.face.map(lensNumber).join(", ")}, c.r - c.b);
-}
 // The outgoing frame's own sky about its star (centre c, radius r, in its UV), for the
 // place at uv: eight taps on a ring (DISSOLVE_SOFT.ring radii out), each weighted by how near it lies
 // to the place's own ray from the centre (evenly at the centre), and only those that read
@@ -857,10 +775,10 @@ vec3 starSky(vec2 uv, vec2 c, float r, vec2 aspect, vec3 own) {
   }
 void main() {
   float guard = uLayered > 0.5 ? max(lensBehind(slateText, vUv, ${lensNumber(LENS_FX.text[0])}), lensBehind(slateAbout, vUv, ${lensNumber(LENS_FX.text[1])})) : 0.0;
-  vec4 texel = uLayered > 0.5 ? lensView(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uStarSun.x, uFlame, uKeep, guard) : lensSample(tDiffuse, vUv);
+  vec4 texel = uLayered > 0.5 ? lensView(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uKeep, guard) : lensSample(tDiffuse, vUv);
   // The kept frame pushes in about its origin: here it shows its own pixel prevUv,
-  // so its lens (heat, fringes and kept rect) is placed in its own UV and
-  // stays on its own star and flame.
+  // so its lens (fringes and kept rect) is placed in its own UV and
+  // stays on its own star.
   vec2 prevUv = uPrevOrigin + (vUv - uPrevOrigin) * uPrevScale;
   float protection = uTextProtection, w = 1.0, turnPrev = 1.0, turnNow = 1.0;
   if (uProgress < 1.0) {
@@ -885,7 +803,7 @@ void main() {
       }
     }
     w = smoothstep(start, start + span, uProgress);
-    vec4 prevTexel = uLayered > 0.5 ? lensView(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uStarSun.y, uFlamePrev, uKeepPrev, guard) : lensSample(tPrev, prevUv);${
+    vec4 prevTexel = uLayered > 0.5 ? lensView(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uKeepPrev, guard) : lensSample(tPrev, prevUv);${
       DISSOLVE_SOFT.on
         ? /* glsl */ `
     // The incoming subject washes in on one long weight, its gaps with it (DISSOLVE_SOFT.wash).
@@ -902,18 +820,17 @@ void main() {
       vec2 aspect = lensAspect();
       if (uStarPrev.w > 0.0) {
         float away = length((prevUv - uStarPrev.xy) * aspect) / uStarPrev.z;
-        float foot = mix(moonFace(prevTexel.rgb, away), 1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.foot[0])}, ${lensNumber(DISSOLVE_SOFT.foot[1])}, away), uStarSun.y) * (1.0 - smoothstep(0.25, 0.3, lensSample(tPrev, prevUv).a));
+        float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.foot[0])}, ${lensNumber(DISSOLVE_SOFT.foot[1])}, away)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tPrev, prevUv).a));
         turnPrev = smoothstep(${lensNumber(DISSOLVE_SOFT.leave[0])}, ${lensNumber(DISSOLVE_SOFT.leave[1])}, uProgress);
         if (foot > 0.0) {
-          prevTexel.rgb = mix(prevTexel.rgb, starSky(prevUv, uStarPrev.xy, uStarPrev.z, aspect, prevTexel.rgb), foot * turnPrev * uStarSun.y);
+          prevTexel.rgb = mix(prevTexel.rgb, starSky(prevUv, uStarPrev.xy, uStarPrev.z, aspect, prevTexel.rgb), foot * turnPrev);
           w = mix(w, min(w, turnPrev), foot);
         }
       }
       if (uStar.w > 0.0) {
-        float disc = uStar.z * mix(${lensNumber(MOON_LOOK.size)}, 1.0, uStarSun.x);
         float away = length((vUv - uStar.xy) * aspect) / uStar.z;
-        float foot = mix(moonFace(texel.rgb, away), 1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.disc[0])}, ${lensNumber(DISSOLVE_SOFT.disc[1])}, away), uStarSun.x) * (1.0 - smoothstep(0.25, 0.3, lensSample(tDiffuse, vUv).a));
-        turnNow = smoothstep(0.0, ${lensNumber(DISSOLVE_SOFT.arrive)}, starTurn(tPrev, uPrevOrigin + (uStar.xy - uPrevOrigin) * uPrevScale, disc * uPrevScale, aspect));
+        float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.disc[0])}, ${lensNumber(DISSOLVE_SOFT.disc[1])}, away)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tDiffuse, vUv).a));
+        turnNow = smoothstep(0.0, ${lensNumber(DISSOLVE_SOFT.arrive)}, starTurn(tPrev, uPrevOrigin + (uStar.xy - uPrevOrigin) * uPrevScale, uStar.z * uPrevScale, aspect));
         w = mix(w, turnNow, foot);
       }
     }`
@@ -926,9 +843,9 @@ void main() {
     LENS_FLARE.on
       ? `
   // The star through the lens, going with each frame's own star's turn (starTurn), off the text.
-  if (uLayered > 0.5 && uLens.z > 0.0) {
-    vec3 flare = lensFlare(vUv, uStar) * uStarSun.x;
-    if (uProgress < 1.0) flare = lensFlare(prevUv, uStarPrev) * uStarSun.y * (1.0 - turnPrev) + flare * turnNow;
+  if (uLayered > 0.5 && uLens.y > 0.0) {
+    vec3 flare = lensFlare(vUv, uStar);
+    if (uProgress < 1.0) flare = lensFlare(prevUv, uStarPrev) * (1.0 - turnPrev) + flare * turnNow;
     color = 1.0 - (1.0 - color) * exp(-flare * (1.0 - guard));
   }`
       : ""
@@ -1136,9 +1053,8 @@ const BLOOM_LIT =
 // Only lights glow. The sky and its star give the bloom their light as shown. The
 // mountains and the ground's layer (soil, sea, cliffs, falls) give it none, however hard the
 // sun strikes them: what they send back is a surface's light, and film rolls it off. The
-// subject's layer holds the lantern beside the bark, so it gives what passes the threshold, no
-// pixel more than `subject` times it: the lamp keeps a soft glow about it, and a hot texel
-// never spreads as a blob.
+// subject's layer gives what passes the threshold, no pixel more than `subject` times it, so a
+// hot texel never spreads as a blob.
 export const BLOOM_LIGHTS = Object.freeze({ threshold: 0.9, subject: 3 });
 
 function createBloomPass(renderer, size) {
@@ -1247,31 +1163,28 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     protectionFrom = 0,
     protectionTarget = 0,
     cssWidth = 0,
-    cssHeight = 0,
-    starPlaced = false;
+    cssHeight = 0;
 
   // The widescreen bars hide a quarter to a third of a desktop frame, so no pass draws there: the
   // composer's targets take a scissor between the bars for the frame, wider by what the final
-  // pass reads past a pixel's own place (the focus's disc, the heat's drift, the fringes, a
+  // pass reads past a pixel's own place (the focus's disc, the fringes, a
   // dissolve's softened mask), and the final pass draws the picture alone over cleared bars. The
   // kept frame is drawn whole: a dissolve looks up the incoming star in it wherever that stands.
   // Bloom carries a light behind a bar into the picture, so where it draws, the rows reach past
-  // the star's glow there, and the frame is whole where no shot places the star (the walk) and
-  // under a flash of lightning.
+  // the star's glow there, and the frame is whole under a flash of lightning.
   function hiddenShare() {
     const bars = finalUniforms.uBars.value;
     if (!(bars > 0) || !vignetteGrainPass.enabled || phase === ARMED || !(cssHeight > 0)) return 0;
-    const { uBlur, uBlurNear, uFlame, uLens, uStar } = finalUniforms,
-      heat = uLens.value.x * uFlame.value.w * uFlame.value.z * LENS_REACH.heat,
-      fringe = uLens.value.y * LENS_REACH.fringe * Math.hypot(cssWidth, cssHeight),
+    const { uBlur, uBlurNear, uLens, uStar } = finalUniforms,
+      fringe = uLens.value.x * LENS_REACH.fringe * Math.hypot(cssWidth, cssHeight),
       disc = uBlur.value * Math.max(1, uBlurNear.value),
       mask = phase === BLENDING ? DISSOLVE_SOFT.radius : 0;
-    let share = bars - mask - heat - (disc + fringe + LENS_REACH.taps) / cssHeight;
+    let share = bars - mask - (disc + fringe + LENS_REACH.taps) / cssHeight;
     if (gradingPass.uniforms.uEdges.value) share -= CLEAN_EDGES.reach / renderPass.height;
     if (bloomPass?.enabled) {
       const star = uStar.value,
         glow = (star.z * SOLAR_LOOK.plane) / 2;
-      if (!starPlaced || FLASH_UNIFORMS.babelFlashLight.value.w > 0) return 0;
+      if (FLASH_UNIFORMS.babelFlashLight.value.w > 0) return 0;
       if (star.w > 0 && star.y > -glow && star.y < 1 + glow)
         share = Math.min(share, star.y - glow, 1 - star.y - glow);
     }
@@ -1310,10 +1223,8 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
         elements ? toUv(elements[9]) : 0.5,
       );
       finalUniforms.uCodeTexel.value.set(1 / width, 1 / height);
-      // The kept frame keeps its lens: the outgoing star, flame and kept rect.
+      // The kept frame keeps its lens: the outgoing star and kept rect.
       finalUniforms.uStarPrev.value.copy(finalUniforms.uStar.value);
-      finalUniforms.uStarSun.value.y = finalUniforms.uStarSun.value.x;
-      finalUniforms.uFlamePrev.value.copy(finalUniforms.uFlame.value);
       finalUniforms.uKeepPrev.value.copy(finalUniforms.uKeep.value);
       protectionFrom = finalUniforms.uTextProtection.value;
       phase = CAPTURED;
@@ -1427,10 +1338,8 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     // The colour fringe only on the high tier: phones and laptops keep grain and the
     // vignette alone (the owner's pick of 2026-10-28, "Grain only"), its two taps saved.
     finalUniforms.uLens.value.set(
-      film && LENS_FX.heat.on ? 1 : 0,
       film && LENS_FX.aberration.on && profile.tier === "high" ? 1 : 0,
       film && LENS_FX.flare.on ? 1 : 0,
-      LENS_FX.heat.octaves[profile.tier] ?? LENS_FX.heat.octaves.high,
     );
   }
 
@@ -1674,8 +1583,6 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
         reach = film && FILM_LOOK.weave.on ? FILM_LOOK.weave.amount : 0;
       weave[0] = (Math.sin(frame * 2.1) * 0.6 + Math.sin(frame * 5.3 + 1.7) * 0.4) * reach;
       weave[1] = (Math.sin(frame * 1.7 + 0.5) * 0.6 + Math.sin(frame * 4.1 + 2.3) * 0.4) * reach;
-      // The heat flows on the same clock, smoothly, wrapping each hour.
-      finalUniforms.uLensTime.value = seconds % 3600;
     },
     // The gate weave this frame in CSS px, [right, up]: [0, 0] out of film. The scene
     // offsets its camera's projection by it, so the whole frame and its lens move a fraction
@@ -1684,19 +1591,11 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     weaveOffset() {
       return weave;
     },
-    // The lens's sources this frame (lensSource()): the star and the flame as
+    // The lens's sources this frame (lensSource()): the shot's own sun as
     // [x, y, size, on], or null for none, and the rect it keeps whole as the
-    // frame's [x0, y0, x1, y1] from its top-left corner (LENS_FX.keep), or null; and whether
-    // the star is a sun.
-    setLensSources({ star = null, flame = null, keep = null, sun = false } = {}) {
-      finalUniforms.uStarSun.value.x = sun ? 1 : 0;
-      const source = (uniform, value) =>
-        value
-          ? uniform.value.set(value[0], value[1], value[2], value[3])
-          : uniform.value.set(0, 0, 0, 0);
-      starPlaced = Boolean(star);
-      source(finalUniforms.uStar, star);
-      source(finalUniforms.uFlame, flame);
+    // frame's [x0, y0, x1, y1] from its top-left corner (LENS_FX.keep), or null.
+    setLensSources({ star = null, keep = null } = {}) {
+      finalUniforms.uStar.value.set(...(star ?? [0, 0, 0, 0]));
       if (keep) finalUniforms.uKeep.value.set(keep[0], 1 - keep[3], keep[2], 1 - keep[1]);
       else finalUniforms.uKeep.value.set(2, 2, -1, -1);
     },

@@ -925,10 +925,11 @@ ${NOISE_GLSL}`,
     // How often its files failed so far.
     failures = 0,
     active = false,
-    disposed = false;
+    disposed = false,
+    filmComes = filmWanted("water", lib, rendering);
   const fetchWater = () => {
     // Data saver may have come on, or the line proved slow, while the opening ran.
-    if (!filmWanted("water", lib, rendering)) return;
+    if (!(filmComes = filmWanted("water", lib, rendering))) return;
     const asking = ++asked;
     void import("./film-water.js")
       .then(({ createFilmWater }) => {
@@ -951,10 +952,11 @@ ${NOISE_GLSL}`,
         filmed.setActive(active);
       })
       .catch((error) => {
+        filmComes = false;
         globalThis.BabelSite?.sceneDebug && console.warn("film water", error);
       });
   };
-  const callOff = filmWanted("water", lib, rendering)
+  const callOff = filmComes
     ? lib.filmSwitch.afterOpening(
         fetchWater,
         () =>
@@ -999,6 +1001,10 @@ ${NOISE_GLSL}`,
     },
     get film() {
       return filmed?.status ?? null;
+    },
+    // Whether the film's own may still come: the tour's first cut to the coast waits for it a while.
+    get filmDue() {
+      return filmComes && !["landed", "failed"].includes(filmed?.status);
     },
     setActive(next) {
       active = Boolean(next);
@@ -1978,10 +1984,11 @@ vSlateClip=gl_Position;
   // not be drawn for another twenty seconds), and stand in the coast's shots (film-rock.js).
   let film = null,
     filmActive = false,
-    disposed = false;
+    disposed = false,
+    filmComes = Boolean(filmed);
   const fetchFilm = () => {
     // Data saver may have come on, or the line proved slow, while the opening ran.
-    if (!filmWanted("rock", lib, rendering)) return;
+    if (!(filmComes = filmWanted("rock", lib, rendering))) return;
     void import("./film-rock.js")
       .then(({ createFilmRock }) => {
         if (disposed) return;
@@ -2028,7 +2035,9 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
         });
         film.setActive(filmActive);
       })
-      .catch(() => {});
+      .catch(() => {
+        filmComes = false;
+      });
   };
   const callOff = filmed
     ? lib.filmSwitch.afterOpening(
@@ -2054,6 +2063,9 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
     },
     get film() {
       return film?.status ?? null;
+    },
+    get filmDue() {
+      return filmComes && !["landed", "failed"].includes(film?.status);
     },
     take(state) {
       rock.take(state);
@@ -2081,9 +2093,9 @@ export function slateShoreEdits() {
   return [["fragmentShader", "|#define STANDARD", `${coastGlsl()}\n`]];
 }
 
-// The fault's own shots (the owner's picks of 2026-10-17, A, B and D of the
-// ocean sheet): they join the tree's list, and with it the tour (camera-tour.js
-// TOUR_ORDER), when the sea lands, and leave with it (terrain-build.js). Each
+// The coast's three views (the owner's picks of 2026-10-17, A, B and D of the
+// ocean sheet): they join the tour (camera-tour.js TOUR_ORDER) when the stone and
+// the water stand, and leave with them (terrain-build.js). Each
 // looks at its aim (x, y, z in the estate's frame: the plain stands at 1.25,
 // the sea at SEA.level) from `reach` units out on bearing `azimuth` (degrees,
 // from the aim, as a directed shot's), `rise` high: its framing is its own,
@@ -2091,8 +2103,7 @@ export function slateShoreEdits() {
 // (x, z), at the cliffs' edge: its square (48 either side, along the moon)
 // holds the land at the camera's feet and the cliffs and stacks in view, so
 // the rock's shadows fall there (seaShadow()). The rest is a directed shot's
-// (directed-shots.js): a slow move each, the tree shots' moonlit mood and a
-// light mist.
+// (directed-shots.js): a slow move each, the evening's mood and a light mist.
 const COAST_LOOK = Object.freeze({
   region: Object.freeze([0.5, 1]),
   arc: 0,
@@ -2100,9 +2111,9 @@ const COAST_LOOK = Object.freeze({
   // Landscape phones hold it still, as every shot: no room about the name for a move.
   landscape: Object.freeze({ move: null }),
   // Lit as the owner's Artistic set (2026-10-27, v3), toward Graphics.
-  // The coast's flat clifftops take the high moon full on: a little less key and exposure
-  // than the tree's shots, so the stone stays dark and wet, never pale as snow.
-  light: Object.freeze({ key: 2, fill: 0.3, lantern: 1.2, coastStudy: 1 }),
+  // The coast's flat clifftops take the light full on: a little less key and exposure than the
+  // plain once had, so the stone stays dark and wet, never pale as snow.
+  light: Object.freeze({ key: 2, fill: 0.3, coastStudy: 1 }),
   look: Object.freeze({
     tone: Object.freeze([1.15, 1.75, 0.3]),
     ambient: 0.35,
@@ -2149,7 +2160,6 @@ export const COAST_SHOTS = Object.freeze([
   Object.freeze({
     ...COAST_LOOK,
     name: "The broken coast",
-    after: "Portrait",
     ...BROKEN_COAST_VIEW,
     // Its own sun (the owner's pick of 2026-10-27): low over the sea past the stacks, its
     // path on the water; the key comes from it and the clouds are lit from there
@@ -2167,8 +2177,7 @@ export const COAST_SHOTS = Object.freeze([
       plate: "broken-coast",
     }),
     // On upright phones a wider bearing holds the offshore pillar and tilted
-    // slab apart across open water, from beyond the tree (farther back it
-    // stands in the frame); the lens is as narrow as both allow, 76 degrees
+    // slab apart across open water; the lens is as narrow as both allow, 76 degrees
     // (82 before: too wide). Wider canvases keep the wide view.
     portrait: Object.freeze({
       aim: Object.freeze([120.3, -8.75, 115]),
@@ -2216,7 +2225,7 @@ export const COAST_SHOTS = Object.freeze([
     look: Object.freeze({ ...COAST_LOOK.look, tone: Object.freeze([1.8, 1.75, 0.3]) }),
   }),
   // Down the fault's broken V from above, its stacks in their surf across the
-  // top, craning down toward them; the tree stands behind the lens.
+  // top, craning down toward them.
   Object.freeze({
     ...COAST_LOOK,
     name: "Over the fault",
@@ -2233,7 +2242,6 @@ export const COAST_SHOTS = Object.freeze([
     // With the film's water on, the drift brings that sunlit stone, not froth, behind the intro line: its
     // brightest is held lower there, with the text at 5.5:1 or more (postprocess.js TEXT_KNEE).
     shade: Object.freeze({ waterCap: 0.18 }),
-    after: "Root and lantern",
     // The moon through a break in the cloud lights the fault and the falls; the
     // cloud's shadow lies on the clifftop beyond, under the name (mud-ground.js
     // SLATE_LOOK: its moonlit crests held the name near 5:1 in full moonlight).
@@ -2288,7 +2296,6 @@ export { FALLS_VIEW };
 export const FALLS_SHOT = Object.freeze({
   ...COAST_LOOK,
   name: "The falls",
-  after: "Lantern study",
   sun: COAST_SUN,
   light: Object.freeze({ ...COAST_LOOK.light, key: 2.4 }),
   look: FALLS_LOOK,

@@ -24,7 +24,6 @@ import path from "node:path";
 
 import { fileURLToPath } from "node:url";
 
-import { ARCHITECTURE_ASSET_BUDGETS } from "../src/scene/architecture-assets.js";
 import { sameValues } from "./support/same.mjs";
 
 const execFileP = promisify(execFile);
@@ -41,16 +40,12 @@ const distDir = path.join(bundleScratch, "dist");
 
 const scriptsDir = path.join(distDir, "scripts");
 
-// Every model the live scene loads, and the ground's files each tier requests.
-const ROLES = ["tree", "lantern", "lichen-rock", "weathered-stone"];
-
 // The wet plain's pictures and files each tier requests.
 const plainFiles = (tier) => [
-  ...["broad", "near", "tile", "light-broad", "light-near", "mirror"].map(
+  ...["broad", "near", "tile", "light-broad", "light-near"].map(
     (map) => `plain-${map}${tier === "high" ? "" : "-balanced"}.webp`,
   ),
   "plain-lift.bin",
-  `plain-props${tier === "high" ? "" : "-balanced"}.bin`,
 ];
 
 after(async () => {
@@ -175,20 +170,15 @@ test("scene bundle stays under the deferred-payload budget", async () => {
   );
 });
 
-test("model and task preparation, optional effects, the lite ground's noise, October's lightning, the walk, the film level's tree and ?stats' read-out are the only lazy chunks, and Three.js ships once", async () => {
+test("task preparation, the sky's plates, the coast, the lite ground's noise, October's lightning and ?stats' read-out are the only lazy chunks, and Three.js ships once", async () => {
   const { entry, loaded, lazy } = await sceneScripts();
   assert.deepEqual(lazy.map((name) => name.replace(/\.[a-f0-9]{8}\.js$/, "")).sort(), [
-    "scene.architecture-prepare",
     "scene.cloud-plate",
-    "scene.film-tree",
-    "scene.lantern-flame",
     "scene.lightning",
     "scene.noise-map",
     "scene.preparation-tasks",
-    "scene.rock-build",
     "scene.stats-readout",
     "scene.terrain-build",
-    "scene.walk",
   ]);
   const statics = [...loaded.values()].join("\n");
   const threeMarker = "Multiple instances of Three.js being imported";
@@ -215,94 +205,6 @@ test("preparation task scheduling stays lazy and outside the independent UI", as
   assert.deepEqual(app.match(/[\w./-]*preparation-tasks[\w.-]*/g), [`/scripts/${name}`]);
   assert.doesNotMatch(app, /postTask/);
   assert.doesNotMatch([...loaded.values()].join("\n"), /priority:"user-visible"/);
-});
-
-test("cooperative model preparation loads on demand and reuses the scene's Three.js chunk", async () => {
-  const { entry, loaded, lazy } = await sceneScripts();
-  const name = lazy.find((item) => item.startsWith("scene.architecture-prepare."));
-  assert.ok(name);
-  const preparation = await readFile(path.join(scriptsDir, name), "utf8");
-  const statics = [...loaded.values()].join("\n");
-  const app = await readFile(await findHashedScript("app"), "utf8");
-  assert.match(preparation, /Prepared architecture must have no morph targets/);
-  assert.doesNotMatch(statics, /Prepared architecture must have no morph targets/);
-  assert.doesNotMatch(app, /architecture-prepare/);
-  const imports = chunkImports(preparation);
-  assert.deepEqual(imports.dynamic, []);
-  assert.ok(imports.static.length > 0, "preparation imports its Three.js classes");
-  for (const dependency of imports.static)
-    assert.ok(loaded.has(dependency), "preparation reuses the existing Three.js instance");
-  assert.match(
-    loaded.get(entry),
-    new RegExp(`import\\(\\s*"\\./${name.replaceAll(".", "\\.")}"\\s*\\)`),
-  );
-});
-
-test("the optional lantern flame shader stays in its own lazy chunk", async () => {
-  const { loaded, lazy } = await sceneScripts();
-  const flameName = lazy.find((name) => name.startsWith("scene.lantern-flame."));
-  assert.ok(flameName);
-  const flame = await readFile(path.join(scriptsDir, flameName), "utf8");
-  const statics = [...loaded.values()].join("\n");
-  const app = await readFile(await findHashedScript("app"), "utf8");
-  assert.match(flame, /lanternFire/);
-  assert.doesNotMatch(statics, /lanternFire/);
-  assert.doesNotMatch(app, /lantern-flame/);
-  for (const dependency of chunkImports(flame).static)
-    assert.ok(loaded.has(dependency), "flame reuses the already loaded Three.js instance");
-});
-
-test("the film's rock placement is a lazy chunk that imports nothing", async () => {
-  const { entry, loaded, lazy } = await sceneScripts();
-  const rockName = lazy.find((name) => name.startsWith("scene.rock-build."));
-  const rocks = await readFile(path.join(scriptsDir, rockName), "utf8");
-  const statics = [...loaded.values()].join("\n");
-  // Its Three.js classes and first-party helpers arrive as arguments, so it
-  // neither splits the shared chunk nor pulls scene modules into it.
-  assert.deepEqual(chunkImports(rocks), { static: [], dynamic: [] });
-  assert.match(rocks, /film-rocks/);
-  assert.doesNotMatch(
-    statics,
-    /film-rocks/,
-    "rock placement leaked into the visitor scene payload",
-  );
-  assert.match(
-    loaded.get(entry),
-    new RegExp(`import\\(\\s*"\\./${rockName.replaceAll(".", "\\.")}"\\s*\\)`),
-  );
-});
-
-test("the walk is a lazy chunk under 16 kB that imports nothing, fetched only on its key", async () => {
-  const { entry, loaded, lazy } = await sceneScripts();
-  const walkName = lazy.find((name) => name.startsWith("scene.walk."));
-  assert.ok(walkName, "the walk has its own hashed lazy chunk");
-  const walk = await readFile(path.join(scriptsDir, walkName), "utf8");
-  const statics = [...loaded.values()].join("\n");
-  const app = await readFile(await findHashedScript("app"), "utf8");
-  // The camera, the ground and the page arrive as arguments (walk.js createWalk()).
-  assert.deepEqual(chunkImports(walk), { static: [], dynamic: [] });
-  assert.match(walk, /scene-walk-hidden/);
-  assert.doesNotMatch(statics, /scene-walk-hidden/, "the walk leaked into the scene payload");
-  assert.doesNotMatch(app, /scene-walk/, "the walk leaked into the UI payload");
-  assert.match(
-    loaded.get(entry),
-    new RegExp(`import\\(\\s*"\\./${walkName.replaceAll(".", "\\.")}"\\s*\\)`),
-  );
-  const kb = (await stat(path.join(scriptsDir, walkName))).size / 1024;
-  assert.ok(kb < 16, `the walk is ${kb.toFixed(1)} kB; budget is 16 kB`);
-});
-
-test("the film level's tree is a small lazy chunk that imports only Three.js", async () => {
-  const { lazy } = await sceneScripts();
-  const filmName = lazy.find((name) => name.startsWith("scene.film-tree."));
-  assert.ok(filmName, "the film tree has its own hashed lazy chunk");
-  const film = await readFile(path.join(scriptsDir, filmName), "utf8");
-  // The breeze and the tone arrive as arguments (film-tree.js createFilmTree()).
-  const { static: imports, dynamic } = chunkImports(film);
-  assert.ok(imports.length <= 1 && imports.every((name) => name.includes("scene.shared.")));
-  assert.deepEqual(dynamic, []);
-  const kb = (await stat(path.join(scriptsDir, filmName))).size / 1024;
-  assert.ok(kb < 14, `the film tree's chunk is ${kb.toFixed(1)} kB; budget is 14 kB`);
 });
 
 test("the UI names exactly the scene entry's static chunks and every opening's lazy ones for modulepreload", async () => {
@@ -371,21 +273,20 @@ test("Three.js does not leak into the UI bundle", async () => {
   assert.doesNotMatch(text, /gl_Position/, "app bundle contains Three.js GLSL");
 });
 
-// The plain's six pictures (plain-ground.js) and its shape files (plain-shape.js).
+// The plain's five pictures (plain-ground.js) and its shape files (plain-shape.js).
 const PLAIN_FILE =
-  /^plain-(?:(?:broad|near|tile|light-broad|light-near|mirror)(?:-balanced)?\.webp|(?:lift|props(?:-balanced)?)\.bin)$/;
+  /^plain-(?:(?:broad|near|tile|light-broad|light-near)(?:-balanced)?\.webp|lift\.bin)$/;
 
 test("the scene requests only the plain's pictures and the optional maps in their lazy owners, and no slate map is published", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const scene = await readSceneStatic();
-  // The UI requests two maps early: the sky plate each tier opens under and its moon.
+  // The UI requests one map early: the sky plate each tier opens under.
   const early = app.match(/images\/materials\/[\w-]+/g) ?? [];
   assert.deepEqual([...new Set(early)].sort(), [
     "images/materials/cloud-watch",
     "images/materials/cloud-watch-balanced",
-    "images/materials/moon",
   ]);
-  for (const map of ["broad", "near", "tile", "light-broad", "light-near", "mirror"])
+  for (const map of ["broad", "near", "tile", "light-broad", "light-near"])
     for (const tier of ["", "-balanced"])
       assert.match(scene, new RegExp(`images/materials/plain-${map}${tier}\\.[a-f0-9]{8}\\.webp`));
   const materials = await readdir(path.join(projectRoot, "images", "materials"));
@@ -394,7 +295,7 @@ test("the scene requests only the plain's pictures and the optional maps in thei
       (name) =>
         name.startsWith("slate-") ||
         PLAIN_FILE.test(name) ||
-        /^(?:coast-(?:detail-256|albedo-512)|moon|ranges(?:-balanced)?|cloud-[\w-]+)\.webp$/.test(
+        /^(?:coast-(?:detail-256|albedo-512)|ranges(?:-balanced)?|cloud-[\w-]+)\.webp$/.test(
           name,
         ) ||
         /^coast-rock-(?:high|balanced)(?:-(?:coast|day)(?:-hue)?)?\.(?:webp|bin)$/.test(name) ||
@@ -407,7 +308,7 @@ test("the scene requests only the plain's pictures and the optional maps in thei
   const published = await readdir(path.join(distDir, "images", "materials"));
   assert.ok(
     published.every((name) =>
-      /^(?:plain-[\w-]+|coast-detail-256|coast-albedo-512|moon|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
+      /^(?:plain-[\w-]+|coast-detail-256|coast-albedo-512|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.[a-f0-9]{8}\.(?:webp|bin)$/.test(
         name,
       ),
     ),
@@ -438,7 +339,7 @@ for (const [file, budget, owner] of [
   ["coast-water-ground.webp", 28 * 1024, "scene.terrain-build."],
   ["coast-water-lay.webp", 8 * 1024, "scene.terrain-build."],
   ["coast-water-grit.webp", 44 * 1024, "scene.terrain-build."],
-  ...["watch", "moon", "broken-coast", "close-up", "root-and-lantern"].flatMap((key) => [
+  ...["watch", "moon", "broken-coast"].flatMap((key) => [
     [`cloud-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
     [`cloud-${key}-balanced.webp`, 224 * 1024, "scene.cloud-plate."],
   ]),
@@ -470,10 +371,12 @@ test("the film's files are named only in their own part's lazy chunk", async () 
   const scripts = await readdir(scriptsDir),
     published = await readdir(path.join(distDir, "images", "film")),
     owners = [];
-  for (const part of ["rock", "water", "tree"]) {
+  for (const part of ["rock", "water", "falls"]) {
     // The terrain's chunk imports the rock's and the water's, one step past what the entry itself imports.
-    const owner = scripts.filter((name) => name.startsWith(`scene.film-${part}.`)),
-      own = published.filter((name) => (/^(?:rock|water)(?=-)/.exec(name)?.[0] ?? "tree") === part);
+    const owner = scripts.filter((name) =>
+        name.startsWith(part === "falls" ? "scene.tall-falls-stage." : `scene.film-${part}.`),
+      ),
+      own = published.filter((name) => name.startsWith(`${part}-`));
     assert.equal(owner.length, 1, part);
     owners.push(...owner);
     const text = await readFile(path.join(scriptsDir, owner[0]), "utf8");
@@ -590,32 +493,14 @@ test("the pages publish no picture, and the share card's backdrop stays unpublis
   });
 });
 
-test("the UI carries the loading line and its trees' byte sizes; the scene only reports to it", async () => {
+test("the UI carries the loading line; the scene only reports to it", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
   const scene = await readSceneStatic();
   assert.match(app, /scene-loader__value/);
   assert.match(app, /scene-loader__fill/);
   assert.match(app, /scene-star/);
   assert.match(app, /sceneLoader/);
-  for (const tier of ["high", "balanced"]) {
-    // The line counts the tree's bytes; the lantern's completion comes from preparation.
-    const tree = await stat(path.join(projectRoot, "images", "architecture", `tree-${tier}.glb`));
-    assert.ok(app.includes(`tree:${tree.size}`), `the UI names tree-${tier}'s ${tree.size} bytes`);
-    for (const role of ["tree", "lantern"]) {
-      const { size } = await stat(
-        path.join(projectRoot, "images", "architecture", `${role}-${tier}.glb`),
-      );
-      assert.ok(!scene.includes(`${role}:${size}`), `the scene carries no ${role}-${tier} size`);
-    }
-  }
-  for (const role of ROLES.filter((item) => item !== "tree")) {
-    const { size } = await stat(
-      path.join(projectRoot, "images", "architecture", `${role}-high.glb`),
-    );
-    assert.ok(!app.includes(String(size)), `the UI names no ${role} size`);
-  }
-  // The scene's model loader reports its own requests, and the scene where its star will
-  // be; the copy and the star's drawing stay in the UI.
+  // The scene reports where a light of its opening will be; the copy and its drawing stay in the UI.
   assert.match(scene, /sceneLoader/);
   assert.doesNotMatch(scene, /scene-loader__|scene-star/);
   const html = await readFile(path.join(distDir, "index.html"), "utf8");
@@ -661,42 +546,18 @@ test("the build refuses a shared scene chunk that would carry first-party module
   }
 });
 
-test("early tree and lantern model revisions change only their UI manifest entries, and rebuilds are stable", async () => {
-  const fixture = await mkdtemp(path.join(scratchRoot, "model-size-build-"));
-  const sourcePath = path.join(projectRoot, "images", "architecture", "tree-high.glb");
+test("a new sky plate for the opening changes the UI that asks for it early, and rebuilds are stable", async () => {
+  const fixture = await mkdtemp(path.join(scratchRoot, "plate-build-"));
+  const sourcePath = path.join(projectRoot, "images", "materials", "cloud-watch.webp");
   const sourceBefore = await readFile(sourcePath);
   const sha8 = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 8);
   try {
-    // Reuse the sanitized static payload; only the build script, its
-    // unrewritten HTML/CSS inputs, the source fonts and images and the two UI
-    // modules that read the model manifest are copied from source. No user data.
     await cp(distDir, fixture, { recursive: true });
     await rm(path.join(fixture, "fonts"), { recursive: true, force: true });
-    await cp(path.join(projectRoot, "fonts"), path.join(fixture, "fonts"), { recursive: true });
-    await cp(path.join(projectRoot, "images"), path.join(fixture, "images"), { recursive: true });
-    for (const file of ["build.mjs", "index.html", "404.html", "styles.css"]) {
+    for (const file of ["build.mjs", "index.html", "404.html", "styles.css"])
       await cp(path.join(projectRoot, file), path.join(fixture, file));
-    }
-    await cp(path.join(projectRoot, "public"), path.join(fixture, "public"), { recursive: true });
-    await cp(path.join(projectRoot, "tools"), path.join(fixture, "tools"), { recursive: true });
-    await mkdir(path.join(fixture, "src", "ui"), { recursive: true });
-    await mkdir(path.join(fixture, "src", "scene"), { recursive: true });
-    for (const file of [
-      "main.js",
-      "ui/scene-loader.js",
-      "scene/scene-modes.js",
-      "scene/opening-preparation.js",
-    ]) {
-      await cp(path.join(projectRoot, "src", file), path.join(fixture, "src", file));
-    }
-    await writeFile(
-      path.join(fixture, "src", "app.js"),
-      'import "./ui/scene-loader.js";\nimport "./main.js";\n',
-    );
-    await writeFile(path.join(fixture, "src", "scene-entry.js"), "void 0;");
-    await writeFile(path.join(fixture, "src", "webgl-probe-worker.js"), "void 0;");
-    await writeFile(path.join(fixture, "src", "picture-worker.js"), "void 0;");
-    await writeFile(path.join(fixture, "src", "doors-entry.js"), "void 0;");
+    for (const folder of ["fonts", "images", "public", "tools", "src"])
+      await cp(path.join(projectRoot, folder), path.join(fixture, folder), { recursive: true });
     async function buildApp() {
       await execFileP(
         process.execPath,
@@ -707,83 +568,32 @@ test("early tree and lantern model revisions change only their UI manifest entri
         /^app\.[a-f0-9]{8}\.js$/.test(name),
       );
       assert.equal(names.length, 1);
-      return {
-        name: names[0],
-        text: await readFile(path.join(fixture, "dist", "scripts", names[0]), "utf8"),
-      };
+      const text = await readFile(path.join(fixture, "dist", "scripts", names[0]), "utf8");
+      return { name: names[0], text };
     }
-    // The UI's model manifest: each tier's early tree and lantern URLs, and its tree's size.
-    const manifest = (text) => ({
-      urls: text.match(/\/images\/architecture\/[\w-]+\.[a-f0-9]{8}\.glb/g),
-      // Model payloads exceed 100 bytes; the pure selector also names tree:4.
-      sizes: text.match(/\b(?:tree|lantern):\d{3,}\b/g),
-    });
+    const url = (bytes) => `/images/materials/cloud-watch.${sha8(bytes)}.webp`;
     const before = await buildApp();
-    const was = manifest(before.text);
-    const oldUrl = `/images/architecture/tree-high.${sha8(sourceBefore)}.glb`;
-    const oldSize = `tree:${sourceBefore.length}`;
-    assert.equal(was.urls.length, 4);
-    assert.equal(was.sizes.length, 2, "the loading line counts the trees alone");
-    assert.equal(
-      was.urls.filter((url) => url === oldUrl).length,
-      1,
-      "the UI names the tree's URL once",
-    );
-    assert.equal(was.sizes.filter((size) => size === oldSize).length, 1, "and its size once");
-    const changed = Buffer.concat([sourceBefore, Buffer.from("fixture-only-model-change")]);
-    await writeFile(path.join(fixture, "images", "architecture", "tree-high.glb"), changed);
+    assert.equal(before.text.split(url(sourceBefore)).length - 1, 1, "the UI names it once");
+    const changed = Buffer.concat([sourceBefore, Buffer.from("fixture-only change")]);
+    await writeFile(path.join(fixture, "images", "materials", "cloud-watch.webp"), changed);
     const after = await buildApp();
     assert.notEqual(after.name, before.name);
-    // Minified names may shift with the hash's characters; the manifest
-    // changes in exactly the tree's URL and size.
-    const newUrl = `/images/architecture/tree-high.${sha8(changed)}.glb`;
-    assert.deepEqual(manifest(after.text), {
-      urls: was.urls.map((url) => (url === oldUrl ? newUrl : url)),
-      sizes: was.sizes.map((size) => (size === oldSize ? `tree:${changed.length}` : size)),
-    });
-    // An unchanged rebuild publishes the same UI. The selected opener's
-    // lantern also changes precisely its own URL.
+    assert.ok(after.text.includes(url(changed)) && !after.text.includes(url(sourceBefore)));
+    assert.equal((await buildApp()).name, after.name, "an unchanged rebuild publishes the same UI");
+    // A picture the UI does not ask for leaves it as it was.
+    const other = path.join(fixture, "images", "materials", "ranges.webp");
+    await writeFile(other, Buffer.concat([await readFile(other), Buffer.from("fixture")]));
     assert.equal((await buildApp()).name, after.name);
-    const lantern = path.join(fixture, "images", "architecture", "lantern-high.glb");
-    const lanternBefore = await readFile(lantern);
-    const lanternAfter = Buffer.concat([lanternBefore, Buffer.from("fixture")]);
-    await writeFile(lantern, lanternAfter);
-    const withLantern = await buildApp();
-    assert.notEqual(withLantern.name, after.name);
-    assert.deepEqual(manifest(withLantern.text), {
-      urls: manifest(after.text).urls.map((url) =>
-        url.replace(sha8(lanternBefore), sha8(lanternAfter)),
-      ),
-      sizes: manifest(after.text).sizes,
-    });
-    const rock = path.join(fixture, "images", "architecture", "lichen-rock-high.glb");
-    await writeFile(rock, Buffer.concat([await readFile(rock), Buffer.from("fixture")]));
-    assert.equal(
-      (await buildApp()).name,
-      withLantern.name,
-      "later assets stay out of the UI manifest",
-    );
-    sameValues(await readFile(sourcePath), sourceBefore, "the tracked model must not change");
+    sameValues(await readFile(sourcePath), sourceBefore, "the tracked picture must not change");
   } finally {
     assert.equal(path.dirname(path.resolve(fixture)), scratchRoot);
     await rm(fixture, { recursive: true, force: true });
   }
 });
 
-test("models and the plain's pictures are deferred: the scene entry names all copies, the UI only early tree and lantern", async () => {
+test("the plain's pictures are deferred: the scene names every copy, the UI none", async () => {
   const app = await readFile(await findHashedScript("app"), "utf8");
-  const scene = await readSceneStatic();
-  // The hashed model manifest lives in the entry, so a model revision changes
-  // only the entry's URL and never the shared Three.js chunk's.
   const { entry, loaded } = await sceneScripts();
-  assert.match(loaded.get(entry), /\/images\/architecture\/tree-high\.[a-f0-9]{8}\.glb/);
-  for (const [name, text] of loaded) {
-    if (name !== entry) assert.doesNotMatch(text, /\/images\/architecture\//, name);
-  }
-  // The UI names the hashed models only to request them early; loading and
-  // validation stay in the scene bundle.
-  assert.doesNotMatch(app, /Invalid architecture GLB header/);
-  assert.match(scene, /Invalid architecture GLB header/);
   const terrain = await readFile(await findHashedScript("scene.terrain-build"), "utf8");
   const hashed = (bytes, name) =>
     name.replace(
@@ -791,18 +601,6 @@ test("models and the plain's pictures are deferred: the scene entry names all co
       `.${createHash("sha256").update(bytes).digest("hex").slice(0, 8)}.$1`,
     );
   for (const tier of ["high", "balanced"]) {
-    for (const role of ROLES) {
-      const name = `${role}-${tier}.glb`;
-      const source = await readFile(path.join(projectRoot, "images", "architecture", name));
-      const published = hashed(source, name);
-      sameValues(await readFile(path.join(distDir, "images", "architecture", published)), source);
-      assert.ok(loaded.get(entry).includes(`/images/architecture/${published}`), published);
-      assert.equal(
-        app.includes(`/images/architecture/${published}`),
-        role === "tree" || role === "lantern",
-        `the UI names ${published} only to request it early`,
-      );
-    }
     // The ranges' strip too: the scene asks for it after the reveal, the UI never.
     for (const file of [
       ...plainFiles(tier),
@@ -825,26 +623,16 @@ test("models and the plain's pictures are deferred: the scene entry names all co
     assert.doesNotMatch(text, /slate-[\w-]+\.[a-f0-9]{8}\.webp/, name);
 });
 
-test("the page's own scene fits 7.25 MiB on high and 3.5 MiB on balanced, and each model the loader's limit", async () => {
-  // A live scene downloads the tree, lantern, both rocks, the wet plain's files, both optional coastal maps, the coast's stone and water, the five sky plates, the moon and the ranges' strip.
+test("the page's own scene fits 2.5 MiB on high and 1.25 MiB on balanced", async () => {
+  // A live scene downloads the wet plain's files, both optional coastal maps, the coast's stone and water, the three sky plates and the ranges' strip.
   // Photographic materials have an explicit aggregate allowance; deferring
   // their requests never removes them from this accounting. The film's full detail, fetched
   // after the opening on high alone, is not the page's own: it has the next test's limit.
   for (const [tier, budget] of [
-    ["high", 7.25 * 1024 * 1024],
-    ["balanced", 3.5 * 1024 * 1024],
+    ["high", 2.5 * 1024 * 1024],
+    ["balanced", 1.25 * 1024 * 1024],
   ]) {
     let total = 0;
-    for (const role of ROLES) {
-      const { size } = await stat(
-        path.join(projectRoot, "images", "architecture", `${role}-${tier}.glb`),
-      );
-      assert.ok(
-        size <= ARCHITECTURE_ASSET_BUDGETS[tier],
-        `${role}-${tier} is ${size} bytes; the loader accepts ${ARCHITECTURE_ASSET_BUDGETS[tier]}`,
-      );
-      total += size;
-    }
     for (const file of [
       ...plainFiles(tier),
       "coast-detail-256.webp",
@@ -853,8 +641,6 @@ test("the page's own scene fits 7.25 MiB on high and 3.5 MiB on balanced, and ea
         (light) => `coast-rock-${tier}-${light}.webp`,
       ),
       "coast-albedo-512.webp",
-      "moon.webp",
-
       `coast-water-flow${tier === "balanced" ? "-balanced" : ""}.webp`,
       `coast-water-burst${tier === "balanced" ? "-balanced" : ""}.webp`,
       `coast-water-river${tier === "balanced" ? "-balanced" : ""}.webp`,
@@ -863,44 +649,56 @@ test("the page's own scene fits 7.25 MiB on high and 3.5 MiB on balanced, and ea
         (part) => `coast-water-${part}.webp`,
       ),
       "coast-water-beach.bin",
-      ...[
-        "cloud-watch",
-        "cloud-moon",
-        "cloud-close-up",
-        "cloud-root-and-lantern",
-        "cloud-broken-coast",
-        "ranges",
-      ].map((key) => `${key}${tier === "balanced" ? "-balanced" : ""}.webp`),
+      ...["cloud-watch", "cloud-moon", "cloud-broken-coast", "ranges"].map(
+        (key) => `${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
+      ),
     ])
       total += (await stat(path.join(projectRoot, "images", "materials", file))).size;
     assert.ok(total <= budget, `the page's own ${tier} scene is ${total} bytes; budget ${budget}`);
   }
 });
 
-test("the film's full detail, every file and script of it together, fits 16,000,000 bytes", async () => {
-  // As published: whatever stands in images/film, and the chunks only the film loads. The stacks,
-  // the water and the tree hold their own limits besides (film-rock, film-water, film-tree tests).
+test("the film's full detail, every file and script of it together, fits 8,000,000 bytes", async () => {
+  // As published: whatever stands in images/film, and the chunks only the film loads. The stacks
+  // and the water hold their own limits besides (film-rock and film-water tests).
+  // (The tall falls have a limit of their own, below.)
   const film = path.join(distDir, "images", "film"),
-    files = await readdir(film),
+    all = await readdir(film),
+    files = all.filter((name) => !name.startsWith("falls-")),
     scripts = (await readdir(scriptsDir)).filter((name) => name.startsWith("scene.film-")),
     { loaded } = await sceneScripts();
-  assert.equal(files.length, (await readdir(path.join(projectRoot, "images", "film"))).length);
-  assert.deepEqual(scripts.map((name) => name.split(".")[1]).sort(), [
-    "film-rock",
-    "film-tree",
-    "film-water",
-  ]);
+  assert.equal(all.length, (await readdir(path.join(projectRoot, "images", "film"))).length);
+  assert.deepEqual(scripts.map((name) => name.split(".")[1]).sort(), ["film-rock", "film-water"]);
   let total = 0;
-  // A phone's own tree is no part of it: no visitor loads both (film-tree tests hold its limit).
-  for (const name of files)
-    if (!name.startsWith("phone-")) total += (await stat(path.join(film, name))).size;
+  for (const name of files) total += (await stat(path.join(film, name))).size;
   for (const name of scripts) {
     const text = await readFile(path.join(scriptsDir, name));
     total += text.length;
     // Nothing else comes with them: what they import the page has already.
     for (const other of chunkImports(text.toString()).static) assert.ok(loaded.has(other), other);
   }
-  assert.ok(total <= 16_000_000, `the film's files and scripts are ${total} bytes`);
+  assert.ok(total <= 8_000_000, `the film's files and scripts are ${total} bytes`);
+});
+
+test("the tall falls, every file and their script together, fit 1,700,000 bytes, and one window's share 1,200,000", async () => {
+  const film = path.join(distDir, "images", "film"),
+    files = (await readdir(film)).filter((name) => name.startsWith("falls-")),
+    [script, ...more] = (await readdir(scriptsDir)).filter((name) =>
+      name.startsWith("scene.tall-falls-stage."),
+    ),
+    { loaded } = await sceneScripts(),
+    text = await readFile(path.join(scriptsDir, script)),
+    total = { all: text.length, wide: text.length, up: text.length };
+  assert.equal(more.length, 0);
+  for (const other of chunkImports(text.toString()).static) assert.ok(loaded.has(other), other);
+  for (const name of files) {
+    const { size } = await stat(path.join(film, name)),
+      set = /^falls-(wide|up)-/.exec(name)?.[1];
+    total.all += size;
+    for (const key of ["wide", "up"]) if (!set || set === key) total[key] += size;
+  }
+  assert.ok(total.all <= 1_700_000, `the falls are ${total.all} bytes`);
+  assert.ok(Math.max(total.wide, total.up) <= 1_200_000, JSON.stringify(total));
 });
 
 test("homepage discovers the deferred scene while its UI excludes the renderer and model loading", async () => {
@@ -921,13 +719,12 @@ test("the stylesheet is named for its bytes and requests no picture", async () =
   const css = await readFile(path.join(cssDir, cssName), "utf8");
   assert.equal(cssName, `styles.${createHash("sha256").update(css).digest("hex").slice(0, 8)}.css`);
   // The night, its stars, the grain and the cursor are drawn in CSS; only the fonts and the
-  // opening's paper detail (a material, not a picture) load from it, and, where the title card's
-  // star is the moon, the scene's own picture of it.
+  // opening's paper detail (a material, not a picture) load from it.
   const urls = [...css.matchAll(/url\("?([^")]+)"?\)/g)].map(([, url]) => url);
   for (const url of urls) {
     assert.match(
       url,
-      /^(?:data:|\/fonts\/[\w-]+\.[a-f0-9]{8}\.woff2$|\/images\/paper\/paper-detail\.[a-f0-9]{8}\.webp$|\/images\/materials\/moon\.[a-f0-9]{8}\.webp$)/,
+      /^(?:data:|\/fonts\/[\w-]+\.[a-f0-9]{8}\.woff2$|\/images\/paper\/paper-detail\.[a-f0-9]{8}\.webp$)/,
       url.slice(0, 60),
     );
   }

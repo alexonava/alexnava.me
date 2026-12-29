@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import {
-  Group,
-  PerspectiveCamera,
-  Texture,
-  Vector3,
-  NoColorSpace,
-  LinearMipmapLinearFilter,
-} from "three";
+import { Texture, NoColorSpace, LinearMipmapLinearFilter } from "three";
 import {
   CLOUD_PLATES,
   CLOUD_PLATE_LIMITS,
@@ -17,7 +10,6 @@ import {
   loadCloudPlateTexture,
 } from "../src/scene/cloud-plate.js";
 import { CLOUD_GLSL, PLATE_WINDOWS, plateWarp } from "../src/scene/clouds.js";
-import { createSolarBody } from "../src/scene/solar-body.js";
 
 const uniforms = () => ({ uCloudMap: { value: null }, uCloudMix: { value: 0 } });
 // The opening's plate alone, for the owner's single-plate lifecycle.
@@ -133,12 +125,10 @@ test("the startup asset tier pins one sky set through quality changes and priori
   await owner.startBackground();
   assert.deepEqual(
     calls,
-    ["watch", "moon", "broken-coast", "close-up", "root-and-lantern"].map(
-      (key) => `/balanced/${key}`,
-    ),
+    CLOUD_PLATES.map((key) => `/balanced/${key}`),
   );
   await owner.startBackground();
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, CLOUD_PLATES.length);
   owner.dispose();
   for (const t of owned) assert.deepEqual(t.counts, { disposed: 1, closed: 1 });
 });
@@ -227,7 +217,7 @@ test("The watch's plate settles preparation; the others follow and show only fro
   const background = owner.startBackground();
   assert.equal(owner.startBackground(), background, "background work is deduplicated");
   // A shot cut before its plate arrives, or the shared one, keeps The watch's.
-  assert.equal(owner.commit("close-up"), true);
+  assert.equal(owner.commit("broken-coast"), true);
   assert.equal(owner.shown, "watch");
   assert.equal(target.uCloudMap.value, owned.watch.texture);
   for (const key of CLOUD_PLATES.slice(1)) {
@@ -238,10 +228,10 @@ test("The watch's plate settles preparation; the others follow and show only fro
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(owner.loaded, CLOUD_PLATES);
   assert.equal(target.uCloudMap.value, owned.watch.texture, "a loaded plate waits for its cut");
-  assert.equal(owner.commit("close-up"), true);
-  assert.equal(owner.shown, "close-up");
-  assert.equal(target.uCloudMap.value, owned["close-up"].texture);
-  assert.equal(owner.commit("close-up"), false);
+  assert.equal(owner.commit("broken-coast"), true);
+  assert.equal(owner.shown, "broken-coast");
+  assert.equal(target.uCloudMap.value, owned["broken-coast"].texture);
+  assert.equal(owner.commit("broken-coast"), false);
   assert.equal(owner.commit("unknown"), true, "an unknown plate is the shared one");
   assert.equal(owner.shown, "moon");
   owner.dispose();
@@ -416,23 +406,6 @@ test("the opening's plate takes the page's early request once, and stops one for
     assert.deepEqual(fetched, ["/moon.webp", "/moon.webp"]);
     assert.equal(stopped, 2, "a request for another tier's file is dropped");
     assert.equal(globalThis.BabelSite.scene.prefetchedSky, null);
-    // The moon has its own: the scene takes it (solar-body.js), and leaves the plate's alone.
-    const sky = early("/sky.webp"),
-      body = createSolarBody({
-        parent: new Group(),
-        camera: new PerspectiveCamera(),
-        position: new Vector3(),
-      });
-    Object.assign(globalThis.BabelSite.scene, {
-      prefetchedSky: sky,
-      prefetchedMoon: early("/images/materials/moon.webp"),
-    });
-    globalThis.createImageBitmap = decode;
-    assert.equal(await body.prepareMoon(), true);
-    assert.deepEqual(fetched, ["/moon.webp", "/moon.webp"], "the moon is not asked for again");
-    assert.equal(globalThis.BabelSite.scene.prefetchedMoon, null);
-    assert.equal(globalThis.BabelSite.scene.prefetchedSky, sky);
-    body.dispose();
   } finally {
     globalThis.fetch = saved.fetch;
     globalThis.createImageBitmap = saved.decode;

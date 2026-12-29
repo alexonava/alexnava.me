@@ -138,7 +138,7 @@ export const describeWork = (did) =>
 
 export function createStatsReadout({
   renderer,
-  // What the scene knows, asked once a second: { ratio, page, tier, step, sharp, tree, pictures }.
+  // What the scene knows, asked once a second: { ratio, page, tier, step, sharp, pictures }.
   read,
   // When the card is done with this visit's frames, in ms from their start, or null.
   done = () => null,
@@ -248,7 +248,6 @@ export function createStatsReadout({
       `drawn ${canvas.width}x${canvas.height} @${at.ratio.toFixed(2)}`,
       `sharper ${at.sharp}`,
       `${at.tier}, governor step ${at.step}`,
-      `tree ${at.tree}`,
       `decoding ${at.pictures}`,
       `parallel${parallel}`,
     ].join("\n");

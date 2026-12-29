@@ -36,7 +36,6 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
       fail(reason) {
         openingFailed = true;
         stopOpeningBudget();
-        cancelDeferredPrefetch();
         releasePrefetches();
         disableSceneHost();
         clearStaticPreferenceRecovery();
@@ -99,11 +98,10 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
 
   // The film opens on The watch, the sky alone, which shows in about two seconds on any
   // device, unless the address names a view or an angle or a script has chosen a subject.
-  // Lantern study's ground takes far longer to build: about 8 s on a desktop, 8 s on a fast
-  // phone and 27 s on a mid-range one (the owner's call: "Always The watch"). Chosen once,
-  // before the loading line begins and the models are requested, so the line and its
-  // light, the early requests and the scene agree: each resolves the opening through
-  // scene-modes.js resolveSceneOpening(), which keeps this choice.
+  // The coast takes far longer to build (the owner's call: "Always The watch"). Chosen once,
+  // before the loading line begins and the sky is requested, so the line, the early request
+  // and the scene agree: each resolves the opening through scene-modes.js
+  // resolveSceneOpening(), which keeps this choice.
   const WATCH_OPENING = Object.freeze({ view: "watch", angle: 0 });
   function chooseOpening() {
     const scene = (site.scene = site.scene || {});
@@ -245,11 +243,10 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
   }
 
   // A preference can interrupt the worker or the scene download after an
-  // earlier recovery consumed its listener. Keep the loaded bundle and model
-  // responses, and rearm only this preference-driven static exit.
+  // earlier recovery consumed its listener. Keep the loaded bundle and
+  // rearm only this preference-driven static exit.
   function deferForStaticPreference(controls = readSceneQualityControls()) {
     if (!staticPreferenceBlocksScene(controls)) return false;
-    cancelDeferredPrefetch();
     disableSceneHost();
     staticRecoveryAttempted = false;
     installStaticPreferenceRecovery();
@@ -323,88 +320,24 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     return controls?.overrideTier || readStartupTier(capabilities);
   }
 
-  // Once the live scene is chosen, request the startup tier's models beside the
-  // bundle rather than after the scene's first frame. architecture-assets.js
-  // takes a response whose URL matches once and releases the rest.
-  let modelPrefetchStarted = false;
-  function prefetchArchitectureModels(tier) {
-    if (modelPrefetchStarted) return;
-    // A hidden page draws no frame, so the scene would not take the responses,
-    // and a background tab may never be viewed.
-    if (document.hidden === true) {
-      deferPrefetchUntilVisible(tier);
-      return;
-    }
-    modelPrefetchStarted = true;
-    const urls =
-      typeof __BABEL_ARCHITECTURE_PREFETCH_URLS__ !== "undefined"
-        ? __BABEL_ARCHITECTURE_PREFETCH_URLS__
-        : null;
-    if (!urls || typeof fetch !== "function" || typeof AbortController !== "function") return;
-    try {
-      const scene = (site.scene = site.scene || {});
-      // Unknown limits would make the scene probe again; do not guess its tier.
-      if (!tier || !urls[tier]?.tree) return;
-      const opening = resolveSceneOpening(window.location?.search || "", {
-        view: scene.cinematicSelection,
-        angle: scene.cinematicAngle,
-      });
-      const roles = opening.view === "tree" ? ["tree", "lantern"] : ["tree"];
-      const prefetched = (scene.prefetched = new Map());
-      for (const role of roles) {
-        const url = urls[tier][role];
-        if (!url) continue;
-        const controller = new AbortController();
-        // The loading line counts tree bytes; the scene's preparation gate
-        // reports the optional lantern's actual completion or fallback.
-        const response = fetch(url, {
-          priority: opening.view === "tree" ? "high" : "low",
-          signal: controller.signal,
-        }).then((received) => site.sceneLoader?.track?.(url, received) ?? received);
-        response.catch(() => {});
-        prefetched.set(url, { response, abort: () => controller.abort() });
-      }
-    } catch {
-      // The scene requests its own models when an early request cannot start.
-    }
-  }
-
-  // One picture of the opening's, kept for the scene in `site.scene[slot]`. scene/cloud-plate.js
-  // takes the response where its URL matches, once.
-  function prefetchPicture(slot, url) {
-    const scene = (site.scene = site.scene || {});
-    if (!url || scene[slot] || typeof AbortController !== "function") return;
+  // The opening's sky plate, which its reveal waits for, requested once the tier that picks its
+  // file is known rather than after the scene has run. scene/cloud-plate.js takes the response
+  // where its URL matches, once.
+  function prefetchSky(tier) {
+    const scene = (site.scene = site.scene || {}),
+      url =
+        typeof __BABEL_SKY_PREFETCH_URLS__ !== "undefined"
+          ? __BABEL_SKY_PREFETCH_URLS__[tier]
+          : null;
+    if (!url || scene.prefetchedSky || typeof AbortController !== "function") return;
     const controller = new AbortController();
     try {
       const response = fetch(url, { signal: controller.signal });
       response.catch(() => {});
-      scene[slot] = { url, response, abort: () => controller.abort() };
+      scene.prefetchedSky = { url, response, abort: () => controller.abort() };
     } catch {
       // The scene requests its own picture when an early request cannot start.
     }
-  }
-
-  // The opening's sky plate, which its reveal waits for, and its moon, which it does not, requested
-  // once the tier that picks the plate's file is known rather than after the scene has run. The
-  // moon's goes out as the plate's answer begins: asked for together, the scene's WebGL context
-  // took twice as long to make on a slowed phone. A plate already taken or let go by then leaves
-  // the moon to the scene.
-  function prefetchSky(tier) {
-    prefetchPicture(
-      "prefetchedSky",
-      typeof __BABEL_SKY_PREFETCH_URLS__ !== "undefined" ? __BABEL_SKY_PREFETCH_URLS__[tier] : null,
-    );
-    const sky = site.scene.prefetchedSky;
-    sky?.response.then(
-      () => {
-        if (site.scene.prefetchedSky !== sky) return;
-        prefetchPicture(
-          "prefetchedMoon",
-          typeof __BABEL_MOON_PREFETCH_URL__ !== "undefined" ? __BABEL_MOON_PREFETCH_URL__ : null,
-        );
-      },
-      () => {},
-    );
   }
 
   // What every opening waits for beside the bundle; a hidden tab leaves it to the scene.
@@ -414,34 +347,9 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     prefetchSky(tier);
   }
 
-  // Shown while the bundle still loads, the page makes the early request then.
-  // Once the scene has initialized, its first frame requests the models itself.
-  let deferredPrefetch = null;
-  function deferPrefetchUntilVisible(tier) {
-    if (deferredPrefetch || typeof document.addEventListener !== "function") return;
-    deferredPrefetch = () => {
-      if (document.hidden === true) return;
-      cancelDeferredPrefetch();
-      if (staticPreferenceBlocksScene(readSceneQualityControls())) return;
-      prefetchArchitectureModels(tier);
-    };
-    document.addEventListener("visibilitychange", deferredPrefetch);
-  }
-
-  function cancelDeferredPrefetch() {
-    if (!deferredPrefetch) return;
-    document.removeEventListener?.("visibilitychange", deferredPrefetch);
-    deferredPrefetch = null;
-  }
-
   function releasePrefetches() {
-    for (const slot of ["prefetchedSky", "prefetchedMoon"]) {
-      site.scene?.[slot]?.abort();
-      if (site.scene) site.scene[slot] = null;
-    }
-    const prefetched = site.scene?.prefetched;
-    prefetched?.forEach((entry) => entry.abort());
-    prefetched?.clear();
+    site.scene?.prefetchedSky?.abort();
+    if (site.scene) site.scene.prefetchedSky = null;
   }
 
   site.ensureSceneReady = async function ensureSceneReady() {
@@ -516,15 +424,13 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
         const sceneScript = loadScriptOnce(getSceneScriptUrl(), getSceneModulePreloads());
         // Issued after the bundle request, which keeps its head start.
         preloadOpening(startupTier);
-        prefetchArchitectureModels(startupTier);
         await Promise.race([sceneScript, budget.expired]);
         budget.completed++;
         budget.observe();
         if (openingFailed) return false;
         site.sceneLoader?.stage?.("bundle");
-        cancelDeferredPrefetch();
         // Preferences may change during the download too. Wait to initialize
-        // until they permit it, reusing this entry and its model requests.
+        // until they permit it, reusing this entry.
         if (deferForStaticPreference()) return false;
         enableSceneHost();
         const initialized = initScene();
@@ -541,7 +447,6 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
         return true;
       } catch (error) {
         console.warn("Scene bundle failed to load.", error);
-        cancelDeferredPrefetch();
         releasePrefetches();
         disableSceneHost();
         clearStaticPreferenceRecovery();

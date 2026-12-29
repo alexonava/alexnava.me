@@ -231,11 +231,11 @@ function createCoastMaterial({
     applyQuality() {
       return false;
     },
-    take({ revealed: shown = false, running = true, cut = false } = {}) {
+    take({ revealed: shown = false, running = true, cut = false, hidden = false } = {}) {
       if (disposed) return false;
       if (shown) revealed = true;
       start();
-      if (!active || !cached || applied || (running && !cut)) return false;
+      if (!active || !cached || applied || (running && !cut && !hidden)) return false;
       try {
         apply(cached.texture);
         applied = true;
