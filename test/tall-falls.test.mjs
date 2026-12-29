@@ -192,7 +192,7 @@ function stageWith({ load, size = [1280, 720] } = {}) {
     },
     shots = [{ name: "The broken coast" }, { name: "Over the fault" }],
     ticks = [],
-    window = { size };
+    window = { size, asked: 0 };
   const stage = createFallsStage({
     rendering,
     parent: new Group(),
@@ -202,6 +202,7 @@ function stageWith({ load, size = [1280, 720] } = {}) {
     clock: { uniform: { value: 0 }, tick: (now) => ticks.push(now) },
     stage: async () => {},
     drawAhead: async () => 0,
+    invalidate: () => window.asked++,
     load: load ?? (async () => ({ maps: maps(), form: form() })),
     size: () => window.size,
   });
@@ -232,6 +233,25 @@ test("the falls join the tour in their place once ready, and are seen alone", as
   stage.dispose();
   assert.equal(camera.layers.mask, all);
   assert.deepEqual(names(shots), ["The broken coast", "Over the fault"]);
+});
+
+test("a page held still is asked for the frames that bring the falls on screen", async () => {
+  const { stage, shots, window } = stageWith(),
+    coast = shots.splice(0);
+  await settled();
+  // Ready before the coast's own shots stand: the falls join in a frame whose camera is already set.
+  assert.equal(shots.length, 0);
+  shots.push(...coast);
+  let before = window.asked;
+  stage.frame({ shot: "The broken coast" });
+  assert.ok(shots.length === 3 && window.asked > before);
+  before = window.asked;
+  stage.frame({ shot: "The falls" });
+  assert.ok(window.asked > before);
+  before = window.asked;
+  stage.frame({ shot: "The falls" });
+  assert.equal(window.asked, before, "then the page rests");
+  stage.dispose();
 });
 
 test("without its files the shot never joins, and the tour asks for them twice at most", async () => {

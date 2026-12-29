@@ -136,6 +136,8 @@ export function createFallsStage({
     if (!active || !ready || !shots.length || shots.includes(shot)) return;
     shots.push(shot);
     tour?.prepareNext?.();
+    // (A page held still draws only when asked, and the camera has read the list for this frame already.)
+    invalidate();
   }
   async function fetchSet(want) {
     const abort = new AbortController(),
@@ -227,6 +229,7 @@ export function createFallsStage({
       const on = Boolean(active && ready && name === shot.name);
       if (on) clock.tick(performance.now());
       if (on === (before !== null)) return on;
+      invalidate();
       if (on) {
         before = camera.layers.mask;
         // The lights stay counted, so no other material's program changes over a cut.
