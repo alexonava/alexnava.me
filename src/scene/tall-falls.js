@@ -158,7 +158,12 @@ void main() {
   vec3 ray = normalize(uForward + at.x * uRight + at.y * uUp);
   if (height < 1.6 && ray.y < -.02) {
     float way = (SEA - uEye.y) / ray.y;
-    vec4 sea = seaAt(uEye.xz + ray.xz * way, height, ray, way, c, unpackLight(texture2D(tWater, uv).rgb));
+    // The wall's shadow lies on moving water, so its edge breaks up; what light it leaves is the sky's, grey on white water.
+    vec2 spot = uEye.xz + ray.xz * way, ruffle = texture2D(tWaves, (spot + vec2(1.3, 2.1) * uTime) / 23.).rg - .5;
+    vec3 card = unpackLight(texture2D(tWater, uv + ruffle * .009).rgb);
+    float light = dot(card, vec3(.3, .5, .2));
+    card = mix(light * vec3(.93, 1., 1.08), card * vec3(.99, 1.04, .88), smoothstep(.15, 1.3, light));
+    vec4 sea = seaAt(spot, height, ray, way, c, card);
     c = mix(c, sea.rgb, sea.a);
   }
   gl_FragColor = vec4(c, LAYER);
