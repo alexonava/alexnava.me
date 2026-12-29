@@ -169,7 +169,9 @@ export function createFallsStage({
         try {
           onCard();
           await stage(renderer, Object.values(made.maps), wanted);
-          if (wanted()) await drawAhead(rendering, made.parts, { parent, valid: wanted });
+          // (The tour runs on without this shot, so its links may take their time.)
+          if (wanted())
+            await drawAhead(rendering, made.parts, { parent, valid: wanted, linkMs: 30000 });
         } catch (error) {
           made.dispose();
           throw error;

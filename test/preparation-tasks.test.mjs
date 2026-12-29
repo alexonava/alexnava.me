@@ -348,6 +348,66 @@ test("the lazy tour queue keeps the latest shot, waits for a capture/hidden page
   assert.equal(environment.queue.size, 0);
 });
 
+test("where no browser tells of idle moments, a build takes one slice after each frame and is over in time for the next", async () => {
+  // Safari: it ran as fast as a timer allowed, and 164 of The watch's 615 frames came late on a phone.
+  let at = 0;
+  const frames = new Map(),
+    timers = new Map(),
+    reveals = [{ startTime: 0 }];
+  let serial = 0;
+  const host = {
+      document: { hidden: false },
+      performance: { now: () => at, getEntriesByName: () => reveals },
+      requestAnimationFrame: (task) => (frames.set(++serial, task), serial),
+      cancelAnimationFrame: (id) => frames.delete(id),
+      setTimeout: (task, ms) => (timers.set(++serial, [task, ms]), serial),
+      clearTimeout: (id) => timers.delete(id),
+    },
+    run = (queue, wanted = () => true) => {
+      const due = [...queue].filter(([, value]) => wanted(value));
+      due.forEach(([id]) => queue.delete(id));
+      due.forEach(([, value]) => (value[0] ?? value)());
+    },
+    took = [];
+  function* steps() {
+    for (let i = 0; i < 30; i++) {
+      at += 1;
+      took.push(at);
+      yield;
+    }
+    return "built";
+  }
+  const built = runPreparationSteps(steps(), {}, host),
+    ends = [];
+  for (let k = 0; k < 6 && took.length < 30; k++) {
+    at = 100 * k;
+    run(frames);
+    // The frame's own script.
+    at += k === 1 ? 5 : 2;
+    run(timers, ([, ms]) => ms === 0);
+    assert.equal([...timers.values()].filter(([, ms]) => ms === 0).length, 0, "one slice a frame");
+    ends.push(at - 100 * k);
+  }
+  assert.ok(
+    ends.every((end) => end <= 11),
+    `${ends} ms from the frame's start`,
+  );
+  assert.equal(ends[1], 10, "a longer frame leaves it less");
+  // A page that draws no frame still builds.
+  while (took.length < 30) run(timers);
+  run(timers);
+  run(frames);
+  run(timers);
+  assert.equal(await built, "built");
+  assert.deepEqual([frames.size, timers.size], [0, 0]);
+  // Behind the title card there is no frame to keep: as fast as the timers go.
+  reveals.length = took.length = 0;
+  const hidden = runPreparationSteps(steps(), {}, host);
+  for (let k = 0; k < 9; k++) run(timers, ([, ms]) => ms === 0);
+  assert.equal(await hidden, "built");
+  assert.equal(frames.size, 0);
+});
+
 // A page with frames but no idle moment: its requests wait for good, as a busy laptop's do for a
 // whole shot. frame() draws one; idle() is the moment that comes after all.
 function busyHost() {

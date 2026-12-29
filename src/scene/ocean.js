@@ -5,10 +5,12 @@ import {
   ConstantAlphaFactor,
   CustomBlending,
   DoubleSide,
+  GLSL3,
   Matrix4,
   Mesh,
   OneFactor,
   OneMinusSrcAlphaFactor,
+  RawShaderMaterial,
   ShaderMaterial,
   SrcAlphaFactor,
   Vector3,
@@ -1850,6 +1852,20 @@ export function cliffUnderFilm(fragment, wide) {
     .replace(froth, "froth*.6*step(1e-3,cliffRiver.w)*(");
 }
 
+// What the stone draws into the shadow map: three's own depth, to the bit, as a raw shader. Three
+// keys its own by the scene's lights and fog, which it never reads, so the first cut from the sky
+// (which hides the ground's lamps) found no program for it and linked one in that very frame.
+// This is one program in any light, linked and drawn ahead with its mesh (draw-ahead.js).
+export const casterMaterial = () =>
+  new RawShaderMaterial({
+    name: "EstateShadow",
+    glslVersion: GLSL3,
+    vertexShader: `in vec3 position;uniform mat4 projectionMatrix,modelViewMatrix;out vec2 depth;
+void main(){gl_Position=projectionMatrix*(modelViewMatrix*vec4(position,1.));depth=gl_Position.zw;}`,
+    fragmentShader: `precision highp float;precision highp int;
+#include <packing>
+in vec2 depth;out vec4 shade;void main(){shade=packDepthToRGBA(.5*depth.x/depth.y+.5);}`,
+  });
 // The cliffs for a scene, beside the sea: their mesh (in the estate's frame,
 // under the ground's parent), lit as the sea is lit, and dispose(). height:
 // the land's height at x/z in that frame; drop: where the river falls
@@ -1920,6 +1936,7 @@ vSlateClip=gl_Position;
   mesh.name = "estate-cliff";
   // The rock casts the moon's shadow; its own shader reads it back (seaShadow()).
   mesh.castShadow = mesh.receiveShadow = true;
+  const shadow = (mesh.customDepthMaterial = casterMaterial());
   mesh.onBeforeRender = update;
   let stoneMaps = null;
   const rock = createCoastRock({
@@ -2019,6 +2036,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
           mood: uniforms.coastStudy,
           parent: mesh,
           stand,
+          shadow,
           rendering,
           loadImage: loadCoastImage,
           turn: lib.filmSwitch.filmTurn,
@@ -2096,6 +2114,7 @@ c=coastAir(c,vW,vSeaY,1.-${glsl(SEA.shade)}*b,0.);`,
       mesh.removeFromParent();
       mesh.geometry.dispose();
       material.dispose();
+      shadow.dispose();
     },
   };
 }

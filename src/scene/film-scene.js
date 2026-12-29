@@ -73,10 +73,15 @@ export function createFilmScene({
     // Each of these meshes drawn once out of sight (draw-ahead.js, in the terrain's chunk), when
     // the driver has had its time after a link of `linkMs` (terrain-build.js driverWait()).
     async drawAhead(meshes, { linkMs = 0, valid }) {
-      const { drawAhead, driverWait } = await loadTerrain();
+      const { drawAhead, drawKeptAhead, driverWait } = await loadTerrain();
       const wait = driverWait?.(linkMs);
       if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
-      return drawAhead?.(rendering, meshes, { valid });
+      if (valid()) drawKeptAhead?.(rendering);
+      // The bare ground's program, a phone's fifth of a second, is never seen once the terrain
+      // lands, which draws its own ahead (terrain-build.js).
+      return drawAhead?.(rendering, failed ? meshes : meshes.filter((mesh) => mesh !== ground), {
+        valid,
+      });
     },
     setActive(next) {
       if (disposed || active === Boolean(next)) return;

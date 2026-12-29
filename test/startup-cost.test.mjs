@@ -1196,6 +1196,9 @@ async function warmupHarness({ shown = true, storm = null, outcome = "ready" } =
     },
     groundMapsReady: false,
     drawingAhead: Promise.resolve(),
+    aheadDue: 0,
+    FIRST_CUT_MS: 12000,
+    solarBody: { root: new Group() },
     measureScene() {},
     qualityDebug: {},
     rendering: {
@@ -1838,7 +1841,7 @@ test("the page's warm-ups spread their uploads once it shows, and only then", as
     "environmentRoot",
     "storm",
     `const createShaderWarmup = (options) => options, atmosphereSystem = { root: "sky" },
-      openingPrepared = true;
+      openingPrepared = true, FIRST_CUT_MS = 12000;
     ${index.slice(from, to)} return shaderWarmup.compile();`,
   );
   // Hidden, hidden with the work queued behind the opening let go, and shown.
@@ -1898,7 +1901,14 @@ test("what stands on the ground is drawn ahead once its programs have linked, on
     off = mesh("off");
   off.visible = false;
   root.add(tree, off, new Group().add(mesh("lantern")));
-  Object.assign(h.context, { environmentRoot: root, webglContextAvailable: true });
+  // The star, which The watch hides and the first cut shows.
+  const star = new Group().add(mesh("star"));
+  star.visible = false;
+  Object.assign(h.context, {
+    environmentRoot: root,
+    webglContextAvailable: true,
+    solarBody: { root: star },
+  });
   const warm = async (ready = true) => {
     const done = h.warmShaders("tree");
     while (h.tasks.length) h.tasks.shift()();
@@ -1910,6 +1920,7 @@ test("what stands on the ground is drawn ahead once its programs have linked, on
   h.context.sceneNow = () => (at += 700);
   h.context.drawn = (meshes, { linkMs, valid }) => {
     calls.push(Array.from(meshes, ({ name }) => name));
+    assert.equal(h.context.aheadDue, 1, "the first cut waits for them");
     assert.equal(linkMs, 700, "the driver's own time after the link counts from its length");
     assert.equal(valid(), true);
     root.visible = true;
@@ -1923,7 +1934,8 @@ test("what stands on the ground is drawn ahead once its programs have linked, on
   await warm(false);
   assert.deepEqual(calls, [], "nor a program still linking");
   await warm();
-  assert.deepEqual(calls, [["tree", "lantern"]], "though the group is hidden");
+  assert.deepEqual(calls, [["tree", "lantern", "star"]], "though the group is hidden");
+  assert.equal(h.context.aheadDue, 0);
   off.visible = true;
   await warm();
   assert.deepEqual(calls.at(-1), ["off"], "each once");
@@ -1959,7 +1971,7 @@ test("what stands on the ground is drawn ahead once its programs have linked, on
   h.compiles.at(-1).finish(true);
   await flush();
   await flush();
-  assert.deepEqual(calls, [["tree", "off", "lantern", "late"], "ground"]);
+  assert.deepEqual(calls, [["tree", "off", "lantern", "late", "star"], "ground"]);
   h.context.canvasShown = false;
   h.linkAgain();
   assert.equal(h.tasks.length, 0, "before the reveal the opening prepares itself again");

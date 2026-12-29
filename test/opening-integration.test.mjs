@@ -136,6 +136,9 @@ function harness({
     qualityDebug: {},
     OPENING_FRAME_MS: 40,
     toursCuts: 0,
+    aheadDue: 0,
+    heldSince: null,
+    FIRST_CUT_MS: 12000,
     filmActive: false,
     // A fitted camera has already loaded this shared helper; keep its import
     // resolved while the resource owners below remain independently async.

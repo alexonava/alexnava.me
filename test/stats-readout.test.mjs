@@ -36,6 +36,7 @@ function rig(costs = {}) {
     "useProgram",
     "drawElements",
     "bufferData",
+    "fenceSync",
     "getSyncParameter",
   ])
     Card.prototype[name] = function (...args) {
@@ -217,6 +218,73 @@ test("a program is slow to draw once, a link asked for early counts as a wait, a
   const asked = watchCard(gl, () => clock);
   assert.equal(gl.getSyncParameter({}, 1), 1);
   assert.equal(describeWork(asked.take()), "1 card wait 110ms");
+});
+
+test("the iPhone's read-out of 2026-12-29 reads the same, and says what it could not then", () => {
+  const it = rig({ getProgramParameter: 266, fenceSync: 300 }),
+    program = (id) => ({ id });
+  for (let i = 0; i < 20; i++) it.frame("The watch", { rest: 16 });
+  // The ground's first draw ahead: the page stood still in a call that had no name then.
+  it.stats.frame(true);
+  it.stats.drawn("The watch");
+  it.gl.useProgram(program(0));
+  it.gl.drawElements(4, 3, 5, 0);
+  it.gl.fenceSync(1, 0);
+  it.pass(6);
+  // The first cut: three programs never drawn, one of them never linked.
+  it.frame("The broken coast", {
+    run() {
+      it.gl.linkProgram({});
+      for (const id of [1, 2, 3]) {
+        const next = program(id);
+        it.gl.getProgramParameter(next, 1);
+        it.gl.useProgram(next);
+        it.gl.drawElements(4, 3, 5, 0);
+      }
+    },
+  });
+  for (let i = 0; i < 70; i++) it.frame("The broken coast");
+  const lines = it.text[1].split("\n");
+  assert.match(
+    lines.at(-2),
+    /^814 ms The broken coast [\d.]+ s: frame 798, page 0, wait 16, 3 compile wait 798ms, 1 compile, 3 first draw, cut$/,
+  );
+  assert.match(lines.at(-1), /^306 ms The watch [\d.]+ s: .*1 card wait 300ms, 1 first draw$/);
+});
+
+test("a visit with many late frames says what they had in common, and a program's new kind of target counts", () => {
+  const it = rig({ texSubImage2D: 10 });
+  for (let i = 0; i < 30; i++)
+    it.frame("Over the fault", {
+      run: i % 2 ? () => it.gl.texSubImage2D(1, 0, 0, 0, 500, 500, 6, 7, {}) : undefined,
+    });
+  for (let i = 0; i < 60; i++) it.frame("The watch");
+  assert.match(
+    it.text[1],
+    /\n15 late Over the fault: frame 150, page 0, wait 240, 15 upload 3\.8MP 150ms\nLongest holds\n/,
+  );
+  // The same program into a target with a stencil beside its depth: a phone's driver starts over.
+  const gl = {
+      useProgram() {},
+      drawArrays() {},
+      bindFramebuffer() {},
+      framebufferRenderbuffer() {},
+    },
+    card = watchCard(gl, () => 0),
+    [plain, woven] = [{}, {}];
+  gl.useProgram({});
+  for (const [target, depth] of [
+    [plain, 0],
+    [woven, 0x821a],
+  ]) {
+    gl.bindFramebuffer(0x8d40, target);
+    if (depth) gl.framebufferRenderbuffer(0x8d40, depth, 0x8d41, {});
+    gl.drawArrays(4, 0, 3);
+    gl.drawArrays(4, 0, 3);
+  }
+  gl.bindFramebuffer(0x8ca8, plain);
+  gl.drawArrays(4, 0, 3);
+  assert.equal(describeWork(card.take()), "1 first draw, 1 new target");
 });
 
 test("time put away is no hold, and leaving gives back every method", async () => {
