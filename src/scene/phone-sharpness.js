@@ -146,6 +146,10 @@ export function createPhoneSharpness({
   }
   return {
     drop,
+    // For ?stats.
+    get done() {
+      return done();
+    },
     get step() {
       return drawn();
     },

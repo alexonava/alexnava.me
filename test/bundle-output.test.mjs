@@ -175,7 +175,7 @@ test("scene bundle stays under the deferred-payload budget", async () => {
   );
 });
 
-test("model and task preparation, optional effects, the lite ground's noise, October's lightning, the walk and the film level's tree are the only lazy chunks, and Three.js ships once", async () => {
+test("model and task preparation, optional effects, the lite ground's noise, October's lightning, the walk, the film level's tree and ?stats' read-out are the only lazy chunks, and Three.js ships once", async () => {
   const { entry, loaded, lazy } = await sceneScripts();
   assert.deepEqual(lazy.map((name) => name.replace(/\.[a-f0-9]{8}\.js$/, "")).sort(), [
     "scene.architecture-prepare",
@@ -186,6 +186,7 @@ test("model and task preparation, optional effects, the lite ground's noise, Oct
     "scene.noise-map",
     "scene.preparation-tasks",
     "scene.rock-build",
+    "scene.stats-readout",
     "scene.terrain-build",
     "scene.walk",
   ]);

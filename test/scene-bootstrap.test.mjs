@@ -687,7 +687,7 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
       ...["state", "window", "qualityState", "renderer", "subsystemRegistry", "assetTier"],
       ...["updateSceneDebug", "canvasShown", "retireOpening", "cardMark", "CUT_WAIT_MS"],
       ...["createPhoneSharpness", "createWorkWatch", "shaderWarmup"],
-      `${apply}; return { apply: applyActiveQualityProfile, ready: () => cutDrawn(), frame(adaptiveProfile, transition) { const shotKey = "watch"; ${land} ${drawn} } };`,
+      `${apply}; return { apply: applyActiveQualityProfile, ready: () => cutDrawn(), frame(adaptiveProfile, transition) { const shotKey = "watch", queuedProfile = null, statsReadout = null; ${land} ${drawn} } };`,
     )(
       { profile: { name: "first" } },
       { devicePixelRatio: 2 },

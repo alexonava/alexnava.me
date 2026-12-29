@@ -218,9 +218,13 @@ const PLATES_AFTER_S = 2.5,
     // before the scene bundle loads; this covers an unknown probe there.
     if (qualityState.initialTier === "low") return false;
     const qualityControls = qualityState.controls;
+    // ?stats: what the page draws and what held its frames (stats-readout.js), from the object below.
+    const statsWanted = new URLSearchParams(window.location?.search).has("stats");
+    let statsReadout = null;
     // ?sceneDebug=1: a plain status object for captures and checks
     // (docs/SCENE-MODES.md). It has no controls of its own.
-    const qualityDebug = qualityControls.debug ? (window.BabelSite.sceneDebug = {}) : null;
+    const qualityDebug =
+      qualityControls.debug || statsWanted ? (window.BabelSite.sceneDebug = {}) : null;
     // ?perf=1: the frame rate, shot, resolution and governor level in the window's corner.
     const perfReadout = /^(1|true)$/.test(new URLSearchParams(window.location?.search).get("perf"))
       ? createPerfReadout(document.body)
@@ -650,6 +654,30 @@ const PLATES_AFTER_S = 2.5,
       solarBody.show(null);
       const pictures = createPictureDecoder();
       subsystemRegistry.register(pictures);
+      if (statsWanted)
+        void import("./stats-readout.js").then(({ createStatsReadout }) => {
+          if (runtimeDisposed) return;
+          statsReadout = createStatsReadout({
+            renderer,
+            read: () => ({
+              ratio: renderer.getPixelRatio(),
+              page: pageHeight() || viewport.height,
+              tier: state.profile.tier,
+              step: qualityState.governor.getLevel().resolutionLevel ?? 0,
+              sharp: uprightPhone() ? `${sharpness.step} of ${sharpness.ceiling}` : "no",
+              tree:
+                qualityDebug.filmTree ??
+                (scene.detectSaveData?.()
+                  ? "plain: data saver"
+                  : phoneTrial.open
+                    ? "plain: not for this screen"
+                    : "plain: closed under it before"),
+              pictures: scene.decodePicture ? "in a worker" : "by the browser",
+            }),
+            done: () => sharpness.done,
+          });
+          subsystemRegistry.register(statsReadout);
+        }, console.warn);
       subsystemRegistry.register({
         applyQuality(profile) {
           setMistTier(liteGround ? "lean" : profile?.tier);
@@ -1615,6 +1643,7 @@ const PLATES_AFTER_S = 2.5,
       }) {
         const frameStart = firstFrameDrawn ? 0 : sceneNow(),
           frameBegan = performance.now();
+        statsReadout?.frame(canvasShown);
         sendPlates(elapsedTime);
         // Resize observers update the viewport between frames, never during one.
         const { width, height } = viewport;
@@ -1645,12 +1674,16 @@ const PLATES_AFTER_S = 2.5,
           qualityState.governor.setLevel(heldLevel, nowMs);
           qualityState.holdSampling();
         };
+        if (sampledProfile) statsReadout?.note("frames over 20 ms on average");
         if (sampledProfile && sharpness.drop()) softer();
         else if (sampledProfile) adaptiveSteps.queue(sampledProfile, nowMs);
         // The shot's own visit: whether it kept up (shot-levels.js).
         if (revealed && !reducedMotion && !shaderWarmup.pending) {
           shotLevels.sample(1000 * sampleDeltaSeconds, worked);
-          if (sharpness.frame(1000 * sampleDeltaSeconds, worked)) softer();
+          if (sharpness.frame(1000 * sampleDeltaSeconds, worked)) {
+            statsReadout?.note("a run of long frames, sharper no more");
+            softer();
+          }
         }
         // The walk holds the tour: its shot and hold stay put. A cut to a tree shot waits for
         // the film's own ground (GROUND_WAIT_S).
@@ -1704,6 +1737,7 @@ const PLATES_AFTER_S = 2.5,
           programsWait = () => shaderWarmup.pending;
           workWatch.fresh();
           sharpness.cut(qualityState.resolveDprCap(adaptiveProfile ?? state.profile), shotKey);
+          if (!queuedProfile) statsReadout?.note("this view's own");
         }
         if (adaptiveProfile) applyActiveQualityProfile(adaptiveProfile, "adaptive", transition.cut);
         else if (transition.cut && dueRatio() !== renderer.getPixelRatio()) {
@@ -2138,6 +2172,7 @@ const PLATES_AFTER_S = 2.5,
         }
         visitorHold?.frameRendered();
         if (canvasShown) sharpness.drawn(frameBegan);
+        statsReadout?.drawn(cinematic.shot?.name);
         if (ratioDue) cutDrawn = cardMark(renderer.getContext(), CUT_WAIT_MS);
         if (perfReadout) {
           const level = qualityState.governor.getLevel();
@@ -2223,6 +2258,7 @@ const PLATES_AFTER_S = 2.5,
         if (!canvasShown) tickOpening();
         if (!canvasShown) openingPresentation?.reset();
         sharpness.away(document.hidden);
+        statsReadout?.hold();
         if (document.hidden) return;
         qualityState.holdSampling();
         frameScheduler.resume();

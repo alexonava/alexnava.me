@@ -228,6 +228,7 @@ function harness({
     pictures: { start() {} },
     sharpness: { drawn() {} },
     frameBegan: 0,
+    statsReadout: null,
     groundContacts: { slateRockContact: { value: 0 } },
     lanternMount: { committed: true },
     shaderWarmup: { pending: 0 },
