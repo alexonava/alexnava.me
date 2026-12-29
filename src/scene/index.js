@@ -13,7 +13,7 @@ import { readTourInterval, createCameraTour, TOUR_IDLE, TOUR_TRANSITION } from "
 import { createFilmScene } from "./film-scene.js";
 import { resolveSceneOpening } from "./scene-modes.js";
 import {
-  cinematicSafeArea,
+  phonePageArea,
   letterboxShare,
   createCinematicCamera,
   isStackedLayout,
@@ -347,12 +347,18 @@ const CUT_WAIT_MS = 60;
       // not reframe the camera; the fixed bottom bar keeps its viewport rect.
       const cinematicGroundY = (x, z) =>
         groundHeight(x, z) + groundSurface.getWorldPosition(new Vector3()).y;
+      // The page the words are laid out in, whatever the browser's bars do: the body's least height
+      // (styles.css, `100svh`).
+      const pageHeight = () =>
+        Math.round(parseFloat(getComputedStyle(document.body).minHeight)) || 0;
       const measureCinematicArea = (width, height) =>
-        cinematicSafeArea(
+        phonePageArea(
           width,
           height,
+          pageHeight(),
           layoutRect(document.getElementById("hero-minimal")),
           document.querySelector(".bottom-bar")?.getBoundingClientRect(),
+          window.innerHeight - pageHeight(),
         );
       // The watch's marker (below) is measured by the lookout's stored outline for the
       // startup tier (opening-star.js watchMeasure()); the tree as it stands.

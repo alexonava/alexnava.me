@@ -2248,6 +2248,8 @@ export const COAST_SHOTS = Object.freeze([
       fov: 43,
       fovMax: 43,
       anchor: Object.freeze([0.5, 0.405]),
+      // (A little higher on a short page, the pool under them clear of its foot.)
+      short: Object.freeze({ anchor: Object.freeze([0.5, 0.36]) }),
       shadow: Object.freeze([80, 82]),
       move: Object.freeze({
         dolly: Object.freeze([1.035, 1]),
@@ -2324,7 +2326,7 @@ export const COAST_SHOTS = Object.freeze([
       fov: 54,
       anchor: Object.freeze([0.5, 0.47]),
       // (Its left neighbour goes out whole, and the river comes further in.)
-      short: Object.freeze({ wide: 0.52, anchor: Object.freeze([0.35, 0.54]) }),
+      short: Object.freeze({ wide: 0.52, full: 2.04, anchor: Object.freeze([0.35, 0.56]) }),
       move: Object.freeze({
         dolly: Object.freeze([1.06, 0.95]),
         crane: Object.freeze([0.3, 0]),
@@ -2344,19 +2346,6 @@ export const COAST_SHOTS = Object.freeze([
 // fit stand in for a subject's, setting its aim and camera in the estate's
 // frame (`frame`, whose world matrix places it); a move's crane is in tens of
 // units. The fit's `shadow` is where the film's shadow centres (film-scene.js).
-// A phone's page shorter than SHORT_PAGE[0] times its width, its browser's bars out, would show more
-// at its sides: slivers of the stacks beside the shot's own. There `phone.short` holds the lens to
-// the width a page `wide` as wide as tall shows, and moves the frame over to an `anchor` of its own,
-// in full from SHORT_PAGE[1].
-export const SHORT_PAGE = Object.freeze([2, 1.78]);
-export function shortPageFit({ short, anchor = [0.5, 0.5] }, width, height) {
-  const by = Math.min(1, (SHORT_PAGE[0] - height / width) / (SHORT_PAGE[0] - SHORT_PAGE[1]));
-  if (!short || by <= 0) return null;
-  return {
-    open: Math.min(1, (short.wide * height) / width),
-    anchor: anchor.map((at, i) => at + ((short.anchor?.[i] ?? at) - at) * by),
-  };
-}
 // How far the falls' framing holds their spray: its heart, 1.2 of its
 // Gaussian scales; past it the cloud thins into a haze that may run past the
 // frame's edge, as a real cloud does.
@@ -2421,7 +2410,6 @@ export function coastShot(shot, frame, falls = null) {
         region: measured.region,
         area,
         shadow: at(view.shadow[0], 1.25, view.shadow[1]),
-        ...shortPageFit(view, width, height),
       };
       if (!detail.length || !area) return fitted;
       const point = new Vector3(),

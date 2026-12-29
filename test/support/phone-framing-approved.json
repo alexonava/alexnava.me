@@ -23,6 +23,7 @@
       "height": 0.36,
       "anchor": [0.565, 0.635],
       "margin": 1.07,
+      "short": { "margin": 1.26, "anchor": [0.565, 0.56] },
       "move": {
         "dolly": [1.03, 0.95],
         "crane": [0, 0.07],
@@ -89,6 +90,7 @@
       "fov": 43,
       "fovMax": 43,
       "anchor": [0.5, 0.405],
+      "short": { "anchor": [0.5, 0.36] },
       "shadow": [80, 82],
       "move": {
         "dolly": [1.035, 1],
@@ -103,7 +105,7 @@
       "rise": 31,
       "fov": 54,
       "anchor": [0.5, 0.47],
-      "short": { "wide": 0.52, "anchor": [0.35, 0.54] },
+      "short": { "wide": 0.52, "full": 2.04, "anchor": [0.35, 0.56] },
       "move": {
         "dolly": [1.06, 0.95],
         "crane": [0.3, 0],

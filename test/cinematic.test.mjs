@@ -17,6 +17,7 @@ import {
 } from "three";
 import {
   cinematicSafeArea,
+  phonePageArea,
   createCinematicCamera,
   loadPreparationTasks,
   isStackedLayout,
@@ -74,6 +75,61 @@ function setup(selected = "watch", width = 1440, height = 900, angle = 0) {
       controller.apply({ width, height, elapsedSeconds: time, ...extra }),
   };
 }
+
+// Touch WebKit: the canvas runs on beneath the browser's bottom bar, the words stand in the page above it.
+test("a phone's shots are framed for its page, whatever its canvas shows below it", () => {
+  const hero = { right: 299, bottom: 168 },
+    nav = { top: 660 - 78 };
+  assert.deepEqual(phonePageArea(402, 874, 660, hero, nav), {
+    ...cinematicSafeArea(402, 660, hero, nav),
+    page: 660,
+  });
+  // The bar folds away: Contact, fixed to the window's foot, goes down with it, and the area stays.
+  assert.deepEqual(
+    phonePageArea(402, 874, 660, hero, { top: nav.top + 118 }, 118),
+    phonePageArea(402, 874, 660, hero, nav),
+  );
+  // A canvas no taller than its page, a page of unknown height, a phone on its side and any other screen
+  // keep the area they had.
+  for (const [width, height, page] of [
+    [402, 660, 660],
+    [402, 874, 0],
+    [402, 874, NaN],
+    [874, 402, 380],
+    [820, 1180, 1100],
+    [1440, 900, 800],
+  ])
+    assert.deepEqual(
+      phonePageArea(width, height, page, hero, nav, 40),
+      cinematicSafeArea(width, height, hero, nav),
+    );
+  const root = new Group(),
+    mesh = new Mesh(new BoxGeometry(14, 34, 12), new MeshStandardMaterial());
+  mesh.position.y = 17;
+  root.add(mesh);
+  // Where a point of the subject stands on the glass, in pixels from the page's top left.
+  const stands = (height, area) => {
+    const camera = new PerspectiveCamera(45, 402 / height, 0.1, 1000),
+      controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area });
+    for (const kind of ["watch", "tree"]) {
+      controller.setSubject(kind, root);
+      controller.setStatus({ kind, status: "ready" });
+    }
+    const seen = [0, 0.5, 1].flatMap((tourPhase) => {
+      assert.equal(controller.apply({ width: 402, height, tourPhase }), true);
+      camera.updateMatrixWorld();
+      const at = new Vector3(6, 20, 5).project(camera);
+      return [((at.x + 1) * 402) / 2, ((1 - at.y) * height) / 2];
+    });
+    controller.dispose();
+    return seen;
+  };
+  const page = stands(660, cinematicSafeArea(402, 660, hero, nav)),
+    canvas = stands(874, phonePageArea(402, 874, 660, hero, nav));
+  page.forEach((v, i) => assert.ok(Math.abs(v - canvas[i]) < 0.01, `${page} against ${canvas}`));
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+});
 
 test("tree waits, fails over to the watch, preserves selection across loading and restores fallback", () => {
   const f = setup("tree");

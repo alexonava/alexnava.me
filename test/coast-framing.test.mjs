@@ -13,7 +13,7 @@ import {
   Scene,
   Vector3,
 } from "three";
-import { createCinematicCamera, cinematicSafeArea } from "../src/scene/cinematic.js";
+import { createCinematicCamera, cinematicSafeArea, phonePageArea } from "../src/scene/cinematic.js";
 import {
   DIRECTED_SHOTS,
   letterboxShare,
@@ -782,13 +782,22 @@ test("upright phones see the coast whole: the falls from before, a stack and the
       return b;
     };
   try {
-    for (const [width, height] of PHONES)
+    // Every page as its canvas's own, then those of touch WebKit, whose canvas runs on beneath the
+    // browser's bar: each height a phone's page can have as its bars come and go.
+    const pages = [
+      ...PHONES.map(([width, height]) => [width, height, height]),
+      ...Array.from({ length: 11 }, (_, i) => [402, 874, 660 + 20 * i]),
+      [393, 852, 659],
+      [440, 956, 763],
+    ];
+    for (const [width, height, page] of pages)
       for (const shot of coast) {
-        area = cinematicSafeArea(
+        area = phonePageArea(
           width,
           height,
+          page,
           { right: 299, bottom: words },
-          { top: height - 78 },
+          { top: page - 78 },
         );
         assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
         for (let phase = 0; phase <= 1; phase += 0.125) {
@@ -796,16 +805,16 @@ test("upright phones see the coast whole: the falls from before, a stack and the
           camera.updateMatrixWorld();
           const falls = shot.name === "The falls",
             b = bounds(falls ? water : great, width, height),
-            at = `${shot.name} ${width}x${height} at ${phase}: ${JSON.stringify(b)}`;
+            at = `${shot.name} ${width}x${page} of ${height} at ${phase}: ${JSON.stringify(b)}`;
           assert.deepEqual(controller.shot.move, shot.phone.move, at);
           // Whole on the page, clear of the words over it; the falls land beside Contact on a short one.
           assert.ok(b.left > 0 && b.right < width, at);
-          assert.ok(b.top > words + 16 && b.bottom < height - (falls ? 6 : 40), at);
+          assert.ok(b.top > words + 16 && b.bottom < page - (falls ? 6 : 40), at);
           // And large: the phone's own subject, not a detail of a wider view.
           assert.ok(b.right - b.left > width * (falls ? 0.45 : 0.22), at);
-          if (falls) assert.ok(b.bottom - b.top > height * 0.25, at);
-          // A short page, wide for its height, cuts none of the stacks beside it at its edge.
-          else if (height < 1.8 * width)
+          if (falls) assert.ok(b.bottom - b.top > page * 0.25, at);
+          // A page wider for its height than the tall phones' cuts none of the stacks beside it at its edge.
+          else if (page < 2.08 * width)
             for (const [k, stack] of stacks.entries()) {
               if (!stack.length) continue;
               const { left, right } = bounds(stack, width, height);

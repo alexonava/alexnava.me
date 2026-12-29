@@ -181,14 +181,15 @@ export function createCameraPreparation(
         return "unavailable";
       }
       const root = roots()[kind === "tree" ? 1 : 0],
-        shot = resolveShot(base, width, height),
-        area = { ...safeArea(width, height) };
+        area = { ...safeArea(width, height) },
+        page = area.page ?? height,
+        shot = resolveShot(base, width, page);
       root.updateWorldMatrix(true, false);
       const snapshot = [
         root,
         shot,
         width,
-        height,
+        page,
         area.left,
         area.top,
         area.width,
@@ -201,7 +202,7 @@ export function createCameraPreparation(
           snapshot,
           steps: (function* () {
             const measured = yield* measure(root, shot, true);
-            return yield* fit(shot, measured, area, width, height);
+            return yield* fit(shot, measured, area, width, page);
           })(),
         };
       const until = now() + 4;

@@ -82,7 +82,8 @@ export function createOpeningFlame({
     if (selected !== "tree" || !DIRECTED_SHOTS.tree[angle] || !(width > 0) || !(height > 0)) {
       return null;
     }
-    const shot = resolveDirectedShot(DIRECTED_SHOTS.tree[angle], width, height);
+    const page = getSafeArea(width, height).page ?? height,
+      shot = resolveDirectedShot(DIRECTED_SHOTS.tree[angle], width, page);
     if (shot.subject !== "tree-lantern" || shot.focus || shot.region[0] > 0 || shot.region[1] < 1)
       return null;
     if (!foot) return null;

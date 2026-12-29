@@ -8,6 +8,7 @@ import {
   isStackedLayout,
   isUprightPhone,
   resolveDirectedShot,
+  shortPage,
   fitPoses,
   shotPose,
   PUSH_IN,
@@ -58,6 +59,18 @@ export function cinematicSafeArea(width, height, hero, nav) {
     height: Math.max(120, bottom - top),
   };
 }
+// The page a phone's shots are framed for. On touch WebKit the canvas runs on beneath the browser's
+// bottom bar (styles.css `100lvh`) while the words and Contact are laid out in the page above it
+// (`svh`, `page` tall): framed for the canvas, a shot's foot lies under the bar and its middle comes
+// up into the words. So the safe area is the page's, and carries its height (`page`) for the fit;
+// what the canvas shows below it is only more of the same view, and a bar that folds away uncovers
+// it. `fold` is how far it has: the fixed bottom bar has moved down that much with it.
+export function phonePageArea(width, height, page, hero, nav, fold = 0) {
+  if (!(page > 0 && page < height) || !isUprightPhone(width, page))
+    return cinematicSafeArea(width, height, hero, nav);
+  const top = nav?.top && nav.top - Math.max(0, fold);
+  return { ...cinematicSafeArea(width, page, hero, { top }), page };
+}
 // Page-coordinate layout box from the offsetParent chain. Unlike
 // getBoundingClientRect it ignores scroll and CSS transforms (the hero's reveal
 // and scroll fade), so those cannot reframe the camera. Not for fixed elements.
@@ -102,7 +115,8 @@ function keepsFit(lock, shot, measured, area, width, height, defer) {
     return false;
   // The subject's reach below its aim, wherever the shot anchors it.
   const down = (lock.fitted.anchor ?? shotAnchor(shot))[1],
-    extent = Math.min(1, (shot.margin ?? 0.85) / (1 - PUSH_IN)) * a.height * (1 - down);
+    margin = lock.fitted.margin ?? shot.margin ?? 0.85,
+    extent = Math.min(1, margin / (1 - PUSH_IN)) * a.height * (1 - down);
   return a.top + a.height * down + extent <= height - 16;
 }
 export function createCinematicCamera({
@@ -168,12 +182,14 @@ export function createCinematicCamera({
   function* fitWithClearance(shot, measured, area, width, height) {
     let cameraY = measured.cameraY,
       fitted;
+    const short = shortPage(shot, width, height),
+      view = short ? { ...shot, ...short } : shot;
     const targetFoot = measured.groundAnchor;
     for (let pass = 0; pass < 6; pass++) {
       fitted = shot.fit
-        ? shot.fit({ ...measured, cameraY }, shot, area, width, height)
-        : yield* fitShotSteps({ ...measured, cameraY }, shot, area, width, height);
-      fitted.cameraY = cameraY;
+        ? shot.fit({ ...measured, cameraY }, view, area, width, height)
+        : yield* fitShotSteps({ ...measured, cameraY }, view, area, width, height);
+      Object.assign(fitted, short, { cameraY });
       if (!getGroundY) break;
       let clearanceY = cameraY;
       // Sample the whole sweep and the dolly-in range (up to PUSH_IN), or a
@@ -351,22 +367,24 @@ export function createCinematicCamera({
       started ??= elapsedSeconds;
       const root = view === "tree" ? tree : watch;
       root.updateWorldMatrix(true, true);
+      // Fitted for the page (phonePageArea()): a canvas taller than it shows more below.
+      const area = getSafeArea(width, height),
+        page = area.page ?? height;
       const shot = resolveDirectedShot(
         DIRECTED_SHOTS[view][angle] || DIRECTED_SHOTS[view][0],
         width,
-        height,
+        page,
       );
-      const measured = finishShotSteps(measurementFor(root, shot)),
-        area = getSafeArea(width, height);
-      if (!keepsFit(lock, shot, measured, area, width, height, tourPhase !== null))
+      const measured = finishShotSteps(measurementFor(root, shot));
+      if (!keepsFit(lock, shot, measured, area, width, page, tourPhase !== null))
         lock = {
           shot,
           measured,
-          fitted: finishShotSteps(fitFor(shot, measured, area, width, height)),
+          fitted: finishShotSteps(fitFor(shot, measured, area, width, page)),
           width,
-          height,
+          height: page,
           area,
-          areaKey: areaKeyFor(area, width, height),
+          areaKey: areaKeyFor(area, width, page),
         };
       const { fitted } = lock;
       if (shot.move && currentShot !== shot)
@@ -458,8 +476,8 @@ export function createCinematicCamera({
         centerX = lock.area.left + lock.area.width * across,
         centerY = lock.area.top + lock.area.height * down;
       fov = fitted.fov ?? fov;
-      // A view set down for one page (directed-shots.js DIRECT_VIEW, ocean.js shortPageFit()) opens its
-      // lens by the page's own shape.
+      // A view set down for one page (directed-shots.js DIRECT_VIEW, shortPage()) opens its lens by the
+      // page's own shape.
       if (fitted.open)
         fov = (360 / Math.PI) * Math.atan(Math.tan((fov * Math.PI) / 360) * fitted.open);
       camera.fov =

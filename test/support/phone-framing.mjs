@@ -1,9 +1,14 @@
-import { DIRECTED_SHOTS, isUprightPhone } from "../../src/scene/directed-shots.js";
+import { DIRECTED_SHOTS, SHORT_PAGE, isUprightPhone } from "../../src/scene/directed-shots.js";
 
 // Upright phones, as they stand in the hand and as an older, shorter one's page.
 export const PHONES = Object.freeze([
   [390, 844],
   [390, 664],
+  // An iPhone 16 Pro's page with Safari's bars out and folded away, and other pages between the two.
+  [402, 660],
+  [402, 778],
+  [393, 659],
+  [440, 763],
   [430, 932],
   [360, 740],
   [375, 667],
@@ -46,8 +51,14 @@ export function withoutPhones(run) {
 
 // The room a shot's subject keeps to, {left, top, width, height}: the safe area, but for Portrait on an
 // upright phone, whose tree reaches nearly from side to side of the page (6 px clear of it) and whose
-// root stands down to Contact's line (the safe area ends 28 px over it).
+// root stands down to Contact's line (the safe area ends 28 px over it), or on a short page (its
+// `short`), where the tree would else shrink with the height, beside Contact, to its right.
 export const subjectRoom = (shot, area, width, height) =>
   shot.name === "Portrait" && isUprightPhone(width, height)
-    ? { ...area, left: 6, width: width - 12, height: area.height + 28 }
+    ? {
+        ...area,
+        left: 6,
+        width: width - 12,
+        height: area.height + (height < SHORT_PAGE[0] * width ? 60 : 28),
+      }
     : area;

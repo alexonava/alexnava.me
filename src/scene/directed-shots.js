@@ -225,6 +225,8 @@ export const DIRECTED_SHOTS = {
         height: 0.36,
         anchor: [0.565, 0.635],
         margin: 1.07,
+        // (As large on a short page, where the height would hold it to two thirds.)
+        short: { margin: 1.26, anchor: [0.565, 0.56] },
         move: { dolly: [1.03, 0.95], crane: [0, 0.07], tilt: [0.7, 1.2], ease: 0.6 },
         look: { tone: [1.6, 1.85, 0.3], ambient: 0.32, hemisphere: 0.5, pool: 0.15 },
       },
@@ -575,6 +577,23 @@ export const isLowWindow = (width, height) =>
   height > 500 &&
   height <= 1000 &&
   (width >= 1.7 * height || width < LETTERBOX.minWidth);
+// A phone's page shorter than SHORT_PAGE[0] times its width, its browser's bars out, is wide for its
+// height: a view fitted by its height shrinks there, and one with a set lens shows more at its sides,
+// slivers of what stands beside its subject. A `phone` view's `short` answers for it, in full from
+// SHORT_PAGE[1] or its own `full`: an `anchor` and a `margin` of its own, and the lens held to the width that a page
+// `wide` as wide as tall shows (cinematic.js lays it over the fit).
+export const SHORT_PAGE = Object.freeze([2.16, 1.78]);
+export function shortPage({ short, anchor = CENTRE, margin }, width, height) {
+  const past = (SHORT_PAGE[0] - height / width) / (SHORT_PAGE[0] - (short?.full ?? SHORT_PAGE[1])),
+    toward = (from, to = from, by = Math.min(1, past)) => from + (to - from) * by;
+  if (!short || past <= 0) return null;
+  return {
+    anchor: anchor.map((at, i) => toward(at, short.anchor?.[i])),
+    // (A margin makes up for the height the words leave, so it goes on growing as that shrinks.)
+    ...(short.margin && { margin: toward(margin, short.margin, Math.min(1.4, past)) }),
+    ...(short.wide && { open: Math.min(1, (short.wide * height) / width) }),
+  };
+}
 const variantShots = new WeakMap();
 export function resolveDirectedShot(shot, width, height) {
   const short = height <= 500,
