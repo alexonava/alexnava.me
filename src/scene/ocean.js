@@ -2237,6 +2237,9 @@ export const COAST_SHOTS = Object.freeze([
       ease: 0.6,
     }),
     look: Object.freeze({ ...COAST_LOOK.look, tone: Object.freeze([1.8, 1.75, 0.3]) }),
+    // Beside the name the water behind the words is dark but for its glints: those alone are held
+    // lower, each at 5.5:1 or more, and the water round them keeps its light (postprocess.js TEXT_KNEE).
+    shade: Object.freeze({ knee: 0.095, cap: 0.118, waterCap: 0.118 }),
   }),
   // Down the fault's broken V from above, its stacks in their surf across the
   // top, craning down toward them.

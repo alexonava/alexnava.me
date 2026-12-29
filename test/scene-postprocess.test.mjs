@@ -436,6 +436,10 @@ test("a view on its tripod draws half its picture a frame, and whole whatever wo
       read.push(pipeline.passes.grading.uniforms.tDiffuse.value);
     pipeline.passes.grading.render(renderer, writeBuffer, readBuffer);
     assert.deepEqual(read, [render.weave.targets[0].texture]);
+    // The film's wander would have three frames in ten drawn whole: here the lens stands still.
+    pipeline.setFilmTreatment(true);
+    pipeline.setFilmTime(1.02);
+    assert.deepEqual([...pipeline.weaveOffset()], [0, 0]);
   } finally {
     performance.now = now;
     FLASH_UNIFORMS.babelFlashLight.value.w = 0;
@@ -443,6 +447,8 @@ test("a view on its tripod draws half its picture a frame, and whole whatever wo
   // Not on high, nor on WebGL1.
   pipeline.setQualityProfile({ ...phone, tier: "high", postprocessSamples: 4 });
   assert.equal(render.weave, null);
+  pipeline.setFilmTime(1.02);
+  assert.notDeepEqual([...pipeline.weaveOffset()], [0, 0], "whole frames keep the wander");
   pipeline.dispose();
   const old = createPostprocessPipeline(createRendererMock(), {}, {}, phone, {
     matchMedia: createMatchMedia(),
@@ -2067,6 +2073,11 @@ test("the lens's fringes and flare live in the final pass, in film, off the text
   pipeline.setTextShade(fault.shade);
   assert.deepEqual(now.toArray(), [gain, knee, cap, fault.shade.waterCap]);
   assert.ok(fault.shade.waterCap > cap && fault.shade.waterCap <= 0.18);
+  // The broken coast's glints behind the words, each at 5.5:1 or more by itself.
+  const coast = COAST_SHOTS.find(({ name }) => name === "The broken coast"),
+    light = 0.886 + 0.05;
+  for (const roof of [coast.shade.cap, coast.shade.waterCap])
+    assert.ok(coast.shade.knee < roof && light / (roof + 0.002 + 0.05) >= 5.5);
   // Its white water runs under Contact on upright phones, dimmed there alone and evenly.
   const contact = pipeline.passes.vignetteGrain.uniforms.uAboutShade.value;
   assert.deepEqual(contact.toArray(), [fault.shade.about, 1]);
