@@ -16,7 +16,7 @@ import {
 import { FALL, RIVER_FIELDS, SHEET, ageAt } from "./tall-falls-form.js";
 
 // The falls: a river that goes over an 82 ft wall into the sea, seen from one still lens. The stone is
-// a picture of the wall itself, lit offline without its water (Assets/Film standard 20261222/falls);
+// a picture of the wall itself, lit offline without its water (Assets/Film standard 20261222/film/tall-falls);
 // all the water is live. Nothing here takes the scene's lights: the picture holds them, as the shot's
 // own low sun (ocean.js COAST_SHOTS) and the sky opposite it.
 //

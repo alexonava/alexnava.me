@@ -2297,6 +2297,8 @@ export const FALLS_SHOT = Object.freeze({
   fov: 45,
   crop: fallsLens,
   landscape: null,
+  // Sunlit stone stands by the name and lies behind it on a phone: dimmed evenly, it keeps its relief.
+  shade: Object.freeze({ gain: 0.55, knee: 0.045, cap: 0.13, waterCap: 0.13 }),
   move: Object.freeze({ dolly: Object.freeze([1, 1]) }),
   shadow: Object.freeze([83, 90]),
 });
