@@ -1060,13 +1060,19 @@ test("the lens reads non-mipmapped frame targets at level zero before its per-pi
   const shader = material.fragmentShader;
   const sample = shader.slice(shader.indexOf("vec4 lensSample("), shader.indexOf("vec4 lensBlur("));
   const edge = shader.slice(shader.indexOf("vec4 phoneEdge("), shader.indexOf("vec4 lensBlur("));
-  assert.equal((edge.match(/lensSample\(/g) || []).length, 4);
-  assert.match(edge, /#ifdef LENS_LOD0\s+if \(max\(uCssTexel.x, uCssTexel.y\) > 1.0 \/ 510.0/);
+  // Four taps across an edge, and four along it where an upright phone has one.
+  assert.equal((edge.match(/lensSample\(/g) || []).length, 8);
+  assert.match(
+    edge,
+    /if \(!upright \|\| soft < 0\.1\) centre\.rgb = mix\(centre\.rgb, mean, 0\.70\*soft\);\s+#if __VERSION__ >= 300\s+else \{/,
+  );
+  assert.match(edge, /#ifdef LENS_LOD0\s[^#]*?if \(max\(uCssTexel.x, uCssTexel.y\) > 1.0 \/ 510.0/);
   assert.match(edge, /centre\.rgb = mix/);
   // Sharper on the phones the shots call upright, and on no other window: run as the shader's own rule.
   const single = Math.fround,
-    rule = edge.match(/if \((5\.0\*uCssTexel[^;{]*?)\)\s+centre\.rgb \+=/)?.[1];
+    rule = edge.match(/bool upright = (5\.0\*uCssTexel[^;{]*?);/)?.[1];
   assert.ok(rule, "one rule before the sharpening");
+  assert.match(edge, /if \(upright\)\s+centre\.rgb \+=/);
   const sharper = new Function("uCssTexel", `return ${rule};`),
     texel = (w, h) => ({ x: single(1 / w), y: single(1 / h) });
   for (const [w, h] of [

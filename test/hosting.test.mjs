@@ -278,6 +278,7 @@ test("static headers separate immutable fingerprints from revalidated stable ass
     "/css/styles.*.css",
     "/scripts/app.*.js",
     "/scripts/webgl-probe.*.js",
+    "/scripts/picture-worker.*.js",
     "/scripts/scene.*.js",
   ]) {
     assert.match(
@@ -365,6 +366,7 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
     `/css/styles.${hash}.css`,
     `/scripts/app.${hash}.js`,
     `/scripts/webgl-probe.${hash}.js`,
+    `/scripts/picture-worker.${hash}.js`,
     `/scripts/scene.${hash}.js`,
     `/scripts/scene.shared.${hash}.js`,
     `/scripts/scene.rock-build.${hash}.js`,

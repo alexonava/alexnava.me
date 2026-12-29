@@ -695,8 +695,12 @@ vec4 lensSample(sampler2D map, vec2 uv) {
 }
 // Resolve narrow silhouettes in the existing lens pass. Four fractional taps
 // cover both sides of a missed twig. Preserve the centre layer for the cut.
+// phoneRim: how much of an edge this pixel is, and the least and the greatest luma about it.
+vec3 phoneRim = vec3(0.0);
 vec4 phoneEdge(sampler2D map, vec2 uv, vec4 centre) {
 #ifdef LENS_LOD0
+  // The phone is held upright (isUprightPhone(): 5 x height >= 7 x width; the texel is one over each).
+  bool upright = 5.0*uCssTexel.x > 6.999*uCssTexel.y;
   if (max(uCssTexel.x, uCssTexel.y) > 1.0 / 510.0) {
     vec2 d = uCssTexel * 0.43;
     vec4 a = lensSample(map, uv + d), b = lensSample(map, uv - d);
@@ -705,12 +709,30 @@ vec4 phoneEdge(sampler2D map, vec2 uv, vec4 centre) {
     vec3 mean = (a.rgb+b.rgb+c.rgb+e.rgb)*0.25;
     float edge = max(span, abs(dot(centre.rgb-mean, vec3(.2126,.7152,.0722))));
     float soft = smoothstep(.04,.22,edge);
-    // On an upright phone (isUprightPhone(): 5 x height >= 7 x width; the texel is one over each) the
-    // fine detail between those edges is drawn a little harder, less in the deepest shade and the
-    // brightest light. It costs no further tap.
-    if (5.0*uCssTexel.x > 6.999*uCssTexel.y)
+    // There the fine detail between those edges is drawn a little harder, less in the deepest shade
+    // and the brightest light. It costs no further tap.
+    if (upright)
       centre.rgb += (centre.rgb-mean)*((1.0-soft)*min(1.0, 6.0*max(0.0, min(centre.g, 1.0-centre.g))));
-    centre.rgb = mix(centre.rgb, mean, 0.70*soft);
+    if (!upright || soft < 0.1) centre.rgb = mix(centre.rgb, mean, 0.70*soft);
+#if __VERSION__ >= 300
+    else {
+      // Along the edge, not only across it: a phone's few pixels climb a slant in long stairs and break a
+      // twig into dots, which four more taps, up to three pixels either way, turn into a ramp and a line.
+      const vec3 Y = vec3(.2126,.7152,.0722);
+      vec4 l = vec4(dot(a.rgb,Y), dot(b.rgb,Y), dot(c.rgb,Y), dot(e.rgb,Y));
+      vec2 way = vec2(l.y+l.z-l.x-l.w, l.x+l.z-l.y-l.w);
+      way = clamp(way/(min(abs(way.x),abs(way.y)) + 0.02), -6.0, 6.0)/vec2(textureSize(map,0));
+      float low = min(min(l.x,l.y),min(l.z,l.w)), high = max(max(l.x,l.y),max(l.z,l.w));
+      vec3 near = 0.5*(lensSample(map, uv - way/6.0).rgb + lensSample(map, uv + way/6.0).rgb);
+      vec3 along = 0.5*near + 0.25*(lensSample(map, uv - way*0.5).rgb + lensSample(map, uv + way*0.5).rgb);
+      float shown = dot(along, Y);
+      if (shown < low || shown > high) along = near;
+      centre.rgb = mix(centre.rgb, mix(mean, along, 0.6), 0.85*soft);
+      phoneRim = vec3(soft, low, high);
+    }
+#else
+    else centre.rgb = mix(centre.rgb, mean, 0.70*soft);
+#endif
   }
 #endif
   return centre;
@@ -954,6 +976,14 @@ void main() {
       vec4 shade = mix(uTextShadePrev, uTextShade, uProgress);
       float k = shade.y, span = mix(shade.z, shade.w, uTextNear) - k, G = L * shade.x;
       float T = G < k ? G : k + span * (1.0 - exp(-(G - k) / span));
+      // The knee brings a half-covered pixel and a whole one to the same light, which cuts the ramp of a
+      // bright edge back into stairs: there the ramp runs between what the knee makes of its two sides.
+      if (phoneRim.x > 0.0 && uProgress >= 1.0 && phoneRim.z > phoneRim.y) {
+        vec2 E = pow(phoneRim.yz, vec2(2.2))*shade.x;
+        E = mix(E, k + span * (1.0 - exp(-(max(E, k) - k) / span)), step(k, E));
+        float t = clamp((dot(color, vec3(.2126,.7152,.0722)) - phoneRim.y)/(phoneRim.z - phoneRim.y), 0.0, 1.0);
+        T = mix(T, min(T, pow(mix(pow(E.x, 1.0/2.2), pow(E.y, 1.0/2.2), t), 2.2)), phoneRim.x);
+      }
       color *= mix(1.0, pow(T / max(L, 1e-5), 1.0 / 2.2), behind);
     }
   }

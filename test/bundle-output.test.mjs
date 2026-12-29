@@ -344,7 +344,10 @@ test("every published script is named for the hash of its bytes under an immutab
   assert.ok(scene.length >= 2, "the scene entry and its chunks are published");
   for (const name of names) {
     // Each entry and scene chunk has an immutable rule in _headers.
-    assert.match(name, /^(?:app|scene|webgl-probe|doors)\.(?:[a-z][a-z-]*\.)?[a-f0-9]{8}\.js$/);
+    assert.match(
+      name,
+      /^(?:app|scene|webgl-probe|picture-worker|doors)\.(?:[a-z][a-z-]*\.)?[a-f0-9]{8}\.js$/,
+    );
     const bytes = await readFile(path.join(scriptsDir, name));
     const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
     assert.ok(name.endsWith(`.${hash}.js`), `${name} must fingerprint its emitted bytes`);
@@ -630,6 +633,7 @@ test("the build refuses a shared scene chunk that would carry first-party module
     await mkdir(path.join(fixture, "src"));
     await writeFile(path.join(fixture, "src", "app.js"), "void 0;");
     await writeFile(path.join(fixture, "src", "webgl-probe-worker.js"), "void 0;");
+    await writeFile(path.join(fixture, "src", "picture-worker.js"), "void 0;");
     await writeFile(path.join(fixture, "src", "doors-entry.js"), "void 0;");
     // A lazily imported module that shares a registration with the entry moves
     // it into a chunk that would evaluate before the entry's ordered imports.
@@ -690,6 +694,7 @@ test("early tree and lantern model revisions change only their UI manifest entri
     );
     await writeFile(path.join(fixture, "src", "scene-entry.js"), "void 0;");
     await writeFile(path.join(fixture, "src", "webgl-probe-worker.js"), "void 0;");
+    await writeFile(path.join(fixture, "src", "picture-worker.js"), "void 0;");
     await writeFile(path.join(fixture, "src", "doors-entry.js"), "void 0;");
     async function buildApp() {
       await execFileP(

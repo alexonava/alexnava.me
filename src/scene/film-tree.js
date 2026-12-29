@@ -414,10 +414,13 @@ async function get(name, signal) {
   return response;
 }
 async function picture(name, format, anisotropy, signal) {
-  const image = await createImageBitmap(await (await get(name, signal)).blob(), {
-      colorSpaceConversion: "none",
-      premultiplyAlpha: "none",
-    }),
+  const image = await (globalThis.BabelSite?.scene?.decodePicture ?? createImageBitmap)(
+      await (await get(name, signal)).blob(),
+      {
+        colorSpaceConversion: "none",
+        premultiplyAlpha: "none",
+      },
+    ),
     texture = new Texture(image);
   texture.format = format;
   texture.colorSpace = NoColorSpace;

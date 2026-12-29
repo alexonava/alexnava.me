@@ -154,7 +154,10 @@ test("models and maps keep the startup tier, and quality samples only revealed f
   // A step lands on a tour cut, where the crossfade's kept frame hides it; the
   // one-off transition frames go unsampled.
   assert.match(index, /const adaptiveSteps = createDeferredQualityStep\(\);/);
-  assert.match(index, /if \(sampledProfile\) adaptiveSteps\.queue\(sampledProfile, nowMs\);/);
+  assert.match(
+    index,
+    /if \(sampledProfile && sharpness\.drop\(\)\) softer\(\); else if \(sampledProfile\) adaptiveSteps\.queue\(sampledProfile, nowMs\);/,
+  );
   assert.match(
     index,
     /const queuedProfile = adaptiveSteps\.take\(\{ cut: transition\.cut, running: canvasShown && !site\.sceneDoors\?\.closed && \(cameraTour !== null \|\| liveView\.running\), nowMs \}\);/,
@@ -163,7 +166,7 @@ test("models and maps keep the startup tier, and quality samples only revealed f
   // at the reveal), stands in for a step queued on the outgoing shot.
   assert.match(
     index,
-    /if \(canvasShown && shotKey !== enteredShot && \(transition\.cut \|\| enteredShot === null\)\) \{ enteredShot = shotKey; shotProfile = shotLevels\.enter\(shotKey, \{ nowMs, profile: state\.profile \}\); \} const adaptiveProfile = shotProfile \?\? queuedProfile; if \(adaptiveProfile\) applyActiveQualityProfile\(adaptiveProfile, "adaptive", transition\.cut\); else if \(ratioDue\) \{/,
+    /if \(canvasShown && shotKey !== enteredShot && \(transition\.cut \|\| enteredShot === null\)\) \{ enteredShot = shotKey; shotProfile = shotLevels\.enter\(shotKey, \{ nowMs, profile: state\.profile \}\); \} const adaptiveProfile = shotProfile \?\? queuedProfile;[^]*?if \(adaptiveProfile\) applyActiveQualityProfile\(adaptiveProfile, "adaptive", transition\.cut\);[^]*?else if \(ratioDue\) \{/,
   );
   assert.match(index, /if \(transition\.capture\) qualityState\.skipSamples\?\.\(3\);/);
 });
@@ -293,7 +296,7 @@ test("the hidden canvas idles until the reveal, which marks it and lets the rang
   );
   assert.match(
     index,
-    /if \(sceneShown && !canvasShown\) \{ markScene\("reveal"\); revealTime = elapsedTime; cameraTour\?\.reset\(\); stopOpeningPreparation\(\); hillSilhouette\.setRevealed\(\); rockScatter\.setRevealed\(\); atmosphereSystem\.setRevealed\(\); groundTextures\.update\?\.\(\{ revealed: true \}\); openingBackgroundStarted = true;[^]*?deferredWarmups\.clear\(\); \}/,
+    /if \(sceneShown && !canvasShown\) \{ markScene\("reveal"\); revealTime = elapsedTime; cameraTour\?\.reset\(\); stopOpeningPreparation\(\); hillSilhouette\.setRevealed\(\); rockScatter\.setRevealed\(\); pictures\.start\(\); atmosphereSystem\.setRevealed\(\); groundTextures\.update\?\.\(\{ revealed: true \}\); openingBackgroundStarted = true;[^]*?deferredWarmups\.clear\(\); \}/,
   );
 });
 
@@ -668,12 +671,14 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
   assert.equal(CUT_WAIT_MS, 60);
   // index.js's own lines, run over a registry that only notes what it is told.
   const apply = between("let ratioDue = 0,", "const sceneRoot = new Group();"),
-    land = between("if (adaptiveProfile) applyActiveQualityProfile(", "lanternMount.take("),
+    land = between("if (transition.cut && canvasShown)", "lanternMount.take("),
     drawn = between("if (ratioDue) cutDrawn", "if (perfReadout)"),
     marks = [],
     calls = [],
     debug = [];
-  let canvas = 1.25;
+  let canvas = 1.25,
+    sharp = 1.25,
+    sharper = 1.25;
   const set = (ratio) => {
       if (ratio !== canvas) calls.push(["size", ratio]);
       canvas = ratio;
@@ -681,6 +686,7 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
     scene = new Function(
       ...["state", "window", "qualityState", "renderer", "subsystemRegistry", "assetTier"],
       ...["updateSceneDebug", "canvasShown", "retireOpening", "cardMark", "CUT_WAIT_MS"],
+      ...["createPhoneSharpness", "shaderWarmup"],
       `${apply}; return { apply: applyActiveQualityProfile, ready: () => cutDrawn(), frame(adaptiveProfile, transition) { ${land} ${drawn} } };`,
     )(
       { profile: { name: "first" } },
@@ -704,6 +710,12 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
         return () => mark.done;
       },
       CUT_WAIT_MS,
+      () => ({
+        ratio: (cap) => (cap === 1.25 ? sharp : cap),
+        cut: () => (sharp = sharper),
+        drawn() {},
+      }),
+      { pending: false },
     ),
     cut = { cut: true },
     after = { cut: false },
@@ -747,4 +759,20 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
   ]);
   scene.frame(null, after);
   assert.deepEqual(taken(), []);
+  // A phone that keeps up earns its step on a cut (phone-sharpness.js), and takes it as any other.
+  sharper = 1.5;
+  scene.frame(null, cut);
+  assert.deepEqual(taken(), []);
+  assert.equal(marks.length, 3);
+  scene.frame(null, after);
+  assert.deepEqual(taken(), [["size", 1.5]]);
+  scene.frame(null, cut);
+  scene.frame(null, after);
+  assert.deepEqual(taken(), []);
+  scene.frame({ name: "e", cap: 1.06 }, cut);
+  scene.frame(null, after);
+  assert.deepEqual(taken(), [
+    ["profile", "e"],
+    ["size", 1.06],
+  ]);
 });

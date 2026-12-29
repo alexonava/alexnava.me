@@ -31,10 +31,16 @@ export async function stage(renderer, maps, live) {
   }
 }
 
-// The page's next idle moment, or a tenth of a second.
+// The page's next idle moment, or a tenth of a second. WebKit tells of none: there it is right
+// after the next frame, so that no two pieces fall in one.
 export const idle = (host = globalThis) =>
-  new Promise((resolve) =>
-    host.requestIdleCallback
-      ? host.requestIdleCallback(resolve, { timeout: 100 })
-      : host.setTimeout(resolve, 0),
-  );
+  new Promise((resolve) => {
+    if (host.requestIdleCallback) return host.requestIdleCallback(resolve, { timeout: 100 });
+    if (!host.requestAnimationFrame) return host.setTimeout(resolve, 0);
+    // A hidden tab draws no frame.
+    const late = host.setTimeout(resolve, 100);
+    host.requestAnimationFrame(() => {
+      host.clearTimeout(late);
+      host.setTimeout(resolve, 0);
+    });
+  });

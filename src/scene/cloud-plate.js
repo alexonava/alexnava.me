@@ -71,7 +71,7 @@ export async function loadCloudPlateTexture(
   signal,
   {
     fetchImpl = fetchPlate,
-    decode = globalThis.createImageBitmap,
+    decode = globalThis.BabelSite?.scene?.decodePicture ?? globalThis.createImageBitmap,
     limits = CLOUD_PLATE_LIMITS,
   } = {},
 ) {

@@ -108,6 +108,8 @@ import {
 import { CLOUD_TEXT_REACH, createEstateSkyMaterial } from "./estate-sky.js";
 import { SKY_CODE, STAR_LAYER } from "./depth-layers.js";
 import { createPerfReadout } from "./perf-readout.js";
+import { createPhoneSharpness } from "./phone-sharpness.js";
+import { createPictureDecoder } from "./pictures.js";
 import { createSceneRendering } from "./rendering.js";
 import { createShotLevels } from "./shot-levels.js";
 import {
@@ -440,12 +442,22 @@ const CUT_WAIT_MS = 60;
       // with still shows.
       let ratioDue = 0,
         cutDrawn = () => true;
+      // A phone's own pixels, a step at a cut while its frames keep their pace (phone-sharpness.js).
+      const sharpness = createPhoneSharpness({
+          view: () => (uprightPhone() ? viewport : null),
+          settled: () => toursCuts > 1 && !programsWait(),
+          gl: renderer.getContext?.(),
+        }),
+        dueRatio = () =>
+          Math.min(
+            window.devicePixelRatio || 1,
+            sharpness.ratio(qualityState.resolveDprCap(state.profile)),
+          );
+      let toursCuts = 0,
+        programsWait = () => false;
       function applyActiveQualityProfile(profile, reason = "runtime", cut = false) {
         state.profile = profile;
-        const due = Math.min(
-            window.devicePixelRatio || 1,
-            qualityState.resolveDprCap(state.profile),
-          ),
+        const due = dueRatio(),
           pixelRatio = cut ? renderer.getPixelRatio() : due;
         ratioDue = pixelRatio === due ? 0 : due;
         // A size taken at once (a window resize) clears the canvas: its frame waits for nothing.
@@ -617,6 +629,8 @@ const CUT_WAIT_MS = 60;
       lendMistText(groundContacts);
       setMistLights(WORLD.SUN_DIRECTION, WORLD.SUN_POSITION);
       solarBody.show(null);
+      const pictures = createPictureDecoder();
+      subsystemRegistry.register(pictures);
       subsystemRegistry.register({
         applyQuality(profile) {
           setMistTier(liteGround ? "lean" : profile?.tier);
@@ -1469,6 +1483,7 @@ const CUT_WAIT_MS = 60;
       }
       function applySceneSize({ width, height }) {
         qualityState.holdSampling();
+        sharpness.hold();
         cinematicArea = measureCinematicArea(width, height);
         measureGroundText();
         viewport.width = width;
@@ -1570,7 +1585,8 @@ const CUT_WAIT_MS = 60;
         sampleDeltaSeconds,
         timestamp,
       }) {
-        const frameStart = firstFrameDrawn ? 0 : sceneNow();
+        const frameStart = firstFrameDrawn ? 0 : sceneNow(),
+          frameBegan = performance.now();
         // Resize observers update the viewport between frames, never during one.
         const { width, height } = viewport;
         if (++groundTextFrames % 30 === 1 || groundTextStale) {
@@ -1582,6 +1598,7 @@ const CUT_WAIT_MS = 60;
         // not while a step waits for its cut.
         const revealed = canvasShown && cinematic.ready;
         const nowMs = 1000 * elapsedTime;
+        const heldLevel = qualityState.governor.getLevel();
         const sampledProfile =
           revealed && !reducedMotion && !shaderWarmup.pending && !adaptiveSteps.pending
             ? qualityState.sampleRevealed?.({
@@ -1591,10 +1608,19 @@ const CUT_WAIT_MS = 60;
                 profile: state.profile,
               })
             : null;
-        if (sampledProfile) adaptiveSteps.queue(sampledProfile, nowMs);
+        // A phone drawn above its tier's ratio gives that up first (phone-sharpness.js).
+        const softer = () => {
+          ratioDue = dueRatio();
+          qualityState.governor.setLevel(heldLevel, nowMs);
+          qualityState.holdSampling();
+        };
+        if (sampledProfile && sharpness.drop()) softer();
+        else if (sampledProfile) adaptiveSteps.queue(sampledProfile, nowMs);
         // The shot's own visit: whether it kept up (shot-levels.js).
-        if (revealed && !reducedMotion && !shaderWarmup.pending)
+        if (revealed && !reducedMotion && !shaderWarmup.pending) {
           shotLevels.sample(1000 * sampleDeltaSeconds);
+          if (sharpness.frame(1000 * sampleDeltaSeconds)) softer();
+        }
         // The walk holds the tour: its shot and hold stay put. A cut to a tree shot waits for
         // the film's own ground (GROUND_WAIT_S).
         const groundPending =
@@ -1638,8 +1664,16 @@ const CUT_WAIT_MS = 60;
           shotProfile = shotLevels.enter(shotKey, { nowMs, profile: state.profile });
         }
         const adaptiveProfile = shotProfile ?? queuedProfile;
+        if (transition.cut && canvasShown) {
+          toursCuts++;
+          programsWait = () => shaderWarmup.pending;
+          sharpness.cut(qualityState.resolveDprCap(adaptiveProfile ?? state.profile));
+        }
         if (adaptiveProfile) applyActiveQualityProfile(adaptiveProfile, "adaptive", transition.cut);
-        else if (ratioDue) {
+        else if (transition.cut && dueRatio() !== renderer.getPixelRatio()) {
+          // As above: the cut keeps the canvas's size, and the frame after it takes the new one.
+          ratioDue = dueRatio();
+        } else if (ratioDue) {
           subsystemRegistry.setPixelRatio(ratioDue);
           updateSceneDebug({ pixelRatio: ratioDue });
           ratioDue = 0;
@@ -2067,6 +2101,7 @@ const CUT_WAIT_MS = 60;
           }
         }
         visitorHold?.frameRendered();
+        if (canvasShown) sharpness.drawn(frameBegan);
         if (ratioDue) cutDrawn = cardMark(renderer.getContext(), CUT_WAIT_MS);
         if (perfReadout) {
           const level = qualityState.governor.getLevel();
@@ -2110,6 +2145,7 @@ const CUT_WAIT_MS = 60;
           // openings retain the deferred path; later data publishes at cuts.
           hillSilhouette.setRevealed();
           rockScatter.setRevealed();
+          pictures.start();
           atmosphereSystem.setRevealed();
           // A visitor already holding the scene may receive no following frame.
           // Start optional data here; its decode requests one refinement frame.
@@ -2150,6 +2186,7 @@ const CUT_WAIT_MS = 60;
       const onDocumentVisibilityChange = () => {
         if (!canvasShown) tickOpening();
         if (!canvasShown) openingPresentation?.reset();
+        sharpness.away(document.hidden);
         if (document.hidden) return;
         qualityState.holdSampling();
         frameScheduler.resume();

@@ -45,7 +45,7 @@ export async function loadCoastImage(
     signal,
     maxBytes = COAST_DETAIL.maxBytes,
     fetcher = globalThis.fetch,
-    decode = globalThis.createImageBitmap,
+    decode = globalThis.BabelSite?.scene?.decodePicture ?? globalThis.createImageBitmap,
     orientation = "flipY", // null: the rows as stored
   } = {},
 ) {

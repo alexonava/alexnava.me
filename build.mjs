@@ -22,7 +22,11 @@ const SCENE_ENTRY = "src/scene-entry.js";
 const WEBGL_PROBE_ENTRY = "src/webgl-probe-worker.js";
 // The opening's doors drawn as paper: the UI loads it on the live path only.
 const DOORS_ENTRY = "src/doors-entry.js";
+// Decodes the scene's pictures off the page's thread on WebKit (src/scene/pictures.js); built first,
+// for the scene names it.
+const PICTURE_WORKER_ENTRY = "src/picture-worker.js";
 const SCRIPT_ENTRIES = [
+  { basename: "picture-worker", entry: PICTURE_WORKER_ENTRY },
   { basename: "scene", entry: SCENE_ENTRY, split: true },
   { basename: "webgl-probe", entry: WEBGL_PROBE_ENTRY },
   { basename: "doors", entry: DOORS_ENTRY },
@@ -390,8 +394,7 @@ async function buildScriptBundle(
   { basename, entry, split },
   { architecture, materials, paper, film },
   { modulePreloads = [], openingPreloads = [] },
-  webglProbeUrl,
-  doorsUrl,
+  { webglProbeUrl, doorsUrl, pictureWorkerUrl },
 ) {
   const options = scriptBuildOptions(entry, split);
   const { urls, sizes } = architecture;
@@ -421,6 +424,7 @@ async function buildScriptBundle(
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
           __BABEL_MOON_URL__: JSON.stringify(materials.moonUrl),
           __BABEL_RANGE_URLS__: JSON.stringify(JSON.stringify(materials.rangeUrls)),
+          __BABEL_PICTURE_WORKER_URL__: JSON.stringify(pictureWorkerUrl ?? ""),
         }
       : {
           __BABEL_ARCHITECTURE_PREFETCH_URLS__: JSON.stringify(
@@ -471,8 +475,14 @@ async function buildScripts(assets) {
   const scenePreloads = {};
   let webglProbeUrl;
   let doorsUrl;
+  let pictureWorkerUrl;
   for (const script of SCRIPT_ENTRIES) {
-    const chunks = await buildScriptBundle(script, assets, scenePreloads, webglProbeUrl, doorsUrl);
+    const chunks = await buildScriptBundle(script, assets, scenePreloads, {
+      webglProbeUrl,
+      doorsUrl,
+      pictureWorkerUrl,
+    });
+    if (script.entry === PICTURE_WORKER_ENTRY) pictureWorkerUrl = `/scripts/${chunks[0].name}`;
     if (script.entry === SCENE_ENTRY) {
       scenePreloads.modulePreloads = chunks
         .slice(1)
