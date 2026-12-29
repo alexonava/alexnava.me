@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Group, PerspectiveCamera } from "three";
 import {
+  COLUMNS,
   FALL,
   RIVER_FIELDS,
-  SHEET,
   ageAt,
   fallSpeed,
   fallenAfter,
@@ -42,7 +42,34 @@ test("the water falls 82 ft in the time that height takes, and the air holds its
   assert.ok(fallSpeed(age) > 50 && fallSpeed(age) < FALL.limit);
   // The first tenth of a second is plain free fall.
   assert.ok(Math.abs(fallenAfter(0.1) - 0.161) < 0.001);
-  assert.ok(SHEET.ages.at(-1) < age && SHEET.ages.at(-1) > 0.85 * age);
+});
+
+test("the fall's heavy columns stand where the lip pours", () => {
+  const { brink, rows } = form();
+  for (const [middle] of COLUMNS) {
+    const row = Math.round(middle / 0.4);
+    assert.ok(row < rows && brink[row * RIVER_FIELDS + 6] > 1.5, `a column at ${middle} ft`);
+  }
+});
+
+test("the river's foam is carried down to the lip, never up", () => {
+  const { river, points } = form(),
+    LINE = 3,
+    PASSED = 4,
+    near = [],
+    far = [];
+  for (let i = 0; i < points; i++) {
+    const at = (field) => river[i * RIVER_FIELDS + field],
+      away = Math.hypot(at(0) - 80, at(2) - 79);
+    assert.ok(Number.isFinite(at(LINE)) && Number.isFinite(at(PASSED)));
+    if (at(5) < 0.5 || Math.abs(at(LINE)) > 6) continue;
+    if (away < 8) near.push(at(PASSED));
+    else if (away > 30 && away < 38) far.push(at(PASSED));
+  }
+  const middle = (list) => list.sort((a, b) => a - b)[list.length >> 1];
+  // 25 to 30 ft of it, at a few feet a second.
+  const taken = middle(near) - middle(far);
+  assert.ok(taken > 2 && taken < 16, `${taken} s`);
 });
 
 test("the falls' packed form reads whole, and a torn or foreign file is refused", () => {
@@ -131,19 +158,19 @@ test("no window looks past the edge of its picture", () => {
 
 const maps = () =>
   Object.fromEntries(
-    ["rock", "data", "water", "fall", "sheetA", "sheetB", "lace", "waves", "plan"].map((name) => [
+    ["rock", "data", "water", "fall", "plumes", "stream", "lace", "waves", "plan"].map((name) => [
       name,
       { image: null, dispose() {} },
     ]),
   );
 const view = { ...FALLS_VIEW, layer: "0.6667" };
 
-test("an upright phone draws fewer sheets and fewer puffs than a laptop", () => {
+test("an upright phone draws its sheets with fewer rows, and fewer puffs, than a laptop", () => {
   const parts = (tier) =>
       createTallFalls({ maps: maps(), form: form(), box: FALLS_UPRIGHT, view, tier }).parts,
     points = (tier) =>
       parts(tier).reduce((sum, { geometry }) => sum + geometry.attributes.position.count, 0);
-  assert.equal(parts("lean").length, parts("high").length - 1);
+  assert.equal(parts("lean").length, parts("high").length);
   assert.ok(points("lean") < 0.75 * points("high"));
   for (const { material } of parts("lean")) assert.equal(material.defines.LEAN, 1);
   for (const { material } of parts("high")) assert.equal(material.defines.LEAN, undefined);
@@ -263,7 +290,7 @@ test("each of the falls' files keeps within the size its reader takes", () => {
     for (const name of ["data", "water", "fall"])
       assert.ok(file(`falls-${set}-${name}.webp`).length <= map);
   }
-  for (const name of ["sheet-a", "sheet-b", "lace", "waves", "plan"])
+  for (const name of ["plumes", "stream", "lace", "waves", "plan"])
     assert.ok(file(`falls-${name}.webp`).length <= map);
   assert.ok(file("falls-form.bin").length <= most);
   assert.equal(FALLS_AIM.length + FALLS_EYE.length, 6);

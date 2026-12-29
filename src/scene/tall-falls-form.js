@@ -10,17 +10,18 @@ export const fallSpeed = (age, { gravity, limit } = FALL) =>
   limit * Math.tanh((gravity * age) / limit);
 export const ageAt = (fallen, { gravity, limit } = FALL) =>
   (limit / gravity) * Math.acosh(Math.exp((fallen * gravity) / (limit * limit)));
-// The moments the two sheet pictures hold, by the water's age (seconds since it left the brink),
-// how long they run before they begin again, and the width of brink they span (ft).
-export const SHEET = Object.freeze({
-  ages: Object.freeze([0.16, 0.45, 0.8, 1.2, 1.7, 2.25]),
-  seconds: 8,
-  width: 51.2,
-  from: 1.5,
-});
+// Where along the brink (ft) the water comes over heaviest: middle, half width, how much more.
+export const COLUMNS = Object.freeze([
+  // (What spills to the side, on the left, is a broken stream of its own.)
+  Object.freeze([3.6, 1.0, 1.25]),
+  Object.freeze([9.6, 3.2, 0.62]),
+  Object.freeze([19.5, 2.6, 0.95]),
+  Object.freeze([28.0, 2.2, 0.6]),
+]);
 
 // The packed water: the brink's rows (x, z, y, depth, flow x and z, amount, outward x and z) and the
-// river's skin (x, y, z, flow x and z, depth, foam, churn, distance to the edge).
+// river's skin (x, y, z, the line of the stream it lies on, in feet from its middle, the seconds the water
+// took to it from the far end, depth, foam, speed, distance to the edge).
 export const RIVER_FIELDS = 9;
 export function unpackFallsForm(buffer) {
   const bytes = buffer?.byteLength ?? 0,

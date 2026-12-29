@@ -26,8 +26,8 @@ export const FALLS_FILES = Object.freeze({
 // Each map: its file, and how it lies. The lens's own pictures go by the set for the window's shape.
 const LENS_MAPS = ["rock", "data", "water", "fall"],
   WATER_MAPS = Object.freeze({
-    sheetA: "sheet-a",
-    sheetB: "sheet-b",
+    plumes: "plumes",
+    stream: "stream",
     lace: "lace",
     waves: "waves",
     plan: "plan",
@@ -37,15 +37,15 @@ export const fallsSetFor = (width, height) => (height > width ? "up" : "wide");
 function texture(name, image, anisotropy) {
   const map = new Texture(image),
     lens = LENS_MAPS.includes(name),
-    still = lens || name === "plan";
+    still = lens || name === "plan" || name === "stream";
   map.name = `falls-${name}`;
   map.colorSpace = NoColorSpace;
   map.flipY = false;
   map.wrapT = still ? ClampToEdgeWrapping : RepeatWrapping;
-  map.wrapS = still || name.startsWith("sheet") ? ClampToEdgeWrapping : RepeatWrapping;
+  map.wrapS = still ? ClampToEdgeWrapping : RepeatWrapping;
   map.minFilter = lens && name !== "rock" ? LinearFilter : LinearMipmapLinearFilter;
   map.generateMipmaps = map.minFilter !== LinearFilter;
-  map.anisotropy = name.startsWith("sheet") ? anisotropy : 1;
+  map.anisotropy = name === "plumes" ? anisotropy : 1;
   map.needsUpdate = true;
   return map;
 }

@@ -13,7 +13,7 @@ import {
   Vector4,
   ZeroFactor,
 } from "three";
-import { FALL, RIVER_FIELDS, SHEET, ageAt } from "./tall-falls-form.js";
+import { COLUMNS, FALL, RIVER_FIELDS, ageAt } from "./tall-falls-form.js";
 
 // The falls: a river that goes over an 82 ft wall into the sea, seen from one still lens. The stone is
 // a picture of the wall itself, lit offline without its water (Assets/Film standard 20261222/film/tall-falls);
@@ -97,10 +97,11 @@ vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card) {
   vec2 fromFall = p - LANDING; float fallen = length(fromFall * vec2(1., .86)), pool = smoothstep(22., 7., fallen);
   lift *= 1. - .6 * pool;
   float depth = lift - height;
-  float wet = smoothstep(-.10, .16, depth);
+  float ragged = depth + pool * .9 * (texture2D(tLace, p / 9. + .02 * uTime).g - .5);
+  float wet = smoothstep(-.12, mix(.16, 1.3, pool), ragged);
   if (wet <= 0.) return vec4(0.);
   vec2 slope = seaSlope(p, mix(.19, .36, smoothstep(4., 40., shore)), far);
-  slope += normalize(fromFall + 1e-3) * .06 * sin(fallen * 1.3 + 7. * wander.x + 5. * wander.y - 7.5 * uTime) * smoothstep(34., 12., fallen) * smoothstep(5., 13., fallen);
+  slope += normalize(fromFall + 1e-3) * .15 * sin(fallen * 1.3 + 7. * wander.x + 5. * wander.y - 7.5 * uTime) * smoothstep(34., 12., fallen) * smoothstep(5., 13., fallen);
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
   float cosi = clamp(dot(n, -ray), .05, 1.), mirror = .02 + .98 * pow(1. - cosi, 5.);
   vec3 back = reflect(ray, n); back.y = abs(back.y);
@@ -109,12 +110,15 @@ vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card) {
   vec3 sun = card * 2.;
   vec3 body = vec3(.0085, .0138, .0172) * (1.2 + .32 * sun);
   // (Past the picture's own bed there is none to see.)
-  vec3 through = exp(-max(depth, 0.) * vec3(.62, .44, .50)) * smoothstep(-3.8, -2.2, height);
+  vec3 through = exp(-max(depth, 0.) / max(-ray.y, .12) * vec3(.42, .30, .34)) * smoothstep(-3.8, -2.2, height);
   float milk = clamp(surf * .55 + pool * .8, 0., 1.);
   vec3 c = mix(body, under * .8, through) + milk * vec3(.013, .017, .0165) * sun * (1. - through);
   // The faces that lean to the sun take its light into the water; the others stay dark.
   c *= clamp(1. + 2.6 * dot(slope, vec2(.75, .35)), .45, 2.2);
-  c = mix(c, skyAt(back), mirror * mix(.75, 1., far));
+  // (By the fall the wall stands over the water, and its dark, not the sky, lies in it.)
+  c = mix(c, skyAt(back) * mix(1., .30, pool), mirror * mix(.75, 1., far));
+  // Spray and lit stone stand over the pool, and its rings catch them.
+  c += pool * SKY * vec3(1., .95, .85) * .12 * smoothstep(.0, .16, dot(slope, normalize(fromFall + 1e-3)));
   // White water: what the solved surf breaks, surging with the swell; the fall's own, driven outward.
   float surge = .5 + .5 * sin(beat + .92 * uTime + .9);
   float cycle = uTime / 3.6, one = fract(cycle), two = fract(cycle + .5), blend = abs(1. - 2. * one);
@@ -162,171 +166,171 @@ void main() {
     vec2 spot = uEye.xz + ray.xz * way, ruffle = texture2D(tWaves, (spot + vec2(1.3, 2.1) * uTime) / 23.).rg - .5;
     vec3 card = unpackLight(texture2D(tWater, uv + ruffle * .009).rgb);
     float light = dot(card, vec3(.3, .5, .2));
-    card = mix(light * vec3(.93, 1., 1.08), card * vec3(.99, 1.04, .88), smoothstep(.15, 1.3, light));
+    card = mix(light * vec3(.99, 1., 1.02), card * vec3(.99, 1.04, .88), smoothstep(.15, 1.3, light));
     vec4 sea = seaAt(spot, height, ray, way, c, card);
     c = mix(c, sea.rgb, sea.a);
   }
   gl_FragColor = vec4(c, LAYER);
 }`;
 
-const RIVER_VERTEX = `attribute vec4 flow; attribute vec2 more;
-varying vec3 vPlace; varying vec4 vFlow; varying vec2 vMore;
-void main() { vPlace = position; vFlow = flow; vMore = more; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`;
+const RIVER_VERTEX = `attribute vec4 stream; attribute vec3 more;
+varying vec3 vPlace; varying vec4 vStream; varying vec3 vMore;
+void main() { vPlace = position; vStream = stream; vMore = more; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`;
 const RIVER_FRAGMENT = `${LIGHT_GLSL}
 ${PLANE_GLSL}
-uniform sampler2D tWater, tWaves, tLace;
+uniform sampler2D tWater, tWaves, tLace, tStream;
 uniform float uTime;
-varying vec4 vFlow; varying vec2 vMore;
-// The river's own way over the shelf, one for all of it: patterns turned by each place's flow would shear.
-const mat2 ALONG = mat2(.8, -.6, .6, .8), STREAK = mat2(.44, -.6, .33, .8);
-vec2 slopeAt(vec2 p, float size) { return texture2D(tWaves, p / size).rg - .5; }
+varying vec4 vStream; varying vec3 vMore;
+// The river's own way over the shelf, one for all of it.
+const vec2 ALONG = vec2(.72, .69), ACROSS = vec2(-.69, .72);
 void main() {
   vec2 at = plane(), uv = pictureAt(at);
   float cover = texture2D(tData, uv).g;
   if (cover < .02) discard;
-  vec2 p = vPlace.xz, run = vFlow.xy; float depth = max(vFlow.z, .02), broken = vFlow.w, churn = clamp(vMore.x, 0., 1.5), speed = length(run);
-  vec2 way = run / max(speed, .2), side = vec2(-way.y, way.x);
-  // The skin is carried along: two passes of it, each let go before it stretches too far.
-  float turn = .9, cycle = uTime / turn + texture2D(tLace, p / 23.).b * 1.7, one = fract(cycle), two = fract(cycle + .5), blend = abs(1. - 2. * one);
-  vec2 seedA = floor(cycle) * vec2(.37, .71), seedB = floor(cycle + .5) * vec2(.53, .29);
-  vec2 a = p - run * (one - .5) * turn, b = p - run * (two - .5) * turn;
+  vec2 p = vPlace.xz; float depth = max(vStream.z, .02), speed = vMore.y;
+  // Water keeps to its line (\`line\`, ft) and passed the far end at \`left\`: whatever it carries is drawn out
+  // where it quickens, crowds where it slows and never slides against the flow.
+  float left = uTime - vStream.y, line = vStream.x + .8 * sin(left * .41) + .45 * sin(left * .93 + .2 * vStream.x);
+  vec2 q = (p - vec2(15., 25.)) / 84., inside = step(vec2(0.), q) * step(q, vec2(1.));
+  vec3 plan = texture2D(tStream, q).rgb; float known = inside.x * inside.y;
+  float broken = mix(vStream.w, plan.r * 2.5, known), quick = smoothstep(1.5, 6.5, speed);
+  // Waves that stand below each stone and sill, trembling where they stand; small ones ride down.
+  vec2 stand = (plan.gb - .5) * 1.25 * known * (1. + .22 * sin(uTime * 3.1 + line * 1.9 + p.x));
+  // (Past the solved reach its own are borrowed from the wind's.)
+  stand += (1. - known) * (texture2D(tWaves, p * mat2(.72, -.69, .69, .72) / vec2(13., 21.)).rg - .5) * .9;
+  vec2 ride = texture2D(tWaves, vec2(left / 2.3, line / 9.)).rg - .5;
 #ifndef LEAN
-  vec2 ripple = mix(slopeAt(a, 5.1) + .8 * slopeAt(a + 3., 2.3), slopeAt(b, 5.1) + .8 * slopeAt(b + 3., 2.3), blend);
-#else
-  vec2 ripple = 1.4 * mix(slopeAt(a, 4.1), slopeAt(b, 4.1), blend);
+  ride += .7 * (texture2D(tWaves, vec2(left / .97, line / 4.3 + .3)).rg - .5);
 #endif
-  // Waves that stand where the bed makes them.
-  vec2 still = slopeAt(ALONG * p * vec2(1., .6) + vec2(.5 * uTime, 0.), 7.7);
-  float quick = smoothstep(.6, 5., speed);
-  vec2 slope = ripple * (.10 + .30 * quick + .25 * churn) + (still.x * way + still.y * side) * (.10 + .28 * quick);
+  vec2 slope = stand + (ride.x * ALONG + ride.y * ACROSS) * (.10 + .20 * quick);
   vec3 ray = normalize(uForward + at.x * uRight + at.y * uUp), n = normalize(vec3(-slope.x, 1., -slope.y));
   float cosi = clamp(dot(n, -ray), .05, 1.), mirror = .02 + .98 * pow(1. - cosi, 5.);
   vec3 card = unpackLight(texture2D(tWater, uv).rgb), sun = card * 2.;
   // The bed, bent by the skin over it, through peat-brown water.
   vec2 bend = vec2(dot(vec3(slope.x, 0., slope.y), uRight), dot(vec3(slope.x, 0., slope.y), uUp)) * min(depth, 1.6) * .0042;
   vec3 bed = unpackLight(texture2D(tRock, uv + bend * uBox.zw).rgb);
-  vec3 c = bed * exp(-depth * vec3(.52, .60, .92)) + vec3(.020, .021, .013) * sun * (1. - exp(-.45 * depth));
+  vec3 c = bed * exp(-depth * vec3(.30, .44, .80)) + vec3(.040, .028, .013) * sun * (1. - exp(-.6 * depth));
   vec3 back = reflect(ray, n); back.y = abs(back.y);
-  c = mix(c, skyAt(back) * .9, mirror);
-  // White only where the solved river breaks, torn along its run, gone again in the pools.
-  vec3 la = texture2D(tLace, STREAK * a / 6.2 + seedA).rgb, lb = texture2D(tLace, STREAK * b / 6.2 + seedB).rgb, lace = mix(la, lb, blend);
+  c = mix(c, skyAt(back) * vec3(.98, 1.16, 1.34), clamp(mirror * 1.2, 0., mix(.42, .8, known)) * smoothstep(.02, .35, depth));
+  // White where the solved river breaks; below that it is drawn out in lines that thin toward the next pool.
+  // (Along its own line, and riding the stream as a whole: the first alone would comb out to hair where lines crowd.)
+  vec2 whole = p - ALONG * 5.2 * uTime;
+  vec3 lace = .30 * texture2D(tLace, vec2(line / 8.3, left / 1.9)).rgb + .70 * texture2D(tLace, whole / 7.7 + .02 * line).rgb;
 #ifndef LEAN
-  float fine = mix(texture2D(tLace, STREAK * a / 2.1 + seedB).g, texture2D(tLace, STREAK * b / 2.1 + seedA).g, blend);
+  float fine = texture2D(tLace, whole / 2.9 + .4).g;
 #else
-  float fine = .5;
+  float fine = lace.g;
 #endif
-  float amount = .62 * (1. - exp(-1.15 * max(broken - .55, 0.))) * smoothstep(1.2, 4., speed + churn);
-  amount *= smoothstep(1.2, 7., vMore.y) ;
-  lace.r = clamp(lace.r + (fine - .5) * .7, 0., 1.);
-  float foam = smoothstep(1. - amount - .10, 1. - amount + .16, lace.r) * (.30 + .75 * amount);
-  float rim = smoothstep(.22, .04, depth) * smoothstep(1.5, 4., speed) * .22 * smoothstep(.45, .8, lace.r);
-  foam = clamp(max(foam, rim), 0., .82);
-  c = mix(c, card * 1.45 * (.72 + .6 * (lace.r - .4) + dot(slope, vec2(-.9, -.2))), foam);
-  float way2 = length(vPlace - uEye);
-  c = mix(c, AIR, airOver(way2, vPlace.y - SEA));
-  gl_FragColor = vec4(c, cover);
+  float amount = .80 * (1. - exp(-1.0 * max(broken - .35, 0.))) * smoothstep(.2, 2.6, vMore.z);
+  float torn = clamp(lace.r + (fine - .5) * .55, 0., 1.);
+  torn = clamp((torn - .5) * 1.25 + .5, 0., 1.);
+  float foam = smoothstep(1. - amount - .30, 1. - amount + .40, torn) * (.16 + .70 * amount);
+  // Old foam in long lines, on every quick stretch and over the smooth last feet to the lip.
+  foam = max(foam, .22 * smoothstep(.66, .95, lace.r + .16 * (lace.b - .5)) * smoothstep(1., 4., speed) * smoothstep(.05, .4, depth));
+  float light = dot(card, vec3(.3, .5, .2));
+  vec3 white = mix(light * vec3(.95, 1., 1.06), card, .7) * 1.45 * clamp(.70 + .5 * (torn - .5) + 1.1 * dot(slope, vec2(.85, .3)), .35, 1.15);
+  c = mix(c, white, clamp(foam, 0., .86));
+  c = mix(c, AIR, airOver(length(vPlace - uEye), vPlace.y - SEA));
+  gl_FragColor = vec4(c, cover * smoothstep(.03, .26, depth));
 }`;
 
 // A sheet's point is its place along the brink (`a`, ft) and its water's age; the row of the brink it left
 // says from where and how fast. The folds a sheet falls in left with the water, so they fall with it.
-const SHEET_VERTEX = `uniform vec3 uEye;
+const SHEET_VERTEX = `const float LIMIT = ${FALL.limit.toFixed(1)};
+uniform vec3 uEye;
 attribute vec4 brink; attribute vec4 left2; attribute vec4 along; attribute vec2 out2; attribute vec2 seat;
 uniform float uTime, uLayer;
-varying vec3 vPlace; varying vec4 vSheet; varying vec3 vOut; varying vec2 vThick;
+varying vec3 vPlace; varying vec4 vSheet; varying vec3 vOut; varying vec2 vThick; varying vec2 vOther;
+// How long ago water that the air lets run at \`limit\` left the lip, to be \`fell\` feet under it now.
+float ageOf(float fell, float limit) { float k = exp(fell * ${FALL.gravity.toFixed(1)} / (limit * limit)); return limit / ${FALL.gravity.toFixed(1)} * log(k + sqrt(max(k * k - 1., 0.))); }
 float fold(float a, float t) {
   return sin(a * .62 + t * 2.1) * .45 + sin(a * 1.37 - t * 3.3 + 1.7) * .3 + sin(a * 2.9 + t * 5.9 + .6) * .18 + sin(a * .23 - t * 1.13) * .4;
 }
 void main() {
   float a = seat.x, age = seat.y, live = max(age, 0.), t = uTime - age;
-  const float V = ${FALL.limit.toFixed(1)}, G = ${FALL.gravity.toFixed(1)};
+  const float V = LIMIT, G = ${FALL.gravity.toFixed(1)};
   float q = G * live / V, fell = V * V / G * log(cosh(q)), carry = V / G * (1. - exp(-q));
   vec2 pace = left2.xy * ${FALL.throw.toFixed(2)};
   float slow = max(2.2 - length(left2.xy), 0.) * .6;
   pace += out2 * slow;
   vec3 at = vec3(brink.x + pace.x * (age < 0. ? age : carry), brink.z - fell, brink.y + pace.y * (age < 0. ? age : carry));
   float loose = pow(live, 1.25);
-  float deep = .26 * loose, here = fold(a + 7. * uLayer, t), lean = (fold(a + 7. * uLayer + .2, t) - fold(a + 7. * uLayer - .2, t)) / .4 * deep;
+  float deep = .15 * loose, here = fold(a + 7. * uLayer, t), lean = (fold(a + 7. * uLayer + .2, t) - fold(a + 7. * uLayer - .2, t)) / .4 * deep;
   at.xz += out2 * (here * deep + uLayer * (.25 + .55 * loose));
   // Which way the sheet faces: across its own line, which spreads as it falls and folds.
   vec2 line = along.xy + along.zw * ${FALL.throw.toFixed(2)} * carry + out2 * lean, turned = normalize(vec2(line.y, -line.x));
   turned *= sign(dot(turned, out2) + 1e-4);
   vPlace = at; vSheet = vec4(a, age, fell, left2.z); vOut = vec3(turned, abs(dot(vec3(turned.x, 0., turned.y), normalize(at - uEye)))); vThick = vec2(brink.w, left2.w);
+  // Heavy bunches overtake the sheet they left with; its spray falls behind.
+  vOther = age < 0. ? vec2(age) : vec2(ageOf(fell, 88.), ageOf(fell, 50.));
   gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.);
 }`;
 const SHEET_FRAGMENT = `${LIGHT_GLSL}
 ${PLANE_GLSL}
-uniform sampler2D tSheetA, tSheetB, tFall, tLace;
+uniform sampler2D tPlumes, tFall, tLace;
 uniform float uTime, uLayer;
-varying vec4 vSheet; varying vec3 vOut; varying vec2 vThick;
-const float AGES[6] = float[6](${SHEET.ages.map((v) => v.toFixed(2)).join(", ")});
-// How much water stands at a place of the sheet, from the two pictures nearest its age.
-float waterAt(vec2 uv, float age) {
-  vec3 a = texture2D(tSheetA, uv).rgb, b = texture2D(tSheetB, uv).rgb;
-  float s[6] = float[6](a.r, a.g, a.b, b.r, b.g, b.b), v = s[0];
-  for (int i = 0; i < 5; i++) v = mix(v, s[i + 1], smoothstep(AGES[i], AGES[i + 1], age));
-  return -log(max(1. - v, .004)) / 1.6;
-}
+varying vec4 vSheet; varying vec3 vOut; varying vec2 vThick; varying vec2 vOther;
+// The three falls of the tile (ropes, comets, plumes), each by the moment its own water left. The tile
+// sways along the lip in no whole number of its turns, so nothing comes back in its place.
+vec2 seat(float a, float left, float wide, float span) { return vec2((a + 1.1 * sin(left * .47) + .6 * sin(left * .173)) / wide, left / span); }
+float bell(float a, float middle, float wide) { a = (a - middle) / wide; return exp(-a * a); }
 void main() {
   vec2 at = plane(), uv = pictureAt(at);
   float hidden = texture2D(tData, uv).b;
   if (hidden > .98) discard;
-  float a = vSheet.x, age = vSheet.y, flow = vSheet.w, live = max(age, 0.);
-  // The back sheet is other water: another place and time of the same pictures, run a little slower.
-  float t = uTime - age;
-  vec2 p = vec2((a + ${SHEET.from.toFixed(1)}) / ${SHEET.width.toFixed(1)}, t / ${SHEET.seconds.toFixed(1)});
-  // The picture sways along the lip, there and back in no whole number of its turns, so none comes back in its place.
-  p.x += .022 * sin(t * .47) + .012 * sin(t * .173);
-  if (uLayer > .5) p = vec2(p.x + .021 * sin(t * .7), t / 9.7 + .413);
-  float water = waterAt(p, live), beside;
+  float a = vSheet.x, age = vSheet.y, flow = vSheet.w, live = max(age, 0.), other = uLayer * 3.1;
+  float left = uTime - age, soon = uTime - vOther.x, late = uTime - vOther.y;
+  float torn = smoothstep(.40, 1.25, live), wide = smoothstep(.95, 2.0, live), low = smoothstep(1.45, 2.35, live);
+  // Where the lip is deepest the fall is heaviest; between the columns the wall shows. The river comes over in pulses.
+  float drift = 1.1 * sin(left * .23) + .7 * sin(left * .61 + 2.), column = .30 + COLUMNS;
+  vec3 wave3 = texture2D(tLace, vec2(a / 37., left / 11.7)).rgb;
+  float heavy = column * (.62 + .85 * wave3.b) * smoothstep(0., .8, flow);
+  vec2 here = seat(a + other, left, 25.6, 8.), quick = seat(a * .86 + 9. + other, soon, 25.6, 6.7), slow = seat(a * .74 + 4. + other, late, 25.6, 9.4);
+  float rope = texture2D(tPlumes, here).r, comet = texture2D(tPlumes, quick).g, plume = texture2D(tPlumes, slow).b, bunch = comet;
 #ifndef LEAN
-  beside = waterAt(p + vec2(.006, .0), live);
-#else
-  beside = water - .10 * (water - .5);
+  // Small ones among the large.
+  bunch = max(comet, .78 * texture2D(tPlumes, seat(a * 1.62 + 3. + other, soon, 25.6, 4.3)).g);
 #endif
-  // The river comes over in pulses, and falls in fronts.
-  float pulse = texture2D(tLace, vec2(a / 43., t / 13.7)).b;
-  water *= .52 + 1.05 * pulse;
-  water *= smoothstep(0., .5, flow) * mix(1.25, 1., smoothstep(.1, .8, live));
-  float fine = texture2D(tLace, vec2(a / 4.1, t * 1.9 + a * .03)).g;
-  water *= mix(1., .55 + .9 * fine, smoothstep(.5, 1.4, live) * .7);
-  // Its two sides fray: streams come loose there and thin out.
-  float frayed = vThick.y - (1.1 + 1.6 * live) * texture2D(tLace, vec2(a / 13., t / 3.1)).r - .5 * live * fine;
-  water *= smoothstep(-.2, 1.1 + .5 * live, frayed);
-  float dense = 1. - exp(-(uLayer > .5 ? 2.1 : THICK) * water);
-  // Glass first: the river's own skin bends over and only then tears white.
-#ifndef LEAN
-  float tear = age + (texture2D(tLace, vec2(a / 9., t / 5.)).b - .5) * .42 + (texture2D(tLace, vec2(a / 2.7, t / 1.9)).r - .5) * .20 - .10 * (vThick.x - .8);
-  tear += (texture2D(tLace, vec2(a / 21., t / 7.)).b - .5) * .35;
-  float white = smoothstep(.10, .56, tear);
-  white = max(white, .55 * smoothstep(.62, .95, texture2D(tLace, vec2(a / 3.3, t / 2.6)).r) * smoothstep(.06, .34, live));
-#else
-  vec3 rag = texture2D(tLace, vec2(a / 9., t / 5.)).rgb;
-  float tear = age + (rag.b - .5) * .55 + (rag.r - .5) * .25 - .10 * (vThick.x - .8), white = smoothstep(.10, .56, tear);
-#endif
-  vec3 lit = unpackLight(texture2D(tFall, uv).rgb);
-  // Its own shade: strands stand out of the sheet and shade what is behind and beside them.
-  float relief = clamp((water - beside) * 2.6, -.5, .5), thick = smoothstep(.05, .75, water);
-  float shade = clamp(.50 + .46 * thick + .55 * relief, .30, 1.22);
-  if (uLayer > .5) shade *= .74;
-  vec3 snow = SUN * .29 * shade * mix(.72, 1., smoothstep(0., 1.6, dot(lit, vec3(.333)))) * clamp(dot(lit, vec3(.333)) * .72, .16, 1.) + SKY * .42 * (.6 + .5 * shade);
-  // Clear water: dark and green over the wet stone, with the sky on its bend.
+  float body = mix(mix(.72, rope * 1.35, smoothstep(.02, .8, live) * .72), max(bunch * 1.18, .52 * rope), torn * .94);
+  body = mix(body, .42 * bunch + 1.0 * plume + .16 * rope, wide * .85);
+  // Beside it on the sun's side, and just above it: what stands before this water and shades it.
+  float beside = mix(texture2D(tPlumes, here + vec2(-.016, .004)).r * 1.35, mix(texture2D(tPlumes, quick + vec2(-.020, .006)).g, texture2D(tPlumes, slow + vec2(-.034, .010)).b, wide), torn);
+  float mine = mix(rope * 1.35, mix(comet, plume, wide), torn), relief = clamp((mine - beside) * 1.5, -.6, .6);
+  float water = body * heavy * mix(1.5, 1.15, smoothstep(0., .6, live));
+  // Its two sides end in single strands: only the thickest ropes stand there, and fewer the lower they get.
+  float side = vThick.y - 3.2 * (wave3.r - .5) - 1.6 * (texture2D(tLace, vec2(a / 9., left / 2.1)).g - .5), in3 = smoothstep(-.6, 4.6 + 1.6 * live, side);
+  water = max(water - .62 * (1. - in3) * smoothstep(.05, .5, live), 0.) * mix(1.9, 1., in3);
+  // What the air has torn off hangs behind it, and takes over toward the foot.
+  float spray = (.16 * wide + .34 * low) * (.35 + 1.1 * plume) * (.45 + .55 * heavy) * smoothstep(-1.5, 5., side);
+  float dense = 1. - exp(-THICK * water * water * (1.7 - .5 * low));
+  dense *= 1. - .35 * low * (1. - bunch);
+  // Deep between two strands there is little of it, and the wet wall shows.
+  dense *= 1. - .62 * torn * smoothstep(.10, .55, -relief);
+  // Glass first: the river's own skin bends over whole, and threads of white open in it.
+  float white = smoothstep(.10, .62, age + .26 * (rope - .5) + .12 * (wave3.g - .5));
+  white = max(white, .55 * smoothstep(.62, .92, rope) * smoothstep(-.05, .20, age));
+  vec3 lit = unpackLight(texture2D(tFall, uv).rgb); float sunny = clamp(dot(lit, vec3(.333)) * .72, 0., 1.);
+  float shade = clamp(.30 + .52 * smoothstep(.15, .95, mine * (.6 + .5 * heavy)) + .55 * relief, .12, 1.10);
+  shade += .10 * (wave3.g - .5);
+  if (uLayer > .5) shade *= .66;
+  vec3 snow = SUN * vec3(1., .93, .84) * .215 * shade * max(sunny, .07) + SKY * vec3(1., .96, .96) * (.13 + .31 * shade);
+  vec3 veil = SUN * vec3(1., .94, .88) * .125 * max(sunny, .10) + SKY * .34;
+  // Clear water: brown and green over the wet stone, the sky and the low sun on its bend.
   vec3 ray = normalize(vPlace - uEye);
-#ifndef LEAN
-  float ribs = texture2D(tLace, vec2(a / 5.7, t / 4.3)).g - .5;
-#else
-  float ribs = rag.g - .5;
-#endif
-  vec3 n = normalize(vec3(vOut.x, .9 / (1. + 2.4 * live), vOut.y) + vec3(-vOut.y, 0., vOut.x) * ribs * .8);
-  float mirror = .02 + .98 * pow(1. - clamp(dot(n, -ray), .05, 1.), 5.);
+  float ribs = rope - .5;
+  vec3 n = normalize(vec3(vOut.x, 1.1 / (1. + 2.4 * live), vOut.y) + vec3(-vOut.y, 0., vOut.x) * (ribs * .9 + .25 * relief));
+  float mirror = .03 + .97 * pow(1. - clamp(dot(n, -ray), .05, 1.), 4.);
   vec3 back = reflect(ray, n);
-  vec3 glass = vec3(.050, .052, .030) * (.7 + .5 * lit) + skyAt(vec3(back.x, abs(back.y), back.z)) * mirror;
-  float clear = (uLayer > .5 ? 0. : .80) * smoothstep(0., .3, flow) * smoothstep(.95, .35, live) * smoothstep(-.06, .02, age);
-  float whiteCover = dense * white, cover = 1. - (1. - whiteCover) * (1. - clear * (1. - white * .6));
-  vec3 c = (snow * whiteCover + glass * (1. - whiteCover) * clear * (1. - white * .6)) / max(cover, 1e-3);
+  vec3 glass = vec3(.115, .098, .056) * (.5 + .75 * lit) * (.7 + .6 * rope) + skyAt(vec3(back.x, abs(back.y), back.z)) * 1.3 * mirror
+    + SUN * .10 * sunny * pow(max(dot(n, normalize(SUN_AT - ray)), 0.), 40.);
+  float clear = (uLayer > .5 ? 0. : .74) * smoothstep(0., .6, flow) * smoothstep(1.05, .25, live) * smoothstep(-.07, .0, age) * mix(.4, 1., in3);
+  float solid = dense * white, film = (1. - solid) * clear * (1. - white * .5), air = (1. - solid) * (1. - film) * spray, cover = solid + film + air;
+  vec3 c = (snow * solid + glass * film + veil * air) / max(cover, 1e-3);
   c = mix(c, AIR, airOver(length(vPlace - uEye), vPlace.y - SEA));
-  float low = vPlace.y - SEA;
-  // (Where a fold turns edge on it would end in a line.)
-  cover *= smoothstep(-.8, 1.2, low) * smoothstep(.06, .62, vOut.z + (fine - .5) * .35);
+  float high = vPlace.y - SEA;
+  // (Where the sheet turns edge on, feet of it crowd into a pixel and would draw a line.)
+  float crowd = length(vec2(dFdx(a), dFdy(a))) / max(length(vec2(dFdx(at.x), dFdy(at.x))) * dot(vPlace - uEye, uForward), 1e-5);
+  cover *= smoothstep(-.8, 3.5, high) * smoothstep(.24, .86, vOut.z + (bunch - .5) * .34) * smoothstep(2.5, 1.35, crowd);
   gl_FragColor = vec4(c, cover * (1. - hidden));
 }`;
 
@@ -345,11 +349,11 @@ void main() {
     size = vec2(9. + 13. * k + 5. * r.w) * vec2(1.25, 1.);
     show = smoothstep(0., .22, k) * (1. - smoothstep(.35, 1., k)) * (.45 + .55 * r.w);
   } else {
-    float up = (9. + 17. * r.x * r.x) * (.55 + .45 * seed.w); vec2 way = vec2(cos(6.283 * r.y), sin(6.283 * r.y)) * (1.5 + 5.5 * r.z);
+    float up = (6. + 27. * r.x * r.x * r.x) * (.55 + .45 * seed.w); vec2 way = vec2(cos(6.283 * r.y), sin(6.283 * r.y)) * (1.5 + 5.5 * r.z);
     at += vec3((r.w - .5) * 2.4 + way.x * t, .3 + up * t - 14. * t * t, (r.z - .5) * 2.4 + way.y * t);
     float going = up - 28. * t;
-    size = vec2(1.1 + 2.6 * k + r.y, 1.3 + 2.8 * k + .09 * abs(going) + .8 * r.x);
-    show = smoothstep(0., .10, k) * (1. - smoothstep(.45, 1., k)) * smoothstep(-1.5, .5, at.y - SEA);
+    size = vec2(1.2 + 3.4 * k + r.y, 1.2 + 3.4 * k + .12 * abs(going) + 1.2 * r.x);
+    show = smoothstep(0., .10, k) * (1. - smoothstep(.35, 1., k)) * smoothstep(-1.5, .5, at.y - SEA) * (.35 + .75 * r.z);
   }
   vPlace = at + (uRight * corner.x * size.x + uUp * corner.y * size.y);
   vCorner = corner; vPuff = vec4(r.x + seed.x, r.y + seed.z, k, show);
@@ -357,7 +361,7 @@ void main() {
 }`;
 const PUFF_FRAGMENT = `${LIGHT_GLSL}
 ${PLANE_GLSL}
-uniform sampler2D tLace, tWater;
+uniform sampler2D tLace, tWater, tFall;
 uniform float uTime, uMist;
 varying vec2 vCorner; varying vec4 vPuff;
 void main() {
@@ -368,8 +372,9 @@ void main() {
   if (uMist > .5) {
     vec2 q = vCorner * .23 + vPuff.xy * 3.7;
     float n = texture2D(tLace, q + vec2(0., -.012 * uTime)).b * .65 + texture2D(tLace, q * 2.7 + .012 * uTime).b * .35;
-    cover = .30 * body * vPuff.w * smoothstep(.22, .85, n + .30 * body);
-    c = SUN * .125 * (.55 + .7 * n) + SKY * .42;
+    cover = .32 * body * vPuff.w * smoothstep(.15, .95, n + .30 * body);
+    float sunny = clamp(dot(unpackLight(texture2D(tFall, uv).rgb), vec3(.333)) * .72, 0., 1.);
+    c = SUN * vec3(1., .94, .88) * .105 * (.55 + .7 * n) * max(sunny, .10) + SKY * .33;
   } else {
     // Spray, not smoke: torn into drops and threads, more air than water toward its rim and its end.
     vec2 q = vCorner * vec2(.17, .12) + vPuff.xy * 5.3; q.y -= .07 * vPuff.z;
@@ -379,10 +384,10 @@ void main() {
 #else
     float f = g;
 #endif
-    float much = 1.25 * body + .85 * (l.r - .5) + .75 * (g - .5) + .8 * (f - .5) - .42 * vPuff.z;
-    cover = .62 * vPuff.w * smoothstep(.12, .95, much) * smoothstep(0., .12, body);
+    float much = 1.25 * body + .85 * (l.r - .5) + .55 * (g - .5) + .45 * (f - .5) - .42 * vPuff.z;
+    cover = .46 * vPuff.w * smoothstep(.10, 1.15, much) * smoothstep(0., .30, body);
     vec3 lit = unpackLight(texture2D(tWater, uv).rgb);
-    c = SUN * .30 * (.45 + .75 * g) * clamp(.62 + .3 * dot(lit, vec3(.333)), .6, 1.) + SKY * .42;
+    c = SUN * vec3(1., .94, .87) * .27 * (.30 + .80 * smoothstep(.15, .95, .3 * g + .7 * l.r)) * clamp(.36 + .44 * dot(lit, vec3(.333)), .36, 1.) + SKY * vec3(1., .96, .94) * .36;
   }
   c = mix(c, AIR, airOver(length(vPlace - uEye), vPlace.y - SEA));
   gl_FragColor = vec4(c, cover * (1. - hidden * (uMist > .5 ? .55 : 1.)));
@@ -390,9 +395,9 @@ void main() {
 
 // How finely a tier draws its water.
 const DETAIL = Object.freeze({
-  high: Object.freeze({ rows: 72, puffs: 220, mist: 18 }),
-  lean: Object.freeze({ rows: 36, puffs: 60, mist: 4 }),
-  balanced: Object.freeze({ rows: 48, puffs: 120, mist: 11 }),
+  high: Object.freeze({ rows: 72, puffs: 260, mist: 26 }),
+  lean: Object.freeze({ rows: 44, puffs: 100, mist: 9 }),
+  balanced: Object.freeze({ rows: 56, puffs: 170, mist: 16 }),
 });
 
 const attribute = (geometry, name, size, values) =>
@@ -509,23 +514,23 @@ function planeGeometry([x0, x1, y0, y1], { eye, basis: { right, up, forward } },
 function riverGeometry({ river, points, index }) {
   const F = RIVER_FIELDS,
     place = [],
-    flow = [],
+    stream = [],
     more = [];
   for (let i = 0; i < points; i++) {
-    const [x, y, z, u, v, depth, foam, churn, edge] = river.subarray(i * F, (i + 1) * F);
+    const [x, y, z, line, passed, depth, foam, speed, edge] = river.subarray(i * F, (i + 1) * F);
     place.push(x, y, z);
-    flow.push(u, v, depth, foam);
-    more.push(churn, edge);
+    stream.push(line, passed, depth, foam);
+    more.push(foam, speed, edge);
   }
   const geometry = new BufferGeometry();
   attribute(geometry, "position", 3, place);
-  attribute(geometry, "flow", 4, flow);
-  attribute(geometry, "more", 2, more);
+  attribute(geometry, "stream", 4, stream);
+  attribute(geometry, "more", 3, more);
   geometry.setIndex(new BufferAttribute(index, 1));
   return geometry;
 }
 
-// The falls from their loaded parts: `maps` (textures: rock, data, water, fall, sheetA, sheetB, lace,
+// The falls from their loaded parts: `maps` (textures: rock, data, water, fall, plumes, stream, lace,
 // waves, plan), the unpacked `form` and the picture's reach `box`; `view` is the lens (falls-lens.js FALLS_VIEW). `root` stands in the estate's frame.
 export function createTallFalls({ maps, form, box, view, tier = "high", time = { value: 0 } }) {
   const detail = DETAIL[tier] ?? DETAIL.balanced,
@@ -554,7 +559,11 @@ export function createTallFalls({ maps, form, box, view, tier = "high", time = {
           defines: {
             SEA: `(${view.sea.toFixed(2)})`,
             LAYER: view.layer,
-            THICK: tier === "lean" ? "4.8" : "3.6",
+            THICK: tier === "lean" ? "3.4" : "2.7",
+            COLUMNS: COLUMNS.map(
+              ([middle, wide, much]) =>
+                `${much.toFixed(2)} * bell(a + drift, ${middle.toFixed(1)}, ${wide.toFixed(1)})`,
+            ).join(" + "),
             ...(tier === "lean" && { LEAN: 1 }),
           },
           uniforms: { ...shared, ...uniforms },
@@ -588,9 +597,7 @@ export function createTallFalls({ maps, form, box, view, tier = "high", time = {
     puffs = puffGeometry(line, detail.puffs, random, view.sea),
     mist = puffGeometry(line, detail.mist, random, view.sea);
   add("FallsMistBehind", mist, PUFF_VERTEX, PUFF_FRAGMENT, { uMist: { value: 1 } });
-  // (An upright phone goes without: every layer is paid for there.)
-  if (tier !== "lean")
-    add("FallsSheetBack", sheet, SHEET_VERTEX, SHEET_FRAGMENT, { uLayer: { value: 1 } });
+  add("FallsSheetBack", sheet, SHEET_VERTEX, SHEET_FRAGMENT, { uLayer: { value: 1 } });
   add("FallsSheet", sheet, SHEET_VERTEX, SHEET_FRAGMENT, { uLayer: { value: 0 } });
   add("FallsSplash", puffs, PUFF_VERTEX, PUFF_FRAGMENT, { uMist: { value: 0 } });
   return {
