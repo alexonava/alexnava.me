@@ -154,7 +154,10 @@ export function createFallsStage({
           ...parts,
           view,
           box: view.boxes[want],
-          tier: rendering.assetTier ?? rendering.tier ?? "high",
+          tier:
+            want === "up" && size()[0] < 600
+              ? "lean"
+              : (rendering.assetTier ?? rendering.tier ?? "high"),
           time: clock.uniform,
         });
         for (const mesh of made.parts) mesh.layers.set(FALLS_LAYER);

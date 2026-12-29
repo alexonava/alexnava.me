@@ -69,9 +69,16 @@ vec2 turned(vec2 s, vec2 way) { return s.x * way + s.y * vec2(-way.y, way.x); }
 // The sea's slope: three spreads of wind waves, each at the pace its own length runs at.
 vec2 seaSlope(vec2 p, float calm, float far) {
   vec2 a = normalize(vec2(-.42, -.91)), b = normalize(vec2(-.75, -.66)), c = normalize(vec2(-.05, -1.));
-  vec2 s = turned(wave(p, 71., a, 8.6), a) * .95 + turned(wave(p + 31., 47., b, 6.9), b) * .75;
+  vec2 s = turned(wave(p, 71., a, 8.6), a) * .95;
+#ifndef LEAN
+  s += turned(wave(p + 31., 47., b, 6.9), b) * .75;
+#endif
+#ifndef LEAN
   s += turned(wave(p + 7., 19., c, 4.1), c) * .65 * far;
   s += turned(wave(p + 3., 8.3, a, 2.6), a) * .5 * far * far;
+#else
+  s += turned(wave(p + 3., 13., c, 3.2), c) * .8 * far;
+#endif
   return s * calm;
 }
 // Broken water is torn lace: \`amount\` is the share of the water it covers, soft where it is thin.
@@ -93,7 +100,7 @@ vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card) {
   float wet = smoothstep(-.10, .16, depth);
   if (wet <= 0.) return vec4(0.);
   vec2 slope = seaSlope(p, mix(.19, .36, smoothstep(4., 40., shore)), far);
-  slope += normalize(fromFall + 1e-3) * .06 * sin(fallen * 1.3 + 7. * wander.x + 5. * wander.y - 7.5 * uTime) * smoothstep(34., 10., fallen);
+  slope += normalize(fromFall + 1e-3) * .06 * sin(fallen * 1.3 + 7. * wander.x + 5. * wander.y - 7.5 * uTime) * smoothstep(34., 12., fallen) * smoothstep(5., 13., fallen);
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
   float cosi = clamp(dot(n, -ray), .05, 1.), mirror = .02 + .98 * pow(1. - cosi, 5.);
   vec3 back = reflect(ray, n); back.y = abs(back.y);
@@ -111,25 +118,29 @@ vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card) {
   // White water: what the solved surf breaks, surging with the swell; the fall's own, driven outward.
   float surge = .5 + .5 * sin(beat + .92 * uTime + .9);
   float cycle = uTime / 3.6, one = fract(cycle), two = fract(cycle + .5), blend = abs(1. - 2. * one);
-  vec2 out2 = normalize(fromFall + 1e-3), drift = mix(vec2(.35, .5) + 1.1 * wander, out2 * 5.5, smoothstep(26., 12., fallen));
+  vec2 out2 = normalize(fromFall + 1e-3), drift = mix(vec2(.35, .5) + 1.1 * wander, out2 * 1.9 * smoothstep(1., 11., fallen), smoothstep(26., 12., fallen));
   vec2 seedA = vec2(floor(cycle) * .37, floor(cycle) * .71), seedB = vec2(floor(cycle + .5) * .53, floor(cycle + .5) * .29);
   vec2 roll = slope * 1.4;
   vec3 laceA = texture2D(tLace, (p + roll - drift * one * 3.6) / 17. + seedA).rgb, laceB = texture2D(tLace, (p + roll - drift * two * 3.6) / 17. + seedB).rgb;
   vec3 lace = mix(laceA, laceB, blend);
+#ifndef LEAN
   float fine = texture2D(tLace, (p + roll * 2.) / 5.3 + wander * .2).g;
   lace.r = clamp(lace.r + (fine - .5) * .45 * far, 0., 1.);
+#endif
   float edge = smoothstep(.55, .0, abs(depth - .18)) * (.35 + .5 * surge) * smoothstep(40., 10., shore);
   float amount = .74 * (1. - exp(-1.25 * max(surf * (.45 + .75 * surge) - .10, 0.)));
   amount = max(amount, .30 * edge);
   float round2 = fallen + 5. * wander.x + 3. * (lace.b - .5);
   amount = max(amount, .94 * smoothstep(15., 5.5, round2) + .42 * smoothstep(30., 11., round2) * (.6 + .4 * sin(fallen * .75 - 3.6 * uTime + 6. * wander.y)));
   amount = max(amount, .16 * smoothstep(34., 4., shore) * smoothstep(.45, .8, lace.b));
-  float foam = torn(clamp(amount, 0., .96), lace.r, .20) * (.24 + .66 * clamp(amount, 0., 1.)) * mix(.55, 1.15, lace.b);
+  float foam = torn(clamp(amount, 0., .96), lace.r, .26) * (.24 + .66 * clamp(amount, 0., 1.)) * mix(.55, 1.15, lace.b);
   // Old foam, worn to a film.
   foam = max(foam, .20 * smoothstep(.30, .75, amount + .35 * lace.b) * smoothstep(.25, .8, laceB.g * .6 + lace.r * .5));
   // Far out only the odd crest breaks.
+#ifndef LEAN
   float crest = smoothstep(.66, .80, texture2D(tWaves, vec2(dot(p, vec2(-.42, -.91)) - 8.6 * uTime, dot(p, vec2(.91, -.42))) / 71.).b);
   foam = max(foam, .42 * crest * smoothstep(.55, .95, lace.r) * smoothstep(14., 60., shore));
+#endif
   float relief = .80 + .55 * (lace.r - .5) + 1.6 * dot(slope, vec2(-.8, -.2));
   vec3 white = card * 1.62 * clamp(relief, .45, 1.35);
   c = mix(c, white, clamp(foam, 0., .93));
@@ -174,7 +185,11 @@ void main() {
   float turn = .9, cycle = uTime / turn + texture2D(tLace, p / 23.).b * 1.7, one = fract(cycle), two = fract(cycle + .5), blend = abs(1. - 2. * one);
   vec2 seedA = floor(cycle) * vec2(.37, .71), seedB = floor(cycle + .5) * vec2(.53, .29);
   vec2 a = p - run * (one - .5) * turn, b = p - run * (two - .5) * turn;
+#ifndef LEAN
   vec2 ripple = mix(slopeAt(a, 5.1) + .8 * slopeAt(a + 3., 2.3), slopeAt(b, 5.1) + .8 * slopeAt(b + 3., 2.3), blend);
+#else
+  vec2 ripple = 1.4 * mix(slopeAt(a, 4.1), slopeAt(b, 4.1), blend);
+#endif
   // Waves that stand where the bed makes them.
   vec2 still = slopeAt(ALONG * p * vec2(1., .6) + vec2(.5 * uTime, 0.), 7.7);
   float quick = smoothstep(.6, 5., speed);
@@ -190,7 +205,11 @@ void main() {
   c = mix(c, skyAt(back) * .9, mirror);
   // White only where the solved river breaks, torn along its run, gone again in the pools.
   vec3 la = texture2D(tLace, STREAK * a / 6.2 + seedA).rgb, lb = texture2D(tLace, STREAK * b / 6.2 + seedB).rgb, lace = mix(la, lb, blend);
+#ifndef LEAN
   float fine = mix(texture2D(tLace, STREAK * a / 2.1 + seedB).g, texture2D(tLace, STREAK * b / 2.1 + seedA).g, blend);
+#else
+  float fine = .5;
+#endif
   float amount = .62 * (1. - exp(-1.15 * max(broken - .55, 0.))) * smoothstep(1.2, 4., speed + churn);
   amount *= smoothstep(1.2, 7., vMore.y) ;
   lace.r = clamp(lace.r + (fine - .5) * .7, 0., 1.);
@@ -251,7 +270,12 @@ void main() {
   float t = uTime - age;
   vec2 p = vec2((a + ${SHEET.from.toFixed(1)}) / ${SHEET.width.toFixed(1)}, t / ${SHEET.seconds.toFixed(1)});
   if (uLayer > .5) p = vec2(p.x + .021 * sin(t * .7), t / 9.7 + .413);
-  float water = waterAt(p, live), beside = waterAt(p + vec2(.006, .0), live);
+  float water = waterAt(p, live), beside;
+#ifndef LEAN
+  beside = waterAt(p + vec2(.006, .0), live);
+#else
+  beside = water - .10 * (water - .5);
+#endif
   // The river comes over in pulses, slower than the pictures repeat.
   float pulse = texture2D(tLace, vec2(a / 61., t / 37.)).b;
   water *= .62 + .80 * pulse;
@@ -261,12 +285,17 @@ void main() {
   // Its two sides fray: streams come loose there and thin out.
   float frayed = vThick.y - (1.1 + 1.6 * live) * texture2D(tLace, vec2(a / 13., t / 3.1)).r - .5 * live * fine;
   water *= smoothstep(-.2, 1.1 + .5 * live, frayed);
-  float dense = 1. - exp(-(uLayer > .5 ? 2.1 : 3.6) * water);
+  float dense = 1. - exp(-(uLayer > .5 ? 2.1 : THICK) * water);
   // Glass first: the river's own skin bends over and only then tears white.
+#ifndef LEAN
   float tear = age + (texture2D(tLace, vec2(a / 9., t / 5.)).b - .5) * .42 + (texture2D(tLace, vec2(a / 2.7, t / 1.9)).r - .5) * .20 - .10 * (vThick.x - .8);
   tear += (texture2D(tLace, vec2(a / 21., t / 7.)).b - .5) * .35;
   float white = smoothstep(.10, .56, tear);
   white = max(white, .55 * smoothstep(.62, .95, texture2D(tLace, vec2(a / 3.3, t / 2.6)).r) * smoothstep(.06, .34, live));
+#else
+  vec3 rag = texture2D(tLace, vec2(a / 9., t / 5.)).rgb;
+  float tear = age + (rag.b - .5) * .55 + (rag.r - .5) * .25 - .10 * (vThick.x - .8), white = smoothstep(.10, .56, tear);
+#endif
   vec3 lit = unpackLight(texture2D(tFall, uv).rgb);
   // Its own shade: strands stand out of the sheet and shade what is behind and beside them.
   float relief = clamp((water - beside) * 2.6, -.5, .5), thick = smoothstep(.05, .75, water);
@@ -275,7 +304,11 @@ void main() {
   vec3 snow = SUN * .29 * shade * mix(.72, 1., smoothstep(0., 1.6, dot(lit, vec3(.333)))) * clamp(dot(lit, vec3(.333)) * .72, .16, 1.) + SKY * .42 * (.6 + .5 * shade);
   // Clear water: dark and green over the wet stone, with the sky on its bend.
   vec3 ray = normalize(vPlace - uEye);
+#ifndef LEAN
   float ribs = texture2D(tLace, vec2(a / 5.7, t / 4.3)).g - .5;
+#else
+  float ribs = rag.g - .5;
+#endif
   vec3 n = normalize(vec3(vOut.x, .9 / (1. + 2.4 * live), vOut.y) + vec3(-vOut.y, 0., vOut.x) * ribs * .8);
   float mirror = .02 + .98 * pow(1. - clamp(dot(n, -ray), .05, 1.), 5.);
   vec3 back = reflect(ray, n);
@@ -333,7 +366,12 @@ void main() {
   } else {
     // Spray, not smoke: torn into drops and threads, more air than water toward its rim and its end.
     vec2 q = vCorner * vec2(.17, .12) + vPuff.xy * 5.3; q.y -= .07 * vPuff.z;
-    vec3 l = texture2D(tLace, q).rgb; float g = texture2D(tLace, q * 3.1 + .3).g, f = texture2D(tLace, q * 7.3).g;
+    vec3 l = texture2D(tLace, q).rgb; float g = texture2D(tLace, q * 3.1 + .3).g;
+#ifndef LEAN
+    float f = texture2D(tLace, q * 7.3).g;
+#else
+    float f = g;
+#endif
     float much = 1.25 * body + .85 * (l.r - .5) + .75 * (g - .5) + .8 * (f - .5) - .42 * vPuff.z;
     cover = .62 * vPuff.w * smoothstep(.12, .95, much) * smoothstep(0., .12, body);
     vec3 lit = unpackLight(texture2D(tWater, uv).rgb);
@@ -346,6 +384,7 @@ void main() {
 // How finely a tier draws its water.
 const DETAIL = Object.freeze({
   high: Object.freeze({ rows: 72, puffs: 220, mist: 18 }),
+  lean: Object.freeze({ rows: 36, puffs: 60, mist: 4 }),
   balanced: Object.freeze({ rows: 48, puffs: 120, mist: 11 }),
 });
 
@@ -505,7 +544,12 @@ export function createTallFalls({ maps, form, box, view, tier = "high", time = {
     add = (name, geometry, vertexShader, fragmentShader, uniforms, clear = true) => {
       const material = new ShaderMaterial({
           name,
-          defines: { SEA: `(${view.sea.toFixed(2)})`, LAYER: view.layer },
+          defines: {
+            SEA: `(${view.sea.toFixed(2)})`,
+            LAYER: view.layer,
+            THICK: tier === "lean" ? "4.8" : "3.6",
+            ...(tier === "lean" && { LEAN: 1 }),
+          },
           uniforms: { ...shared, ...uniforms },
           vertexShader,
           fragmentShader,
@@ -537,7 +581,9 @@ export function createTallFalls({ maps, form, box, view, tier = "high", time = {
     puffs = puffGeometry(line, detail.puffs, random, view.sea),
     mist = puffGeometry(line, detail.mist, random, view.sea);
   add("FallsMistBehind", mist, PUFF_VERTEX, PUFF_FRAGMENT, { uMist: { value: 1 } });
-  add("FallsSheetBack", sheet, SHEET_VERTEX, SHEET_FRAGMENT, { uLayer: { value: 1 } });
+  // (An upright phone goes without: every layer is paid for there.)
+  if (tier !== "lean")
+    add("FallsSheetBack", sheet, SHEET_VERTEX, SHEET_FRAGMENT, { uLayer: { value: 1 } });
   add("FallsSheet", sheet, SHEET_VERTEX, SHEET_FRAGMENT, { uLayer: { value: 0 } });
   add("FallsSplash", puffs, PUFF_VERTEX, PUFF_FRAGMENT, { uMist: { value: 0 } });
   return {
