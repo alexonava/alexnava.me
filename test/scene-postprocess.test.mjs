@@ -411,6 +411,13 @@ test("a view on its tripod draws half its picture a frame, and whole whatever wo
     assert.equal(frame(), 1);
     assert.equal(frame(400), "whole", "a frame drawn by itself is whole");
     assert.equal(frame(), 0);
+    // A shot of fast water is drawn whole each frame, and the next one weaves again.
+    pipeline.setWhole(true);
+    assert.deepEqual([frame(), frame(), frame()], ["whole", "whole", "whole"]);
+    assert.deepEqual(uWeave.value.toArray(), [0, 0, 0]);
+    pipeline.setWhole(false);
+    assert.equal(frame(), 1);
+    assert.equal(frame(), 0);
     FLASH_UNIFORMS.babelFlashLight.value.w = 0.5;
     assert.equal(frame(), "whole");
     assert.equal(frame(), 1);

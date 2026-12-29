@@ -2331,6 +2331,8 @@ export const FALLS_SHOT = Object.freeze({
   ...COAST_LOOK,
   name: "The falls",
   hold: 14,
+  // Its water falls too fast for the woven frame (postprocess.js WEAVE).
+  whole: true,
   sun: COAST_SUN,
   light: Object.freeze({ ...COAST_LOOK.light, key: 2.4 }),
   look: FALLS_LOOK,

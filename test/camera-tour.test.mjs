@@ -748,6 +748,9 @@ test("a coast that leaves takes its shots out of the tour until it is back", () 
 });
 
 test("the falls stand last in the coast's list, and third in the tour (tall-falls-stage.js)", () => {
+  // Their fast water is drawn whole each frame, never woven of two halves (postprocess.js WEAVE).
+  assert.deepEqual([FALLS_SHOT.hold, FALLS_SHOT.whole], [14, true]);
+  assert.ok(COAST_SHOTS.every(({ whole }) => !whole));
   const f = setup(TOUR_PER_SHOT),
     [broken, falls, fault] = DIRECTED_SHOTS.coast;
   DIRECTED_SHOTS.coast.splice(0, 3, broken, fault);

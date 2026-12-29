@@ -1025,7 +1025,8 @@ void main() {
 // drawing, two frames back, and both stand for the same moment (WEAVE_GLSL). The pattern
 // lies in the targets' stencil, so no material knows of it. A frame is drawn whole after a cut, a new size, a
 // flash, any move of the camera past `turn` (radians), `shift` (units) and `lens`, and after a pause
-// (`gap` ms), so one drawn by itself is always whole.
+// (`gap` ms), so one drawn by itself is always whole. A shot may ask to be drawn whole always (`whole`:
+// The falls, whose water moves many pixels from frame to frame: its two halves would lie apart as doubled strands).
 export const WEAVE = Object.freeze({
   on: 1,
   turn: 1e-4,
@@ -1053,6 +1054,8 @@ class FrameWeave {
     this.laid = [false, false];
     this.newest = [0, 0];
     this.half = 0;
+    // Set for a view that every frame draws whole (setWhole()).
+    this.whole = false;
     this.last = null;
     this.at = -Infinity;
     this.flash = 0;
@@ -1100,6 +1103,7 @@ class FrameWeave {
     const pose = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements],
       was = this.last,
       follows =
+        !this.whole &&
         was !== null &&
         now - this.at <= WEAVE.gap &&
         Math.abs(flash - this.flash) <= WEAVE.flash &&
@@ -1812,6 +1816,10 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
           b = m[5] / p[5];
         g.set(2 * a * f, 2 * b * f, ((p[8] - 1) * a + (p[9] - 1) * b - m[9]) * f);
       }
+    },
+    // Whether the shot on screen is drawn whole each frame and never woven (WEAVE).
+    setWhole(whole = false) {
+      if (renderPass.weave) renderPass.weave.whole = Boolean(whole);
     },
     // Widescreen bars as a share of the height at each edge.
     setBars(share = 0) {

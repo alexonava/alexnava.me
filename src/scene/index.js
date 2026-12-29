@@ -1369,6 +1369,7 @@ const PLATES_AFTER_S = 2.5,
         // Phones and laptops keep every shot sharp: no lens blur (the owner's pick of 2026-10-28,
         // "Grain only"; the lean path's since 2026-10-27).
         post.setTextShade?.(filmActive && cinematicApplied ? cinematic.shot?.shade : null);
+        post.setWhole?.(cinematicApplied && cinematic.shot?.whole === true);
         post.setLens?.(
           cinematicApplied && !liteGround ? cinematic.shot?.lens : null,
           camera,
