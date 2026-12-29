@@ -108,7 +108,7 @@ vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card, flo
   float ragged = depth + pool * .9 * (texture2D(tLace, p / 9. + .02 * uTime).g - .5);
   float wet = smoothstep(-.12, mix(.16, 1.3, pool), ragged);
   // Above it the stone is wet as far as spray and swell reach.
-  if (wet <= 0.) return vec4(under * .58, rim * smoothstep(-1.9, -.7, depth));
+  if (wet <= 0.) return vec4(under * .74, rim * smoothstep(-1.9, -.7, depth));
   vec2 slope = seaSlope(p, mix(.19, .36, smoothstep(4., 40., shore)), far);
   slope += normalize(fromFall + 1e-3) * .15 * sin(fallen * 1.3 + 7. * wander.x + 5. * wander.y - 7.5 * uTime) * smoothstep(34., 12., fallen) * smoothstep(5., 13., fallen);
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
@@ -160,7 +160,7 @@ vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card, flo
   c = mix(c, white, clamp(foam, 0., .93));
   float haze = airOver(way, 0.);
   // The shallows let their wet bed through.
-  c = mix(under * .55, c, mix(1., wet * mix(1., max(.30, foam), brim), rim)); wet = mix(wet, 1., rim);
+  c = mix(under * .74, c, mix(1., wet * mix(1., max(.30, foam), brim), rim)); wet = mix(wet, 1., rim);
   return vec4(mix(c, AIR, haze), wet);
 }`;
 
@@ -393,7 +393,7 @@ void main() {
   float drops = texture2D(tLace, vec2(a / 4.7, left / 2.3)).g;
 #endif
   float much = way.r * (.86 + .40 * gush) + .45 * way.g, torn = .42 * run + .33 * thread + .25 * drops;
-  float white = smoothstep(.0, .55, much * 1.15 - 1.52 + torn * 1.9) * smoothstep(.05, .3, way.r);
+  float white = smoothstep(.0, .55, much * 1.15 - 1.50 + .26 * smoothstep(.36, .62, down) + torn * 1.9) * smoothstep(.05, .3, way.r);
   // The light on the wall behind it, without the wall's own marks.
   float sunny = smoothstep(.03, .32, dot(unpackLight(texture2D(tRock, uv, 5.).rgb), vec3(.4, .4, .2)));
   float relief = -.10 + 1.6 * torn + .25 * way.g;
