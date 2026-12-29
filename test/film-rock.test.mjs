@@ -3,18 +3,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import {
-  BufferAttribute,
-  BufferGeometry,
-  Mesh,
-  MeshBasicMaterial,
-  Object3D,
-  PerspectiveCamera,
-  Raycaster,
-  Texture,
-  Triangle,
-  Vector3,
-} from "three";
+import { BufferAttribute, BufferGeometry, Object3D, Texture, Triangle, Vector3 } from "three";
 import { packBlocks, packLight } from "../src/scene/film-pack.js";
 import {
   chipBlock,
@@ -181,96 +170,28 @@ for (const [name, faces] of [
     await assert.rejects(unpackFilmRock(broken), /size/);
   });
 
-test("no light comes through the gap under the big stack's lowest slab in The falls", async () => {
-  // tools/fill-stack-gap.mjs: the lens at 5.5 s, in the mesh's feet, and three places in the gap.
+test("the slats under the big stack's lowest slab turn their backs to every shot", async () => {
+  // tools/fill-stack-gap.mjs set them there for a view the show no longer has. The sea shows through the gap in
+  // The broken coast and Over the fault, and stays. Lenses in the mesh's feet.
   const file = await readFile(path.join(folder, "rock-hero.bin")),
     { index, attributes } = await unpackFilmRock(
       file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
     ),
-    stone = new Mesh(new BufferGeometry(), new MeshBasicMaterial()),
-    eye = new Vector3(103.396, 10.25, 60.189);
-  stone.geometry.setIndex(index);
-  stone.geometry.setAttribute("position", attributes.position);
-  for (const place of [
-    [102.496, -11.474, 119.318],
-    [102.329, -11.425, 119.186],
-    [102.143, -11.425, 118.993],
-  ]) {
-    const to = new Vector3(...place),
-      [hit] = new Raycaster(eye, to.clone().sub(eye).normalize()).intersectObject(stone);
-    assert.ok(hit && Math.abs(hit.distance - eye.distanceTo(to)) < 5, `${place}: ${hit?.distance}`);
-  }
-  // The sea shows through the same gap in The broken coast and Over the fault, and stays: the
-  // slats turn their backs to those lenses.
-  const { array } = attributes.position,
+    { array } = attributes.position,
     corners = [0, 1, 2].map(() => new Vector3()),
     face = new Triangle(...corners),
     normal = new Vector3();
   for (let t = index.count - 256 * 6; t < index.count; t += 3) {
     corners.forEach((corner, k) => corner.fromArray(array, index.array[t + k] * 3));
     face.getNormal(normal);
-    const toward = (...lens) => new Vector3(...lens).sub(corners[0]).normalize().dot(normal);
-    assert.ok(toward(...eye) > 0.2);
     for (const lens of [
       [66.7, 8.3, 46.8],
       [73.5, 8.3, 53.2],
       [62.7, 26.2, 51],
       [65.7, 23.3, 55.3],
-    ])
-      assert.ok(toward(...lens) < -0.03, `${lens}: ${toward(...lens)}`);
-  }
-});
-
-test("the sea meets the filled gap in one line, with no teeth and no crack, all through The falls", async () => {
-  const file = await readFile(path.join(folder, "rock-hero.bin")),
-    { index, attributes } = await unpackFilmRock(
-      file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
-    ),
-    { array } = attributes.position,
-    // Every pixel of a 4K screen: more than high draws there (quality.js HIGH_PIXELS).
-    [width, height] = [3840, 2160],
-    lens = new PerspectiveCamera(46.68, width / height);
-  // The lens at 1.5, 5.5 and 6.6 s, in the mesh's feet, and the way it looks.
-  for (const [eye, back] of [
-    [
-      [104.822, 10.25, 58.812],
-      [0.633, 0.475, -0.6113],
-    ],
-    [
-      [103.396, 10.25, 60.189],
-      [0.624, 0.4974, -0.6026],
-    ],
-    [
-      [103.116, 10.25, 60.46],
-      [0.6221, 0.502, -0.6008],
-    ],
-  ]) {
-    lens.position.set(...eye);
-    lens.lookAt(new Vector3(...eye).sub(new Vector3(...back)));
-    lens.updateMatrixWorld();
-    // Where water at a level cuts each slat's left side (its first edge) and its right (its fifth), in
-    // pixels; a slat it leaves through the foot has no line across.
-    for (const level of [-13, -12.6, -12.2, -11.9]) {
-      const cuts = [];
-      for (let slat = index.count - 256 * 6; slat < index.count; slat += 6) {
-        const ends = [0, 4].flatMap((edge) => {
-          const [a, b] = [edge, edge + 1].map((k) =>
-            new Vector3().fromArray(array, index.array[slat + k] * 3),
-          );
-          if ((a.y - level) * (b.y - level) >= 0) return [];
-          const at = a.lerp(b, (level - a.y) / (b.y - a.y)).project(lens);
-          return [[((at.x + 1) / 2) * width, ((1 - at.y) / 2) * height]];
-        });
-        if (ends.length === 2) cuts.push(ends);
-      }
-      assert.ok(cuts.length > 90, `${cuts.length} slats at ${level}`);
-      for (let k = 1; k < cuts.length; k++) {
-        const left = cuts[k - 1][1],
-          right = cuts[k][0];
-        assert.ok(left[0] > right[0], `a crack of ${right[0] - left[0]} pixels at ${level}`);
-        const tooth = Math.abs(left[1] - right[1]);
-        assert.ok(tooth < 0.5, `a tooth of ${tooth} pixels at ${level}`);
-      }
+    ]) {
+      const toward = new Vector3(...lens).sub(corners[0]).normalize().dot(normal);
+      assert.ok(toward < -0.03, `${lens}: ${toward}`);
     }
   }
 });
