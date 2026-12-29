@@ -73,7 +73,7 @@ export function createSceneAtmosphere({
       shown = cloudOwner?.shown;
     if (shown) {
       const u = skyMaterial.uniforms,
-        { turn, rise, top } = plateWarp(shown);
+        { turn, rise, top } = plateWarp(shown, key === "watch");
       u.uPlateAz.value.set(...turn);
       u.uPlateAlt.value.set(...rise);
       u.uPlateTop.value.set(...top);

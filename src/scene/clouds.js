@@ -12,7 +12,8 @@
 // (HORIZON_FILL). `watch-phone` is The watch's for upright phones, whose lens sees a sixth of the
 // width: its one cloud, near enough to show its smallest billows. `flow`: how far, at most, a place
 // moves on the way to the plate's later state (a share of the plate; see CLOUD_GROWTH). `far`: how
-// much of the thin far layer shows (CLOUD_FAR). A plate rendered anew needs its files and its own figures here.
+// much of the thin far layer shows (CLOUD_FAR). `aside`: the window a phone turned on its side holds the
+// upright plate in until the wide one is here: larger, so its cut edge stays out of the frame. A plate rendered anew needs its files and its own figures here.
 export const PLATE_WINDOWS = Object.freeze({
   watch: {
     az: 155,
@@ -35,6 +36,7 @@ export const PLATE_WINDOWS = Object.freeze({
     bare: true,
     flow: 0.05,
     far: 1,
+    aside: { az: 186.9, half: 15.5, alt: [5, 38.5] },
   },
   moon: { az: 85, half: 72, share: 0.86, alt: [0, 27], band: [0, 0.88], fill: 7 },
   "broken-coast": {
@@ -50,8 +52,9 @@ export const PLATE_WINDOWS = Object.freeze({
 const RAD = Math.PI / 180;
 // The window as the shader reads it: [middle, knee, inner slope, outer slope] over half a turn,
 // then [low knee, high knee] and the three slopes over a quarter turn.
-export function plateWarp(key) {
-  const { az, half, share, alt, band } = PLATE_WINDOWS[key],
+export function plateWarp(key, aside = false) {
+  const own = PLATE_WINDOWS[key],
+    { az, half, share, alt, band } = aside ? { ...own, ...own.aside } : own,
     knee = half / 180,
     lo = alt[0] / 90,
     hi = alt[1] / 90;

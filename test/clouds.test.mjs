@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Vector3 } from "three";
 import {
@@ -59,6 +60,23 @@ test("each plate's window keeps the whole sky, in order, with its pixels where i
     assert.ok(Math.abs(across(half / 180) - share) < 1e-9, key);
     assert.ok(Math.abs(up(alt[1] / 90) - band[0] - band[1]) < 1e-9, key);
   }
+});
+
+test("a phone turned on its side holds its upright plate larger, its cut edge out of the frame", () => {
+  const { aside, ...own } = PLATE_WINDOWS[PHONE_PLATE],
+    { turn, rise } = plateWarp(PHONE_PLATE, true),
+    grown = aside.half / own.half;
+  // The same picture, not a stretched one, with its low edge where it was.
+  assert.ok(Math.abs((aside.alt[1] - aside.alt[0]) / (own.alt[1] - own.alt[0]) / grown - 1) < 0.01);
+  assert.equal(aside.alt[0], own.alt[0]);
+  // On 844x390 the lens sees 3.8 degrees past the plate's own window; the clouds drift by 2 more.
+  assert.ok(aside.az + aside.half > own.az + own.half + 3.8 + 2);
+  assert.ok(Math.abs(turn[1] * 180 - aside.half) < 1e-9 && Math.abs(rise[1] * 90 - 38.5) < 1e-9);
+  assert.deepEqual(plateWarp("watch", true), plateWarp("watch"), "the wide plate keeps its own");
+  assert.match(
+    readFileSync(new URL("../src/scene/atmosphere.js", import.meta.url), "utf8"),
+    /plateWarp\(shown, key === "watch"\)/,
+  );
 });
 
 const bearing = ([x, , z]) => (Math.atan2(z, x) * 180) / Math.PI;
