@@ -64,7 +64,8 @@ void main() {
 //   degrees, each channel `chroma` apart, times `gain` (what the softening takes); plain cells on the lean path; at 24 frames a second and held with the scene.
 // - `weave`: the frame drifts up to `amount` CSS px on a slow wander, stepped at 24 frames
 //   a second, as film running through a gate; the bars, the text band and the page's
-//   text stay put, and it holds whenever the grain does.
+//   text stay put, and it holds whenever the grain does. Where the frame is woven (WEAVE: phones, tablets,
+//   balanced laptops) the lens stands still: each step would have the whole frame drawn again.
 export const FILM_LOOK = Object.freeze({
   halation: Object.freeze({
     on: 1,
@@ -1823,11 +1824,11 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       // The gate's slow wander (FILM_LOOK.weave), stepped at 24 frames a second, in CSS px
       // (x right, y up); the scene moves its lens by it (weaveOffset()).
       const frame = Math.floor(seconds * 24) / 24,
-        reach = film && FILM_LOOK.weave.on ? FILM_LOOK.weave.amount : 0;
+        reach = film && FILM_LOOK.weave.on && !renderPass.weave ? FILM_LOOK.weave.amount : 0;
       weave[0] = (Math.sin(frame * 2.1) * 0.6 + Math.sin(frame * 5.3 + 1.7) * 0.4) * reach;
       weave[1] = (Math.sin(frame * 1.7 + 0.5) * 0.6 + Math.sin(frame * 4.1 + 2.3) * 0.4) * reach;
     },
-    // The gate weave this frame in CSS px, [right, up]: [0, 0] out of film. The scene
+    // The gate weave this frame in CSS px, [right, up]: [0, 0] out of film and on a woven frame. The scene
     // offsets its camera's projection by it, so the whole frame and its lens move a fraction
     // of a pixel as rendered, and no pass resamples the finished frame (which would soften
     // and sharpen fine twigs in step with the wander).
