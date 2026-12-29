@@ -51,9 +51,10 @@ export function fallsCrop({ left = 0, top = 0, width, height }, [x0, x1, y0, y1]
 }
 
 // What every window must show of the picture, and which side it keeps where it has room for more:
-// the whole view on a wide one; on an upright one the river under the words, the fall and the pool.
+// the whole view on a wide one; on an upright one the river under the words,
+// the intro line on its smooth reach above the lip, the fall and the pool.
 const WIDE_VIEW = Object.freeze([-1.313, 0.665, -0.414, 0.414]),
-  UPRIGHT_VIEW = Object.freeze([-0.27, 0.33, -0.42, 0.56]);
+  UPRIGHT_VIEW = Object.freeze([-0.27, 0.33, -0.455, 0.525]);
 // The widescreen bars' own rule (directed-shots.js letterboxShare(), which this chunk cannot import).
 const barsOf = (width, height) =>
   height > width || height <= 500 || width < 1000 ? 0 : Math.max(0, (height - width / 2.39) / 2);
@@ -65,7 +66,7 @@ export function fallsLens(area, width, height) {
     crop = fallsCrop(
       { top: bar, width, height: height - 2 * bar },
       upright ? UPRIGHT_VIEW : WIDE_VIEW,
-      upright ? [FALLS_UPRIGHT[0], FALLS_UPRIGHT[1], -0.42, FALLS_UPRIGHT[3]] : FALLS_WIDE,
+      upright ? [FALLS_UPRIGHT[0], FALLS_UPRIGHT[1], -0.455, FALLS_UPRIGHT[3]] : FALLS_WIDE,
       upright ? [0.5, 0] : [0.95, 0.5],
     );
   return {

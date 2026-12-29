@@ -197,7 +197,7 @@ void main() {
   // Waves that stand below each stone and sill, trembling where they stand; small ones ride down.
   vec2 stand = (plan.gb - .5) * 1.25 * known * (1. + .22 * sin(uTime * 3.1 + line * 1.9 + p.x));
   // (Past the solved reach its own are borrowed from the wind's.)
-  stand += (1. - known) * (texture2D(tWaves, p * mat2(.72, -.69, .69, .72) / vec2(13., 21.)).rg - .5) * .9;
+  stand += (1. - known) * (texture2D(tWaves, p * mat2(.72, -.69, .69, .72) / vec2(9., 14.)).rg - .5) * .42;
   vec2 ride = texture2D(tWaves, vec2(left / 2.3, line / 9.)).rg - .5;
 #ifndef LEAN
   ride += .7 * (texture2D(tWaves, vec2(left / .97, line / 4.3 + .3)).rg - .5);
