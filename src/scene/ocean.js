@@ -2258,7 +2258,7 @@ export const COAST_SHOTS = Object.freeze([
     look: FAULT_LOOK,
     // With the film's water on, the drift brings that sunlit stone, not froth, behind the intro line: its
     // brightest is held lower there, with the text at 5.5:1 or more (postprocess.js TEXT_KNEE).
-    shade: Object.freeze({ waterCap: 0.18, about: 0.9 }),
+    shade: Object.freeze({ knee: 0.09, waterCap: 0.155, about: 0.86 }),
     // The moon through a break in the cloud lights the fault and the falls; the
     // cloud's shadow lies on the clifftop beyond, under the name (mud-ground.js
     // SLATE_LOOK: its moonlit crests held the name near 5:1 in full moonlight).

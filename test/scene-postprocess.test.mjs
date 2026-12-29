@@ -2071,8 +2071,8 @@ test("the lens's fringes and flare live in the final pass, in film, off the text
   // Over the fault has sunlit stone behind the intro line, not froth: by the film's water alone it is held lower.
   const fault = COAST_SHOTS.find(({ name }) => name === "Over the fault");
   pipeline.setTextShade(fault.shade);
-  assert.deepEqual(now.toArray(), [gain, knee, cap, fault.shade.waterCap]);
-  assert.ok(fault.shade.waterCap > cap && fault.shade.waterCap <= 0.18);
+  assert.deepEqual(now.toArray(), [gain, fault.shade.knee, cap, fault.shade.waterCap]);
+  assert.ok(fault.shade.waterCap > cap && fault.shade.waterCap <= 0.16 && fault.shade.knee < knee);
   // The broken coast's glints behind the words, each at 5.5:1 or more by itself.
   const coast = COAST_SHOTS.find(({ name }) => name === "The broken coast"),
     light = 0.886 + 0.05;
