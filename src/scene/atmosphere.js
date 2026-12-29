@@ -8,13 +8,14 @@ import {
   SrcAlphaFactor,
   ZeroFactor,
 } from "three";
-import { CLOUD_NEARER, cloudDrift, PLATE_WINDOWS, plateWarp } from "./clouds.js";
+import { CLOUD_NEARER, cloudDrift, cloudGrowth, PLATE_WINDOWS, plateWarp } from "./clouds.js";
 
 export function createSceneAtmosphere({
   parent,
   profile,
   assetTier = profile?.tier ?? "high",
   sendPlate = null,
+  phone = false,
 }) {
   const root = new Group();
   parent.add(root);
@@ -26,8 +27,11 @@ export function createSceneAtmosphere({
   let clock = 0,
     // When the shot on screen was cut to, from which its clouds drift, and whether they hold still.
     cutAt = 0,
+    // When what they grow into was there, if that was after the cut.
+    growsAt = null,
     still = false;
-  let cloudOwner = null,
+  let wanted = null,
+    cloudOwner = null,
     cloudPending = null;
 
   function prepareClouds() {
@@ -46,6 +50,7 @@ export function createSceneAtmosphere({
           uniforms: skyMaterial.uniforms,
           tier: assetTier,
           send: sendPlate,
+          phone,
         });
         cloudOwner.setEnabled(film);
         return cloudOwner.prepare();
@@ -73,7 +78,13 @@ export function createSceneAtmosphere({
       u.uPlateAlt.value.set(...rise);
       u.uPlateTop.value.set(...top);
       u.uHorizonFill.value = PLATE_WINDOWS[shown].fill ?? 0;
+      u.uCloudReach.value = PLATE_WINDOWS[shown].flow ?? 0;
+      u.uCloudFar.value = PLATE_WINDOWS[shown].far ?? 0;
     }
+    if (changed) growsAt = null;
+    wanted = key;
+    if (shown && shown !== key)
+      void cloudOwner.turnTo(key).then((here) => here && wanted === key && commitPlate(key));
     return changed;
   }
 
@@ -134,6 +145,10 @@ export function createSceneAtmosphere({
       u.uPlateTurn.value = drift;
       u.uCloudDrift.value = CLOUD_NEARER.share * drift;
       u.uCloudTime.value = clock;
+      if (!cloudOwner?.grows) growsAt = null;
+      else growsAt ??= clock;
+      u.uCloudGrow.value =
+        still || growsAt === null ? 0 : cloudGrowth(clock - Math.max(cutAt, growsAt));
       u.uPlateSun.value.w = 0;
       if (sun === undefined && !shown) return;
       const x = star.x - eye.x,

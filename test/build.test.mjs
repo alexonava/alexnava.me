@@ -493,7 +493,14 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
       "beach.bin",
     ])
       await writeFile(path.join(fixture, "images", "materials", `coast-water-${file}`), binary);
-    for (const key of ["watch", "moon", "broken-coast", "close-up", "root-and-lantern"])
+    for (const key of [
+      "watch",
+      "watch-later",
+      "moon",
+      "broken-coast",
+      "close-up",
+      "root-and-lantern",
+    ])
       for (const suffix of ["", "-balanced"])
         await writeFile(
           path.join(fixture, "images", "materials", `cloud-${key}${suffix}.webp`),
@@ -504,6 +511,8 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
     for (const map of ["detail", "height"]) {
       await writeFile(path.join(fixture, "images", "paper", `paper-${map}.webp`), binary);
     }
+    for (const key of ["watch-flow", "watch-phone", "watch-phone-later", "watch-phone-flow"])
+      await writeFile(path.join(fixture, "images", "materials", `cloud-${key}.webp`), binary);
     // The stylesheet's fonts, under their source names.
     for (const name of (await readdir(path.join(projectRoot, "fonts"))).filter((file) =>
       file.endsWith(".woff2"),

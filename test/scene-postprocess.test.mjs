@@ -37,7 +37,7 @@ import {
 } from "../src/scene/film-light.js";
 import { DIRECTED_SHOTS, isUprightPhone } from "../src/scene/directed-shots.js";
 import { GOLDEN_SKY } from "../src/scene/estate-sky.js";
-import { COAST_SHOTS } from "../src/scene/ocean.js";
+import { COAST_SHOTS, FALLS_SHOT } from "../src/scene/ocean.js";
 import { SOLAR_LOOK } from "../src/scene/solar-body.js";
 import {
   CLEAN_EDGES,
@@ -2067,10 +2067,16 @@ test("the lens's fringes and flare live in the final pass, in film, off the text
   pipeline.setTextShade(fault.shade);
   assert.deepEqual(now.toArray(), [gain, knee, cap, fault.shade.waterCap]);
   assert.ok(fault.shade.waterCap > cap && fault.shade.waterCap <= 0.18);
+  // Its white water runs under Contact on upright phones, dimmed there alone and evenly.
+  const contact = pipeline.passes.vignetteGrain.uniforms.uAboutShade.value;
+  assert.deepEqual(contact.toArray(), [fault.shade.about, 1]);
+  assert.ok(fault.shade.about >= 0.85 && fault.shade.about < 1);
+  assert.match(shader, /if \(about < 1\.0 && uTextLong > 0\.5\) color \*= mix\(1\.0, pow\(about/);
   pipeline.setTextShade({ gain: 0.62, knee: 0.085, cap: 0.118 });
   assert.deepEqual(now.toArray(), [0.62, 0.085, 0.118, waterCap]);
   pipeline.setTextShade(null);
   assert.deepEqual(now.toArray(), [gain, knee, cap, waterCap]);
+  assert.equal(contact.x, 1);
   // Only a shot that asks for it ends the long shade under the words (The falls), and only on an upright phone.
   const under = pipeline.passes.vignetteGrain.uniforms.uTextUnder.value;
   assert.deepEqual(under.toArray(), [0, 0]);
@@ -2080,14 +2086,16 @@ test("the lens's fringes and flare live in the final pass, in film, off the text
   assert.deepEqual(under.toArray(), [0, 0]);
   assert.ok(COAST_SHOTS.every(({ shade }) => !shade?.under));
   // So too the knee behind its Contact, which with the page's own shade keeps white water there past 5.5:1.
-  const about = pipeline.passes.vignetteGrain.uniforms.uTextAbout.value;
-  pipeline.setTextShade({ about: true });
-  assert.deepEqual(about.toArray(), [0, 1]);
+  const froth = pipeline.passes.vignetteGrain.uniforms.uTextFroth.value;
+  pipeline.setTextShade({ froth: true });
+  assert.deepEqual(froth.toArray(), [0, 1]);
   pipeline.setTextShade(null);
-  assert.deepEqual(about.toArray(), [0, 0]);
-  assert.ok(COAST_SHOTS.every(({ shade }) => !shade?.about));
-  assert.deepEqual(TEXT_KNEE.about, [0.12, 0.28, 0.2]);
-  assert.match(shader, /if \(uTextLong > 0\.5 && uTextAbout\.x \+ uTextAbout\.y > 0\.0\)/);
+  assert.deepEqual(froth.toArray(), [0, 0]);
+  assert.ok(COAST_SHOTS.every(({ shade }) => !shade?.froth));
+  // Contact takes one shade, never both: Over the fault's gain (`about`), or this.
+  assert.ok([...COAST_SHOTS, FALLS_SHOT].every(({ shade }) => !(shade?.about && shade?.froth)));
+  assert.deepEqual(TEXT_KNEE.froth, [0.12, 0.28, 0.2]);
+  assert.match(shader, /if \(uTextLong > 0\.5 && uTextFroth\.x \+ uTextFroth\.y > 0\.0\)/);
   assert.match(shader, /if \(uTextLong > 0\.5 && uTextUnder\.x \+ uTextUnder\.y > 0\.0\)/);
   // ShaderPass copies its uniforms: the water's switch must be the shared one, or it never acts.
   assert.equal(pipeline.passes.vignetteGrain.uniforms.uTextNear, TEXT_NEAR);

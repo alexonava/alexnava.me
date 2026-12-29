@@ -437,16 +437,20 @@ const PLATES_AFTER_S = 2.5,
         if (!platesDue.length || !canvasShown || shaderWarmup.pending) return;
         if (seconds < Math.max(revealTime + PLATES_AFTER_S, plateAt + PLATE_EVERY_S)) return;
         plateAt = seconds;
-        const { texture, live } = platesDue.shift();
+        const { texture, live, there } = platesDue.shift();
         setTimeout(() => {
-          if (!runtimeDisposed && webglContextAvailable && live()) renderer.initTexture(texture);
+          if (runtimeDisposed || !webglContextAvailable || !live()) return;
+          renderer.initTexture(texture);
+          there();
         });
       }
       const atmosphereSystem = createSceneAtmosphere({
         parent: homeScene,
         profile: state.profile,
         assetTier,
-        sendPlate: (texture, live) => void platesDue.push({ texture, live }),
+        sendPlate: (texture, live, there) => void platesDue.push({ texture, live, there }),
+        // (As main.js reads it for the early request.)
+        phone: isUprightPhone(window.innerWidth, window.innerHeight),
       });
       subsystemRegistry.register(atmosphereSystem);
       applyActiveQualityProfile(qualityState.getProfile(), "initial");
@@ -499,7 +503,12 @@ const PLATES_AFTER_S = 2.5,
       // The others share one plate.
       // The shot's tone is set with it: the environment is drawn at that tone, once a cut.
       const shotPlate = (sun) =>
-        sun?.plate ?? (cinematic.shot?.name === "The watch" ? "watch" : "moon");
+        sun?.plate ??
+        (cinematic.shot?.name !== "The watch"
+          ? "moon"
+          : isUprightPhone(viewport.width, viewport.height)
+            ? "watch-phone"
+            : "watch");
       const plateEye = new Vector3();
       const followSun = () =>
         atmosphereSystem.followSun(

@@ -421,8 +421,8 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
   const film = (await readdir(path.join(images, "film"))).length;
   assert.equal(
     fingerprintable - film,
-    56,
-    "7 slate maps, optional soil roughness, the plain's 10 pictures and its lift, 2 optional coast maps, 10 files of the coast's stone, 15 of its water, 6 sky plates, 2 range strips and 2 paper maps beside the film's files",
+    62,
+    "7 slate maps, optional soil roughness, the plain's 10 pictures and its lift, 2 optional coast maps, 10 files of the coast's stone, 15 of its water, 12 sky plate files, 2 range strips and 2 paper maps beside the film's files",
   );
 });
 

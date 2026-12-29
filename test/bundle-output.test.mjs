@@ -235,7 +235,7 @@ test("the UI names exactly the scene entry's static chunks and every opening's l
           .pop(),
       )
       .sort(),
-    ["cloud-watch", "cloud-watch-balanced"],
+    ["cloud-watch", "cloud-watch-balanced", "cloud-watch-phone"],
   );
   for (const url of plates) await access(path.join(path.dirname(scriptsDir), url));
   assert.match(app, /modulepreload/);
@@ -285,6 +285,7 @@ test("the scene requests only the plain's pictures and the optional maps in thei
   assert.deepEqual([...new Set(early)].sort(), [
     "images/materials/cloud-watch",
     "images/materials/cloud-watch-balanced",
+    "images/materials/cloud-watch-phone",
   ]);
   for (const map of ["broad", "near", "tile", "light-broad", "light-near"])
     for (const tier of ["", "-balanced"])
@@ -339,7 +340,11 @@ for (const [file, budget, owner] of [
   ["coast-water-ground.webp", 28 * 1024, "scene.terrain-build."],
   ["coast-water-lay.webp", 8 * 1024, "scene.terrain-build."],
   ["coast-water-grit.webp", 44 * 1024, "scene.terrain-build."],
-  ...["watch", "moon", "broken-coast"].flatMap((key) => [
+  ["cloud-watch-phone.webp", 160 * 1024, "scene.cloud-plate."],
+  ["cloud-watch-phone-later.webp", 160 * 1024, "scene.cloud-plate."],
+  ["cloud-watch-phone-flow.webp", 24 * 1024, "scene.cloud-plate."],
+  ["cloud-watch-flow.webp", 24 * 1024, "scene.cloud-plate."],
+  ...["watch", "watch-later", "moon", "broken-coast"].flatMap((key) => [
     [`cloud-${key}.webp`, 640 * 1024, "scene.cloud-plate."],
     [`cloud-${key}-balanced.webp`, 224 * 1024, "scene.cloud-plate."],
   ]),
@@ -362,7 +367,7 @@ for (const [file, budget, owner] of [
       );
     for (const text of loaded.values()) assert.ok(!text.includes(file.slice(0, -5)));
     // The opening's plate alone is also named by the UI, which requests it early.
-    const opening = file.startsWith("cloud-watch");
+    const opening = /^cloud-watch(?:-phone|-balanced)?\.webp$/.test(file);
     const app = await readFile(await findHashedScript("app"), "utf8");
     assert.equal(app.includes(opening ? url : file.slice(0, -5)), opening);
   });
@@ -623,13 +628,13 @@ test("the plain's pictures are deferred: the scene names every copy, the UI none
     assert.doesNotMatch(text, /slate-[\w-]+\.[a-f0-9]{8}\.webp/, name);
 });
 
-test("the page's own scene fits 2.5 MiB on high and 1.25 MiB on balanced", async () => {
-  // A live scene downloads the wet plain's files, both optional coastal maps, the coast's stone and water, the three sky plates and the ranges' strip.
+test("the page's own scene fits 2.75 MiB on high and 1.25 MiB on balanced", async () => {
+  // A live scene downloads the wet plain's files, both optional coastal maps, the coast's stone and water, the sky plates with what The watch's grows into, and the ranges' strip.
   // Photographic materials have an explicit aggregate allowance; deferring
   // their requests never removes them from this accounting. The film's full detail, fetched
   // after the opening on high alone, is not the page's own: it has the next test's limit.
   for (const [tier, budget] of [
-    ["high", 2.5 * 1024 * 1024],
+    ["high", 2.75 * 1024 * 1024],
     ["balanced", 1.25 * 1024 * 1024],
   ]) {
     let total = 0;
@@ -649,9 +654,10 @@ test("the page's own scene fits 2.5 MiB on high and 1.25 MiB on balanced", async
         (part) => `coast-water-${part}.webp`,
       ),
       "coast-water-beach.bin",
-      ...["cloud-watch", "cloud-moon", "cloud-broken-coast", "ranges"].map(
+      ...["cloud-watch", "cloud-watch-later", "cloud-moon", "cloud-broken-coast", "ranges"].map(
         (key) => `${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
       ),
+      "cloud-watch-flow.webp",
     ])
       total += (await stat(path.join(projectRoot, "images", "materials", file))).size;
     assert.ok(total <= budget, `the page's own ${tier} scene is ${total} bytes; budget ${budget}`);

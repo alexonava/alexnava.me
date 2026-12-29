@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Vector3 } from "three";
 import {
+  CLOUD_FAR,
   CLOUD_GLSL,
+  CLOUD_GROWTH,
   CLOUD_ROLL,
   cloudDrift,
+  cloudGrowth,
   PLATE_WINDOWS,
   plateWarp,
   SUN_SCATTER,
 } from "../src/scene/clouds.js";
-import { CLOUD_PLATES, createCloudPlate } from "../src/scene/cloud-plate.js";
+import { CLOUD_PLATES, createCloudPlate, PHONE_PLATE } from "../src/scene/cloud-plate.js";
 import { DIRECTED_SHOTS, EVENING_SUN } from "../src/scene/directed-shots.js";
 import { createEstateSkyMaterial } from "../src/scene/estate-sky.js";
 import { COAST_SHOTS, FALLS_SHOT } from "../src/scene/ocean.js";
@@ -32,8 +35,8 @@ test("the clouds lie premultiplied over the golden sky, under the shown sun's ow
 });
 
 test("each plate's window keeps the whole sky, in order, with its pixels where its shot looks", () => {
-  assert.deepEqual(Object.keys(PLATE_WINDOWS), CLOUD_PLATES);
-  for (const key of CLOUD_PLATES) {
+  assert.deepEqual(Object.keys(PLATE_WINDOWS).sort(), [...CLOUD_PLATES, PHONE_PLATE].sort());
+  for (const key of Object.keys(PLATE_WINDOWS)) {
     const { turn, rise, top } = plateWarp(key),
       { share, half, alt, band } = PLATE_WINDOWS[key];
     // The shader's own two maps (CLOUD_GLSL): azimuth from the middle, and altitude.
@@ -48,7 +51,9 @@ test("each plate's window keeps the whole sky, in order, with its pixels where i
       assert.ok(Math.abs(map(0)) < 1e-9 && Math.abs(map(1) - 1) < 1e-9, key);
       for (let x = 0.002; x <= 1; x += 0.002) {
         assert.ok(map(x) > map(x - 0.002), `${key}: folds at ${x}`);
-        assert.ok(map(x) - map(x - 0.002) < 0.04, `${key}: tears at ${x}`);
+        // (A phone's plate gives nine tenths of its width to the 18 degrees its lens sees.)
+        const most = key === PHONE_PLATE ? 0.045 : 0.04;
+        assert.ok(map(x) - map(x - 0.002) < most, `${key}: tears at ${x}`);
       }
     }
     assert.ok(Math.abs(across(half / 180) - share) < 1e-9, key);
@@ -125,6 +130,38 @@ test("the clouds drift one way from each cut, ever slower, within a degree of th
     assert.ok(degrees(s) <= 1);
     last = step;
   }
+});
+
+test("The watch's clouds grow from the cut, ever slower, each picture carried to meet the other", () => {
+  assert.equal(cloudGrowth(-1), 0);
+  assert.equal(cloudGrowth(0), 0);
+  const hold = DIRECTED_SHOTS.watch[0].hold;
+  assert.ok(cloudGrowth(hold) > 0.6, "most of it within the shot's own hold");
+  assert.equal(cloudGrowth(CLOUD_GROWTH.seconds), 1);
+  assert.equal(cloudGrowth(1e4), 1, "and it stays there");
+  for (let s = 1; s < CLOUD_GROWTH.seconds; s++)
+    assert.ok(cloudGrowth(s) - cloudGrowth(s - 1) > cloudGrowth(s + 1) - cloudGrowth(s));
+  // Whole at both ends whatever a place's own time is: only the first picture, then only the later.
+  const turned = (grow, own) => {
+    const x = Math.min(
+      1,
+      Math.max(0, grow * (1 + CLOUD_GROWTH.stagger) - CLOUD_GROWTH.stagger * own),
+    );
+    return x * x * (3 - 2 * x);
+  };
+  for (const own of [0, 0.3, 1]) assert.deepEqual([turned(0, own), turned(1, own)], [0, 1]);
+  assert.match(
+    CLOUD_GLSL,
+    /c=mix\(PLATE\(uCloudMap,cu-way\*uCloudGrow\),PLATE\(uCloudNext,cu\+way\*\(1\.-uCloudGrow\)\),turned\);\n\}else c=PLATE\(uCloudMap,cu\);/,
+  );
+  // Only the plates that grow have a way to go, and only The watch's a thin far sheet.
+  for (const [key, { flow, far }] of Object.entries(PLATE_WINDOWS)) {
+    const watch = key.startsWith("watch");
+    assert.equal(flow > 0, watch, key);
+    assert.equal(far > 0, watch, key);
+  }
+  const { most, pace } = CLOUD_FAR;
+  assert.ok(most <= 0.25 && pace > 0);
 });
 
 test("the clouds billow a little, more where they stand near, and never leave their place", () => {

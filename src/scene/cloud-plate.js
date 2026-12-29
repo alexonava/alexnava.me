@@ -13,6 +13,11 @@ import {
 // evening's sun (ocean.js `sun.plate`). The first loads for the opening; the
 // others follow in the background, each only ever shown from a cut.
 export const CLOUD_PLATES = Object.freeze(["watch", "moon", "broken-coast"]);
+// The watch's plate for upright phones (directed-shots.js isUprightPhone), in the place of `watch`:
+// a visit loads one of the two, and the other only once the page turns.
+export const PHONE_PLATE = "watch-phone";
+// What an opening's plate grows into (clouds.js CLOUD_GROWTH): its later state and the way there.
+export const laterPlates = (key) => [`${key}-later`, `${key}-flow`];
 export const CLOUD_PLATE_LIMITS = Object.freeze({
   bytes: 640 * 1024,
   pixels: 4096 * 1024,
@@ -115,8 +120,11 @@ export function createCloudPlate({
       limits: tier === "balanced" ? CLOUD_PLATE_BALANCED_LIMITS : CLOUD_PLATE_LIMITS,
     }),
   urls = defaultUrls,
-  // Gives a plate that comes after the first to the card ahead of the cut that shows it (index.js).
+  // Gives a plate that comes after the first to the card ahead of the cut that shows it (index.js),
+  // and calls back once it is there.
   send = null,
+  // Whether the visit opens as an upright phone.
+  phone = false,
   scheduleTimeout = setTimeout,
   cancelTimeout = clearTimeout,
 } = {}) {
@@ -124,8 +132,12 @@ export function createCloudPlate({
     borrowed = null,
     pending = null,
     background = null,
+    turning = null,
     shown = null;
-  const textures = new Map();
+  const opening = phone ? PHONE_PLATE : CLOUD_PLATES[0],
+    textures = new Map(),
+    // The later states the card holds.
+    sent = new Set();
   const requests = new Set();
   const selectedUrls = urls[tier] ?? urls;
   let state = "idle",
@@ -135,6 +147,7 @@ export function createCloudPlate({
     if (target) {
       target.uCloudMap.value = borrowed.plate;
       target.uCloudMix.value = borrowed.mix;
+      if (target.uCloudNext) target.uCloudNext.value = target.uCloudFlow.value = null;
     }
     target = borrowed = null;
     shown = null;
@@ -169,8 +182,13 @@ export function createCloudPlate({
           if (disposed || abort.signal.aborted) release(texture);
           else {
             textures.set(key, texture);
-            if (key !== CLOUD_PLATES[0])
-              void Promise.resolve(send?.(texture, () => textures.get(key) === texture)).catch(
+            const there = () => {
+              sent.add(key);
+              bindLater();
+            };
+            if (!send) there();
+            else if (key !== opening)
+              void Promise.resolve(send(texture, () => textures.get(key) === texture, there)).catch(
                 () => {},
               );
           }
@@ -182,6 +200,22 @@ export function createCloudPlate({
         });
     });
   }
+  // The later state of the plate on the sky, once the card holds it: no difference shows until it grows.
+  function bindLater() {
+    if (!target?.uCloudNext) return false;
+    const pair = shown ? laterPlates(shown) : [],
+      ready = pair.length > 0 && pair.every((key) => sent.has(key) && textures.has(key));
+    target.uCloudNext.value = ready ? textures.get(pair[0]) : null;
+    target.uCloudFlow.value = ready ? textures.get(pair[1]) : null;
+    return ready;
+  }
+  const loadInTurn = (keys) =>
+    keys
+      .filter((key) => selectedUrls[key])
+      .reduce(
+        (chain, key) => chain.then(() => !disposed && !textures.has(key) && loadOne(key)),
+        Promise.resolve(),
+      );
   setTarget(uniforms);
   return {
     setTarget,
@@ -192,6 +226,10 @@ export function createCloudPlate({
     get loaded() {
       return [...textures.keys()];
     },
+    // Whether the plate on the sky has its later state to grow into.
+    get grows() {
+      return Boolean(target?.uCloudNext?.value);
+    },
     // The key of the plate on the sky (null while none is).
     get shown() {
       return shown;
@@ -201,7 +239,7 @@ export function createCloudPlate({
       if (disposed || state !== "idle") return Promise.resolve(!disposed && state === "ready");
       state = "loading";
       // Only The watch's plate, which opens the tour, belongs to the preparation path.
-      pending = loadOne(CLOUD_PLATES[0]).then((ok) => {
+      pending = loadOne(opening).then((ok) => {
         if (disposed) return false;
         state = ok ? "ready" : "failed";
         pending = null;
@@ -213,20 +251,28 @@ export function createCloudPlate({
     // watch's is prepare()'s alone: asked for again after it failed, it would hold the opening
     // for a second deadline.
     want(key) {
-      if (disposed || key === CLOUD_PLATES[0] || textures.has(key) || !selectedUrls[key])
+      if (disposed || key === opening || textures.has(key) || !selectedUrls[key])
         return Promise.resolve(false);
       return loadOne(key);
     },
     startBackground() {
       if (disposed) return Promise.resolve();
       return (background ||= (pending ?? Promise.resolve()).then(() =>
-        CLOUD_PLATES.slice(1)
-          .filter((key) => selectedUrls[key])
-          .reduce(
-            (chain, key) => chain.then(() => !disposed && !textures.has(key) && loadOne(key)),
-            Promise.resolve(),
-          ),
+        loadInTurn([...laterPlates(opening), ...CLOUD_PLATES.slice(1)]),
       ));
+    },
+    // A page turned on its side, or back, asks for The watch's other plate and what it grows into.
+    // (The opening's own is prepare()'s alone, as above: a late second try would pop in mid-shot.)
+    async turnTo(key) {
+      if ((key !== CLOUD_PLATES[0] && key !== PHONE_PLATE) || key === turning) return false;
+      if (disposed || !enabled || key === opening || textures.has(key) || !selectedUrls[key])
+        return false;
+      turning = key;
+      await loadOne(key);
+      if (turning === key) turning = null;
+      if (!textures.has(key)) return false;
+      void loadInTurn(laterPlates(key));
+      return true;
     },
     setEnabled(value) {
       enabled = Boolean(value);
@@ -234,6 +280,7 @@ export function createCloudPlate({
         target.uCloudMix.value = 0;
         target.uCloudMap.value = borrowed.plate;
         shown = null;
+        bindLater();
       }
     },
     // Puts `key`'s plate on the sky (the shared one while it has not loaded, else The watch's).
@@ -241,12 +288,19 @@ export function createCloudPlate({
     // it changed.
     commit(key = "moon") {
       if (disposed || !enabled || !target) return false;
-      const want = textures.has(key) ? key : textures.has("moon") ? "moon" : CLOUD_PLATES[0];
+      const watch = textures.has(opening) ? opening : CLOUD_PLATES[0],
+        ofWatch = key === CLOUD_PLATES[0] || key === PHONE_PLATE;
+      const want = textures.has(key)
+        ? key
+        : textures.has("moon") && !(ofWatch && textures.has(watch))
+          ? "moon"
+          : watch;
       const texture = textures.get(want);
       if (!texture || (shown === want && target.uCloudMix.value === 1)) return false;
       target.uCloudMap.value = texture;
       target.uCloudMix.value = 1;
       shown = want;
+      bindLater();
       return true;
     },
     dispose() {
@@ -256,6 +310,7 @@ export function createCloudPlate({
       restore();
       for (const texture of textures.values()) release(texture);
       textures.clear();
+      sent.clear();
       return true;
     },
   };
