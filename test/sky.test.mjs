@@ -38,7 +38,7 @@ import {
   FILM_SKY_GLSL,
   GOLDEN_SKY,
 } from "../src/scene/estate-sky.js";
-import { CLOUD_GLSL, cloudDrift, PLATE_WINDOWS } from "../src/scene/clouds.js";
+import { CLOUD_GLSL, CLOUD_NEARER, cloudDrift, PLATE_WINDOWS } from "../src/scene/clouds.js";
 import { MIST_UNIFORMS, setMistLights } from "../src/scene/drifting-mist.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
 import { resolveDirectedShot, shotStar } from "../src/scene/directed-shots.js";
@@ -507,17 +507,24 @@ test("the clouds drift by the scheduler clock, freeze for reduced motion and sto
       return sky.uniforms.uPlateTurn.value;
     };
   atmosphere.setSkyMaterial(sky);
-  assert.equal(turn(), 0);
+  assert.equal(turn(), cloudDrift(0));
   atmosphere.update({ elapsedSeconds: 12 });
   assert.equal(turn(), cloudDrift(12));
+  assert.equal(sky.uniforms.uCloudDrift.value, CLOUD_NEARER.share * cloudDrift(12));
+  assert.equal(sky.uniforms.uCloudTime.value, 12);
+  // Reduced motion: the plate's own place, the billows as they stand.
   atmosphere.update({ elapsedSeconds: 24, reducedMotion: true });
-  assert.equal(turn(), cloudDrift(12));
+  assert.equal(turn(), 0);
+  assert.equal(sky.uniforms.uCloudTime.value, 12);
   atmosphere.update({ elapsedSeconds: 25 });
   assert.equal(turn(), cloudDrift(25));
+  atmosphere.startShot();
+  assert.equal(turn(), cloudDrift(0), "each cut starts it anew");
+  assert.equal(sky.uniforms.uCloudTime.value, 25);
   assert.equal(sky.uniforms.uPlateSun.value.w, 0, "no sun's scatter without a sun's plate");
   atmosphere.dispose();
   atmosphere.update({ elapsedSeconds: 30 });
-  assert.equal(turn(), cloudDrift(25));
+  assert.equal(turn(), cloudDrift(0));
   sky.dispose();
 });
 

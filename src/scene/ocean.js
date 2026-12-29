@@ -21,7 +21,14 @@ import {
   createCoastDetail,
   loadCoastImage,
 } from "./coast-detail.js";
-import { BEACH, beachFrameGlsl, beachGeometry, beachGroundGlsl, foamGlsl } from "./coast-beach.js";
+import {
+  BEACH,
+  beachFrameGlsl,
+  beachGeometry,
+  beachGroundGlsl,
+  beachRunGlsl,
+  foamGlsl,
+} from "./coast-beach.js";
 import { coastRockStub, createCoastRock, loadCoastRock } from "./coast-rock.js";
 import { createSplashes } from "./coast-splash.js";
 import {
@@ -209,7 +216,7 @@ export const landFactor = (d) => smooth(SHORE.shelf, SHORE.shelf + SHORE.hills, 
 // from above (Over the fault). rim: past `from` of the radius the
 // rim rises so any eye sees the sea out to `slope` below eye level (the open
 // horizon), and the swell dies away with it, so the horizon is a straight line.
-// margin: how far inland the sea still draws. text: how much of
+// margin: how far inland of its edge the sea still mirrors the rock. text: how much of
 // the foam keeps behind the text (as the stream's); shade: how much of the mirror and the
 // sun's road does (the frame's own knee, postprocess.js TEXT_KNEE, holds the text's 5:1).
 // words: how far about the words the sun's path goes out in an upright frame (pathOffWords()).
@@ -480,6 +487,7 @@ function seaVertex(sea) {
 varying vec3 vSeaW;
 varying vec4 vSlateClip;
 varying float vSeaY;
+${coastGlsl()}
 ${beachFrameGlsl}
 ${swellGlsl(sea)}
 void main(){
@@ -488,8 +496,9 @@ vec2 p=cameraPosition.xz+position.xz;
 float sw=seaSwell(p);
 float rim=smoothstep(${glsl(sea.rim.from * sea.radius)},${glsl(sea.radius)},r);
 vec3 w=vec3(p.x,y0+sw*(1.-rim),p.y);
-// The far rim rises so every eye sees the open sea out to rim.slope below eye level.
-w.y+=rim*max(cameraPosition.y-y0-r*${glsl(sea.rim.slope)},0.);
+// The far rim rises so every eye sees the open sea out to rim.slope below eye level; under the land it
+// lies flat, out of sight.
+w.y+=rim*(1.-smoothstep(20.,80.,seaCoast(p)))*max(cameraPosition.y-y0-r*${glsl(sea.rim.slope)},0.);
 vSeaW=w;vSeaY=y0;
 gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);
 vSlateClip=gl_Position;
@@ -533,6 +542,7 @@ ${coastGlsl()}
 ${NOISE_GLSL}
 ${beachFrameGlsl}
 ${foamGlsl}
+${beachRunGlsl}
 ${stackOutlineGlsl()}
 ${film ? "uniform sampler2D filmShore;uniform float filmShoreOn;\n" : ""}${surgeGlsl(sea)}${film ? `\n${filmLapGlsl()}` : ""}
 void main(){
@@ -546,7 +556,6 @@ vec3 P=mix(vSeaW,cameraPosition+V*t,rim);
 float fp=max(mix(L,t,rim)*length(fwidth(V))/max(-V.y,.01),1e-3);
 vec2 fq=toBeach(P.xz),fx=dFdx(fq),fy=dFdy(fq);
 float d=seaCoast(P.xz);
-if(d>${glsl(sea.margin)})discard;
 float z=-d;
 vec2 g=vec2(0.);float v=${glsl(sea.rough * sea.rough)};
 // The waves run at their true speed whatever the shot's pace (COAST_PACE slows the falls and the surf).
@@ -566,6 +575,8 @@ ${chop.layers.slice(chop.broad).map(layer).join("\n")}
 if(seaFine>.5){
 ${chop.fine.map(layer).join("\n")}
 }else v+=${glsl(chop.fine.reduce((sum, [, slope]) => sum + slope * slope, 0))}*sv;
+// The waves that come in to the beach (beachBore()): each one's face, steep on the land's side.
+vec2 bore=vec2(0.);if(waterOn*coastStudy>.5&&fq.y<${glsl(BEACH.run.from[0])}){bore=beachBore(fq,seaTime);g+=.22*bore.y*${glslVec(0.5, -TX)};}
 // The cliffs' and the stacks' shadows on the water near them (they fall landward of the stacks),
 // their edges broken by the waves they lie across.
 if(z<70.)seaSun=seaShadow(P+vec3(g.x,0.,g.y)*${glsl(chop.edge)},vec3(0.,1.,0.));
@@ -648,7 +659,7 @@ float near=min(se/${glsl(surf.strewn[0])},max(z-1.,0.)/${glsl(surf.strewn[1])}),
 // drifts along the crests between the stacks' own trails.
 if(coastStudy>.5&&near<1.)strewn=smoothstep(0.,.6,1.-near)*(coastClouds>.5?${glsl(surf.strewn[3])}*smoothstep(.5,.9,.6*seaNoise(along.yx/vec2(12.5,4.4)+seaTime*vec2(.012,.03)+g.yx*1.5)+.4*seaNoise(along.yx/vec2(4.6,1.9)-seaTime*vec2(.02,.036))+.13*(1.-near)):
 ${glsl(surf.strewn[2])}*smoothstep(.48,.92,.62*seaNoise(P.xz/7.3+seaTime*vec2(.024,.017)+g*2.)+.38*seaNoise(P.zx/2.9-seaTime*vec2(.03,.041))+.16*(1.-near)));
-if(waterOn>.5&&(z<${glsl(surf.reach)}||sf>0.||strewn>0.)){
+if(waterOn>.5&&(z<${glsl(surf.reach)}||sf>0.||strewn>0.||bore.x>0.)){
 // The swell at the rock, z inland across the fault (the swell meets it nearly head on, so its
 // mean heading serves in the bays too): the last crest to strike there, and what it left.
 float swash=seaWash(seaSurge(P.xz-${glslVec(NX, NZ)}*max(z,0.)),z),n=seaNoise(P.xz/${glsl(surf.cell)}+seaTime*vec2(.03,-.02));
@@ -660,7 +671,7 @@ float burst=smoothstep(${glsl(1 - surf.cover)},${glsl(1 - surf.cover + 0.25)},n)
 float k=max(.75*(1.-smoothstep(.3,2.6+fp,z)),.7*burst*(1.-smoothstep(${glsl(surf.reach * 0.6)},${glsl(surf.reach)},z)));
 k=max(k,sf*(.85+.15*sin(seaTime*1.3+P.x*.2+P.z*.13)));
 // What earlier breakers left lies on the water about the rocks in patches that drift off and thin.
-k=max(k,strewn);
+k=max(max(k,strewn),.86*bore.x);
 // Thick, it covers the water; thinning, only its lace's strands stay, drifting.
 // White water under the pixel takes its mean.
 // Against the rock it lies solid; elsewhere the swell's patches thin it a little.
@@ -1058,6 +1069,7 @@ ${ENV_PARS}
 ${NOISE_GLSL}
 ${beachFrameGlsl}
 ${swellGlsl(sea.sea)}
+${beachRunGlsl}
 ${beachGroundGlsl}
 ${foamGlsl}
 ${landingGlsl}
@@ -1066,23 +1078,24 @@ uniform sampler2D waterWaves;
 ${shallowWavesGlsl(sea.sea)}
 vec3 beachSky(vec3 n,float flash){float on=seaSun;seaSun=0.;vec3 c=seaLight(n,flash);seaSun=on;return c;}
 void main(){
-if(waterOn<.5)discard;
 vec2 p=toBeach(vW.xz),px=dFdx(p),py=dFdy(p);float b=slateBehindText(),flash=babelFlash.x*(1.-b),h=vHeight,t=seaTime;
 vec3 E=normalize(cameraPosition-vW),n=normalize(vSand);
-// How deep the sea stands here, its edge wandering along the shore, and the pool.
-float d=seaSwell(vW.xz)+.07*sin(t*.785+p.x*.21+1.3*sin(p.x*.13))-h,pool=beachPool(p),q=pool-h+.02*sin(t*.9+p.x*1.3+p.y*.8),depth=max(d,q);
+// How deep the sea stands here as its waves run up and slide back, their edge ragged, and the pool.
+float torn=.16*(seaNoise(p*.9+3.)-.5)+.08*(seaNoise(p*2.7)-.5);vec4 waves=beachRun(p,h+torn,t);
+float d=seaSwell(vW.xz)*smoothstep(0.,.9,-h)+waves.x-h-torn,pool=beachPool(p),q=pool-h+.02*sin(t*.9+p.x*1.3+p.y*.8),depth=max(d,q);
 vec2 rim=min(p-BEACH_AT,BEACH_AT+BEACH_SPAN-p);
 float shown=1.-smoothstep(${glsl(BEACH.sea[0])},${glsl(BEACH.sea[1])},d)*(1.-smoothstep(-.3,0.,q));shown*=mix(1.,smoothstep(0.,5.,min(rim.x,rim.y)),step(q,0.)*step(0.,d));
-if(shown<.004)discard;
+// (Left clear, never discarded: a shader that may discard is run before a card's own tests can spare it.)
+if(shown<.004){gl_FragColor=vec4(0.);return;}
 // The rocks that shade it stand well off: a soft, broken edge, three looks wide (one coarse look drew
 // its own grid where the light grazes the sand).
-vec3 sw=vW+vec3(seaNoise(p*1.7)-.5,0.,seaNoise(p.yx*1.9+7.)-.5)*.5;
-seaSun=(seaShadow(sw+vec3(.32,0.,.05),n)+seaShadow(sw+vec3(-.21,0.,.25),n)+seaShadow(sw+vec3(-.13,0.,-.3),n))/3.;
-// Down the beach what shades it stands farther off yet: its shadow is wide and pale there, without a shape of its own.
 float off=smoothstep(10.,17.,distance(p,${glslVec(...BEACH.plunge.slice(0, 2))}));
+seaSun=1.;if(off<1.){vec3 sw=vW+vec3(seaNoise(p*1.7)-.5,0.,seaNoise(p.yx*1.9+7.)-.5)*.5;
+seaSun=(seaShadow(sw+vec3(.32,0.,.05),n)+seaShadow(sw+vec3(-.21,0.,.25),n)+seaShadow(sw+vec3(-.13,0.,-.3),n))/3.;}
+// Down the beach what shades it stands farther off yet: its shadow is wide and pale there, without a shape of its own.
 if(off>0.){vec3 o=vW+vec3(seaNoise(p*.8+3.)-.5,0.,seaNoise(p.yx*.9+11.)-.5)*2.2;float wide=(seaShadow(o+vec3(1.5,0.,.3),n)+seaShadow(o+vec3(-.5,0.,1.4),n)+seaShadow(o+vec3(-1.2,0.,-.7),n)+seaShadow(o+vec3(.4,0.,-1.6),n)+seaShadow(o,n))/5.;seaSun=mix(seaSun,mix(1.,wide,.62),off);}
 float on=seaSun;vec3 sun=seaKeyColor*on/SEA_PI;
-BeachGround g=beachGroundAt(p,h,pool,flowWet(vW.xz,h));
+BeachGround g=beachGroundAt(p,h,pool,flowWet(vW.xz,h),waves.yz);
 vec3 m=beachNormal(n,g.slope);float bare=1.-smoothstep(.01,.10,depth),gleam=mix(${glsl(BEACH.gleam["The broken coast"])}*(1.-${glsl(BEACH.gleam.phone)}*foamLoose),1.,smoothstep(.12,.2,seaKey.y));
 // The sunlit rock and sand about it lend its shaded side some of their light.
 vec3 c=g.colour*(sun*max(dot(m,seaKey),0.)+beachSky(m,flash)*.9+seaKeyColor*vec3(1.,.86,.72)*(.045/SEA_PI));
@@ -1099,9 +1112,13 @@ c=mix(c,c*exp(-vec3(.42,.20,.18)*depth*(1.+1./max(E.y,.2)))+vec3(.031,.033,.034)
 vec3 dusk=mix(vec3(1.),vec3(.55,.52,.68),coastStudy);
 c=mix(c,seaEnv(normalize(max(reflect(-E,wn),vec3(-1.,.03,-1.))),.15)*dusk,Fw*a);c+=seaGGX(wn,E,.12,.02)*gleam*a*(1.-land.x)*(1.-.8*b);
 if(fr.x>0.){vec3 w=beachNormal(wn,tilt);c=mix(c,foamLit(w,sun,beachSky(w,flash)*.9,fr.y),fr.x*(1.-.9*b));}}
-// The lace the sea leaves along its edge, and the pool's thinner one.
-float line=max((.62*exp(-d*d/.0036)+.38*smoothstep(-.03,.05,d)*exp(-max(d,0.)*2.6))*(1.-smoothstep(-.05,.10,q)),.08*exp(-pow((q-.05)/.05,2.))*smoothstep(.1,1.,sin(p.x*.63+1.7*sin(p.y*.47+t*.1))));
-vec2 lace=foamOver(p,px,py,line,tilt);if(lace.x>0.){vec3 w=beachNormal(n,tilt);c=mix(c,foamLit(w,sun,beachSky(w,flash)*.9,lace.y),lace.x*(1.-.9*b));}
+// The lace the sea's edge carries, thick as a wave climbs; what it leaves on the sand as it slides back, thinning,
+// and along its highest line; and the pool's thinner one. It rides with the water, and stays where that left it.
+float climbs=smoothstep(.0,.5,1.-fract(beachBeat(p,t))/${glsl(BEACH.run.up)}),line=max(((.62+.3*climbs)*exp(-d*d/(.0036+.012*climbs))+(.38+.4*climbs)*smoothstep(-.03,.05,d)*exp(-max(d,0.)*2.6))*(1.-smoothstep(-.05,.10,q)),.08*exp(-pow((q-.05)/.05,2.))*smoothstep(.1,1.,sin(p.x*.63+1.7*sin(p.y*.47+t*.1))));
+line=max(line,.86*beachBore(p,t).x*smoothstep(0.,.2,d)*(1.-smoothstep(-.05,.10,q)));
+line=max(line,step(d,0.)*(1.-smoothstep(-.05,.10,q))*max(.42*waves.z*smoothstep(.02,.2,h),.46*waves.w));
+vec2 rides=vec2(0.,1.7*clamp(max(waves.x,h),0.,1.4)*(1.-smoothstep(.3,1.2,d)));
+vec2 lace=foamOver(p+rides,px,py,line,tilt);if(lace.x>0.){vec3 w=beachNormal(n,tilt);c=mix(c,foamLit(w,sun,beachSky(w,flash)*.9,lace.y),lace.x*(1.-.9*b));}
 c=coastAir(filmLimit(c,mix(babelLimit.x,babelLimit.y,max(fr.x*step(0.,depth),lace.x))),vW,vSeaY,1.-${glsl(sea.sea.shade)}*b,0.);
 gl_FragColor=vec4(c,shown);
 }`;
@@ -1115,7 +1132,7 @@ function createBeach({ lib, rendering, uniforms, sea }) {
     blendDst: OneMinusSrcAlphaFactor,
     blendSrcAlpha: ZeroFactor,
     blendDstAlpha: OneFactor,
-    vertexShader: `uniform float seaTime;
+    vertexShader: `uniform float seaTime,waterOn;
 varying vec3 vW,vSand;
 varying float vHeight,vSeaY;
 varying vec4 vSlateClip;
@@ -1126,6 +1143,7 @@ vec4 w=modelMatrix*vec4(position,1.);vSeaY=modelMatrix[3].y+${glsl(sea.level)};v
 // The water's surface where it covers the sand, a little over the sea's own coarser mesh.
 w.y=max(w.y,vSeaY+max(seaSwell(w.xz)+.08,beachPool(toBeach(w.xz))));
 vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;vSlateClip=gl_Position;
+if(waterOn<.5)gl_Position=vec4(2.,2.,2.,1.);
 }`,
     fragmentShader: beachFragment({ sea, lib }),
     extensions: { derivatives: true },
@@ -1652,6 +1670,18 @@ export const FALLS_FACE = Object.freeze({
   foot: Object.freeze([0.75, 0.2, 2]),
 });
 
+// In the coast's own shots each swell runs up the stacks' feet, higher in a set and in some places than in
+// others, and pours back down them: the sea's own lace, drawn out as it falls, thinning until it breaks
+// (seaSurge()); the stone it leaves stands dark until the next. First what it wets, then its white over the rest.
+const COAST_WASH = [
+  `float pours=0.;if(coastStudy*waterOn>.5&&vSeam<-6.&&hs<5.){float along=vW.x*.83-vW.z*.56;vec2 sg=seaSurge(vW.xz);
+float top=(.35+1.5*seaNoise(vec2(along*.31+4.,2.))+.8*(seaNoise(vec2(along*1.4,7.))-.5))*(.45+1.35*smoothstep(.2,1.5,sg.x))*smoothstep(-.05,.6,sg.y),fall=max(sg.y-.6,0.),ragged=.5*(seaNoise(vec2(along*2.7,vW.y*1.1+fall*.5))-.5);
+c*=1.-.24*(1.-smoothstep(top*.8,top+.3,hs+ragged))*(1.-smoothstep(2.4,4.8,sg.y));
+vec2 q=vec2(along+.35*(seaNoise(vec2(along*.9,vW.y*1.3))-.5),vW.y*.9+fall*.7*(1.+.25*fall)),u;
+pours=foamOver(q,vec2(dFdx(along),dFdx(vW.y)*.9),vec2(dFdy(along),dFdy(vW.y)*.9),(.9*(1.-smoothstep(top*.1,top,hs+ragged)))*smoothstep(0.,.25,sg.y)*exp(-fall*.62),u).x;}`,
+  `if(pours>0.){float lit=dot(seaLight(vec3(0.,1.,0.),0.),vec3(.2126,.7152,.0722));c=mix(c,lit*vec3(.90,.58,.53),pours*.85*(1.-.9*b));}`,
+];
+
 // film: where the film may load, the stone's maps may stand packed (film-pack.js): both suns'
 // greys in one map, a hue as green and blue over red. `rockPack` says so.
 function cliffFragment(lib, film = false) {
@@ -1680,6 +1710,7 @@ ${NOISE_GLSL}
 ${film ? "uniform float rockPack;\nvec3 rockHue(vec4 h){return rockPack>.5?vec3(1.,h.rg):h.rgb;}\n" : ""}${coastGlsl()}
 ${wetStoneGlsl}
 ${landGlsl()}
+${film ? "" : `${surgeGlsl()}\n${beachFrameGlsl}\n${foamGlsl}`}
 // The slabs' cracks on a steep face, read along the two ways it may run and passed from one to the other over its turn:
 // chosen point by point they met in cut steps.
 float slabCut(vec2 ways,float high,float turn,float side){float a=turn>0.?texture2D(waterSlabs,vec2(ways.x,high+.15*ways.x)/side+.31).g:0.,c=turn<1.?texture2D(waterSlabs,vec2(ways.y,high+.15*ways.y)/side+.31).g:0.;a=mix(c,a,turn);return a*a*${glsl(COAST_SHELF.full / 0.44)};}
@@ -1733,6 +1764,7 @@ if(coastDetailOn>.5){vec2 g=textureGrad(coastDetail,p,px,py).rg*2.-1.;vec3 t=vec
 // The swell wets the foot as it rises and drains back between crests.
 float hs=vW.y-vSeaY;
 if(hs<4.){float line=.8+.35*sin(seaTime*.55+vW.x*.21+vW.z*.17)+.5*(seaNoise(vec2(vW.x*1.9+vW.z*1.3,vW.y*.7))-.5)+.22*(seaNoise(vec2(vW.x*6.1-vW.z*4.7,vW.y*2.3))-.5);line+=day*(.55+.7*seaNoise(vec2(vW.x*.9-vW.z*.7,vW.y*.12+3.)));c*=1.-mix(vec3(.34),vec3(.62,.64,.62),day*step(vSeam,-6.))*(1.-smoothstep(line-mix(.12,.5,day),line+.16,hs));}
+${film ? "" : COAST_WASH[0]}
 // The falls keep the stone behind and about them wet and dark.
 float wet=cliffRiver.w>0.?flowWet(vW.xz,hs):0.;c*=1.-.55*wet;
 // The wall about the falls is broken as the land's slabs are (coast-river.js COAST_SHELF): its picture is too broad
@@ -1758,6 +1790,7 @@ float y0=max(cameraPosition.y-vSeaY,0.),y1=max(hs,0.),dh=y0-y1;dh=abs(dh)<.05?.0
 float tau=l*${glsl(ROCK_LOOK.air[0])}+${glsl(ROCK_LOOK.air[1] * ROCK_LOOK.air[2])}*l*(exp(-y1/${glsl(ROCK_LOOK.air[2])})-exp(-y0/${glsl(ROCK_LOOK.air[2])}))/dh;
 tau*=1.-${glsl(ROCK_LOOK.airFoot[0])}*exp(-y1*y1/${glsl(ROCK_LOOK.airFoot[1] ** 2)});
 c=mix(c,${glslVec(...ROCK_LOOK.airColour)}+${glslVec(...ROCK_LOOK.airSun)}*pow(max(-dot(E,seaKey),0.),40.),1.-exp(-tau));}
+${film ? "" : COAST_WASH[1]}
 // The river's last run over the shelf to the lip (riverFalls(): lip xz, half-width; flow), dark fast
 // water whitening at the lip, across the whole shelf (inland of it the terrain paints the river).
 if(cliffRiver.w>0.&&fallsFace<.5&&N.y>.35&&vRock.y>-2.7){
@@ -2107,7 +2140,8 @@ export function slateShoreEdits() {
 const COAST_LOOK = Object.freeze({
   region: Object.freeze([0.5, 1]),
   arc: 0,
-  hold: 7,
+  // Three waves of the swell, of a set of four (SEA.swell, at COAST_PACE).
+  hold: 16,
   // Landscape phones hold it still, as every shot: no room about the name for a move.
   landscape: Object.freeze({ move: null }),
   // Lit as the owner's Artistic set (2026-10-27, v3), toward Graphics.
@@ -2296,6 +2330,7 @@ export { FALLS_VIEW };
 export const FALLS_SHOT = Object.freeze({
   ...COAST_LOOK,
   name: "The falls",
+  hold: 14,
   sun: COAST_SUN,
   light: Object.freeze({ ...COAST_LOOK.light, key: 2.4 }),
   look: FALLS_LOOK,

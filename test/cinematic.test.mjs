@@ -37,12 +37,13 @@ import {
   MOVE_PHASES,
   resolveDirectedShot,
   shotPose,
+  STAND,
 } from "../src/scene/directed-shots.js";
 import { createCameraTour, TOUR_ORDER } from "../src/scene/camera-tour.js";
 import { COAST_SHOTS, coastShot, FALLS_SHOT } from "../src/scene/ocean.js";
 import { sameValues } from "./support/same.mjs";
 import { FITTED } from "./support/fitted-shots.mjs";
-import { PHONES, withoutPhones } from "./support/phone-framing.mjs";
+import { PHONES } from "./support/phone-framing.mjs";
 
 // The coast's list holds the tests' own fitted shots until a test lays the coast's there.
 DIRECTED_SHOTS.coast.push(...FITTED);
@@ -547,8 +548,7 @@ test("an address-bar resize keeps a tour shot's fit as a top-anchored crop until
   const locked = f.controller.frame,
     shot = f.controller.shot,
     before = f.projected(390, 844),
-    // The watch zooms through its hold (a dolly zoom): the lens at phase 0.3.
-    fov = shotPose(shot, 0.3).fov;
+    fov = shotPose(shot, STAND).fov;
   assert.ok(shot.move?.zoom, "a move that changes the lens");
   assert.equal(f.camera.fov, fov);
 
@@ -609,10 +609,9 @@ test("large height changes, rotation, a moved hero and still framing refit at on
     const locked = f.controller.frame;
     const [w, h, tourPhase] = resize(f);
     f.apply(w, h, tourPhase);
-    // A refit shows the move's own lens (without a tour, the breath's phase 0
-    // on its first frame), never one scaled to a kept fit.
+    // A refit shows the shot's own lens, never one scaled to a kept fit.
     // A phone's view of The watch opens that lens by the page's shape alone.
-    const pose = shotPose(f.controller.shot, tourPhase === null ? 0 : (tourPhase ?? 0.3)),
+    const pose = shotPose(f.controller.shot, STAND),
       [across, down] = f.controller.shot.page ?? [390, 844],
       own = f.controller.shot.fit ? opened(pose.fov, (h * across) / (w * down)) : pose.fov,
       refit = f.controller.frame !== locked && Math.abs(f.camera.fov - own) < 1e-9;
@@ -665,9 +664,7 @@ test("large height changes, rotation, a moved hero and still framing refit at on
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, `${a} != ${b}`);
 
-test("all directed framing regions fit desktop and phone through both movement extremes and every move's phases", () => {
-  // Without a tour a shot breathes over 48 seconds: phase 0, 0.5, 0.5 and 1.
-  const breath = (t) => 0.5 - 0.5 * Math.cos((t * Math.PI * 2) / 48);
+test("all directed framing regions fit desktop and phone where the camera stands", () => {
   for (const [w, h] of [
     [1440, 900],
     [2560, 1080],
@@ -699,8 +696,7 @@ test("all directed framing regions fit desktop and phone through both movement e
         const shot = resolveDirectedShot(DIRECTED_SHOTS[subject][angle], w, h);
         const measured = (shot.measure ?? measureShot)(root, shot);
         const label = `${shot.name} ${w}x${h}`;
-        // The camera height and lens follow the pose: fixed for a drift, raised
-        // by a move's crane and set by its zoom.
+        // Raised by a move's crane and set by its zoom.
         const check = (phase) => {
           const pose = shotPose(shot, phase);
           camera.updateMatrixWorld();
@@ -729,27 +725,7 @@ test("all directed framing regions fit desktop and phone through both movement e
           if (frame)
             assert.equal(controller.frame, frame, "framing is cached between animation frames");
           frame = controller.frame;
-          check(shot.move ? breath(t) : 0);
-        }
-        // A tour carries a move through each of its sampled phases.
-        if (shot.move)
-          for (const tourPhase of MOVE_PHASES) {
-            controller.apply({ width: w, height: h, elapsedSeconds: 50, tourPhase });
-            assert.equal(controller.frame, frame, "a tour keeps the fit");
-            check(tourPhase);
-          }
-        // Reduced motion holds one pose: the drift's centre, or a move's middle.
-        controller.apply({
-          width: w,
-          height: h,
-          elapsedSeconds: 0,
-          tourPhase: shot.move ? 0.5 : null,
-        });
-        const held = camera.position.clone();
-        for (const t of [17, 31]) {
-          controller.apply({ width: w, height: h, elapsedSeconds: t, reducedMotion: true });
-          close(camera.position.distanceTo(held), 0);
-          check(0.5);
+          check(STAND);
         }
         controller.apply({ width: w + 5, height: h, elapsedSeconds: 18 });
         assert.notEqual(frame, controller.frame, "resize invalidates cached fit");
@@ -897,7 +873,7 @@ test("an anchor sets the aim on its point of the safe area and the fit holds the
   mesh.material.dispose();
 });
 
-test("a move's pan turns the lens in place to the right, and the fit holds the sweep", () => {
+test("a pan turns the lens in place to the right, and the fit holds the whole sweep", () => {
   const [w, h] = [1600, 900],
     area = cinematicSafeArea(w, h, { right: 420, bottom: 220 }, { top: h - 105 });
   // A wide subject, so the sweep binds across the frame.
@@ -919,8 +895,8 @@ test("a move's pan turns the lens in place to the right, and the fit holds the s
     try {
       controller.setSubject("watch", root);
       controller.setStatus({ kind: "watch", status: "ready" });
-      return MOVE_PHASES.map((tourPhase) => {
-        controller.apply({ width: w, height: h, elapsedSeconds: 0, tourPhase });
+      return [STAND].map((phase) => {
+        controller.apply({ width: w, height: h });
         camera.updateMatrixWorld();
         const measured = measureShot(root, shot),
           points = [];
@@ -932,7 +908,7 @@ test("a move's pan turns the lens in place to the right, and the fit holds the s
           offset: camera.position.clone().sub(controller.target),
           forward: camera.getWorldDirection(new Vector3()),
           distance: controller.frame.distance,
-          pan: shotPose(shot, tourPhase).pan,
+          pan: shotPose(shot, phase).pan,
           points,
         };
       });
@@ -948,7 +924,7 @@ test("a move's pan turns the lens in place to the right, and the fit holds the s
   // The fit holds every pose of the sweep, so the panned shot stands further back.
   assert.ok(panned[0].distance > level[0].distance);
   const scale = panned[0].distance / level[0].distance;
-  MOVE_PHASES.forEach((phase, k) => {
+  [STAND].forEach((phase, k) => {
     const a = level[k],
       b = panned[k],
       label = `phase ${phase}`;
@@ -966,9 +942,7 @@ test("a move's pan turns the lens in place to the right, and the fit holds the s
         `${label} keeps the volume in the safe area`,
       );
   });
-  // It opens 8 degrees right and settles on the unpanned composition at the next cut.
-  closeTo(panned[0].pan, 8, 1e-9);
-  closeTo(panned.at(-1).pan, 0, 1e-9);
+  closeTo(panned[0].pan, 4, 1e-9);
   mesh.geometry.dispose();
   mesh.material.dispose();
 });
@@ -1086,105 +1060,7 @@ function tourSetup(interval = 5, { props = false } = {}) {
   return { camera, controller, tour, render, roots };
 }
 
-// A shot without a move keeps the old constant drift. Every shot moves on a desktop, so a
-// detail shot without one stands in, on the watch's list while a test runs (a URL's angle).
-const DRIFT_PROBE = Object.freeze({
-  name: "Drift probe",
-  region: [0.72, 0.94],
-  fov: 31,
-  azimuth: -100,
-  height: 0.62,
-  arc: 1,
-  hold: 7,
-  focus: { width: 0.27, depth: [0.13, 0.41] },
-  margin: 0.91,
-});
-function withDriftProbe(run) {
-  DIRECTED_SHOTS.watch.push(DRIFT_PROBE);
-  try {
-    return run(DIRECTED_SHOTS.watch.length - 1);
-  } finally {
-    DIRECTED_SHOTS.watch.splice(DIRECTED_SHOTS.watch.indexOf(DRIFT_PROBE), 1);
-  }
-}
-
-test("a shot without a move dollies in slowly within its fitted margin and holds still with reduced motion", () =>
-  withDriftProbe((angle) => {
-    const f = tourSetup(5);
-    assert.equal(f.controller.setPreviewShot("watch", angle), true);
-    const phase0 = f.render(0);
-    assert.equal(phase0, 0);
-    assert.equal(f.controller.shot.name, "Drift probe");
-    assert.equal(f.controller.shot.move, undefined);
-    // The ground distance: the drift never changes the camera's height.
-    const reach = () =>
-      Math.hypot(
-        f.camera.position.x - f.controller.target.x,
-        f.camera.position.z - f.controller.target.z,
-      );
-    const start = reach(),
-      height = f.camera.position.y;
-    f.render(4.99);
-    const end = reach();
-    assert.ok(end < start * (1 - PUSH_IN * 0.9) && end > start * (1 - PUSH_IN * 1.01));
-    assert.equal(f.camera.position.y, height);
-    f.render(2.5, { reducedMotion: true });
-    closeTo(reach(), start, 1e-6);
-    f.tour.dispose();
-    f.controller.dispose();
-  }));
-
-test("shots without a move drift at a constant rate between unchanged start, middle and end poses", () =>
-  withDriftProbe((angle) => {
-    const f = tourSetup(5);
-    assert.equal(f.controller.setPreviewShot("watch", angle), true);
-    const pose = (tourPhase) => {
-      f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 0, tourPhase });
-      const x = f.camera.position.x - f.controller.target.x,
-        z = f.camera.position.z - f.controller.target.z;
-      return { yaw: (Math.atan2(z, x) * 180) / Math.PI, distance: Math.hypot(x, z) };
-    };
-    const start = pose(0);
-    const { shot, frame } = f.controller;
-    assert.equal(shot.move, undefined);
-    const middle = pose(0.5),
-      end = pose(1);
-    closeTo(start.yaw, shot.azimuth - shot.arc / 2, 1e-6);
-    closeTo(middle.yaw, shot.azimuth, 1e-6);
-    closeTo(end.yaw, shot.azimuth + shot.arc / 2, 1e-6);
-    closeTo(start.distance, frame.distance, 1e-6);
-    closeTo(middle.distance, frame.distance * (1 - PUSH_IN / 2), 1e-6);
-    closeTo(end.distance, frame.distance * (1 - PUSH_IN), 1e-6);
-    // The pan and the dolly-in move as fast by the cuts as mid-shot.
-    const rate = (from, to) => {
-      const a = pose(from),
-        b = pose(to);
-      return [(b.yaw - a.yaw) / (to - from), (b.distance - a.distance) / (to - from)];
-    };
-    const [midYaw, midPush] = rate(0.495, 0.505);
-    closeTo(midYaw, shot.arc, 1e-6);
-    closeTo(midPush, -PUSH_IN * frame.distance, 1e-6);
-    for (const [from, to] of [
-      [0, 0.01],
-      [0.99, 1],
-    ]) {
-      const [yaw, push] = rate(from, to);
-      closeTo(yaw, midYaw, 1e-6);
-      closeTo(push, midPush, 1e-6);
-    }
-    // The same drift is shotPose's pose for a shot without a move.
-    for (const phase of [0, 0.3, 1]) {
-      const expected = shotPose(shot, phase);
-      closeTo(expected.yaw, (phase - 0.5) * shot.arc, 1e-12);
-      closeTo(expected.scale, 1 - PUSH_IN * phase, 1e-12);
-      assert.equal(expected.fov, shot.fov);
-      assert.equal(expected.crane + expected.truck, 0);
-    }
-    f.tour.dispose();
-    f.controller.dispose();
-  }));
-
-test("a move carries the camera along shotPose's path through a tour hold, and holds its middle with reduced motion", () => {
+test("the camera stands still at the middle of a move's framing, through a hold, a pause and reduced motion", () => {
   const f = tourSetup(5, { props: true });
   const right = new Vector3(),
     along = new Vector3(),
@@ -1194,127 +1070,53 @@ test("a move carries the camera along shotPose's path through a tour hold, and h
   for (const [subject, shots] of Object.entries(DIRECTED_SHOTS))
     for (const angle of shots.keys()) {
       assert.equal(f.controller.setPreviewShot(subject, angle), true);
-      f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 0, tourPhase: 0 });
-      const { shot, frame } = f.controller;
+      f.render(0);
+      const { shot, frame } = f.controller,
+        measured = measureShot(f.roots[subject], shot),
+        expected = shotPose(shot, STAND),
+        stands = f.camera.matrixWorld.clone();
+      f.camera.updateMatrixWorld();
+      stands.copy(f.camera.matrixWorld);
+      const lens = f.camera.fov;
+      for (const flags of [
+        { tourPhase: 0.5 },
+        { tourPhase: 1 },
+        { tourPhase: null },
+        { tourPhase: null, reducedMotion: true, elapsedSeconds: 7 },
+      ]) {
+        f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 3, ...flags });
+        f.camera.updateMatrixWorld();
+        assert.deepEqual(f.camera.matrixWorld.elements, stands.elements, shot.name);
+        assert.equal(f.camera.fov, lens);
+      }
       if (!shot.move) continue;
       moves++;
-      const measured = measureShot(f.roots[subject], shot);
-      // Where the camera stands for a phase: its reach along the shot's yaw,
-      // slid sideways with its aim by the truck, raised by the crane.
-      const pose = (flags) => {
-        f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 0, ...flags });
-        f.camera.updateMatrixWorld();
-        offset.copy(f.camera.position).sub(f.controller.target);
-        return {
-          y: f.camera.position.y,
-          fov: f.camera.fov,
-          position: f.camera.position.clone(),
-          forward: f.camera.getWorldDirection(forward).clone(),
-        };
-      };
-      for (const phase of [...MOVE_PHASES, 0.01, 0.99]) {
-        const expected = shotPose(shot, phase),
-          got = pose({ tourPhase: phase }),
-          yaw = ((shot.azimuth + expected.yaw) * Math.PI) / 180,
-          reach = frame.distance * expected.scale;
-        along.set(Math.cos(yaw), 0, Math.sin(yaw));
-        right.set(-Math.sin(yaw), 0, Math.cos(yaw));
-        const label = `${shot.name} at ${phase}`;
-        closeTo(offset.dot(along), reach, 1e-6);
-        closeTo(offset.dot(right), expected.truck * reach, 1e-6);
-        closeTo(got.y, frame.cameraY + expected.crane * measured.height, 1e-6);
-        closeTo(got.fov, expected.fov, 1e-9);
-        // The camera looks back along its yaw: a truck slides its aim with it, and a pan
-        // turns the view to the right of it. (A tilt pitches it off that aim.)
-        if (!shot.tilt && !shot.move.tilt) {
-          const aim = f.controller.target
-            .clone()
-            .addScaledVector(right, expected.truck * reach)
-            .sub(got.position)
-            .applyAxisAngle(new Vector3(0, -1, 0), (expected.pan * Math.PI) / 180);
-          closeTo(got.forward.angleTo(aim.normalize()), 0, 1e-6);
-        }
-        assert.ok(Number.isFinite(got.y), label);
-      }
-      // Reduced motion holds the middle pose, with or without a tour.
-      const middle = pose({ tourPhase: 0.5 });
-      for (const tourPhase of [0, 1, null]) {
-        const held = pose({ tourPhase, reducedMotion: true, elapsedSeconds: 7 });
-        closeTo(held.position.distanceTo(middle.position), 0, 1e-6);
-        closeTo(held.fov, middle.fov, 1e-9);
-      }
+      // Its reach along the shot's yaw, slid sideways with its aim by the truck, raised by the crane.
+      const yaw = ((shot.azimuth + expected.yaw) * Math.PI) / 180,
+        reach = frame.distance * expected.scale;
+      offset.copy(f.camera.position).sub(f.controller.target);
+      along.set(Math.cos(yaw), 0, Math.sin(yaw));
+      right.set(-Math.sin(yaw), 0, Math.cos(yaw));
+      closeTo(offset.dot(along), reach, 1e-6);
+      closeTo(offset.dot(right), expected.truck * reach, 1e-6);
+      closeTo(f.camera.position.y, frame.cameraY + expected.crane * measured.height, 1e-6);
+      closeTo(lens, expected.fov, 1e-9);
+      // It looks back along its yaw, a pan turning it to the right and a tilt pitching it: a move's
+      // own, or the shot's, at the same share.
+      const aim = f.controller.target
+          .clone()
+          .addScaledVector(right, expected.truck * reach)
+          .sub(f.camera.position)
+          .applyAxisAngle(new Vector3(0, -1, 0), (expected.pan * Math.PI) / 180)
+          .normalize(),
+        elevation = (v) => (Math.asin(v.y) * 180) / Math.PI,
+        [from, to] = shot.tilt ?? [0, 0],
+        tilt = shot.move.tilt ? expected.tilt : from + (to - from) * STAND;
+      f.camera.getWorldDirection(forward);
+      closeTo(elevation(forward) - elevation(aim), tilt, 1e-6);
     }
+  assert.equal(STAND, 0.5);
   assert.ok(moves >= FITTED.length);
-  f.tour.dispose();
-  f.controller.dispose();
-});
-
-test("a shot's tilt pitches the camera from its cut to the next, a move's on its ease, and holds the midpoint with reduced motion", () => {
-  const f = tourSetup(5);
-  const forward = new Vector3(),
-    look = new Vector3(),
-    bearing = new Vector3();
-  const elevation = (v) => (Math.asin(v.y) * 180) / Math.PI;
-  // The pose after a frame: the forward vector, the direction straight at the aim (the
-  // target, slid sideways with the camera by a move's truck, so on the view's bearing), and
-  // the pitch between them in degrees (positive is up).
-  const pose = () => {
-    f.camera.getWorldDirection(forward);
-    look.copy(f.controller.target).sub(f.camera.position);
-    bearing.set(forward.x, 0, forward.z).normalize();
-    const reach = look.dot(bearing);
-    look.set(bearing.x * reach, look.y, bearing.z * reach).normalize();
-    return {
-      forward: forward.clone(),
-      look: look.clone(),
-      pitch: elevation(forward) - elevation(look),
-    };
-  };
-  const at = (flags) => {
-    f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 0, ...flags });
-    return pose();
-  };
-  // The watch's cut opens level (its move's tilt starts at 0): the lens looks straight at its
-  // target. It has no tilt of its own.
-  const watch = at({ tourPhase: 0 });
-  assert.equal(f.controller.shot.name, "The watch");
-  assert.ok(!f.controller.shot.tilt);
-  closeTo(watch.forward.angleTo(watch.look), 0, 1e-6);
-  // A move's tilt (The watch's giant) lifts the gaze on the move's eased path (shotPose).
-  const lift = f.controller.shot.move.tilt,
-    quarter = at({ tourPhase: 0.25 });
-  assert.deepEqual(lift, [0, 2.5]);
-  closeTo(quarter.pitch, shotPose(f.controller.shot, 0.25).tilt, 1e-6);
-  assert.ok(Math.abs(quarter.pitch - lift[1] * 0.25) > 0.05, "eased, not linear");
-  closeTo(at({ tourPhase: 1 }).pitch, lift[1], 1e-6);
-
-  assert.equal(f.controller.setPreviewShot("coast", 0), true);
-  // Driven by the tour: the cut opens at tilt[0]. A shot's own tilt (its move has none)
-  // runs evenly from its cut to the next.
-  assert.equal(f.render(0), 0);
-  assert.equal(f.controller.shot.name, "Whole");
-  assert.equal(f.controller.shot, resolveDirectedShot(DIRECTED_SHOTS.coast[0], 1440, 900));
-  assert.ok(f.controller.shot.move && !f.controller.shot.move.tilt);
-  assert.deepEqual(f.controller.shot.tilt, [-1, 4]);
-  const [from, to] = f.controller.shot.tilt,
-    half = (from + to) / 2;
-  closeTo(pose().pitch, from, 1e-6);
-  assert.equal(f.render(2.5), 0.5);
-  closeTo(pose().pitch, half, 1e-6);
-
-  const start = at({ tourPhase: 0 }),
-    middle = at({ tourPhase: 0.5 }),
-    end = at({ tourPhase: 1 });
-  closeTo(start.pitch, from, 1e-6);
-  closeTo(middle.pitch, half, 1e-6);
-  closeTo(end.pitch, to, 1e-6);
-  assert.ok(start.forward.y < end.forward.y, "the cut looks lower than the next cut");
-  // At the next cut the lens sits `to` degrees off its aim.
-  closeTo(end.forward.angleTo(end.look), (Math.abs(to) * Math.PI) / 180, 1e-6);
-
-  // Reduced motion holds the midpoint, with or without a tour phase.
-  for (const tourPhase of [0, 1, null])
-    closeTo(at({ tourPhase, reducedMotion: true }).pitch, half, 1e-6);
   f.tour.dispose();
   f.controller.dispose();
 });
@@ -1430,54 +1232,6 @@ test("a move's truck, crane, dolly and zoom run from their first value at the cu
   assert.ok(fitPoses(drift).every((pose) => pose.scale === 1 && pose.fov === drift.fov));
 });
 
-test("The watch's dolly zoom keeps its subject's size while the sky behind it swells", () => {
-  const f = setup("watch", 1440, 900);
-  f.apply(0, { tourPhase: 0 });
-  const shot = f.controller.shot;
-  assert.equal(shot.name, "The watch");
-  assert.equal(shot.move.dollyZoom, true);
-  assert.ok(shot.move.zoom[1] < shot.move.zoom[0], "it narrows the lens as it pulls back");
-  const row = (point) => ((1 - point.clone().project(f.camera).y) * 900) / 2;
-  // Pixels per world unit, across the view (along the lens's own up, so the look up's
-  // foreshortening of verticals does not count), at the target and at a point 200 units
-  // behind it along the view.
-  const scales = (tourPhase) => {
-    f.apply(0, { tourPhase });
-    f.camera.updateMatrixWorld(true);
-    const target = f.controller.target,
-      back = target
-        .clone()
-        .sub(f.camera.position)
-        .setY(0)
-        .normalize()
-        .multiplyScalar(200)
-        .add(target);
-    const up = new Vector3(0, 1, 0).applyQuaternion(f.camera.quaternion);
-    return {
-      subject: row(target) - row(target.clone().add(up)),
-      far: row(back) - row(back.clone().add(up)),
-    };
-  };
-  const first = scales(0);
-  for (const phase of MOVE_PHASES) {
-    const { subject, far } = scales(phase);
-    assert.ok(Math.abs(subject / first.subject - 1) < 0.02, `subject at ${phase}: ${subject}`);
-    if (phase > 0) assert.ok(far > first.far, `the background swells by ${phase}`);
-  }
-  const last = scales(1);
-  assert.ok(last.far / first.far > 1.1, "the background swells by over a tenth");
-  // And the camera really travels: it pulls back as the lens narrows.
-  f.apply(0, { tourPhase: 0 });
-  const start = f.camera.position.distanceTo(f.controller.target);
-  f.apply(0, { tourPhase: 1 });
-  assert.ok(f.camera.position.distanceTo(f.controller.target) > start * 1.15);
-  // The fog clears from the move's nearest pose, wherever the camera is now.
-  const nearest = Math.min(...fitPoses(shot).map((pose) => pose.scale));
-  near(f.fog.near, Math.max(62, f.controller.frame.distance * nearest * 0.88));
-  assert.ok(f.fog.near < f.controller.frame.distance * shotPose(shot, 1).scale);
-  f.controller.dispose();
-});
-
 test("widescreen bars cut desktops to 2.39:1, never phones, portrait, narrow or ultrawide screens", () => {
   assert.ok(Object.isFrozen(LETTERBOX));
   assert.deepEqual(LETTERBOX, { ratio: 2.39, minWidth: 1000 });
@@ -1575,36 +1329,16 @@ test("a view set down directly keeps its place and the page's width of the scene
   for (const [width, height] of PHONES) near(across(width, height, 37), across(390, 844, 37));
 });
 
-test("cooperative preparation preserves the original delivered-tier camera and measurement signatures", () => {
-  const baseline = JSON.parse(
-    readFileSync(new URL("./support/camera-preparation-baseline.json", import.meta.url), "utf8"),
-  );
-  assert.equal(baseline.source, "046ba230f9cdc273a76210a1272eb8e8417d2296");
-  const signatures = () =>
-    cameraPreparationSignatures(
-      {
-        createCinematicCamera,
-        cinematicSafeArea,
-        measureShot,
-        measureShotSteps,
-      },
-      createCameraPreparation,
-    );
-  assert.equal(Object.keys(baseline.signatures).length, 12);
-  // The watch's former view on sideways phones went with its stored outline.
-  const gone = Object.fromEntries(
-    ["high", "balanced"].flatMap((tier) =>
-      ["844x390", "650x400"].map((size) => [`${tier}:watch:0:${size}`, null]),
+test("cooperative preparation gives the very camera and measurement of a visible cut, as recorded", () => {
+  // Recorded with the camera standing still (directed-shots.js STAND): a change here moves an
+  // approved framing.
+  const recorded = JSON.parse(
+      readFileSync(new URL("./support/camera-preparation-baseline.json", import.meta.url), "utf8"),
     ),
-  );
-  assert.deepEqual(withoutPhones(signatures), { ...baseline.signatures, ...gone });
-  // With the phones' own views only the phone's change, each to its own recording, and The watch's
-  // on the two sideways ones.
-  assert.equal(Object.keys(baseline.phones).length, 6);
-  assert.ok(
-    Object.keys(baseline.phones).every((key) => /:390x844$|:watch:0:(844x390|650x400)$/.test(key)),
-  );
-  assert.deepEqual(signatures(), { ...baseline.signatures, ...baseline.phones });
+    tools = { createCinematicCamera, cinematicSafeArea, measureShot, measureShotSteps };
+  assert.equal(Object.keys(recorded).length, 12);
+  assert.deepEqual(cameraPreparationSignatures(tools), recorded);
+  assert.deepEqual(cameraPreparationSignatures(tools, createCameraPreparation), recorded);
 });
 
 test("measurement and fit generators expose many bounded steps without changing their synchronous result", () => {

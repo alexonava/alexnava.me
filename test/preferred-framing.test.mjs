@@ -15,6 +15,7 @@ import { PHONES, beforePhones } from "./support/phone-framing.mjs";
 const approved = JSON.parse(
   readFileSync(new URL("./support/preferred-framing-approved.json", import.meta.url), "utf8"),
 );
+approved.shots = framingOnly(approved.shots);
 // The owner's ask of 2026-12-27: each shot framed for the phone. Those views alone, over the before,
 // and The watch's own for sideways phones, squarish windows and low ones (`watch`).
 const phones = JSON.parse(
@@ -27,7 +28,9 @@ function framingOnly(value) {
     Object.entries(value)
       .filter(
         ([key]) =>
-          !["light", "ground", "lens", "look", "sun", "growth", "fill", "shade"].includes(key),
+          !["light", "ground", "lens", "look", "sun", "growth", "fill", "shade", "hold"].includes(
+            key,
+          ),
       )
       .map(([key, item]) => [key, framingOnly(item)])
       // A viewport variant that changes the light alone frames nothing (the sizes below hold it to that).

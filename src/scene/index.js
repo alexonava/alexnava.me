@@ -1183,7 +1183,10 @@ const PLATES_AFTER_S = 2.5,
         const revealed = canvasShown && cinematic.ready;
         const nowMs = 1000 * elapsedTime;
         const heldLevel = qualityState.governor.getLevel(),
-          worked = workWatch.frame();
+          // One-time work, or the page's own while the ground is built (phone-sharpness.js excused()).
+          landed = toursCuts > 0 || !cameraTour?.running || cameraTour.state.total > 1,
+          excused = sharpness.excused(revealed && !landed),
+          worked = workWatch.frame() || excused;
         const sampledProfile =
           revealed && !reducedMotion && !shaderWarmup.pending && !adaptiveSteps.pending
             ? qualityState.sampleRevealed?.({
@@ -1239,7 +1242,9 @@ const PLATES_AFTER_S = 2.5,
         const shotKey = `${cinematic.current}:${cinematic.angle}`;
         let shotProfile = null;
         if (canvasShown && shotKey !== enteredShot && (transition.cut || enteredShot === null)) {
+          if (enteredShot === null) sharpness.opens(shotKey);
           enteredShot = shotKey;
+          atmosphereSystem.startShot();
           shotProfile = shotLevels.enter(shotKey, {
             nowMs,
             profile: state.profile,
@@ -1291,9 +1296,6 @@ const PLATES_AFTER_S = 2.5,
         const cinematicApplied = cinematic.apply({
           width,
           height,
-          elapsedSeconds:
-            canvasShown && !site.sceneDoors?.closed ? Math.max(0, elapsedTime - revealTime) : 0,
-          reducedMotion,
           tourPhase: canvasShown ? tourPhase : 0,
           fallbackFov: cameraProfile.fov,
           prepare:

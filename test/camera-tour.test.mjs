@@ -235,17 +235,13 @@ test("a capture frame keeps the outgoing shot, then the cut dissolves in from th
   idle(f);
   assert.equal(f.render(watch), 1, "the outgoing shot sits at its final pose");
   assert.equal(f.name, "The watch");
-  const { zoom, ...capture } = f.transition;
-  assert.deepEqual(capture, { capture: true, cut: false, progress: 1 });
-  // The watch keeps its subject's size at the cut, so the kept frame takes only the minimum push.
-  close(zoom, TOUR_TRANSITION.minZoom);
+  assert.deepEqual({ ...f.transition }, { capture: true, cut: false, progress: 1 });
   close(f.render(watch + 0.016), 0.016 / coast, 1e-6);
   assert.equal(f.name, "The broken coast");
   const cut = f.transition;
   assert.equal(cut.cut, true);
   assert.equal(cut.capture, false);
   close(cut.progress, 0.016, 1e-6);
-  close(cut.zoom, TOUR_TRANSITION.minZoom);
   f.render(watch + 0.5);
   close(f.transition.progress, 0.5, 1e-6);
   assert.equal(f.transition.cut, false);
@@ -265,7 +261,6 @@ test("a capture frame keeps the outgoing shot, then the cut dissolves in from th
   quick.render(0);
   quick.render(3);
   assert.equal(quick.transition.capture, true);
-  close(quick.transition.zoom, TOUR_TRANSITION.minZoom);
   quick.render(3.45);
   assert.equal(quick.name, "The broken coast");
   close(quick.transition.progress, 0.5, 1e-6);
@@ -604,22 +599,16 @@ test("tour shots open without black and dissolve the kept outgoing frame into ea
   assert.equal(pass.enabled, true, "grading alone adds the final pass for the crossfade");
   assert.equal(pass.uniforms.uProgress.value, 1);
   assert.ok(pass.uniforms.tPrev.value, "grading's output is kept");
-  // The kept frame pushes in about the shot's aim (its anchor in the safe area), in UV from
-  // the bottom.
-  const [across, down] = shotAnchor(f.controller.shot);
-  closeTo(pass.uniforms.uPrevOrigin.value.x, (450 + 940 * across) / 1440, 1e-6);
-  closeTo(pass.uniforms.uPrevOrigin.value.y, 1 - (32 + 720 * down) / 900, 1e-6);
   pipeline.setQualityProfile(GRADING_ONLY);
   assert.equal(pass.enabled, true, "a quality step keeps the crossfade");
 
   frame(5.05);
-  const { cut, progress, zoom } = f.tour.transition;
+  const { cut, progress } = f.tour.transition;
   assert.equal(f.controller.shot.name, "The broken coast");
   assert.equal(cut, true);
   closeTo(progress, 0.05, 1e-6);
   // Linear here; the final pass eases it, per depth layer in film.
   closeTo(pass.uniforms.uProgress.value, progress, 1e-9);
-  closeTo(pass.uniforms.uPrevScale.value, 1 / (1 + zoom * progress), 1e-9);
   assert.equal(pass.uniforms.uLayered.value, 0);
   frame(5.5);
   closeTo(pass.uniforms.uProgress.value, 0.5, 1e-6);

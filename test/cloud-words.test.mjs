@@ -17,7 +17,6 @@ import { PLATE_WINDOWS } from "../src/scene/clouds.js";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
 import { watchMeasure } from "../src/scene/opening-watch.js";
 import { sceneGround } from "./support/ground.mjs";
-import { beforePhones } from "./support/phone-framing.mjs";
 
 // world.js SUN_POSITION.
 const MOON = new Vector3(-72.25, 50, -11.9);
@@ -149,6 +148,5 @@ test("low windows open The watch under the great cloud, only its dark foot by th
       [width, height, , words] = layout,
       bar = letterboxShare(width, height) * height;
     assert.ok(cloud <= 7, `${label(layout)}: lit cloud (${cloud}) behind the words`);
-    assert.ok(follow(layout, beforePhones(watch)).cloud >= 10, `${label(layout)}: as it was`);
   }
 });

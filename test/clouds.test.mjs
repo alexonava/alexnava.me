@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { Vector3 } from "three";
 import {
   CLOUD_GLSL,
+  CLOUD_ROLL,
   cloudDrift,
   PLATE_WINDOWS,
   plateWarp,
@@ -114,14 +115,27 @@ test("a shot that shows the sun stands under a plate that turns with it", () => 
   assert.equal(PLATE_WINDOWS.moon.sun, undefined);
 });
 
-test("the clouds drift calmly and never far", () => {
-  assert.equal(cloudDrift(0), 0);
-  let fastest = 0;
-  for (let s = 0; s < 600; s++) {
-    assert.ok(Math.abs(cloudDrift(s)) <= Math.PI / 180 + 1e-12);
-    fastest = Math.max(fastest, Math.abs(cloudDrift(s + 1) - cloudDrift(s)));
+test("the clouds drift one way from each cut, ever slower, within a degree of the plate's own place", () => {
+  const degrees = (s) => (cloudDrift(s) * 180) / Math.PI,
+    hold = DIRECTED_SHOTS.watch[0].hold;
+  assert.ok(Math.abs(degrees(0) + 0.6) < 1e-9 && Math.abs(degrees(hold)) < 0.1);
+  for (let s = 0, last = Infinity; s < 300; s++) {
+    const step = degrees(s + 1) - degrees(s);
+    assert.ok(step > 0 && step < Math.min(last, 0.075), `${s}: ${step}`);
+    assert.ok(degrees(s) <= 1);
+    last = step;
   }
-  assert.ok((fastest * 180) / Math.PI < 0.022, "under a fiftieth of a degree a second");
+});
+
+test("the clouds billow a little, more where they stand near, and never leave their place", () => {
+  const { layers, far, light } = CLOUD_ROLL;
+  // Slopes past one would fold the picture over itself.
+  assert.ok(layers.reduce((sum, { cell, swing }) => sum + (6 * swing) / cell, 0) < 0.3);
+  assert.ok(layers.reduce((sum, { swing }) => sum + swing, 0) < 0.4);
+  assert.ok(far < 0.5 && light <= 0.1);
+  // The noise turns on its own clock: no two visits show the same shapes.
+  for (const { turn } of layers) assert.ok((2 * Math.PI) / turn > 25);
+  assert.match(CLOUD_GLSL, /vec3 roll=cloudRoll\(vec2\(a\*180\.,e\*90\.\)\);/);
 });
 
 // A texture as the loader hands it over, counting its release.

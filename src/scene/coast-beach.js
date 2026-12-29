@@ -39,6 +39,22 @@ export const BEACH = Object.freeze({
   pebbles: Object.freeze([Object.freeze([4, 0.5, 1]), Object.freeze([2.3, 2.2, 0.62])]),
   // The sea's edge on the sand: the depths over which its own shading gives way to the sea's.
   sea: Object.freeze([0.55, 1.5]),
+  // The waves that run up it. every: seconds between them; up: the share of that a run takes to climb,
+  // the rest to slide back; reach: how high over the still sea the least and the greatest climb (feet);
+  // side: from where to where, going out over the crest, the sea has them and not the pool; apart: the feet
+  // between two waves as they come in; from: how far out they begin to break and are white; dries: seconds
+  // until the sand they wet has paled, and until its film has drained; mark: how long the line of froth
+  // at a run's highest place stays.
+  run: Object.freeze({
+    every: 5.4,
+    up: 0.36,
+    reach: Object.freeze([0.45, 1.6]),
+    side: Object.freeze([116.5, 121]),
+    apart: 24,
+    from: Object.freeze([158, 140]),
+    dries: Object.freeze([4.2, 1.15]),
+    mark: 3.4,
+  }),
 });
 const TX = -Math.sqrt(3) / 2,
   TZ = 0.5;
@@ -120,17 +136,42 @@ float beachPool(vec2 p){vec2 d=p-${vec(BEACH.plunge.slice(0, 2))},L=${vec(BEACH.
 float a=dot(d,L)/${f(BEACH.plunge[4])},b=(-d.x*L.y+d.y*L.x)/${f(BEACH.plunge[5])},u=dot(e,V),v=-e.x*V.y+e.y*V.x;b=b>0.?b:b*.6;
 bool here=a*a+b*b<2.7||(u>-1.&&u<13.5&&abs(v-.35*sin(u*.5))<2.7);return here?${f(BEACH.pool)}-.32*smoothstep(1.,4.5,u)-.50*smoothstep(8.5,13.,u):-9.;}`;
 
+// The waves on the beach, in closed form, for the sand and the sea alike. beachBeat(p, t): which wave,
+// and how far on it is, where its water meets the sand; they come in a little aslant and uneven.
+// beachReach(k, s): how high the k-th climbs at s along the shore: small and great by turns, in tongues.
+// beachRun(p, h, t): the water's level there over the still sea; how wet the ground at height h is and
+// how much of a film it still has; and the froth the runs before left at their highest lines.
+// beachBore(p, t): the waves on their way in: how white the water is there, and how far up its face.
+const RUN = BEACH.run;
+export const beachRunGlsl = `float beachBeat(vec2 p,float t){return t/${f(RUN.every)}+.012*p.x+.34*seaNoise(vec2(p.x*.07+3.,1.5));}
+float beachReach(float k,float s){return mix(${f(RUN.reach[0])},${f(RUN.reach[1])},.55*seaHash(vec2(k,7.))+.45*(.5+.5*sin(k*1.9)))*(.70+.60*seaNoise(vec2(s*.21+k*5.3,k*1.7)));}
+vec4 beachRun(vec2 p,float h,float t){
+float x=beachBeat(p,t),k=floor(x),at=x-k,side=smoothstep(${f(RUN.side[0])},${f(RUN.side[1])},p.y);vec4 o=vec4(0.);if(side<=0.||h>${f(RUN.reach[1] * 1.3 + 0.3)})return o;
+for(int j=0;j<3;j++){float top=max(beachReach(k,p.x)*side,.01),back=(at-${f(RUN.up)})/${f(1 - RUN.up)},climb=1.-at/${f(RUN.up)},now=at<${f(RUN.up)}?top*(1.-climb*climb):top;
+if(j==0)o.x=at<${f(RUN.up)}?now:top*(1.-back*back);
+// How long since the water, sliding back, left the ground at h.
+float gone=max(at-${f(RUN.up)}-${f(1 - RUN.up)}*sqrt(clamp(1.-h/top,0.,1.)),0.)*${f(RUN.every)},under=1.-smoothstep(now-.03,now+.05,h);
+o.y=max(o.y,under*exp(-gone/${f(RUN.dries[0])}));o.z=max(o.z,under*exp(-gone/${f(RUN.dries[1])}));
+float line=(h-top)/.045;if(at>${f(RUN.up)})o.w=max(o.w,exp(-line*line-(at-${f(RUN.up)})*${f(RUN.every / RUN.mark)}));
+k-=1.;at+=1.;}return o;}
+vec2 beachBore(vec2 p,float t){float white=smoothstep(${f(RUN.from[0])},${f(RUN.from[1])},p.y)*(1.-smoothstep(24.,31.,abs(p.x+40.)));if(white<=0.)return vec2(0.);
+float x=beachBeat(p,t)+(p.y-127.-2.2*(seaNoise(p*.23+vec2(0.,t*.12))-.5))/${f(RUN.apart)},k=floor(x),at=x-k,big=beachReach(k,p.x)/${f(RUN.reach[1])};
+// Its broken front, and the froth it draws out behind it.
+float front=smoothstep(0.,.02,at)*(1.-smoothstep(.05,.13+.10*big,at)),tail=exp(-at*4.5)*(1.-at);
+return white*vec2(big*max(front,.62*tail),(smoothstep(0.,.05,at)-smoothstep(.05,.30,at))*big);}`;
+
 // The ground at p (s, n), h over the still sea, `level` the water's there and pool the pool's.
 export const beachGroundGlsl = `uniform sampler2D waterSand,waterGround,waterLay,waterGrit;
 struct BeachGround{vec3 colour;float relief,wet,film,rough,stone;vec2 slope;};
-BeachGround beachGroundAt(vec2 p,float h,float pool,float struck){
+BeachGround beachGroundAt(vec2 p,float h,float pool,float struck,vec2 run){
 vec2 q=(p-BEACH_AT)/BEACH_SPAN;BeachGround g;g.colour=texture2D(waterSand,q).rgb/${f(BEACH.gain)};
 vec2 px=fwidth(p);float pix=max(px.x,px.y);
 // (Between the picture's points, or its fine ripples would show them as a weave.)
 const vec2 half_=vec2(.5,-.5)/512.;vec4 gr=(texture2D(waterGround,q+half_.xx)+texture2D(waterGround,q+half_.xy)+texture2D(waterGround,q+half_.yx)+texture2D(waterGround,q+half_.yy))*.25;
 float relief=${f(BEACH.relief[0])}+${f(BEACH.relief[1])}*gr.r,lay=clamp(texture2D(waterLay,q).r,0.,1.)*1.12,st=0.,num=0.;vec2 tl=${f(BEACH.relief[1])}/BEACH_SPAN*beachTilt(gr,${f(TILT.ground)}).yx,ts=vec2(0.);
-// Wet to a ragged edge above the highest water, a film of it lying in shreds just over the sea.
-float e=h+1.6*relief+.20*(seaNoise(p*.7+3.)-.5)+.10*(seaNoise(p*2.3)-.5),k=h-pool+4.*relief;g.wet=max(max(1.-smoothstep(.62,1.35,e),.85*(1.-smoothstep(.02,.40,k))),struck);g.film=max(1.-smoothstep(.08,.62,e),.7*(1.-smoothstep(-.02,.06,k)));
+// Wet at the sea and where the waves ran up it (run: how wet, how much of a film), paling as it dries; a little
+// damp, to a ragged edge, above the highest of them.
+float e=h+1.6*relief+.20*(seaNoise(p*.7+3.)-.5)+.10*(seaNoise(p*2.3)-.5),k=h-pool+4.*relief;g.wet=max(max(max(1.-smoothstep(.0,.30,e),run.x),.36*(1.-smoothstep(.95,1.6,e))),max(.85*(1.-smoothstep(.02,.40,k)),struck));g.film=max(max(1.-smoothstep(-.05,.15,e),run.y),.7*(1.-smoothstep(-.02,.06,k)));
 float bare=smoothstep(-.12,.12,e)*smoothstep(-.10,.06,k);
 g.wet=max(g.wet,.30*(1.-smoothstep(1.55,2.05,h)));float dry=1.-.55*g.wet;
 ${BEACH.pebbles

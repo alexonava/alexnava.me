@@ -1,5 +1,5 @@
 // Each shot keeps its own quality level (the owner's plan of 2026-10-28, "perform well
-// everywhere"): a governor step taken on a heavy shot (Lantern study) lowers that shot's
+// everywhere"): a governor step taken on a heavy shot (Over the fault) lowers that shot's
 // resolution for its later visits, and a light shot that keeps up climbs back one step per
 // visit, or all of them at once where the card's own word says it has the room, so one heavy
 // shot no longer sets the whole tour's resolution. index.js calls enter() on each cut, and at

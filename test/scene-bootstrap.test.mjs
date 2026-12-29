@@ -107,7 +107,7 @@ test("maps keep the startup tier, and quality samples only revealed frames (the 
   // at the reveal), stands in for a step queued on the outgoing shot.
   assert.match(
     index,
-    /if \(canvasShown && shotKey !== enteredShot && \(transition\.cut \|\| enteredShot === null\)\) \{ enteredShot = shotKey; shotProfile = shotLevels\.enter\(shotKey, \{ nowMs, profile: state\.profile, room: sharpness\.room\(\) \}\); \} const adaptiveProfile = shotProfile \?\? queuedProfile;[^]*?if \(adaptiveProfile\) applyActiveQualityProfile\(adaptiveProfile, "adaptive", transition\.cut\);[^]*?else if \(ratioDue\) \{/,
+    /if \(canvasShown && shotKey !== enteredShot && \(transition\.cut \|\| enteredShot === null\)\) \{ if \(enteredShot === null\) sharpness\.opens\(shotKey\); enteredShot = shotKey; atmosphereSystem\.startShot\(\); shotProfile = shotLevels\.enter\(shotKey, \{ nowMs, profile: state\.profile, room: sharpness\.room\(\) \}\); \} const adaptiveProfile = shotProfile \?\? queuedProfile;[^]*?if \(adaptiveProfile\) applyActiveQualityProfile\(adaptiveProfile, "adaptive", transition\.cut\);[^]*?else if \(ratioDue\) \{/,
   );
   assert.match(index, /if \(transition\.capture\) qualityState\.skipSamples\?\.\(3\);/);
 });

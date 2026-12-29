@@ -1,5 +1,3 @@
-import { DIRECTED_SHOTS } from "../../src/scene/directed-shots.js";
-
 // Upright phones, as they stand in the hand and as an older, shorter one's page.
 export const PHONES = Object.freeze([
   [390, 844],
@@ -32,19 +30,4 @@ export function beforePhones(shot) {
   for (const key of ["portrait", "tablet", "tall", "squat", "landscape", "compact", "letterbox"])
     if (before[key]) before[key] = { ...before[key] };
   return before;
-}
-
-// Runs `run` with every directed shot as it was before phones had their own.
-export function withoutPhones(run) {
-  const kept = Object.entries(DIRECTED_SHOTS).map(([kind, shots]) => [kind, [...shots]]),
-    lay = (change) => {
-      for (const [kind, shots] of kept)
-        shots.forEach((shot, i) => (DIRECTED_SHOTS[kind][i] = change(shot)));
-    };
-  lay(beforePhones);
-  try {
-    return run();
-  } finally {
-    lay((shot) => shot);
-  }
 }

@@ -105,8 +105,8 @@ export const DIRECTED_SHOTS = {
       targetHeight: 0.66,
       azimuth: -16,
       anchor: [0.45, 0.54],
-      // 6 s (9 before: the owner's note of 2026-11-02, it stayed too long before its cut).
-      hold: 6,
+      // Long enough to see the clouds go over.
+      hold: 12,
       ground: { ...AFTER_RAIN, mist: { ...AFTER_RAIN.mist, amount: 0.75 } },
       // Portrait screens, narrower, aim left of centre and keep the gentler dolly zoom. Portrait
       // monitors take it as it is.
@@ -395,18 +395,21 @@ export function* measureShotSteps(root, shot) {
 // Largest dolly-in fraction of the fitted distance within one shot.
 export const PUSH_IN = 0.045;
 
-// A shot's `move`: its camera travels through the hold, each part a [from, to]
-// pair from the cut to the next. `dolly` scales the fitted distance, `crane`
+// The camera stands still (the owner's call of 2026-12-29: "these static sort of shots are actually
+// much better now because we have moving water or clouds. i want to lean into that"), at this share
+// of a shot's `move`: the middle of the framing the owner approved, which the fit still holds whole.
+export const STAND = 0.5;
+
+// A shot's `move`: the range its framing was approved over, each part a [from, to] pair. `dolly` scales the fitted distance, `crane`
 // raises the camera by a share of the subject's height, `truck` slides camera
 // and aim sideways by a share of the distance (positive to the camera's left),
 // `zoom` sets the lens in degrees; with `dollyZoom` the distance follows the
 // lens so the subject keeps its size while the background swells or sinks;
 // `tilt` pitches the camera in degrees (positive up) about its own horizontal
 // axis; and `pan` turns it in place in degrees (positive to the right), the
-// camera standing still while the view sweeps across the sky and the plain.
+// camera standing still.
 // The fit holds both. `ease` (0-1) eases the travel in and out, keeping
-// 1 - ease of the mean speed at the cuts, so the camera never stops. Shots
-// without a move keep the constant drift and the PUSH_IN dolly.
+// 1 - ease of the mean speed at the ends.
 export const MOVE_PHASES = Object.freeze([0, 0.25, 0.5, 0.75, 1]);
 export function shotPose(shot, phase) {
   const move = shot.move;

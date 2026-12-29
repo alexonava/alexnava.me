@@ -71,20 +71,18 @@ export function cameraPreparationSignatures(api, factory = null) {
               if (++attempts > 10000) throw new Error("preparation failed to finish");
             }
           }
-          for (const tourPhase of [0, 0.25, 0.5, 0.75, 1]) {
-            controller.apply({ width, height, tourPhase, elapsedSeconds: 6 * tourPhase });
-            records.push(
-              camera.position.toArray(),
-              camera.fov,
-              [...camera.projectionMatrix.elements],
-              controller.target.toArray(),
-              fog.near,
-              fog.far,
-              controller.frame.distance,
-              controller.frame.cameraY,
-              controller.frame.radius,
-            );
-          }
+          controller.apply({ width, height });
+          records.push(
+            camera.position.toArray(),
+            camera.fov,
+            [...camera.projectionMatrix.elements],
+            controller.target.toArray(),
+            fog.near,
+            fog.far,
+            controller.frame.distance,
+            controller.frame.cameraY,
+            controller.frame.radius,
+          );
           digest.update(JSON.stringify(records));
           signatures[key] = digest.digest("hex");
           controller.dispose();
