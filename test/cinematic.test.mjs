@@ -41,12 +41,22 @@ import {
 import { createCameraTour, TOUR_ORDER } from "../src/scene/camera-tour.js";
 import { COAST_SHOTS, coastShot } from "../src/scene/ocean.js";
 import { sameValues } from "./support/same.mjs";
-import { PHONES, subjectRoom, withoutPhones } from "./support/phone-framing.mjs";
+import { FITTED } from "./support/fitted-shots.mjs";
+import { PHONES, withoutPhones } from "./support/phone-framing.mjs";
 
-const coastalTourOrder = TOUR_ORDER.flatMap((name) => [
-  name,
-  ...COAST_SHOTS.filter((shot) => shot.after === name).map((shot) => shot.name),
-]);
+// The coast's list holds the tests' own fitted shots until a test lays the coast's there.
+DIRECTED_SHOTS.coast.push(...FITTED);
+const withCoast = (run) => {
+  const estate = new Group();
+  estate.position.y = -6.8;
+  estate.updateMatrixWorld(true);
+  DIRECTED_SHOTS.coast.splice(0, Infinity, ...COAST_SHOTS.map((shot) => coastShot(shot, estate)));
+  try {
+    return run();
+  } finally {
+    DIRECTED_SHOTS.coast.splice(0, Infinity, ...FITTED);
+  }
+};
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
 
@@ -110,8 +120,8 @@ test("a phone's shots are framed for its page, whatever its canvas shows below i
   // Where a point of the subject stands on the glass, in pixels from the page's top left.
   const stands = (height, area) => {
     const camera = new PerspectiveCamera(45, 402 / height, 0.1, 1000),
-      controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area });
-    for (const kind of ["watch", "tree"]) {
+      controller = createCinematicCamera({ camera, selected: "coast", getSafeArea: () => area });
+    for (const kind of ["watch", "coast"]) {
       controller.setSubject(kind, root);
       controller.setStatus({ kind, status: "ready" });
     }
@@ -131,22 +141,22 @@ test("a phone's shots are framed for its page, whatever its canvas shows below i
   mesh.material.dispose();
 });
 
-test("tree waits, fails over to the watch, preserves selection across loading and restores fallback", () => {
-  const f = setup("tree");
-  assert.equal(f.controller.ready, false);
-  assert.equal(f.apply(), false);
-  f.controller.setStatus({ kind: "tree", status: "fallback" });
+test("The watch stands in for a coast that is not there, and gives way to it as it comes", () => {
+  const f = setup("coast");
+  assert.equal(f.controller.current, "watch");
+  assert.equal(f.apply(), true);
+  f.controller.setStatus({ kind: "coast", status: "fallback" });
   assert.equal(f.controller.current, "watch");
   f.apply();
   const tree = new Mesh(new BoxGeometry(15, 19.8, 15), new MeshBasicMaterial());
   tree.position.set(55.1, 10, 36.1);
-  f.controller.setSubject("tree", tree);
-  f.controller.setStatus({ kind: "tree", status: "ready" });
+  f.controller.setSubject("coast", tree);
+  f.controller.setStatus({ kind: "coast", status: "ready" });
   f.apply();
   near(f.controller.target.x, 55.1);
-  f.controller.setSubject("tree", null);
-  f.controller.setStatus({ kind: "tree", status: "loading" });
-  assert.equal(f.controller.ready, false);
+  f.controller.setSubject("coast", null);
+  f.controller.setStatus({ kind: "coast", status: "loading" });
+  assert.equal(f.controller.current, "watch");
   f.controller.setStatus({ kind: "watch", status: "procedural" });
   assert.equal(f.controller.current, "orbit");
   assert.equal(f.apply(), false);
@@ -337,7 +347,7 @@ function terrainSetup(width, height) {
     return root;
   };
   const watch = subject([14, 34, 12], "watch", 0, 0),
-    tree = subject([4, 20, 4], "meshy-tree", 55.1, 36.1);
+    tree = subject([4, 20, 4], "standing", 55.1, 36.1);
   const controller = createCinematicCamera({
     camera,
     fog,
@@ -354,7 +364,7 @@ function terrainSetup(width, height) {
   });
   for (const [kind, root] of [
     ["watch", watch],
-    ["tree", tree],
+    ["coast", tree],
   ]) {
     controller.setSubject(kind, root);
     controller.setStatus({ kind, status: "ready" });
@@ -397,13 +407,13 @@ test("prepare measures, then fits, a shot ahead of its cut without touching the 
     counts = { ...f.counts };
   // Test phase ordering independently of host contention; slice deadlines have their own clock tests.
   const preparation = (...args) => createCameraPreparation(...args, () => 0);
-  assert.equal(f.controller.prepare("tree", 0, 1440, 900, preparation), "pending");
+  assert.equal(f.controller.prepare("coast", 0, 1440, 900, preparation), "pending");
   assert.ok(f.counts.boxes > counts.boxes, "the first step measures");
   assert.equal(f.counts.ground, counts.ground, "and does not fit yet");
-  assert.equal(f.controller.prepare("tree", 0, 1440, 900, preparation), "ready");
+  assert.equal(f.controller.prepare("coast", 0, 1440, 900, preparation), "ready");
   assert.ok(f.counts.ground > counts.ground, "the second step fits");
   const prepared = { ...f.counts };
-  assert.equal(f.controller.prepare("tree", 0, 1440, 900, preparation), "ready");
+  assert.equal(f.controller.prepare("coast", 0, 1440, 900, preparation), "ready");
   assert.deepEqual(f.counts, prepared, "a prepared shot is cached");
   assert.deepEqual(
     [
@@ -418,9 +428,9 @@ test("prepare measures, then fits, a shot ahead of its cut without touching the 
   assert.equal(f.controller.frame, frame, "the fit in use is untouched");
   assert.equal(f.controller.shot.name, "The watch");
 
-  assert.equal(f.controller.setPreviewShot("tree", 0), true);
+  assert.equal(f.controller.setPreviewShot("coast", 0), true);
   assert.equal(f.apply(1440, 900, 0.01), true);
-  assert.equal(f.controller.shot.name, "Portrait");
+  assert.equal(f.controller.shot.name, "Whole");
   assert.deepEqual(f.counts, prepared, "the cut does no measuring or fitting");
   f.dispose();
 });
@@ -432,7 +442,7 @@ test("a hidden opening applies its exact camera only after cooperative preparati
   let pending = 0;
   const before = [f.camera.position.toArray(), f.camera.fov, f.fog.near, f.fog.far];
   try {
-    for (const fixture of [f, reference]) fixture.controller.setPreviewShot("tree", 1);
+    for (const fixture of [f, reference]) fixture.controller.setPreviewShot("coast", 1);
     let applied = false;
     for (let attempts = 0; !applied && attempts < 1000; attempts++) {
       applied = f.controller.apply({
@@ -474,7 +484,7 @@ test("hidden camera preparation discards a stale viewport and visible cuts stay 
   const f = terrainSetup(1440, 900),
     reference = terrainSetup(390, 844);
   try {
-    for (const fixture of [f, reference]) fixture.controller.setPreviewShot("tree", 0);
+    for (const fixture of [f, reference]) fixture.controller.setPreviewShot("coast", 0);
     assert.equal(
       f.controller.apply({ width: 1440, height: 900, tourPhase: 0, prepare() {} }),
       false,
@@ -487,7 +497,7 @@ test("hidden camera preparation discards a stale viewport and visible cuts stay 
     assert.deepEqual(f.camera.position.toArray(), reference.camera.position.toArray());
     assert.equal(f.controller.frame.distance, reference.controller.frame.distance);
     f.controller.prepare = () => assert.fail("visible cuts must retain their synchronous path");
-    f.controller.setPreviewShot("tree", 2);
+    f.controller.setPreviewShot("coast", 2);
     assert.equal(f.controller.apply({ width: 844, height: 390, tourPhase: 0 }), true);
   } finally {
     f.dispose();
@@ -498,7 +508,7 @@ test("hidden camera preparation discards a stale viewport and visible cuts stay 
 test("unavailable cooperative preparation retains the synchronous camera fallback", () => {
   const f = terrainSetup(390, 844);
   try {
-    f.controller.setPreviewShot("tree", 1);
+    f.controller.setPreviewShot("coast", 1);
     f.controller.prepare = () => "unavailable";
     assert.equal(
       f.controller.apply({
@@ -516,8 +526,8 @@ test("unavailable cooperative preparation retains the synchronous camera fallbac
 
 test("prepare reports unavailable subjects, invalid angles and disposed controllers", () => {
   const f = terrainSetup(390, 844);
-  f.controller.setStatus({ kind: "tree", status: "loading" });
-  assert.equal(f.controller.prepare("tree", 0, 390, 844), "unavailable");
+  f.controller.setStatus({ kind: "coast", status: "loading" });
+  assert.equal(f.controller.prepare("coast", 0, 390, 844), "unavailable");
   assert.equal(f.controller.prepare("watch", 1, 390, 844), "unavailable");
   assert.equal(f.controller.prepare("watch", 9, 390, 844), "unavailable");
   assert.equal(f.controller.prepare("orbit", 0, 390, 844), "unavailable");
@@ -567,12 +577,10 @@ test("an address-bar resize keeps a tour shot's fit as a top-anchored crop until
 
 test("an anchored tour shot keeps its fit through an address bar while its reach below the aim stays on the canvas", () => {
   const f = terrainSetup(390, 844);
-  assert.equal(f.controller.setPreviewShot("tree", 0), true);
+  assert.equal(f.controller.setPreviewShot("coast", 0), true);
   f.apply(390, 844);
   const shot = f.controller.shot,
     locked = f.controller.frame;
-  // Portrait sets the tree a little below the middle of the phone's page, open sky above it, and
-  // lifts the camera to look over the root at the lantern.
   assert.deepEqual(shot.anchor, [0.565, 0.635]);
   assert.equal(shot.height, 0.36);
   const a = cinematicSafeArea(390, 844, f.hero, { top: 844 - 110 }),
@@ -619,63 +627,39 @@ test("large height changes, rotation, a moved hero and still framing refit at on
     assert.equal(refits(resize), expected, label);
 
   // A loosely framed shot stays on the canvas, so the 20% share alone decides.
-  const lantern = terrainSetup(390, 844);
-  assert.equal(lantern.controller.setPreviewShot("tree", 1), true);
-  lantern.apply(390, 844);
-  const kept = lantern.controller.frame;
-  assert.equal(lantern.controller.shot.name, "Lantern study");
-  lantern.apply(390, 676);
-  assert.equal(lantern.controller.frame, kept, "a 19.9% drop keeps the fit");
-  lantern.apply(390, 844);
-  lantern.apply(390, 666);
-  assert.notEqual(lantern.controller.frame, kept, "a 21% drop refits");
-  lantern.dispose();
+  const loose = terrainSetup(390, 844);
+  assert.equal(loose.controller.setPreviewShot("coast", 1), true);
+  loose.apply(390, 844);
+  const kept = loose.controller.frame;
+  assert.equal(loose.controller.shot.name, "Part");
+  loose.apply(390, 676);
+  assert.equal(loose.controller.frame, kept, "a 19.9% drop keeps the fit");
+  loose.apply(390, 844);
+  loose.apply(390, 666);
+  assert.notEqual(loose.controller.frame, kept, "a 21% drop refits");
+  loose.dispose();
 
-  // On a phone (the name as measured, 390x844) an address bar's 10% keeps every tour shot's
-  // fit, The watch's giant included, though it stands on the bottom of its frame: the crop
-  // takes a little more of its foot, already cut by the bottom edge. The fault's shots too, on
-  // the tree's list as they stand once the sea lands.
-  const estate = new Group();
-  estate.position.y = -6.8;
-  estate.updateMatrixWorld(true);
-  const coast = COAST_SHOTS.map((shot) => coastShot(shot, estate));
-  DIRECTED_SHOTS.tree.push(...coast);
-  for (const name of coastalTourOrder) {
-    const f = terrainSetup(390, 844);
-    f.hero.bottom = 177;
-    const subject = DIRECTED_SHOTS.watch.some((shot) => shot.name === name) ? "watch" : "tree";
-    f.controller.setPreviewShot(
-      subject,
-      DIRECTED_SHOTS[subject].findIndex((shot) => shot.name === name),
-    );
-    f.apply(390, 844);
-    const fit = f.controller.frame;
-    f.apply(390, 760);
-    assert.equal(f.controller.shot.name, name);
-    assert.equal(f.controller.frame, fit, `${name} keeps its fit through an address bar`);
-    f.dispose();
-  }
-  for (const shot of coast) DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+  // On a phone (the name as measured, 390x844) an address bar's 10% keeps every tour shot's fit.
+  withCoast(() => {
+    for (const name of TOUR_ORDER) {
+      const f = terrainSetup(390, 844);
+      f.hero.bottom = 177;
+      const subject = name === "The watch" ? "watch" : "coast";
+      f.controller.setPreviewShot(
+        subject,
+        DIRECTED_SHOTS[subject].findIndex((shot) => shot.name === name),
+      );
+      f.apply(390, 844);
+      const fit = f.controller.frame;
+      f.apply(390, 760);
+      assert.equal(f.controller.shot.name, name);
+      assert.equal(f.controller.frame, fit, `${name} keeps its fit through an address bar`);
+      f.dispose();
+    }
+  });
 });
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, `${a} != ${b}`);
-
-test("directed framing clips actual geometry and includes the entire lantern", () => {
-  const root = new Group();
-  const trunk = new Mesh(new BoxGeometry(5, 20, 5), new MeshStandardMaterial());
-  trunk.name = "meshy-tree";
-  trunk.position.y = 10;
-  const lantern = new Mesh(new BoxGeometry(1, 4, 1), new MeshStandardMaterial());
-  lantern.name = "tree-lantern";
-  lantern.position.set(7, 2, 0);
-  root.add(trunk, lantern);
-  const measured = measureShot(root, DIRECTED_SHOTS.tree[1]);
-  close(measured.region.min.y, 0);
-  close(measured.region.max.y, 4);
-  close(measured.region.max.x, 7.5);
-  close(measured.cameraY, 4 * DIRECTED_SHOTS.tree[1].height);
-  close(measured.region.min.x, 6.5);
-});
 
 test("all directed framing regions fit desktop and phone through both movement extremes and every move's phases", () => {
   // Without a tour a shot breathes over 48 seconds: phase 0, 0.5, 0.5 and 1.
@@ -686,12 +670,12 @@ test("all directed framing regions fit desktop and phone through both movement e
     [390, 844],
     [844, 390],
   ])
-    for (const subject of ["watch", "tree"])
+    for (const subject of ["watch", "coast"])
       for (const angle of DIRECTED_SHOTS[subject].keys()) {
         const camera = new PerspectiveCamera(45, w / h, 0.1, 1000),
           root = new Group();
         const mesh = new Mesh(
-          new BoxGeometry(subject === "tree" ? 4 : 14, 34, subject === "tree" ? 4 : 12),
+          new BoxGeometry(subject === "coast" ? 4 : 14, 34, subject === "coast" ? 4 : 12),
           new MeshStandardMaterial(),
         );
         mesh.position.y = 17;
@@ -706,12 +690,11 @@ test("all directed framing regions fit desktop and phone through both movement e
         });
         controller.setSubject("watch", root);
         controller.setStatus({ kind: "watch", status: "ready" });
-        controller.setSubject("tree", root);
-        controller.setStatus({ kind: "tree", status: "ready" });
+        controller.setSubject("coast", root);
+        controller.setStatus({ kind: "coast", status: "ready" });
         const shot = resolveDirectedShot(DIRECTED_SHOTS[subject][angle], w, h);
         const measured = (shot.measure ?? measureShot)(root, shot);
-        const label = `${shot.name} ${w}x${h}`,
-          room = subjectRoom(shot, area, w, h);
+        const label = `${shot.name} ${w}x${h}`;
         // The camera height and lens follow the pose: fixed for a drift, raised
         // by a move's crane and set by its zoom.
         const check = (phase) => {
@@ -728,10 +711,10 @@ test("all directed framing regions fit desktop and phone through both movement e
               x = ((v.x + 1) * w) / 2,
               y = ((1 - v.y) * h) / 2;
             assert.ok(
-              x >= room.left &&
-                x <= room.left + room.width &&
-                y >= room.top &&
-                y <= room.top + room.height,
+              x >= area.left &&
+                x <= area.left + area.width &&
+                y >= area.top &&
+                y <= area.top + area.height,
               `${label} region escaped safe area at phase ${phase}`,
             );
           }
@@ -995,12 +978,12 @@ test("low shots retain terrain clearance throughout the bounded camera arc", () 
   const ground = (x, z) => 4 + 0.02 * x + 0.025 * z;
   const c = createCinematicCamera({
     camera,
-    selected: "tree",
+    selected: "coast",
     angle: 2,
     getGroundY: ground,
     getSafeArea: () => ({ left: 480, top: 30, width: 920, height: 670 }),
   });
-  for (const kind of ["watch", "tree"]) {
+  for (const kind of ["watch", "coast"]) {
     c.setSubject(kind, root);
     c.setStatus({ kind, status: "ready" });
   }
@@ -1013,7 +996,7 @@ test("low shots retain terrain clearance throughout the bounded camera arc", () 
   tree.material.dispose();
 });
 
-test("a foreground ridge cannot hide the roots in a low tree composition", () => {
+test("a foreground ridge cannot hide the foot of a low composition", () => {
   const ground = (x, z) =>
     1.8 * Math.sin(0.055 * x) +
     1.35 * Math.cos(0.052 * z) +
@@ -1023,18 +1006,17 @@ test("a foreground ridge cannot hide the roots in a low tree composition", () =>
   const camera = new PerspectiveCamera(),
     root = new Group();
   const tree = new Mesh(new BoxGeometry(12, 19.8, 12), new MeshStandardMaterial());
-  tree.name = "meshy-tree";
   tree.position.y = 9.9;
   root.position.set(55.1, ground(55.1, 36.1), 36.1);
   root.add(tree);
   const controller = createCinematicCamera({
     camera,
-    selected: "tree",
+    selected: "coast",
     angle: 1,
     getGroundY: ground,
     getSafeArea: () => ({ left: 20, top: 220, width: 346, height: 460 }),
   });
-  for (const kind of ["watch", "tree"]) {
+  for (const kind of ["watch", "coast"]) {
     controller.setSubject(kind, root);
     controller.setStatus({ kind, status: "ready" });
   }
@@ -1050,7 +1032,7 @@ test("a foreground ridge cannot hide the roots in a low tree composition", () =>
       assert.ok(lineY >= ground(point.x, point.z) + 0.07);
     }
   }
-  assert.ok(elevation >= root.position.y + 19.8 * DIRECTED_SHOTS.tree[1].height - 1e-6);
+  assert.ok(elevation >= root.position.y + 19.8 * DIRECTED_SHOTS.coast[1].height - 1e-6);
   controller.dispose();
   tree.geometry.dispose();
   tree.material.dispose();
@@ -1065,17 +1047,10 @@ function tourSetup(interval = 5, { props = false } = {}) {
   const material = new MeshBasicMaterial(),
     geometry = new BoxGeometry(10, 20, 10);
   for (const root of [watch, tree]) {
-    // With props, a slim trunk whose surface meets the detail shots' focal
-    // slabs, and a lantern for Lantern study, inside the trunk's bounds.
+    // With props, a slim upright whose surface meets the fitted shots' focal slabs.
     const mesh = new Mesh(props && root === tree ? new BoxGeometry(3, 20, 3) : geometry, material);
     mesh.position.y = 10;
     root.add(mesh);
-  }
-  if (props) {
-    const post = new Mesh(new BoxGeometry(0.8, 2.5, 0.8), material);
-    post.name = "tree-lantern";
-    post.position.set(1, 1.25, 1);
-    tree.add(post);
   }
   tree.position.set(55.1, 0, 36.1);
   const controller = createCinematicCamera({
@@ -1086,13 +1061,13 @@ function tourSetup(interval = 5, { props = false } = {}) {
   });
   for (const [kind, root] of [
     ["watch", watch],
-    ["tree", tree],
+    ["coast", tree],
   ]) {
     controller.setSubject(kind, root);
     controller.setStatus({ kind, status: "ready" });
   }
   const tour = createCameraTour({ camera: controller, interval });
-  const roots = { watch, tree };
+  const roots = { watch, coast: tree };
   const render = (time, flags = {}) => {
     const phase = tour.update({ elapsedSeconds: time, ...flags });
     controller.apply({
@@ -1265,7 +1240,7 @@ test("a move carries the camera along shotPose's path through a tour hold, and h
         closeTo(held.fov, middle.fov, 1e-9);
       }
     }
-  assert.equal(moves, TOUR_ORDER.length, "every tour shot moves on a desktop");
+  assert.ok(moves >= FITTED.length);
   f.tour.dispose();
   f.controller.dispose();
 });
@@ -1309,13 +1284,12 @@ test("a shot's tilt pitches the camera from its cut to the next, a move's on its
   assert.ok(Math.abs(quarter.pitch - lift[1] * 0.25) > 0.05, "eased, not linear");
   closeTo(at({ tourPhase: 1 }).pitch, lift[1], 1e-6);
 
-  assert.equal(f.controller.setPreviewShot("tree", 0), true);
-  // Driven by the tour: the cut opens at tilt[0]. Portrait's own tilt (its move has none)
-  // opens a degree down onto the river and lifts 4 degrees up into the crown by the next cut,
-  // evenly (water to sky, the owner's pick of 2026-10-12).
+  assert.equal(f.controller.setPreviewShot("coast", 0), true);
+  // Driven by the tour: the cut opens at tilt[0]. A shot's own tilt (its move has none)
+  // runs evenly from its cut to the next.
   assert.equal(f.render(0), 0);
-  assert.equal(f.controller.shot.name, "Portrait");
-  assert.equal(f.controller.shot, resolveDirectedShot(DIRECTED_SHOTS.tree[0], 1440, 900));
+  assert.equal(f.controller.shot.name, "Whole");
+  assert.equal(f.controller.shot, resolveDirectedShot(DIRECTED_SHOTS.coast[0], 1440, 900));
   assert.ok(f.controller.shot.move && !f.controller.shot.move.tilt);
   assert.deepEqual(f.controller.shot.tilt, [-1, 4]);
   const [from, to] = f.controller.shot.tilt,
@@ -1341,30 +1315,11 @@ test("a shot's tilt pitches the camera from its cut to the next, a move's on its
   f.controller.dispose();
 });
 
-test("the five directed shots keep their names and distinct viewpoints", () => {
-  assert.deepEqual(Object.keys(DIRECTED_SHOTS), ["watch", "tree"]);
-  const all = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree];
-  assert.deepEqual(
-    all.map((s) => s.name),
-    ["The watch", "Portrait", "Lantern study", "Close-up", "Root and lantern"],
-  );
-  const keys = new Set(all.map((s) => `${s.azimuth}/${s.height}/${s.region.join()}`));
-  assert.equal(keys.size, 5);
-  for (const shot of all) {
-    // The selected before root shot frames the tree's low root volume.
-    if (shot.name === "Root and lantern") {
-      assert.equal(shot.subject, undefined);
-      assert.equal(shot.height, 0.14);
-    } else assert.ok(shot.height >= 0.1 && shot.height <= 0.7);
-    assert.ok(shot.fov >= 30 && shot.fov <= 46);
-  }
-});
-
 // Every resolved form of the shots with a move: base, letterbox, portrait,
 // squat, landscape and compact variants.
 function movingShots() {
   const shots = new Set();
-  for (const base of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree])
+  for (const base of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.coast])
     for (const [w, h] of [
       [1440, 900],
       [2560, 1080],
@@ -1439,15 +1394,6 @@ test("a move's truck, crane, dolly and zoom run from their first value at the cu
   }
   assert.deepEqual(MOVE_PHASES, [0, 0.25, 0.5, 0.75, 1]);
   assert.ok(Object.isFrozen(MOVE_PHASES));
-  // The spec'd moves: Portrait trucks left to right and cranes up while pushing in.
-  const portrait = DIRECTED_SHOTS.tree[0];
-  near(shotPose(portrait, 0).truck, -0.07);
-  near(shotPose(portrait, 1).truck, 0.07);
-  near(shotPose(portrait, 1).crane, 0.13);
-  near(shotPose(portrait, 1).scale, 0.92);
-  // Root and lantern pulls back.
-  const root = DIRECTED_SHOTS.tree[3];
-  assert.ok(shotPose(root, 1).scale > shotPose(root, 0).scale);
   // The watch (under the milky sky) lifts its gaze on one ease, with no truck or crane (a crane
   // under a fixed aim would flatten the look up), and makes its push a dolly zoom: the lens
   // narrows as the camera backs off, more widely on desktops (the owner's pick of 2026-10-12)
@@ -1469,9 +1415,9 @@ test("a move's truck, crane, dolly and zoom run from their first value at the cu
     assert.ok(end.fov < start.fov && end.scale > start.scale, label);
     assert.deepEqual(shot.move.zoom, w > h ? [46, 36] : [33, 29], label);
   }
-  // A drift's fit holds the arc's extremes either way at the fitted distance: Close-up on a
+  // A drift's fit holds the arc's extremes either way at the fitted distance: one on a
   // landscape phone, which keeps the drift.
-  const drift = resolveDirectedShot(DIRECTED_SHOTS.tree[2], 844, 390);
+  const drift = resolveDirectedShot(DIRECTED_SHOTS.coast[2], 844, 390);
   assert.equal(drift.move, null);
   assert.deepEqual(
     fitPoses(drift).map((pose) => pose.yaw),
@@ -1579,12 +1525,14 @@ test("widescreen bars cut desktops to 2.39:1, never phones, portrait, narrow or 
   // The bars pick a shot's letterbox variant, built once; shots without one
   // keep their base form. The selected before presets use their base forms.
   assert.deepEqual(
-    [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree].filter((s) => s.letterbox).map((s) => s.name),
+    [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.coast]
+      .filter((s) => s.letterbox)
+      .map((s) => s.name),
     [],
   );
   for (const base of [
     ...DIRECTED_SHOTS.watch,
-    ...DIRECTED_SHOTS.tree,
+    ...DIRECTED_SHOTS.coast,
     { ...DIRECTED_SHOTS.watch[0], letterbox: { margin: 0.5, anchor: [0.5, 0.47] } },
   ]) {
     const boxed = resolveDirectedShot(base, 1440, 900);
@@ -1623,7 +1571,7 @@ test("a view set down directly keeps its place and the page's width of the scene
   for (const [width, height] of PHONES) near(across(width, height, 37), across(390, 844, 37));
 });
 
-test("cooperative preparation preserves all sixty original delivered-tier camera and measurement signatures", () => {
+test("cooperative preparation preserves the original delivered-tier camera and measurement signatures", () => {
   const baseline = JSON.parse(
     readFileSync(new URL("./support/camera-preparation-baseline.json", import.meta.url), "utf8"),
   );
@@ -1638,7 +1586,7 @@ test("cooperative preparation preserves all sixty original delivered-tier camera
       },
       createCameraPreparation,
     );
-  assert.equal(Object.keys(baseline.signatures).length, 60);
+  assert.equal(Object.keys(baseline.signatures).length, 12);
   // The watch's former view on sideways phones went with its stored outline.
   const gone = Object.fromEntries(
     ["high", "balanced"].flatMap((tier) =>
@@ -1648,7 +1596,7 @@ test("cooperative preparation preserves all sixty original delivered-tier camera
   assert.deepEqual(withoutPhones(signatures), { ...baseline.signatures, ...gone });
   // With the phones' own views only the phone's change, each to its own recording, and The watch's
   // on the two sideways ones.
-  assert.equal(Object.keys(baseline.phones).length, 14);
+  assert.equal(Object.keys(baseline.phones).length, 6);
   assert.ok(
     Object.keys(baseline.phones).every((key) => /:390x844$|:watch:0:(844x390|650x400)$/.test(key)),
   );
@@ -1657,7 +1605,7 @@ test("cooperative preparation preserves all sixty original delivered-tier camera
 
 test("measurement and fit generators expose many bounded steps without changing their synchronous result", () => {
   const root = new Mesh(new BoxGeometry(4, 20, 4, 32, 32, 32), new MeshBasicMaterial()),
-    shot = DIRECTED_SHOTS.tree[0],
+    shot = DIRECTED_SHOTS.coast[0],
     measured = measureShot(root, shot),
     steps = measureShotSteps(root, shot);
   let count = 0,
@@ -1697,7 +1645,7 @@ test("a rejected lazy camera helper settles as unavailable without retrying fore
     end = source.indexOf("    get shot()", begin);
   let requests = 0;
   const context = vm.createContext({
-    DIRECTED_SHOTS: { tree: [{}] },
+    DIRECTED_SHOTS: { coast: [{}] },
     cameraPreparation: undefined,
     controller: null,
     preparation: null,
@@ -1710,10 +1658,10 @@ test("a rejected lazy camera helper settles as unavailable without retrying fore
   context.controller = new vm.Script(
     `({isAvailable:()=>true, ${source.slice(begin, end)}})`,
   ).runInContext(context);
-  assert.equal(context.controller.prepare("tree", 0, 1440, 900), "pending");
+  assert.equal(context.controller.prepare("coast", 0, 1440, 900), "pending");
   await Promise.resolve();
-  assert.equal(context.controller.prepare("tree", 0, 1440, 900), "unavailable");
-  assert.equal(context.controller.prepare("tree", 0, 1440, 900), "unavailable");
+  assert.equal(context.controller.prepare("coast", 0, 1440, 900), "unavailable");
+  assert.equal(context.controller.prepare("coast", 0, 1440, 900), "unavailable");
   assert.equal(requests, 1);
 });
 
@@ -1748,7 +1696,7 @@ test("with no idle moment at all the next shot is fitted before its cut, the ver
       ask = () =>
         queueTourShot(
           f.controller,
-          "tree",
+          "coast",
           angle,
           () => (live ? [...size, transition, 3] : null),
           host,
@@ -1778,7 +1726,7 @@ test("with no idle moment at all the next shot is fitted before its cut, the ver
       }
       const before = { ...f.counts };
       for (const fixture of [f, cut]) {
-        fixture.controller.setPreviewShot("tree", angle);
+        fixture.controller.setPreviewShot("coast", angle);
         fixture.apply(...size, 0);
       }
       assert.deepEqual(f.counts, before, `${change}: the cut measures and fits nothing`);

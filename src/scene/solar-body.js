@@ -1,13 +1,4 @@
-import {
-  Group,
-  Mesh,
-  OneFactor,
-  OneMinusSrcAlphaFactor,
-  PlaneGeometry,
-  Quaternion,
-  ShaderMaterial,
-  SphereGeometry,
-} from "three";
+import { Group, Mesh, PlaneGeometry, Quaternion, ShaderMaterial, SphereGeometry } from "three";
 import { STAR_BLENDING } from "./depth-layers.js";
 
 // The disc's radius in world units.
@@ -51,27 +42,7 @@ export const SOLAR_LOOK = Object.freeze({
   hold: Object.freeze({ reach: 2.5, feather: 0.45, cover: 0.18 }),
   plane: 7,
 });
-// The moon, which stands in the body's own place (world.js SUN_POSITION) in The watch and nowhere
-// else (the owner's decision of 2026-12-27, "Add the moon"): large and nearly full, its bright
-// limb toward the evening sun low behind the lens's left shoulder. Its picture
-// (images/materials/moon.webp, made by tools/bake-moon.py) is the moon's light alone, a grey as
-// the frame shows it, the disc's radius `map` of its width; its own radius is `size` disc radii
-// (SOLAR_RADIUS), and `color` is the low air's ivory. That light joins the sky's as light does
-// (`sky`: the grey the sky about it shows), so its dark side is the sky itself, never black, and
-// its seas keep a little of the sky's blue. It has no glow, and the lens draws no flare and no
-// coloured fringe for it (index.js setLensSources(), postprocess.js lensFringe()).
-export const MOON_LOOK = Object.freeze({
-  map: 0.47,
-  size: 1.9,
-  color: Object.freeze([1.08, 0.995, 0.85]),
-  sky: 0.27,
-});
-const defaultMoonUrl =
-  typeof __BABEL_MOON_URL__ === "string" ? __BABEL_MOON_URL__ : "/images/materials/moon.webp";
-const MOON_LIMITS = Object.freeze({ bytes: 32 * 1024, pixels: 512 * 512 });
-const MOON_TIMEOUT = 8000;
-// The aureole's furthest reach in world units (framing.test keeps it clear of the text and of
-// The watch's crests).
+// The aureole's furthest reach in world units (framing.test keeps it clear of the text).
 export const SOLAR_GLOW_RADIUS = SOLAR_RADIUS * SOLAR_LOOK.reach;
 const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
 const vec3 = (values) => `vec3(${values.map(glsl).join(",")})`;
@@ -110,19 +81,9 @@ void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.
 // the limb; the sphere behind it only writes the star's depth.
 const GLOW_FRAGMENT = `
 varying vec2 vUv;
-uniform sampler2D uMoonMap;
-uniform float uMoon;
 ${LIGHT}
 void main() {
   vec2 q=(vUv-.5)*${glsl(L.plane)};
-  if (uMoon>.5) {
-    float m=texture2D(uMoonMap,clamp(.5+vec2(q.x,-q.y)*${glsl(Number((MOON_LOOK.map / MOON_LOOK.size).toFixed(5)))},0.,1.),-.5).r;
-    // The sum of two lights as the frame shows them, laid over the sky: right where the sky's grey
-    // is \`sky\`, and nearly so about it.
-    float o=pow(pow(m,2.2)+${glsl(MOON_LOOK.sky ** 2.2)},.454545), rest=pow(${glsl(MOON_LOOK.sky)}/o,1.2);
-    gl_FragColor=vec4(${vec3(MOON_LOOK.color)}*max(o-${glsl(MOON_LOOK.sky)}*rest,0.),1.-rest);
-    return;
-  }
   float r=length(q);
   vec3 color=solarLight(r);
   float alpha=min(dot(color,vec3(.2126,.7152,.0722)),1.0)*(1.0-smoothstep(${glsl(L.plane / 2 - 0.6)},${glsl(L.plane / 2)},r));
@@ -133,23 +94,7 @@ void main() {
 }
 `;
 
-// The moon's picture, read as the sky's plates are, from the page's own early request where it
-// made one (cloud-plate.js).
-async function loadMoonMap(signal) {
-  const { fetchPlate, loadCloudPlateTexture } = await import("./cloud-plate.js");
-  return loadCloudPlateTexture(defaultMoonUrl, signal, {
-    fetchImpl: (url, options) => fetchPlate(url, { ...options, slot: "prefetchedMoon" }),
-    limits: MOON_LIMITS,
-  });
-}
-
-export function createSolarBody({
-  parent,
-  camera,
-  position,
-  profile = {},
-  loadMoon = loadMoonMap,
-}) {
+export function createSolarBody({ parent, camera, position, profile = {} }) {
   const root = new Group(),
     parentQuaternion = new Quaternion();
   root.name = "solar-body";
@@ -157,8 +102,6 @@ export function createSolarBody({
   parent.add(root);
   const uniforms = {
       uWhite: { value: null },
-      uMoon: { value: 0 },
-      uMoonMap: { value: null },
     },
     setWhite = ({ postprocessBloom }) =>
       (uniforms.uWhite.value = SOLAR_LOOK.white[postprocessBloom === true ? "bloom" : "plain"]);
@@ -195,49 +138,14 @@ export function createSolarBody({
   disc.name = "solar-disc";
   disc.renderOrder = 100;
   root.add(disc);
-  let disposed = false,
-    moonPending = null,
-    moonFailures = 0,
-    moonAbort = null,
-    moonMap = null;
+  let disposed = false;
   const controller = {
     lifecycleOrder: 31,
     root,
-    // What stands in the body's place: a shot's own "sun", the "moon", or nothing (null). Called
-    // only where a change cannot show (hidden preparation and cuts), so a late picture of the moon
-    // never pops into a moving shot: it waits for the next one of these. Until then the sky is clear.
-    show(body) {
-      if (disposed) return;
-      const moon = body === "moon";
-      if (moon) uniforms.uMoonMap.value = moonMap;
-      uniforms.uMoon.value = moon ? 1 : 0;
-      // The moon's light covers the sky as it adds to it; the sun's adds alone (STAR_BLENDING).
-      glowMaterial.blendDst = moon ? OneMinusSrcAlphaFactor : OneFactor;
-      root.visible = moon ? moonMap !== null : body === "sun";
-    },
-    // Asks for the moon's picture. Nothing waits for it. One that failed may be asked for once
-    // more, at a later cut (index.js); after that the shot stays without it.
-    prepareMoon() {
-      if (disposed) return Promise.resolve(false);
-      return (moonPending ||= (async () => {
-        moonAbort = new AbortController();
-        const timer = setTimeout(() => moonAbort.abort(), MOON_TIMEOUT);
-        try {
-          const texture = await loadMoon(moonAbort.signal);
-          if (disposed) {
-            texture.dispose();
-            texture.image?.close?.();
-            return false;
-          }
-          moonMap = texture;
-          return true;
-        } catch {
-          if (++moonFailures < 2) moonPending = null;
-          return false;
-        } finally {
-          clearTimeout(timer);
-        }
-      })());
+    // Whether the shot on screen shows its own sun. Called only where a change cannot show
+    // (hidden preparation and cuts).
+    show(sun) {
+      if (!disposed) root.visible = Boolean(sun);
     },
     applyQuality(next = {}) {
       if (!disposed) setWhite(next);
@@ -254,10 +162,6 @@ export function createSolarBody({
     dispose() {
       if (disposed) return false;
       disposed = true;
-      moonAbort?.abort();
-      moonMap?.dispose();
-      moonMap?.image?.close?.();
-      uniforms.uMoonMap.value = moonMap = null;
       root.removeFromParent();
       for (const object of [disc, glow]) {
         object.geometry.dispose();

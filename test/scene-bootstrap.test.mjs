@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { flat, source } from "./support/code.mjs";
-import { filmFits, filmPart } from "../src/scene/film-switch.js";
 import { createDeferredQualityStep } from "../src/scene/runtime.js";
 
 const index = flat(source("src/scene/index.js"));
@@ -59,60 +58,10 @@ test("the actual quality dispatch keeps a paused visible shot intact until its c
   assert.equal(step.pending, false, "sampling resumes");
 });
 
-test("only a tree opening's lantern deadline can drop the lantern, and never a downloaded one", () => {
-  const raw = source("src/scene/index.js");
-  const start = raw.indexOf("architectureStatus[status.kind] = status.status;");
-  const end = raw.indexOf("// Record the status first", start);
-  assert.ok(start > 0 && end > start, "locate the deadline");
-  const run = new Function(
-    "status",
-    "canvasShown",
-    "opening",
-    "lanternMount",
-    "architectureStatus",
-    "architectureAssets",
-    "window",
-    "invalidateContent",
-    `let lanternDeadline = null; ${raw.slice(start, end)} return lanternDeadline;`,
-  );
-  const deadline = (view, settled) => {
-    const timers = [];
-    const cancelled = [];
-    const architectureStatus = {};
-    const armed = run(
-      { kind: "lantern", status: "loading" },
-      false,
-      { view },
-      { committed: false },
-      architectureStatus,
-      { cancelOptional: (kind) => cancelled.push(kind) },
-      { setTimeout: (callback, ms) => timers.push([callback, ms]) },
-      () => {},
-    );
-    if (settled) architectureStatus.lantern = settled;
-    timers.forEach(([callback]) => callback());
-    return { armed, ms: timers.map(([, ms]) => ms), cancelled };
-  };
-  assert.deepEqual(
-    deadline("watch"),
-    { armed: null, ms: [], cancelled: [] },
-    "The watch never waits on it",
-  );
-  assert.deepEqual(deadline("tree").ms, [8000]);
-  assert.deepEqual(deadline("tree").cancelled, ["lantern"], "a lantern still loading at 8 s");
-  assert.deepEqual(
-    deadline("tree", "ready").cancelled,
-    [],
-    "a downloaded lantern awaits its frame",
-  );
-});
-
-test("a watch or tree that cannot commit fails to the title card once the camera knows; the lantern is optional", () => {
-  const onStatus = between("onStatus(status) {", "subsystemRegistry.register(architectureAssets);");
-  assert.ok(onStatus.indexOf("cinematic.setStatus(status);") < onStatus.indexOf("failToTitle("));
+test("a watch that cannot commit fails to the title card", () => {
   assert.match(
-    onStatus,
-    /status\.kind !== "lantern" && \(status\.status === "fallback" \|\| \(status\.status === "procedural" && sceneReadyMarked\)\)\) \{ failToTitle\(/,
+    index,
+    /rendering\.environment\.ready ?\.then\(\(\) => \{ if \(runtimeDisposed \|\| sceneFailed\) return;[^]*?warmShaders\("watch"\); \}\) ?\.catch\(\(error\) => \{ if \(!runtimeDisposed && !sceneFailed\) failToTitle\("watch", error\); \}\);/,
   );
   // The scene stops at once; the runtime is disposed once warm-ups settle.
   assert.match(
@@ -125,19 +74,11 @@ test("a watch or tree that cannot commit fails to the title card once the camera
     between("function stopFailedScene", "function failToTitle"),
     /sceneFailed = true; container\.classList\?\.remove\("is-ready"\); if \(!canvasShown\) container\.hidden = true;/,
   );
-  assert.ok(
-    index.indexOf("let canvasShown = false;") <
-      index.indexOf("createArchitectureAssetController({"),
-  );
   assert.match(index, /webglContextAvailable && !sceneFailed;/);
-  // The lantern loads beside the models and warms its programs only when it commits.
-  assert.match(index, /onLanternReady: \(asset\) => lanternMount\.stage\(asset\)/);
-  assert.match(index, /if \(committed\) warmShaders\("lantern"\);/);
 });
 
-test("models and maps keep the startup tier, and quality samples only revealed frames (the opening measures its own)", () => {
+test("maps keep the startup tier, and quality samples only revealed frames (the opening measures its own)", () => {
   assert.match(index, /const assetTier = qualityState\.initialTier;/);
-  assert.match(index, /architectureAssets\.setQuality\(state\.profile, true, \{ assetTier \}\);/);
   assert.match(
     index,
     /subsystemRegistry\.applyQuality\(state\.profile, \{ pixelRatio, assetTier \}\);/,
@@ -160,7 +101,7 @@ test("models and maps keep the startup tier, and quality samples only revealed f
   );
   assert.match(
     index,
-    /const queuedProfile = adaptiveSteps\.take\(\{ cut: transition\.cut, running: canvasShown && !site\.sceneDoors\?\.closed && \(cameraTour !== null \|\| liveView\.running\), nowMs \}\);/,
+    /const queuedProfile = adaptiveSteps\.take\(\{ cut: transition\.cut, running: canvasShown && !site\.sceneDoors\?\.closed && cameraTour !== null, nowMs \}\);/,
   );
   // Each shot keeps its own level (shot-levels.js): the incoming shot's, entered on its cut (and
   // at the reveal), stands in for a step queued on the outgoing shot.
@@ -176,7 +117,7 @@ test("each event that brings uploads or compiles restarts the sampling hold", ()
     ["intersection resume", "if (sceneVisible) {"],
     ["context restore", "onContextRestored() {"],
     ["ground readiness", "onDetailStatus(status) {"],
-    ["model readiness", "onStatus(status) {"],
+    ["the watch's assembly", "const assemblyStart = sceneNow();"],
     ["resize", "function applySceneSize("],
     ["document resume", "const onDocumentVisibilityChange = () => {"],
     ["visitor hold release", "onRelease:"],
@@ -194,15 +135,12 @@ test("each frame runs the tour, the quality step, the capture skip, the crossfad
     "const { width, height } = viewport;",
     "qualityState.sampleRevealed?.(",
     "cameraTour?.update(",
-    "const tourTransition = cameraTour?.transition ?? TOUR_IDLE;",
-    "const transition = walk ? walk.step(elapsedTime, tourTransition) : tourTransition;",
+    "const transition = cameraTour?.transition ?? TOUR_IDLE;",
     "adaptiveSteps.take(",
     "applyActiveQualityProfile(adaptiveProfile",
-    "lanternMount.take({ revealed: canvasShown, running: liveView.running, cut: transition.cut || !environmentRoot.visible })",
     "qualityState.skipSamples?.(3)",
     "rendering.postprocessPipeline.setTransition?.(transition);",
     "cinematic.apply(",
-    "walk.update(deltaSeconds, width, height);",
     "subsystemRegistry.update(",
     "if (canvasShown || (presentingOpening && !shaderWarmup.pending)) {",
     "visitorHold?.frameRendered();",
@@ -229,7 +167,7 @@ test("only a visitor pause holds rendering, and a resize draws one frame behind 
 test("the visitor pause stops the tour and holds rendering; content changes still draw one frame", () => {
   assert.match(
     index,
-    /scene\.setVisitorPaused = \(paused\) => \{ const next = Boolean\(paused\); scene\.visitorPausedPreference = next; if \(next\) walk\?\.exit\(\{ immediate: true \}\); cameraTour\?\.setPaused\(next\); return visitorHold\.set\(next\); \};/,
+    /scene\.setVisitorPaused = \(paused\) => \{ const next = Boolean\(paused\); scene\.visitorPausedPreference = next; cameraTour\?\.setPaused\(next\); return visitorHold\.set\(next\); \};/,
   );
   assert.match(index, /scene\.isVisitorPaused = \(\) => visitorHold\.paused;/);
   assert.match(index, /scene\.setVisitorPaused\(scene\.visitorPausedPreference === true\);/);
@@ -262,7 +200,7 @@ test("the first frame and reveal wait for the complete opening and linked shader
   assert.match(index, /preparing: !canvasShown && cinematicApplied,/);
   assert.match(
     index,
-    /if \(!canvasShown && cinematicApplied && cinematic\.frame && cinematic\.current === opening\.view && !sceneFailed\) \{ settleOpening\("subjects"\);/,
+    /if \(!canvasShown && cinematicApplied && cinematic\.frame && !sceneFailed\) \{ settleOpening\("subjects"\);/,
   );
   assert.match(
     index,
@@ -273,10 +211,8 @@ test("the first frame and reveal wait for the complete opening and linked shader
     /const sceneShown = !sceneFailed && cinematic\.ready && \(canvasShown \|\| \(openingGate\.ready && !shaderWarmup\.pending\)\);/,
   );
   assert.match(index, /warmShaders\("scene"\); observeOpening\(\); frameScheduler\.start\(\);/);
-  // The watch's commit links the film's programs before the reveal. A committed
-  // tree replaces nothing visible, so it stays hidden until its programs link.
+  // The watch's commit links the film's programs before the reveal.
   assert.match(index, /measureScene\("assembly:watch", assemblyStart\); warmShaders\("watch"\);/);
-  assert.match(index, /warmShaders\("tree", replacement\.root\);/);
   // A ground program that changes before the reveal links through compileAsync.
   assert.equal(
     (
@@ -289,14 +225,14 @@ test("the first frame and reveal wait for the complete opening and linked shader
   assert.match(index, /warmGround = \(\) => canvasShown \|\| warmShaders\("ground"\);/);
 });
 
-test("the hidden canvas idles until the reveal, which marks it and lets the ranges and rocks load", () => {
+test("the hidden canvas idles until the reveal, which marks it and lets the ranges load", () => {
   assert.match(
     index,
     /container\?\.classList\.toggle\("is-ready", sceneShown && !rendering\.refilling\);[^]*?frameScheduler\?\.setStill\(!sceneShown && !presentingOpening,?\);/,
   );
   assert.match(
     index,
-    /if \(sceneShown && !canvasShown\) \{ markScene\("reveal"\); revealTime = elapsedTime; cameraTour\?\.reset\(\); stopOpeningPreparation\(\); hillSilhouette\.setRevealed\(\); rockScatter\.setRevealed\(\); pictures\.start\(\); atmosphereSystem\.setRevealed\(\); groundTextures\.update\?\.\(\{ revealed: true \}\); openingBackgroundStarted = true;[^]*?deferredWarmups\.clear\(\); \}/,
+    /if \(sceneShown && !canvasShown\) \{ markScene\("reveal"\); revealTime = elapsedTime; cameraTour\?\.reset\(\); stopOpeningPreparation\(\); hillSilhouette\.setRevealed\(\); pictures\.start\(\); atmosphereSystem\.setRevealed\(\); groundTextures\.update\?\.\(\{ revealed: true \}\); openingBackgroundStarted = true;[^]*?deferredWarmups\.clear\(\); \}/,
   );
 });
 
@@ -311,7 +247,7 @@ test("the text band shades only a name stacked above the subject, half as deep o
   assert.match(index, /const PHONE_BAND = 0\.5;/);
   assert.match(
     index,
-    /filmScene\.finishFrame\(camera, lookTarget, walking \? walk\.frame : cinematic\.frame, walking \? 0 : isUprightPhone\(width, height\) \? PHONE_BAND : Number\( ?width < 900 && isStackedLayout\(width, height\) && cinematic\.shot\?\.arc === 2,? ?\), \(cinematicArea\?\.top \|\| 200\) \/ height, Number\(isUprightPhone\(width, height\)\),? ?\);/,
+    /filmScene\.finishFrame\(camera, lookTarget, cinematic\.frame, isUprightPhone\(width, height\) \? PHONE_BAND : Number\( ?width < 900 && isStackedLayout\(width, height\) && cinematic\.shot\?\.arc === 2,? ?\), \(cinematicArea\?\.top \|\| 200\) \/ height, Number\(isUprightPhone\(width, height\)\),? ?\);/,
   );
   // The words' box spans an upright phone's frame, so the knee behind them has no sides.
   assert.match(
@@ -393,7 +329,7 @@ test("the scene entry marks its evaluation first, and the bootstrap reuses the p
     index,
     /caps: scene\.qualityCapsFromProbe\?\.\(site\.shared\?\.getWebGLCapabilities\?\.\(\)\) \?\? null/,
   );
-  for (const name of ["init", "first-frame", "assembly:watch", "assembly:tree"])
+  for (const name of ["init", "first-frame", "assembly:watch"])
     assert.ok(index.includes(`measureScene("${name}"`), name);
   assert.match(index, /measureScene\(`shaders:\$\{label\}`, start\);/);
   for (const path of [
@@ -405,7 +341,7 @@ test("the scene entry marks its evaluation first, and the bootstrap reuses the p
     assert.doesNotMatch(source(path), /high-performance/, path);
 });
 
-test("the tour fits its next shot in idle slices and refits after a resize, a font load or a model change", () => {
+test("the tour fits its next shot in idle slices and refits after a resize, a font load or a change of the tour", () => {
   const preparation = flat(source("src/scene/preparation-tasks.js"));
   const request = between("function prepareTourShot(", "const cameraTour =");
   // The lazy helper owns the bounded preparation queue, and failed optional
@@ -444,61 +380,10 @@ test("the tour fits its next shot in idle slices and refits after a resize, a fo
     index,
     /const onFontsLoaded = \(\) => \{ cinematicArea = measureCinematicArea\([^)]*\); cameraTour\?\.prepareNext\(\);/,
   );
-  assert.match(index, /cinematic\.setStatus\(status\); cameraTour\?\.prepareNext\(\);/);
   assert.match(
     index,
-    /cinematic\.setSubject\("tree", tree\?\.root \?\? null\); cameraTour\?\.prepareNext\(\);/,
+    /cinematic\.setStatus\(\{ kind: "watch", status: "ready" \}\); cameraTour\?\.prepareNext\(\);/,
   );
-});
-
-test("the film's tree is asked for by the address and the page's own rule, twice", () => {
-  // Run as it stands in the bootstrap: once as the scene starts, once more at the opening's end.
-  const block = between("const filmTreeFits = ", "function startFilmTree()"),
-    start = new Function(
-      ...["filmPart", "filmFits", "rendering", "afterOpening", "openingOver", "renderer"],
-      ...["qualityDebug", "subsystemRegistry", "phoneTree", "phoneFits"],
-      `let filmTreeDue = false; ${block} return () => filmTreeDue;`,
-    ),
-    open = (search, saver = () => false, phone = null) => {
-      let end = null;
-      const due = start(
-        (part) => filmPart(part, search),
-        (rendering) => filmFits(rendering, { detectSaveData: saver }),
-        { assetTier: "high" },
-        (then) => ((end = then), () => {}),
-        () => true,
-        { domElement: {} },
-        null,
-        { register() {} },
-        phone !== null,
-        () => phone(),
-      );
-      assert.equal(due(), false, "nothing before the opening's end");
-      return { due, end };
-    };
-  for (const search of ["", "?film=tree", "?film=all"]) {
-    const { due, end } = open(search);
-    end();
-    assert.equal(due(), true, search);
-  }
-  for (const search of ["?film=none", "?film=rock,water"])
-    assert.equal(open(search).end, null, `${search} leaves the page its own tree`);
-  let saves = false;
-  const { due, end } = open("", () => saves);
-  saves = true;
-  end();
-  assert.equal(due(), false, "data saver came on while the opening ran");
-  // A phone goes by its own rule, whatever the film's says.
-  let fits = true;
-  const phone = open("", undefined, () => fits);
-  phone.end();
-  assert.equal(phone.due(), true);
-  assert.equal(open("?film=none", undefined, () => true).end, null);
-  const late = open("", undefined, () => fits);
-  fits = false;
-  late.end();
-  assert.equal(late.due(), false, "the phone's own rule changed while the opening ran");
-  assert.equal(open("", undefined, () => false).end, null);
 });
 
 test("the film terrain is film-scene.js's lazy chunk with explicit hidden preparation", () => {
@@ -509,88 +394,21 @@ test("the film terrain is film-scene.js's lazy chunk with explicit hidden prepar
   assert.equal(index.match(/import\("\.\/terrain-build\.js"\)/g), null);
 });
 
-test("the walk holds the tour, drives the camera between its cuts, and lands content only on them", () => {
-  // Content that lands only unseen takes the walk's cuts as the tour's while it holds.
+test("the first cut waits for the coast and for the programs still linking; content lands meanwhile", () => {
+  assert.match(index, /cutReady: toursCuts > 0 \|\| !shaderWarmup\.pending,?/);
+  // Until the coast's views have joined the camera has none but The watch to cut to, so it holds on.
   assert.match(
-    index,
-    /const liveView = \{ get running\(\) \{ return walk\?\.holdsTour === true \|\| cameraTour\?\.running === true; \}, get transition\(\) \{ return walk\?\.transition \?\? cameraTour\?\.transition \?\? TOUR_IDLE; \}, get waiting\(\) \{ return walk\?\.holdsTour !== true && cameraTour\?\.waiting === true; \}, prepareNext\(\) \{ cameraTour\?\.prepareNext\(\); \} \};/,
-  );
-  assert.match(index, /held: walk\?\.holdsTour === true, cutReady:/);
-  assert.match(
-    index,
-    /rockScatter\.take\(\{ cut: transition\.cut, running: liveView\.running, nowMs \}\)/,
-  );
-  // No shot is on screen while it drives: the shot-keyed pins elsewhere hold.
-  assert.match(index, /const shotOnScreen = \(\) => \(walk\?\.drives \? null : cinematic\.shot\);/);
-  assert.match(index, /shot: \(\) => shotOnScreen\(\)\?\.name \?\? null,/);
-  assert.match(index, /shot: shotOnScreen,/);
-  assert.match(index, /const cinematicApplied = !walking && cinematic\.apply\(\{/);
-  assert.match(
-    index,
-    /if \(walking\) walk\.update\(deltaSeconds, width, height\); else if \(!cinematicApplied\) \{/,
-  );
-  assert.match(
-    index,
-    /if \(cinematicApplied\) lookTarget\.copy\(cinematic\.target\); else if \(walking\) lookTarget\.copy\(walk\.focus\);/,
-  );
-  // The text guards rest while the page is hidden.
-  assert.match(index, /for \(const selector of walk\?\.textHidden \? \[\] : selectors\)/);
-  // The key: one listener, a lazy walk.js, the mouse captured inside the press.
-  assert.match(index, /import \{ isWalkKey, walkAllowed \} from "\.\/walk-key\.js";/);
-  assert.equal(index.match(/import\("\.\/walk\.js"\)/g)?.length, 1);
-  assert.match(index, /window\.addEventListener\("keydown", onWalkKey\);/);
-  assert.match(
-    between("function disposeHomeSceneRuntime"),
-    /window\.removeEventListener\("keydown", onWalkKey\);/,
-  );
-  const key = between("const onWalkKey", 'window.addEventListener("keydown", onWalkKey);');
-  assert.ok(key.indexOf("requestPointerLock") < key.indexOf('import("./walk.js")'));
-  assert.match(
-    key,
-    /if \(walk\?\.active\) \{ event\.preventDefault\(\); walk\.exit\(\); return; \}/,
-  );
-  assert.match(index, /subsystemRegistry\.register\(\{ dispose: \(\) => walk\.dispose\(\) \}\);/);
-  // A visitor pause (above) or reduced motion ends it at once.
-  assert.match(
-    index,
-    /reducedMotion = Boolean\(event\?\.matches\); if \(reducedMotion\) walk\?\.exit\(\{ immediate: true \}\);/,
-  );
-});
-
-test("a cut to a tree shot waits for the film's own ground, which may land while the tour waits", () => {
-  // After a Watch opening a slower device built the ground after the cut to Portrait, which
-  // then showed the placeholder ground (Alex's report of 2026-10-28).
-  assert.match(index, /const GROUND_WAIT_S = 6;/);
-  assert.match(
-    index,
-    /const groundPending = filmActive && filmScene\?\.active === true && !filmScene\.landed && !filmScene\.failed && cameraTour\?\.nextShot\?\.subject === "tree";/,
-  );
-  assert.match(index, /cutReady: !groundPending \|\| cameraTour\.waited >= GROUND_WAIT_S \}\)/);
-  // The Watch shows no ground, so its opening never waits for the grass; a tree opening does.
-  assert.match(
-    index,
-    /stage: \(\) => Promise\.all\(\[rendering\.environment\.ready, opening\.view === "tree" && filmDetailReady\]\),/,
-  );
-  // The film's ground lands on the finished grass, whose programs link as it joins; a cut
-  // that goes ahead of both has the rest of the grass built before its first frame.
-  assert.match(index, /groundDetail: \(\) => environmentSystem\.hurryFilmDetail\(\),/);
-  assert.match(index, /filmDetailReady\.then\(\(detail\) => detail && warmShaders\("grass"\)\);/);
-  assert.match(
-    index,
-    /if \(cinematicApplied && cinematic\.shot !== shownShot\) \{ commitShotSky\(shotSun, letterboxShare\(width, height\), look, cinematicApplied \? cinematic\.shot\?\.name : null\); if \(cinematic\.current !== "watch"\) environmentSystem\.finishFilmDetail\(\); if \(shownShot\) void solarBody\.prepareMoon\(\); growthRoot/,
+    flat(source("src/scene/cinematic.js")),
+    /kind === "coast" && Boolean\(coast\) && status\.coast === "ready" && DIRECTED_SHOTS\.coast\.length > 0/,
   );
   const terrain = flat(source("src/scene/terrain-build.js"));
   assert.match(
     terrain,
-    /return \(\) => !tour\?\.running \|\| tour\.transition\.cut \|\| tour\.waiting === true \|\| early\(\);/,
-  );
-  assert.match(
-    terrain,
-    /!tour\?\.running \|\| tour\.transition\.cut \|\| tour\.waiting === true \|\| \(parallel && early\(\)\)/,
+    /return \(\) => !tour\?\.running \|\| tour\.transition\.cut \|\| tour\.hidden === true/,
   );
 });
 
-test("the film's environment, the ground's text guard and the flame's bloom are wired from the bootstrap", () => {
+test("the film's environment, the ground's text guard and the bloom are wired from the bootstrap", () => {
   // The environment is captured from the sky shell's own film sky.
   assert.match(
     index,
@@ -635,13 +453,6 @@ test("the film's environment, the ground's text guard and the flame's bloom are 
     between("function disposeHomeSceneRuntime"),
     /footerLinksObserver\?\.disconnect\(\);/,
   );
-  // Beside the footer the bark's lantern highlights pass the same guard, on the ground's uniforms.
-  assert.match(
-    index,
-    /createTreeArchitecture\(\{ asset, groundHeight, anisotropy: chooseAnisotropy\(6\), anchor: \[ESTATE\.tree\.x, ESTATE\.tree\.z\], textGuard: groundContacts \}\);/,
-  );
-  // The lantern flame's glare follows the bloom pass, not the shadow map
-  // (balanced draws shadows without bloom).
   assert.match(index, /bloom: rendering\.postprocessPipeline\.passes\?\.bloom\?\.enabled === true/);
   // The bloom is built only where the startup tier blooms: the governor never climbs
   // above it, so a balanced startup links none of its programs.
@@ -671,7 +482,7 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
   assert.equal(CUT_WAIT_MS, 60);
   // index.js's own lines, run over a registry that only notes what it is told.
   const apply = between("let ratioDue = 0,", "const sceneRoot = new Group();"),
-    land = between("if (transition.cut && canvasShown)", "lanternMount.take("),
+    land = between("if (transition.cut && canvasShown)", "if (transition.capture)"),
     drawn = between("if (ratioDue) cutDrawn", "if (perfReadout)"),
     marks = [],
     calls = [],

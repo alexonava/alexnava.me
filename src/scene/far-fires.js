@@ -1,10 +1,8 @@
 import {
-  Box3,
   CustomBlending,
   Float32BufferAttribute,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
-  Matrix4,
   Mesh,
   OneFactor,
   ShaderMaterial,
@@ -24,7 +22,7 @@ import { MIST_AIR, MIST_PARS, MIST_UNIFORMS } from "./drifting-mist.js";
 // out there. Each is a hot point a device pixel or two across with a small
 // soft halo, 2000-2500 K, breathing on the scene clock and now and then
 // guttering, dimmed and reddened by the air with distance, and hidden by the
-// terrain, the rocks and the tree: one depth-tested draw in
+// terrain and the rocks: one depth-tested draw in
 // the scene, added light that keeps the film's depth layer, no light and no
 // texture (STYLE.md: no new lights).
 //
@@ -66,8 +64,7 @@ import { MIST_AIR, MIST_PARS, MIST_UNIFORMS } from "./drifting-mist.js";
 // depth range, never cover it; its air is reckoned on its true distance).
 // guard: the fires go out behind the name and intro (`text`) and Contact
 // (`about`), over shares of the screen's smaller side as the ground's text
-// guard measures them, and about the subject (`subject`: pad and feather,
-// the tree's silhouette taken as `bands` boxes up its height).
+// guard measures them.
 // balanced: the share of fires kept (each cluster's first ones), the pool's
 // gain and the halo's scale.
 // shots: per shot, a canvas UV rect (x0, y0, x1, y1, y up) the fires keep out
@@ -86,7 +83,7 @@ export const FAR_FIRES = Object.freeze({
     Object.freeze([184, 900, 26, 5, 0.95]),
     Object.freeze([189, 360, 9, 2, 0.8]),
     Object.freeze([157, 300, 8, 2, 0.8]),
-    // On the far foothills' crests, beyond the watch from the tree.
+    // On the far foothills' crests, beyond the watch.
     Object.freeze([232, 151, 6, 3, 0.8]),
     Object.freeze([266, 153, 5, 2, 0.75]),
   ]),
@@ -124,8 +121,6 @@ export const FAR_FIRES = Object.freeze({
   guard: Object.freeze({
     text: 0.06,
     about: 0.04,
-    subject: Object.freeze([0.012, 0.02]),
-    bands: 8,
   }),
   balanced: Object.freeze({ share: 0.5, pool: 0, halo: 0.8 }),
   shots: Object.freeze({
@@ -236,8 +231,6 @@ export function farFireLayout(config = FAR_FIRES) {
 
 const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
 const vec3 = (values) => `vec3(${values.map(glsl).join(",")})`;
-// Subject guard rects: the bands of the subject's silhouette (the tree's).
-const SUBJECT_RECTS = FAR_FIRES.guard.bands;
 
 function farFireMaterial(config, uniforms) {
   const { size, colour, haze } = config,
@@ -249,7 +242,7 @@ function farFireMaterial(config, uniforms) {
 attribute vec2 aCorner;
 uniform vec4 uView;
 uniform float uTime, uPixelRatio, uHeight, uHalo, uPool;
-uniform vec4 uMist, slateText, slateAbout, uClear, uSubjects[${SUBJECT_RECTS}];
+uniform vec4 uMist, slateText, slateAbout, uClear;
 uniform float slateAspect;
 varying vec3 vCore, vHalo;
 varying vec4 vShape;
@@ -275,9 +268,8 @@ if(Dh>E)e.xz*=(E+(F-E)*(1.-exp((E-Dh)/(F-E))))/Dh;
 vec4 clip=projectionMatrix*viewMatrix*vec4(cameraPosition+e*min(1.,${glsl(haze.draw)}/length(e)),1.);
 gl_Position=clip;
 vec2 v=clip.xy/clip.w*.5+.5;
-// Out behind the text, the subjects and a shot's kept-clear rect.
+// Out behind the text and a shot's kept-clear rect.
 float keep=step(0.,clip.w)*(1.-near(slateText,v,0.,${glsl(config.guard.text)}))*(1.-near(slateAbout,v,0.,${glsl(config.guard.about)}))*(1.-near(uClear,v,0.,.01));
-for(int i=0;i<${SUBJECT_RECTS};i++)keep*=1.-near(uSubjects[i],v,${glsl(config.guard.subject[0])},${glsl(config.guard.subject[1])});
 float s=aFire.z*61.7, t=uTime*${glsl(config.flicker.rate)};
 // Breath, flutter and the odd gutter on the scene clock: smooth noise, never a strobe.
 float breath=2.*fn(t*(.45+.35*aFire.z)+s)-1., flutter=2.*fn(t*(1.7+.9*fract(s*.37))+s*3.1)-1.;
@@ -343,7 +335,7 @@ vec2 p=(q-vec2(0.,${glsl(size.pool[2])}))/vec2(${glsl(size.pool[0])},${glsl(size
 float pool=uPool*exp(-dot(p,p)*1.5);
 gl_FragColor=vec4(vCore*(core+pool)+vHalo*halo,1.);
 }`,
-    // Added light that keeps the film's depth layer in alpha (architecture.js streak).
+    // Added light that keeps the film's depth layer in alpha.
     blending: CustomBlending,
     blendSrc: SrcAlphaFactor,
     blendDst: OneFactor,
@@ -379,71 +371,18 @@ export function farFireCount(fires, tier, config = FAR_FIRES) {
 }
 
 const EMPTY = Object.freeze({ x: 2, y: 2, z: -1, w: -1 });
-// What a subject is built of: its visible meshes and their vertices. A change (a
-// committed lantern on the tree) measures its bands again.
-function subjectShape(root) {
-  let meshes = 0,
-    vertices = 0;
-  root.traverseVisible((mesh) => {
-    if (!mesh.isMesh) return;
-    meshes++;
-    vertices += mesh.geometry?.attributes?.position?.count ?? 0;
-  });
-  return `${meshes}:${vertices}`;
-}
-// The silhouette of a subject as `bands` world boxes up its height, from every
-// third vertex of its meshes; kept with the root's inverse world matrix then,
-// so a moved root (a new composition's scene offset) carries them, and with its
-// shape (subjectShape), so a changed one is measured again.
-function subjectBands(root, bands) {
-  root.updateWorldMatrix(true, true);
-  const shape = subjectShape(root),
-    whole = new Box3().setFromObject(root);
-  if (whole.isEmpty()) return { shape, boxes: [], inverse: new Matrix4() };
-  const boxes = Array.from({ length: bands }, () => new Box3()),
-    point = new Vector3(),
-    low = whole.min.y,
-    height = Math.max(whole.max.y - low, 1e-3);
-  root.traverse((mesh) => {
-    const position = mesh.isMesh && mesh.visible ? mesh.geometry?.attributes?.position : null;
-    if (!position) return;
-    for (let i = 0; i < position.count; i += 3) {
-      point.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
-      const band = Math.min(bands - 1, Math.floor(((point.y - low) / height) * bands));
-      boxes[Math.max(0, band)].expandByPoint(point);
-    }
-  });
-  // A band no vertex reached (a coarse mesh) takes its nearest band's footprint.
-  boxes.forEach((box, band) => {
-    if (!box.isEmpty()) return;
-    const nearest = boxes
-      .map((other, at) => [Math.abs(at - band), other])
-      .filter(([, other]) => !other.isEmpty())
-      .sort((a, b) => a[0] - b[0])[0]?.[1];
-    if (!nearest) return;
-    box.copy(nearest);
-    box.min.y = low + (band / bands) * height;
-    box.max.y = low + ((band + 1) / bands) * height;
-  });
-  return { shape, boxes, inverse: root.matrixWorld.clone().invert() };
-}
-
 // The film's distant firelights (FAR_FIRES), a subsystem under the ground's
-// root, shown with the film. camera: the scene camera; subjects: () => the
-// subjects' roots (the tree's, or null); shot: () => the current directed
+// root, shown with the film. shot: () => the current directed
 // shot; textGuard: the slate's contacts (index.js createSlateContacts()),
 // whose text boxes and aspect the fires borrow and never free.
 export function createFarFires({
   parent,
-  camera = null,
-  subjects = () => [],
   shot = () => null,
   textGuard = {},
   profile = {},
   config = FAR_FIRES,
 }) {
-  const fires = farFireLayout(config),
-    subjectRects = Array.from({ length: SUBJECT_RECTS }, () => new Vector4(2, 2, -1, -1));
+  const fires = farFireLayout(config);
   const uniforms = {
     uTime: { value: 0 },
     uPixelRatio: { value: 1 },
@@ -457,7 +396,6 @@ export function createFarFires({
     // its drift, shot share, datum and march.
     ...MIST_UNIFORMS,
     uClear: { value: new Vector4(2, 2, -1, -1) },
-    uSubjects: { value: subjectRects },
     slateText: textGuard.slateText ?? { value: { ...EMPTY } },
     slateAbout: textGuard.slateAbout ?? { value: { ...EMPTY } },
     slateAspect: textGuard.slateAspect ?? { value: 1 },
@@ -471,11 +409,6 @@ export function createFarFires({
   root.visible = false;
   root.onBeforeRender = (renderer) => renderer.getCurrentViewport(uniforms.uView.value);
   parent.add(root);
-  // Each subject's bands, by root: weakly held, so a replaced root is let go.
-  let bands = new WeakMap(),
-    projections = 0;
-  const corner = new Vector3(),
-    carry = new Matrix4();
   let disposed = false,
     film = false,
     tier = profile.tier ?? "high",
@@ -485,56 +418,6 @@ export function createFarFires({
     root.geometry.instanceCount = farFireCount(fires, tier, config);
     uniforms.uPool.value = balanced ? config.balanced.pool : config.light.pool;
     uniforms.uHalo.value = balanced ? config.balanced.halo : 1;
-  }
-  // Each subject band's box on the canvas, in its UV (y up): its corners in
-  // front of the lens and, where an edge crosses the near plane, the crossing
-  // (a box wholly behind the lens covers nothing).
-  const view = Array.from({ length: 8 }, () => new Vector3());
-  function extend(rect, point) {
-    corner.copy(point).applyMatrix4(camera.projectionMatrix);
-    const x = corner.x * 0.5 + 0.5,
-      y = corner.y * 0.5 + 0.5;
-    rect.set(Math.min(rect.x, x), Math.min(rect.y, y), Math.max(rect.z, x), Math.max(rect.w, y));
-  }
-  function projectBox(box, rect) {
-    rect.set(2, 2, -1, -1);
-    if (box.isEmpty()) return;
-    const plane = -camera.near;
-    for (let k = 0; k < 8; k++)
-      view[k]
-        .set(
-          k & 1 ? box.max.x : box.min.x,
-          k & 2 ? box.max.y : box.min.y,
-          k & 4 ? box.max.z : box.min.z,
-        )
-        .applyMatrix4(carry)
-        .applyMatrix4(camera.matrixWorldInverse);
-    for (let k = 0; k < 8; k++) {
-      const a = view[k];
-      if (a.z <= plane) extend(rect, a);
-      for (const bit of [1, 2, 4]) {
-        if (k & bit) continue;
-        const b = view[k | bit];
-        if (a.z <= plane === b.z <= plane) continue;
-        extend(rect, corner.lerpVectors(a, b, (plane - a.z) / (b.z - a.z)));
-      }
-    }
-  }
-  function projectSubjects() {
-    let slot = 0;
-    projections++;
-    for (const root of subjects() ?? []) {
-      if (!root || slot >= SUBJECT_RECTS) continue;
-      // Measured on its first frame, and again when its shape changes (checked
-      // every 30th frame).
-      let entry = bands.get(root);
-      if (!entry || (projections % 30 === 0 && subjectShape(root) !== entry.shape))
-        bands.set(root, (entry = subjectBands(root, config.guard.bands)));
-      carry.multiplyMatrices(root.matrixWorld, entry.inverse);
-      for (const box of entry.boxes)
-        if (slot < SUBJECT_RECTS) projectBox(box, subjectRects[slot++]);
-    }
-    for (; slot < SUBJECT_RECTS; slot++) subjectRects[slot].set(2, 2, -1, -1);
   }
   const controller = {
     lifecycleOrder: 32,
@@ -568,7 +451,7 @@ export function createFarFires({
       return true;
     },
     // The fires breathe on the scene clock: held by a visitor pause and
-    // reduced motion, as the lantern's flame is.
+    // reduced motion.
     update({ deltaSeconds = 0, reducedMotion = false, motionPaused = false } = {}) {
       if (disposed || !root.visible) return false;
       if (!reducedMotion && !motionPaused && Number.isFinite(deltaSeconds))
@@ -576,7 +459,6 @@ export function createFarFires({
       const clear = config.shots?.[shot()?.name]?.clear;
       if (clear) uniforms.uClear.value.set(...clear);
       else uniforms.uClear.value.set(2, 2, -1, -1);
-      if (camera) projectSubjects();
       return true;
     },
     dispose() {
@@ -585,7 +467,6 @@ export function createFarFires({
       root.removeFromParent();
       root.geometry.dispose();
       material.dispose();
-      bands = new WeakMap();
       return true;
     },
   };

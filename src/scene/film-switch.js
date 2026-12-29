@@ -1,6 +1,6 @@
-// The film's full detail (its sea stacks, its water and its tree) is the site's look wherever
+// The film's full detail (its sea stacks and its water) is the site's look wherever
 // filmFits() lets it load. The page's address can ask for less, to compare: ?film=rock shows one
-// part, ?film=rock,tree two, ?film=none none of them; ?film=all is every one, as without it.
+// part, ?film=rock,water both, ?film=none none of them; ?film=all is every one, as without it.
 // Where no part loads the picture is the page's own whole scene: of its shaders only the final
 // grain pass knows of the film, by one uniform that stays 0 (film-light.js TEXT_NEAR).
 // This module is the scene entry's: the terrain's chunk and the film's own borrow it
@@ -36,8 +36,7 @@ export const PHONE_WIDTH = 600;
 export const uprightPhone = (width = globalThis.innerWidth, height = globalThis.innerHeight) =>
   width < PHONE_WIDTH && 5 * height >= 7 * width;
 
-// The phone's own detail (the film tree baked for its two upright tree shots, and the coast's
-// stone and water at the strong computers' size) is for a phone on the page's live path, held
+// The phone's own detail (the coast's stone and water at the strong computers' size) is for a phone on the page's live path, held
 // either way, never with data saver on or over a line it reports as slow. iPhones report
 // neither their line nor their memory: they take it as well, behind the trial below.
 export function phoneFits(
@@ -195,18 +194,6 @@ export function afterOpening(start, isOver) {
   look();
   return () => clearTimeout(timer);
 }
-
-// The shots the film's tree has a picture for (film-tree.js), in the order its mesh file keeps
-// them. The tree is asked for as the first of them comes near, never before.
-export const FILM_TREE_SHOTS = Object.freeze([
-  "Portrait",
-  "Lantern study",
-  "Close-up",
-  "Root and lantern",
-]);
-
-// The two a phone's own set is baked for, at the phone's own cameras.
-export const FILM_TREE_PHONE_SHOTS = Object.freeze(["Portrait", "Close-up"]);
 
 // One piece of the film at a time: its files, its maps on the card and its programs are done, or
 // have failed, before the next piece starts. A piece the next shot needs (`first`) goes ahead of

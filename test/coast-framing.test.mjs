@@ -108,17 +108,17 @@ for (const tier of ["high", "balanced"])
           shot = coast.find((base) => base.name === shotName),
           camera = new PerspectiveCamera(45, 1, 0.1, 450);
         estate.add(falls.mesh);
-        DIRECTED_SHOTS.tree.push(...coast);
+        DIRECTED_SHOTS.coast.push(...coast);
         let area;
         const observation = createCoastObservation();
         const controller = createCinematicCamera({
           camera,
-          selected: "tree",
+          selected: "coast",
           getSafeArea: () => area,
         });
         for (const [kind, root] of [
           ["watch", watch],
-          ["tree", tree],
+          ["coast", tree],
         ]) {
           controller.setSubject(kind, root);
           controller.setStatus({ kind, status: "ready" });
@@ -165,7 +165,7 @@ for (const tier of ["high", "balanced"])
           // for a second estate. The two wide shots keep their original lenses.
           area = cinematicSafeArea(844, 390, layouts[1][2], layouts[1][3]);
           for (const bound of coast) {
-            assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(bound)));
+            assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(bound)));
             controller.apply({ width: 844, height: 390, tourPhase: 0.5 });
             estate.updateWorldMatrix(true, true);
             assert.equal(controller.shot.name, bound.name);
@@ -184,7 +184,7 @@ for (const tier of ["high", "balanced"])
             ? layouts
             : layouts.slice(0, 4)) {
             area = cinematicSafeArea(width, height, hero, nav);
-            assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+            assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
             let lens;
             for (let i = 0; i <= 40; i++) {
               controller.apply({ width, height, elapsedSeconds: i, tourPhase: i / 40 });
@@ -239,7 +239,7 @@ for (const tier of ["high", "balanced"])
           assertCoastObservation(`projection:${tier}:${shotName}:${shifted}`, observation.finish());
         } finally {
           for (const bound of coast)
-            DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(bound), 1);
+            DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(bound), 1);
           controller.dispose();
           falls.dispose();
           watch.geometry.dispose();
@@ -344,22 +344,22 @@ test("The broken coast's sun stands whole over the sea, or wholly behind the bar
   assert.ok(across > 1.6 && across < 2, `${across} degrees`);
   // A shot whose sun has no star of its own keeps the light's direction.
   assert.deepEqual(shotStar({ at: [1, 2, 3] }, 0.2), { at: [1, 2, 3], reach: 118 });
-  DIRECTED_SHOTS.tree.push(shot);
+  DIRECTED_SHOTS.coast.push(shot);
   let area;
   const controller = createCinematicCamera({
     camera,
-    selected: "tree",
+    selected: "coast",
     getSafeArea: () => area,
   });
   try {
     for (const [kind, root] of [
       ["watch", watch],
-      ["tree", tree],
+      ["coast", tree],
     ]) {
       controller.setSubject(kind, root);
       controller.setStatus({ kind, status: "ready" });
     }
-    assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+    assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
     const hidden = [];
     for (const [width, height] of [
       [1920, 1080],
@@ -418,7 +418,7 @@ test("The broken coast's sun stands whole over the sea, or wholly behind the bar
     }
     assert.deepEqual(hidden, ["1500x1000", "1024x768", "1280x1024"]);
   } finally {
-    DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+    DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(shot), 1);
     controller.dispose();
     tree.geometry.dispose();
     tree.material.dispose();
@@ -438,13 +438,13 @@ for (const tier of ["high", "balanced"])
       camera = new PerspectiveCamera(45, 1, 0.1, 450),
       ray = new Raycaster(),
       area = cinematicSafeArea(390, 844, layouts[0][2], layouts[0][3]),
-      controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area });
+      controller = createCinematicCamera({ camera, selected: "coast", getSafeArea: () => area });
     estate.position.y = -6.8;
     estate.add(coast, watch, tree);
-    DIRECTED_SHOTS.tree.push(shot);
+    DIRECTED_SHOTS.coast.push(shot);
     for (const [kind, root] of [
       ["watch", watch],
-      ["tree", tree],
+      ["coast", tree],
     ]) {
       controller.setSubject(kind, root);
       controller.setStatus({ kind, status: "ready" });
@@ -495,7 +495,7 @@ for (const tier of ["high", "balanced"])
           ) < 1e-8,
         );
       }
-      assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+      assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
       for (let phase = 0; phase <= 1; phase += 0.125) {
         controller.apply({ width: 390, height: 844, tourPhase: phase });
         camera.updateMatrixWorld();
@@ -571,7 +571,7 @@ for (const tier of ["high", "balanced"])
         );
       }
     } finally {
-      DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+      DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(shot), 1);
       controller.dispose();
       for (const mesh of [coast, watch, tree]) mesh.geometry.dispose();
       material.dispose();
@@ -626,7 +626,11 @@ for (const tier of ["high", "balanced"])
           shot = coastShot(phone ? own : beforePhones(own), estate, falls),
           camera = new PerspectiveCamera(45, 1, 0.1, 450),
           area = cinematicSafeArea(width, height, hero, nav),
-          controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area }),
+          controller = createCinematicCamera({
+            camera,
+            selected: "coast",
+            getSafeArea: () => area,
+          }),
           ray = new Raycaster(),
           targets = [];
         estate.position.set(shifted ? 13 : 0, -6.8, shifted ? -9 : 0);
@@ -647,10 +651,10 @@ for (const tier of ["high", "balanced"])
               y = age === FORM.fall ? FORM.pool + 0.05 : flight(b, age)[1];
             targets.push(new Vector3(x, SEA.level + y, z));
           }
-        DIRECTED_SHOTS.tree.push(shot);
+        DIRECTED_SHOTS.coast.push(shot);
         for (const [kind, root] of [
           ["watch", watch],
-          ["tree", tree],
+          ["coast", tree],
         ]) {
           controller.setSubject(kind, root);
           controller.setStatus({ kind, status: "ready" });
@@ -662,7 +666,7 @@ for (const tier of ["high", "balanced"])
         const landing = [0, 0],
           landed = [0, 0];
         try {
-          assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+          assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
           for (let phase = 0; phase <= 16; phase++) {
             controller.apply({ width, height, tourPhase: phase / 16 });
             camera.updateMatrixWorld();
@@ -714,7 +718,7 @@ for (const tier of ["high", "balanced"])
               `the landing shows ${landing} of ${landed}`,
             );
         } finally {
-          DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+          DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(shot), 1);
           controller.dispose();
           falls.dispose();
           for (const mesh of [cliff, watch, tree]) mesh.geometry.dispose();
@@ -735,16 +739,16 @@ test("upright phones see the coast whole: the falls from before, a stack and the
   estate.add(cliff, watch, tree);
   estate.updateWorldMatrix(true, true);
   const coast = COAST_SHOTS.map((base) => coastShot(base, estate));
-  DIRECTED_SHOTS.tree.push(...coast);
+  DIRECTED_SHOTS.coast.push(...coast);
   let area;
   const controller = createCinematicCamera({
     camera,
-    selected: "tree",
+    selected: "coast",
     getSafeArea: () => area,
   });
   for (const [kind, root] of [
     ["watch", watch],
-    ["tree", tree],
+    ["coast", tree],
   ]) {
     controller.setSubject(kind, root);
     controller.setStatus({ kind, status: "ready" });
@@ -799,7 +803,7 @@ test("upright phones see the coast whole: the falls from before, a stack and the
           { right: 299, bottom: words },
           { top: page - 78 },
         );
-        assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+        assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
         for (let phase = 0; phase <= 1; phase += 0.125) {
           controller.apply({ width, height, tourPhase: phase });
           camera.updateMatrixWorld();
@@ -826,7 +830,7 @@ test("upright phones see the coast whole: the falls from before, a stack and the
         }
       }
   } finally {
-    for (const shot of coast) DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+    for (const shot of coast) DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(shot), 1);
     controller.dispose();
     for (const mesh of [cliff, watch, tree]) mesh.geometry.dispose();
     material.dispose();
@@ -876,7 +880,11 @@ for (const [tier, film] of [
         return new Vector3(x, y + SEA.level, z);
       });
     let area;
-    const controller = createCinematicCamera({ camera, selected: "tree", getSafeArea: () => area });
+    const controller = createCinematicCamera({
+      camera,
+      selected: "coast",
+      getSafeArea: () => area,
+    });
     const p = banks.geometry.attributes.position;
     for (let i = 0; i < p.count; i++)
       p.setY(i, p.getY(i) + COAST_RIVER.height[0] + COAST_RIVER.height[1]);
@@ -890,11 +898,11 @@ for (const [tier, film] of [
       );
     }
     estate.add(...solids, watch, tree, falls.mesh);
-    DIRECTED_SHOTS.tree.push(shot);
+    DIRECTED_SHOTS.coast.push(shot);
     try {
       for (const [kind, root] of [
         ["watch", watch],
-        ["tree", tree],
+        ["coast", tree],
       ]) {
         controller.setSubject(kind, root);
         controller.setStatus({ kind, status: "ready" });
@@ -902,7 +910,7 @@ for (const [tier, film] of [
       for (const [width, height, hero, nav] of [layouts[3], layouts[2], layouts[0]]) {
         estate.position.y = width < 768 ? -6.8 : -7.5;
         area = cinematicSafeArea(width, height, hero, nav);
-        assert.ok(controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
+        assert.ok(controller.setPreviewShot("coast", DIRECTED_SHOTS.coast.indexOf(shot)));
         controller.apply({ width, height, tourPhase: 0 });
         const from = 3 / controller.shot.hold,
           open = 1 - 2 * letterboxShare(width, height);
@@ -935,7 +943,7 @@ for (const [tier, film] of [
         }
       }
     } finally {
-      DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+      DIRECTED_SHOTS.coast.splice(DIRECTED_SHOTS.coast.indexOf(shot), 1);
       controller.dispose();
       falls.dispose();
       for (const { geometry } of solids) geometry.dispose();

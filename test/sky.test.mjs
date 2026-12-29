@@ -17,7 +17,6 @@ import {
   MeshStandardMaterial,
   NoBlending,
   NormalBlending,
-  Object3D,
   OneFactor,
   OneMinusSrcAlphaFactor,
   ShaderMaterial,
@@ -42,7 +41,7 @@ import {
 import { CLOUD_GLSL, cloudDrift, PLATE_WINDOWS } from "../src/scene/clouds.js";
 import { MIST_UNIFORMS, setMistLights } from "../src/scene/drifting-mist.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
-import { DIRECTED_SHOTS, resolveDirectedShot, shotStar } from "../src/scene/directed-shots.js";
+import { resolveDirectedShot, shotStar } from "../src/scene/directed-shots.js";
 import { COAST_SHOTS } from "../src/scene/ocean.js";
 import { flat, source } from "./support/code.mjs";
 
@@ -217,13 +216,11 @@ test("the star holds still: no breath, lean or shimmer, so a pause or reduced mo
     position: new Vector3(0, 0, -60),
   });
   // Nothing of it runs on a clock: its light takes the camera's white, which the quality tier
-  // alone sets, and the moon's switch and picture, which a cut and the opening set; no update
-  // touches them.
+  // alone sets; no update touches it.
   const uniforms = (name) => controller.root.getObjectByName(name).material.uniforms,
     white = uniforms("solar-glow").uWhite.value;
   const still = () => {
-    assert.deepEqual(Object.keys(uniforms("solar-glow")), ["uWhite", "uMoon", "uMoonMap"]);
-    assert.equal(uniforms("solar-glow").uMoon.value, 0);
+    assert.deepEqual(Object.keys(uniforms("solar-glow")), ["uWhite"]);
     assert.equal(uniforms("solar-glow").uWhite.value, white);
     assert.deepEqual(uniforms("solar-disc"), {});
   };
@@ -236,113 +233,6 @@ test("the star holds still: no breath, lean or shimmer, so a pause or reduced mo
     assert.equal(controller.update(state), true);
   still();
   controller.dispose();
-});
-
-const bodyWith = (loadMoon) =>
-  createSolarBody({
-    parent: new Group(),
-    camera: new PerspectiveCamera(),
-    position: new Vector3(0, 0, -60),
-    loadMoon,
-  });
-
-test("the moon takes the star's own place: its picture's light over the sky, shown only when asked", async () => {
-  const texture = { dispose: () => freed++, image: { close: () => freed++ } };
-  let freed = 0,
-    asked = 0;
-  const controller = bodyWith(async () => (asked++, texture));
-  const { material } = controller.root.getObjectByName("solar-glow"),
-    { version } = material;
-  controller.show("moon");
-  assert.equal(controller.root.visible, false, "no moon without its picture");
-  // A picture's rows run down and the plane's up: read the other way the moon hangs upside down.
-  assert.match(material.fragmentShader, /texture2D\(uMoonMap,clamp\(\.5\+vec2\(q\.x,-q\.y\)\*/);
-  assert.equal(await controller.prepareMoon(), true);
-  // It landed late: it waits for the next hidden frame or cut, and never pops into this one.
-  assert.equal(controller.root.visible, false);
-  controller.show("moon");
-  assert.equal(controller.root.visible, true);
-  assert.equal(material.uniforms.uMoon.value, 1);
-  assert.equal(material.uniforms.uMoonMap.value, texture);
-  assert.equal(material.blendDst, OneMinusSrcAlphaFactor);
-  // A shot's own sun is the sun still, in the same program, and a shot with neither shows neither.
-  controller.show("sun");
-  assert.equal(controller.root.visible, true);
-  assert.equal(material.uniforms.uMoon.value, 0);
-  assert.equal(material.blendDst, OneFactor);
-  controller.show(null);
-  assert.equal(controller.root.visible, false);
-  assert.equal(material.uniforms.uMoon.value, 0);
-  // A change of tier changes only the camera's white; the moon stays, in the picture it had.
-  controller.show("moon");
-  controller.applyQuality({ postprocessBloom: true });
-  controller.applyQuality({ postprocessBloom: false });
-  assert.equal(controller.root.visible, true);
-  assert.equal(material.uniforms.uMoonMap.value, texture);
-  // After a lost context the opening prepares again (index.js): the one picture serves again.
-  assert.equal(await controller.prepareMoon(), true);
-  assert.equal(asked, 1);
-  assert.equal(freed, 0, "its image stays open, to be drawn from again");
-  assert.equal(material.version, version);
-  controller.dispose();
-  assert.equal(freed, 2);
-});
-
-test("a moon that cannot be had leaves a clear sky, never a blank disc, and the sun its own", async () => {
-  const without = bodyWith(() => Promise.reject(new Error("no picture")));
-  without.show("moon");
-  assert.equal(await without.prepareMoon(), false);
-  without.show("moon");
-  assert.equal(without.root.visible, false);
-  without.show("sun");
-  assert.equal(without.root.visible, true);
-  without.dispose();
-});
-
-test("a moon's picture that failed is asked for once more, and no more", async () => {
-  const texture = { dispose() {} };
-  let asked = 0;
-  const later = bodyWith(async () => {
-    if (++asked < 2) throw new Error("no line");
-    return texture;
-  });
-  const first = later.prepareMoon();
-  assert.equal(later.prepareMoon(), first, "one request at a time");
-  assert.equal(await first, false);
-  assert.equal(await later.prepareMoon(), true);
-  later.show("moon");
-  assert.equal(later.root.visible, true);
-  assert.equal(await later.prepareMoon(), true);
-  assert.equal(asked, 2);
-  later.dispose();
-  asked = 0;
-  const never = bodyWith(() => (asked++, Promise.reject(new Error("no picture"))));
-  for (let cut = 0; cut < 4; cut++) assert.equal(await never.prepareMoon(), false);
-  assert.equal(asked, 2, "a picture that is not there is not asked for at every cut");
-  never.dispose();
-  // The tour asks at its cuts, never at the one that opens the page: the opening's own request.
-  const index = await readFile(new URL("../src/scene/index.js", import.meta.url), "utf8");
-  const cut = index.slice(index.indexOf("cinematic.shot !== shownShot"));
-  const ask = cut.indexOf("if (shownShot) void solarBody.prepareMoon();");
-  assert.ok(ask > 0 && ask < cut.indexOf("shownShot = cinematic.shot;"));
-});
-
-test("a moon still on its way is given eight seconds, then given up", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let signal = null;
-  const slow = bodyWith((asked) => {
-    signal = asked;
-    return new Promise((_, reject) =>
-      asked.addEventListener("abort", () => reject(new Error("too late"))),
-    );
-  });
-  const pending = slow.prepareMoon();
-  t.mock.timers.tick(7999);
-  assert.equal(signal.aborted, false, "a slow line still has its moon");
-  t.mock.timers.tick(1);
-  assert.equal(signal.aborted, true, "a dead one does not hold the request");
-  assert.equal(await pending, false);
-  slow.dispose();
 });
 
 // index.js commitShotSky(), run as it is written about a real solar body: the scene's other parts
@@ -361,10 +251,8 @@ async function skyCommitter() {
       parent: new Group(),
       camera,
       position: new Vector3(...WORLD.SUN_POSITION),
-      loadMoon: async () => ({ dispose() {} }),
     }),
     mist = [];
-  await solarBody.prepareMoon();
   camera.position.set(12, -3, 40);
   const scope = {
     applyShotTone: () => false,
@@ -385,25 +273,23 @@ async function skyCommitter() {
   };
   const commit = new Function(
     ...Object.keys(scope),
-    `let starShot = null, mistMoonlit = false, environmentDirty = false;
+    `let starShot = null, skyAlone = false, environmentDirty = false;
     ${index.slice(start, end)}
     return commitShotSky;`,
   )(...Object.values(scope));
   return { commit, solarBody, camera, mist, home: WORLD.SUN_POSITION };
 }
 
-test("each cut stands its own sun in the sky, lit by it or not, and The watch's moon back in its place", async () => {
+test("each cut stands its own sun in the sky, lit by it or not, and The watch has none", async () => {
   const { commit, solarBody, camera, home } = await skyCommitter(),
-    { uniforms } = solarBody.root.getObjectByName("solar-glow").material,
     place = () => solarBody.root.position.toArray(),
     watch = (label) => {
       commit(null, 0, null, "The watch");
-      assert.deepEqual(place(), home, `${label}: the moon in its own place`);
-      assert.deepEqual([solarBody.root.visible, uniforms.uMoon.value], [true, 1], label);
+      assert.deepEqual(place(), home, `${label}: the light back in its own place`);
+      assert.equal(solarBody.root.visible, false, label);
     };
   watch("the opening");
-  const drawnOnly = [];
-  for (const base of [...DIRECTED_SHOTS.tree, ...COAST_SHOTS])
+  for (const base of COAST_SHOTS)
     for (const [width, height] of [
       [1440, 900],
       [390, 844],
@@ -412,30 +298,14 @@ test("each cut stands its own sun in the sky, lit by it or not, and The watch's 
       const { name, sun } = resolveDirectedShot(base, width, height),
         label = `${name} ${width}x${height}`;
       if (!sun?.at && !sun?.star) continue;
-      if (!sun.at) drawnOnly.push(name);
       commit(sun, 0, null, name);
       const { at, reach } = shotStar(sun, 0),
         want = new Vector3(...at).normalize().multiplyScalar(reach).add(camera.position);
       assert.ok(solarBody.root.position.distanceTo(want) < 1e-6, `${label}: its sun's place`);
-      assert.deepEqual([solarBody.root.visible, uniforms.uMoon.value], [true, 0], label);
+      assert.equal(solarBody.root.visible, true, label);
       watch(`after ${label}`);
     }
-  assert.ok(drawnOnly.includes("Portrait"), "a sun drawn without its light is among them");
-  // A shot with neither shows neither.
-  commit(null, 0, null, "Lantern study");
-  assert.equal(solarBody.root.visible, false);
   solarBody.dispose();
-});
-
-test("only The watch shows the moon", async () => {
-  const index = await readFile(new URL("../src/scene/index.js", import.meta.url), "utf8");
-  assert.match(index, /const moonlit = !starShot && name === "The watch";/);
-  assert.match(index, /solarBody\.show\(starShot \? "sun" : moonlit \? "moon" : null\);/);
-  // Every frame until the reveal and every cut set it, so a lost context's return does too.
-  assert.match(index, /if \(!canvasShown\)\s*commitShotSky\(/);
-  assert.equal(index.match(/solarBody\.show\(/g).length, 2, "nothing else changes it");
-  // The lens flares for a shown sun alone, never for the moon in its place.
-  assert.match(index, /star: solarBody\.root\.visible \? star : null,\s*sun: Boolean\(starShot\),/);
 });
 
 test("the moon stands where The watch was approved, in the clear between its clouds", async () => {
@@ -446,7 +316,7 @@ test("the moon stands where The watch was approved, in the clear between its clo
   assert.deepEqual(place.split(",").map(Number), [-72.25, 50, -11.9]);
 });
 
-test("while the moon shows, neither the mist nor the air about it takes a sun's warm light", async () => {
+test("in The watch neither the mist nor the air about it takes a sun's warm light", async () => {
   const { x, y, z, w } = MIST_UNIFORMS.mistStar.value,
     way = { ...MIST_UNIFORMS.mistMoon.value };
   setMistLights([0, 1, 0], [1, 2, 3]);
@@ -456,23 +326,23 @@ test("while the moon shows, neither the mist nor the air about it takes a sun's 
     "a sun lends it",
   );
   setMistLights([0, 1, 0], null);
-  assert.equal(MIST_UNIFORMS.mistStar.value.w, 0, "the moon lends none");
+  assert.equal(MIST_UNIFORMS.mistStar.value.w, 0, "the bare sky lends none");
   setMistLights([way.x, way.y, way.z], w ? [x, y, z] : null);
-  // The cut that brings the moon, or takes it away, tells the mist, even where nothing else changed.
+  // The cut to the bare sky, or from it, tells the mist, even where nothing else changed.
   const index = flat(source("src/scene/index.js"));
   assert.match(
     index,
-    /if \(changed \|\| starShot \|\| moonlit !== mistMoonlit\) setMistLights\(sun\?\.at \?\? WORLD\.SUN_DIRECTION, moonlit \? null : solarBody\.root\.position\.toArray\(\)\); mistMoonlit = moonlit;/,
+    /if \(changed \|\| starShot \|\| sky !== skyAlone\) setMistLights\(sun\?\.at \?\? WORLD\.SUN_DIRECTION, sky \? null : solarBody\.root\.position\.toArray\(\)\); skyAlone = sky;/,
   );
-  // The watch's plate alone turns with the moon, and the sky's scatter is off for it unless a shot
+  // The watch's plate alone is a bare sky's, and the sky's scatter is off for it unless a shot
   // shows its own sun under that plate.
   assert.deepEqual(
-    Object.keys(PLATE_WINDOWS).filter((plate) => PLATE_WINDOWS[plate].moon),
+    Object.keys(PLATE_WINDOWS).filter((plate) => PLATE_WINDOWS[plate].bare),
     ["watch"],
   );
   assert.match(
     flat(source("src/scene/atmosphere.js")),
-    /uPlateSun\.value\.set\(x \/ reach, y \/ reach, z \/ reach, moon && !shown \? 0 : 1\);/,
+    /uPlateSun\.value\.set\(x \/ reach, y \/ reach, z \/ reach, bare && !shown \? 0 : 1\);/,
   );
 });
 
@@ -657,7 +527,7 @@ test("the bootstrap centres the sky shell on the world origin", () => {
   // clouds' text guard borrows the ground's text boxes, made just before it.
   assert.match(
     index,
-    /const groundContacts = createSlateContacts\(estateContacts\(\)\);[^]*?const skyShell = new Mesh\(new SphereGeometry\(WORLD\.SKY_DOME_RADIUS, skyWidthSegments, skyHeightSegments\), createEstateSkyMaterial\(skyConfig, groundContacts\)\);/,
+    /const groundContacts = createSlateContacts\(\);[^]*?const skyShell = new Mesh\(new SphereGeometry\(WORLD\.SKY_DOME_RADIUS, skyWidthSegments, skyHeightSegments\), createEstateSkyMaterial\(skyConfig, groundContacts\)\);/,
   );
   assert.equal(index.match(/createSlateContacts\(/g).length, 1);
   assert.doesNotMatch(index, /skyShell\.position/);

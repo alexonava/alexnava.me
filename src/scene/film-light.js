@@ -1,11 +1,9 @@
 import { Matrix4, Vector2, Vector3, Vector4 } from "three";
 import { GOLDEN_SKY } from "./estate-sky.js";
 
-// The film's moonlight over the base rig (rendering.js): the moon, a cool white
-// in the camera's balance (moon), is the key, many times the night sky's
-// light, so its shadows fall deep; the fill (the sky opposite the moon), the
-// hemisphere and the ambient are what the sky leaves in them. A candle in the
-// lantern (candle: its colour, architecture.js) is the one warm light.
+// The film's light over the base rig (rendering.js): the key (`moon`, the low sun's warm light) is
+// many times the sky's light, so its shadows fall deep; the fill (the sky opposite the key), the
+// hemisphere and the ambient are what the sky leaves in them.
 export const FILM_LIGHT = Object.freeze({
   key: 4.1,
   fill: 0.42,
@@ -78,26 +76,9 @@ export function filmUntoneShot(shown, [exposure, contrast, mid]) {
   return y.map((v, i) => Math.max(0, l + ((v * l) / t - l) / kept) / balance[i] / exposure);
 }
 
-// A shot's `light` mood multiplies the film balance (key, fill) and the lantern; `bark` is the
-// share of the key the tree takes, so a shot that lights a wide plain leaves the wood its grain.
-// Its guards set the share of the
-// grass's colour read inside its blades (grassInside), the share of the bark's
-// glints kept off the name and intro (glintText), the share of the stones'
-// lamplight that passes its knee behind the name and intro (stoneText,
-// STONE_TEXT) and the share of the lantern's pool on the ground that passes
-// its knee behind Contact (poolAbout, mud-ground.js SLATE_LIGHT.poolKnee), all 0
-// by default; it follows the shot on screen, so it changes on a cut.
-export const SHOT_LIGHT_DEFAULT = Object.freeze({
-  key: 1,
-  fill: 1,
-  lantern: 1,
-  bark: 1,
-  grassInside: 0,
-  glintText: 0,
-  stoneText: 0,
-  poolAbout: 0,
-  coastStudy: 0,
-});
+// A shot's `light` mood multiplies the film balance (key, fill), and `coastStudy` turns the
+// shore's own response on (COAST_MOOD); it follows the shot on screen, so it changes on a cut.
+export const SHOT_LIGHT_DEFAULT = Object.freeze({ key: 1, fill: 1, coastStudy: 0 });
 export function shotLight(shot) {
   return { ...SHOT_LIGHT_DEFAULT, ...(shot?.light ?? {}) };
 }
@@ -107,7 +88,7 @@ export function shotLight(shot) {
 // and `ambient` and `hemisphere`, shares of the film's flat and sky light (rendering.js
 // setShotLight()). The default is the night of the owner's Artistic set (2026-10-27, v3):
 // brighter and harder than the film's own curve, toward the Graphics concepts' deeper blacks.
-// Without a shot (the walk, the orbit) the grade is the film's own.
+// Without a shot the grade is the film's own.
 export const SHOT_LOOK_DEFAULT = Object.freeze({
   tone: Object.freeze([1.3, 1.85, 0.3]),
   ambient: 0.35,
@@ -128,11 +109,11 @@ export function shotLook(shot, upright = false) {
 // land and water fade to. Set with the shot's tone, on the cut.
 export const HORIZON_SHARE = 0.86;
 export const HORIZON_AIR_UNIFORM = { value: new Vector3() };
-// The one highlight limit for the shot on screen: lit bark, iron, rock, soil and water roll
+// The one highlight limit for the shot on screen: lit rock, soil and water roll
 // off below the scene light its tone shows as `shown` (x), white water and the sun's path on the
 // sea as `white` (y). The three channels scale together, by their luminance, from `from` of the
-// limit up, so sunlit sand, wood and stone keep their gold, and nothing but white water, the sun, the
-// sky and the flame goes past it. A shot's own look may set both lower (`limit`). No material
+// limit up, so sunlit sand and stone keep their gold, and nothing but white water, the sun and the
+// sky goes past it. A shot's own look may set both lower (`limit`). No material
 // stacks a limit of its own under it; only the text's knees do.
 export const HIGHLIGHT = Object.freeze({ shown: 0.84, white: 0.94, from: 0.55 });
 export const HIGHLIGHT_UNIFORM = { value: new Vector2(1, 1) };
@@ -181,7 +162,7 @@ applyShotTone(null);
 // A shot's own sun (directed-shots.js `sun`): the key turns to come from it and warms
 // to its colour on the cut (rendering.js setShotSun()), and the materials that tell the
 // key from their other lights read its world direction, toward it, here (mud-ground.js).
-// Without a sun it is the moon's (index.js directionalPosition, restated by MOON_LIGHTS).
+// Without a sun it is the shared key's (index.js directionalPosition, restated by MOON_LIGHTS).
 export const SUN_KEY = Object.freeze({ color: Object.freeze([1, 0.76, 0.48]) });
 // Where the shown sun's road lies on the sea (toward it), when a shot's own light is not the shown sun's (`sun.road`).
 export const SHOT_ROAD = { value: new Vector3(32, 17.8, 14).normalize() };
@@ -190,10 +171,7 @@ export const setShotRoad = (sun, light) =>
   (sun?.road ? SHOT_ROAD.value.set(...sun.road) : SHOT_ROAD.value.copy(light)).normalize();
 export const SHOT_KEY = { babelKeyDir: { value: new Vector3(32, 17.8, 14).normalize() } };
 
-// A mutable lantern share the tree's practical multiplies (architecture.js).
-export const LANTERN_MOOD = { value: 1 };
-// Only the fault's three studies refine the shore response. The protected
-// lantern opening, other tree views and walk keep the established path at zero.
+// 1 in the coast's three views, 0 in The watch.
 export const COAST_MOOD = { value: 0 };
 // Where the film's own water has landed (film-water.js) its coast shots end the text's long shade
 // (postprocess.js TEXT_KNEE.reach) at its near reach (1; 0: elsewhere): white water beside the
@@ -217,9 +195,7 @@ export const FLASH_GROUND = Object.freeze({
 // A lightning flash's light on every film material (lightning.js writes it):
 // an additive term after the lights, never a change to the lights themselves,
 // so it eases off behind the text like the rest of the film's guards. Every
-// lit film material takes it through flashHook() (the tree and the rocks,
-// materialFor() in architecture.js; both lanterns; the growth, litter
-// and rushes, estate-ground-detail.js) and the slate through its own shader
+// lit film material takes it through flashHook(), and the slate through its own shader
 // (mud-ground.js, at its shares of the fill and the flat light).
 // - babelFlashLight: rgb the light from the flash's side (colour times
 //   intensity, as a directional light of that intensity lends it), w the
@@ -302,35 +278,3 @@ ${FLASH_PARS}`,
   };
   return material;
 }
-
-// The bark's glints behind the name and intro under a shot's `glintText`
-// (architecture.js BARK_TEXT_GLINT): all its direct highlights there (the
-// moon's and the lantern's, brightest on the wet roots) pass the ground's
-// luminance knee (mud-ground.js slateTextKnee()) by that share, easing out over
-// `reach` of the screen's smaller side. Off (0) unless a shot asks for it.
-export const GLINT = Object.freeze({ reach: 0.2 });
-export const GLINT_MOOD = { value: 0 };
-export const BARK_MOOD = { value: 1 };
-
-// The stones' lamplight behind the name and intro under a shot's `stoneText`
-// (architecture.js ROCK_TEXT_LIGHTS): the point lights' direct light on the
-// scattered rocks and the stream's stones (the lantern's, and the crown's
-// fill), diffuse and highlight together, passes a luminance knee (`knee`, on
-// that light's linear luminance) by that share, easing out over `reach` of the
-// screen's smaller side. Off (0) unless a shot asks for it.
-export const STONE_TEXT = Object.freeze({ knee: 2, reach: 0.2 });
-export const STONE_MOOD = { value: 0 };
-
-// The grass's colour inside its blades under a shot's `grassInside`
-// (estate-ground-detail.js grassMaterial). High's film is multisampled, and a
-// blade thinner than a pixel can cover a sample but not the pixel's centre,
-// where its colour is read past the blade's own edges and overshoots toward a
-// pale yellow or grey; the lantern or the moon lights those specks into
-// one-pixel sparkles. By that share the colour is read where the blade covers
-// the pixel (centroid).
-// Off (0) unless a shot asks for it.
-export const GRASS_MOOD = { value: 0 };
-// 1 in a shot with `growth` (directed-shots.js: Lantern study, kept as the owner approved it) and
-// without the film; 0 in the others, where the foreground's tufts are not drawn and its stones
-// take the sky's light (estate-ground-detail.js STONE_SKY). index.js sets it on each cut.
-export const GROWTH_SHOT = { value: 1 };

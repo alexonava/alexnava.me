@@ -4,8 +4,6 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { Group } from "three";
-import { createArchitectureAssetController } from "../src/scene/architecture-assets.js";
 import { createEarthDetail } from "../src/scene/filmic-earth.js";
 import { createWorkWatch } from "../src/scene/runtime.js";
 import { createShotLevels } from "../src/scene/shot-levels.js";
@@ -981,7 +979,7 @@ async function loadQualityState() {
   });
 }
 
-test("adaptive quality steps change cost settings without refetching models or terrain maps", async () => {
+test("adaptive quality steps change cost settings without refetching terrain maps", async () => {
   const qualityState = await loadQualityState();
   const requests = [],
     restores = [];
@@ -990,15 +988,6 @@ test("adaptive quality steps change cost settings without refetching models or t
     (url, { signal }) =>
       new Promise((resolve) => requests.push({ kind, url, signal, resolve }));
   const registry = createSceneSubsystemRegistry();
-  const architecture = registry.register(
-    createArchitectureAssetController({
-      loadAsset: load("model"),
-      onWatchReady: () => {},
-      onTreeReady: () => () => {},
-      onRestoreWatch: () => restores.push("watch"),
-      onRestoreTree: () => restores.push("tree"),
-    }),
-  );
   // Mirrors the ground textures subsystem: the film slate's maps.
   const initialProfile = qualityState.getProfile();
   const layers = { profile: initialProfile, anisotropy: 4, createCanvas: canvas, publish() {} };
@@ -1030,16 +1019,12 @@ test("adaptive quality steps change cost settings without refetching models or t
   applyProfile(initialProfile);
   assert.equal(pixelRatio, 1.5);
   slate.setActive(true);
-  architecture.setQuality(profile, true, { assetTier });
-  requests.forEach(({ kind, resolve }) =>
-    resolve(kind === "model" ? { scene: new Group() } : { width: 1024, height: 1024, close() {} }),
-  );
+  requests.forEach(({ resolve }) => resolve({ width: 1024, height: 1024, close() {} }));
   await flush();
   await flush();
   const settled = requests.length;
-  // The tree's and the lantern's models (the watch has none) and the slate (color,
-  // normal, detail, grit, relief).
-  assert.equal(settled, 2 + 5);
+  // The slate (color, normal, detail, grit, relief).
+  assert.equal(settled, 5);
   restores.length = 0;
 
   // Mirrors updateSceneFrame after the reveal.
@@ -1061,9 +1046,9 @@ test("adaptive quality steps change cost settings without refetching models or t
     ["balanced@1.25", "balanced@1", "balanced@0.85", "balanced@1", "balanced@1.25", "high@1.5"],
     "pressure steps down through both resolution rungs; sustained headroom recovers each",
   );
-  assert.equal(requests.length, settled, "no model or terrain map is downloaded again");
+  assert.equal(requests.length, settled, "no terrain map is downloaded again");
   assert.ok(requests.every(({ signal }) => !signal.aborted));
-  assert.deepEqual(restores, [], "live models and bound maps are never restored away");
+  assert.deepEqual(restores, [], "bound maps are never restored away");
   registry.dispose();
 });
 

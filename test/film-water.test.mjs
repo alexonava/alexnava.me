@@ -37,7 +37,7 @@ import {
   STRIKES,
   strikesAt,
 } from "../src/scene/film-splash.js";
-import { DRAIN, SHEET } from "../src/scene/film-splash-sheet.js";
+import { SHEET } from "../src/scene/film-splash-sheet.js";
 import { BEACH, beachFloor, beachSteps, fromBeach, readBeach } from "../src/scene/film-beach.js";
 import {
   BLOCKS,
@@ -446,7 +446,7 @@ test("Over the fault alone the river has its own bed, in the frame its banks are
   for (const key of ["start", "size", "lip", "turn", "height", "steep", "drift"])
     assert.deepEqual(FAULT[key], COAST_RIVER[key], key);
   const sea = createSea({ lib, clock: { uniform: { value: 0 }, tick() {} } }),
-    code = plainFragment(filmSeaParts(sea.material.fragmentShader), { foot: { x: 0, z: 0 } }),
+    code = plainFragment(filmSeaParts(sea.material.fragmentShader)),
     branch = code.indexOf("if(coastClouds>.5){");
   // Its own reads all lie inside its branch, and the other shots' river outside it.
   assert.ok(branch > 0);

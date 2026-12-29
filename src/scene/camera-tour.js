@@ -6,29 +6,21 @@ export const TOUR_PER_SHOT = "shot";
 export const DEFAULT_TOUR_INTERVAL = TOUR_PER_SHOT;
 const TOUR_INTERVALS = [3, 5, 20];
 export const TOUR_HOLD_FALLBACK = 7;
-// The tour is a circle that continues from whichever shot is on screen, so an ordinary
-// visit, which opens on The watch, goes on to Portrait. Each adjacent tree pair is a
-// change of height and bearing (Lantern study and Root and lantern nearly share both,
-// so they are kept apart); one sky shot, the owner's call. The fault's three shots
-// (ocean.js COAST_SHOTS) join once the sea has landed: wide down the coast after
-// Portrait, the falls after Lantern study, and the bay from above after Root and
-// lantern, before The watch. One that joins after its place in the first loop has gone by
-// takes the next cut instead, and the tour then goes on from where it was.
+// The tour is a circle that continues from whichever shot is on screen: the sky, then the coast from
+// wide to near and back to its height (the owner's choice of 2026-12-29: four still views where the
+// clouds and the water move). The coast's three join once their stone and water stand
+// (terrain-build.js landShots()); until then The watch holds on.
 export const TOUR_ORDER = Object.freeze([
-  "Lantern study",
-  "Close-up",
-  "Root and lantern",
   "The watch",
-  "Portrait",
+  "The broken coast",
+  "The falls",
+  "Over the fault",
 ]);
-// The tour's views as the lists stand: the fault's shots join the tree's when
-// the sea lands (ocean.js COAST_SHOTS), and until then the tour passes them by.
+// The tour's views as the lists stand.
 const tourViews = () =>
   TOUR_ORDER.flatMap((name) =>
     Object.entries(DIRECTED_SHOTS).flatMap(([subject, shots]) =>
-      shots.flatMap((shot, angle) =>
-        (shot.after || shot.name) === name ? { subject, angle } : [],
-      ),
+      shots.flatMap((shot, angle) => (shot.name === name ? { subject, angle } : [])),
     ),
   );
 
@@ -40,9 +32,6 @@ export function readTourInterval(search = "") {
   const seconds = Number(query.get("tour"));
   return TOUR_INTERVALS.includes(seconds) ? seconds : 0;
 }
-
-const viewKey = ({ subject, angle }) =>
-  `${subject}:${DIRECTED_SHOTS[subject]?.[angle]?.name ?? angle}`;
 
 // Uses scene time rather than a separate timer: hidden/offscreen tabs do not skip
 // shots, and all geometry, materials and decoded images remain loaded.
@@ -105,62 +94,27 @@ export function createCameraTour({
     zoom = 0,
     prepared = false,
     // A shot whose hold has run out while the next shot cannot show yet (update's
-    // cutReady) stays on its last frame; waited counts that time.
-    waiting = false,
-    waited = 0,
-    // The shots shown so far, first to last; those in the tour when it was last looked at;
-    // those that joined too late for their place, in the tour's order; and the one of them on
-    // screen, with the shot the tour goes on from after it.
-    known = null,
-    owed = [],
-    detour = null;
-  const seen = new Set();
+    // cutReady) stays at its last pose.
+    waiting = false;
   const running = () => !disposed && ready && !paused && !reduced && !held;
-  // The shot the tour goes on from: the one on screen, or the one a late shot was put after.
-  const place = () => {
-    const here = viewKey({ subject: camera.current, angle: camera.angle });
-    return detour?.shot === here ? detour.from : here;
-  };
-  // A slow page's coast joins (terrain-build.js landShots()) once the tour is past its first
-  // shots. What joined between the first shot shown and this one would wait a whole loop.
-  // One that leaves is owed nothing: if it comes back, its place is looked at anew.
-  function noteJoined(keys) {
-    const before = known ?? keys;
-    known = keys;
-    owed = owed.filter((key) => keys.includes(key));
-    if (keys.every((key) => before.includes(key))) return;
-    const at = keys.indexOf(place()),
-      first = keys.indexOf([...seen].find((key) => keys.includes(key)));
-    if (at < 0 || first < 0) return;
-    const behind = (at - first + keys.length) % keys.length;
-    for (let offset = 1; offset < behind; offset++) {
-      const key = keys[(first + offset) % keys.length];
-      if (!before.includes(key) && !seen.has(key)) owed.push(key);
-    }
-  }
-  // A shot outside the tour (a URL's) is followed by the tour's first.
+  // The next shot that can show, or null while there is none but the one on screen: the tour then
+  // holds it. A shot outside the tour (a URL's) is followed by the tour's first.
   function findNext(accept) {
     const views = tourViews(),
-      keys = views.map(viewKey);
-    noteJoined(keys);
-    for (const key of owed) {
-      const view = views[keys.indexOf(key)];
-      if (view && accept(view)) return view;
-    }
-    const start = keys.indexOf(place());
-    for (let offset = 1; offset <= views.length; offset++) {
+      start = views.findIndex(
+        ({ subject, angle }) => subject === camera.current && angle === camera.angle,
+      ),
+      others = start < 0 ? views.length : views.length - 1;
+    for (let offset = 1; offset <= others; offset++) {
       const view = views[(start + offset) % views.length];
       if (accept(view)) return view;
     }
     return null;
   }
+  const upcoming = () => findNext(({ subject }) => camera.isAvailable(subject));
   function advance() {
-    const from = place(),
-      view = findNext(({ subject, angle }) => camera.setPreviewShot(subject, angle)),
-      shot = view && viewKey(view);
-    detour = owed.includes(shot) ? { shot, from } : null;
-    owed = owed.filter((key) => key !== shot);
-    elapsed = waited = 0;
+    findNext(({ subject, angle }) => camera.setPreviewShot(subject, angle));
+    elapsed = 0;
     waiting = false;
     prepared = false;
     invalidate();
@@ -168,8 +122,8 @@ export function createCameraTour({
   // Fits the upcoming shot ahead of its cut, once per shot and never between a
   // cut and the end of its dissolve.
   function prepareUpcoming() {
-    prepared = true;
-    const view = prepare && findNext(({ subject }) => camera.isAvailable(subject));
+    const view = prepare && upcoming();
+    prepared = Boolean(view);
     if (view) prepare(view.subject, view.angle);
   }
   const prepareDue = () =>
@@ -209,7 +163,7 @@ export function createCameraTour({
     // preparation target. This observes the same next view that advance takes.
     get nextShot() {
       if (disposed) return null;
-      const view = findNext(({ subject }) => camera.isAvailable(subject));
+      const view = upcoming();
       if (!view) return null;
       const shot = DIRECTED_SHOTS[view.subject]?.[view.angle];
       return { ...view, name: shot?.name ?? null, shot };
@@ -231,13 +185,10 @@ export function createCameraTour({
         total: views.length,
       };
     },
-    // Whether the shot on screen has run its hold and stays on its last frame until the next
-    // can show (cutReady); `waited` is how long, in seconds.
+    // Whether the shot on screen has run its hold and stays, its clouds or water moving, until the
+    // next can show (cutReady).
     get waiting() {
       return waiting;
-    },
-    get waited() {
-      return waited;
     },
     update({
       elapsedSeconds,
@@ -250,7 +201,6 @@ export function createCameraTour({
       reduced = reducedMotion;
       held = holding;
       ready = allowed && camera.ready && camera.isAvailable(camera.current);
-      if (ready) seen.add(viewKey({ subject: camera.current, angle: camera.angle }));
       const active = running();
       cut = false;
       if (!active) capturing = dissolving = waiting = false;
@@ -265,9 +215,8 @@ export function createCameraTour({
         if (dissolving && elapsed >= dissolveSeconds) dissolving = false;
         const seconds = hold();
         waiting = false;
-        if (!cut && !dissolving && elapsed >= seconds && !cutReady) {
-          // The next shot cannot show yet: hold this one's last frame.
-          waited += elapsed - seconds;
+        if (!cut && !dissolving && elapsed >= seconds && !(cutReady && upcoming())) {
+          // The next shot cannot show yet: this one holds on.
           elapsed = seconds;
           waiting = true;
         } else if (!cut && !dissolving && elapsed >= seconds) {

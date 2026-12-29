@@ -35,10 +35,10 @@ function framingOnly(value) {
   );
 }
 
-test("all eight cameras retain the selected before framing and every viewport variant", () => {
+test("all four cameras retain the selected before framing and every viewport variant", () => {
   assert.equal(approved.source, "046ba230f9cdc273a76210a1272eb8e8417d2296");
-  const shots = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree, ...COAST_SHOTS];
-  assert.equal(shots.length, 8);
+  const shots = [...DIRECTED_SHOTS.watch, ...COAST_SHOTS];
+  assert.equal(shots.length, 4);
   assert.deepEqual(framingOnly(shots.map(beforePhones)), approved.shots);
   for (const [index, shot] of shots.entries()) {
     for (const [width, height] of [
@@ -70,7 +70,7 @@ test("all eight cameras retain the selected before framing and every viewport va
 });
 
 test("upright phones, and they alone, take each shot's own phone framing over the before", () => {
-  const shots = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree, ...COAST_SHOTS];
+  const shots = [...DIRECTED_SHOTS.watch, ...COAST_SHOTS];
   assert.deepEqual(
     phones.shots.map((shot) => shot.name),
     shots.map((shot) => shot.name),

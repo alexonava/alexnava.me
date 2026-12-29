@@ -1,6 +1,6 @@
 # alexnava.me
 
-Source for [alexnava.me](https://alexnava.me/), Alex Nava's website. The homepage opens on a title card and, on capable devices, a deferred Three.js scene at golden hour that tours a clouded evening sky, a twisted tree and a fault-line coast; the footer's Contact shows an email address and LinkedIn. The text and the title card stand alone when the scene cannot run.
+Source for [alexnava.me](https://alexnava.me/), Alex Nava's website. The homepage opens on a title card and, on capable devices, a deferred Three.js scene at golden hour that tours a clouded evening sky and a fault-line coast in four still views; the footer's Contact shows an email address and LinkedIn. The text and the title card stand alone when the scene cannot run.
 
 ## Work locally
 
@@ -30,7 +30,7 @@ Open [http://127.0.0.1:4173/](http://127.0.0.1:4173/). Development mode builds t
 - `--outdir DIR` writes the payload to another folder, for example `node build.mjs --outdir .tmp-preview-review/site`. The build refuses the project root or any folder containing it; `src`, `images`, `fonts`, `public`, `tools`, `test`, `node_modules`, `.git`, `.cache` or any folder inside them; a path through a symbolic link; an existing file; and a non-empty folder other than `dist/` that is not an earlier output of this project ([tools/build-output.mjs](tools/build-output.mjs)).
 - `--retain-assets` also keeps the hashed scripts, CSS, images, models and fonts that the folder's previous build recorded in its manifest (`.cache/build-outputs/`), as watch builds do for pages still open. Without it, a build removes the files its predecessor recorded and it no longer writes. A build never removes a file the folder's manifest does not record: in a `dist/` with no manifest, it replaces only the files it writes and leaves the rest.
 
-Add `?view=tree&angle=2&tour=0` to stay on one shot; the [scene-mode guide](docs/SCENE-MODES.md) lists every shot and parameter.
+Add `?view=coast&angle=2&tour=0` to stay on one shot; the [scene-mode guide](docs/SCENE-MODES.md) lists every shot and parameter.
 
 ## Layout
 
@@ -38,7 +38,7 @@ Add `?view=tree&angle=2&tour=0` to stay on one shot; the [scene-mode guide](docs
 - `src/`: the UI bundle (`app.js`, `main.js`, `ui/`), the deferred scene (`scene-entry.js`, `scene/`), the opening's paper doors (`doors-entry.js`, `doors/`) and the capability worker (`webgl-probe-worker.js`); the UI bundle carries `shared/`, which the scene reads from `window.BabelSite`.
 - `images/`, `fonts/`: the models, the slate and coast maps, the sky plates, the doors' paper maps and the fonts, published under content hashes.
 - `public/`: hosting, icon and discovery files copied to the site root.
-- `tools/`: `build-output.mjs` (staged publication of the payload), `watch.mjs` and `dev.mjs` (rebuilds and the dev server), `owned-process.mjs` (starting and stopping their child processes), `shader-compact.mjs` (the GLSL compactor), `bake-root-shade.mjs` and `bake-lantern-outline.mjs` (the tree's baked root tables and the lantern's stored outline), the Python authoring helpers `bake-soil-roughness.py` and `bake-coast-albedo.py`, and the share card's source, `og-card.html` and `og-card-backdrop.webp` ([Architecture](docs/ARCHITECTURE.md#tools) lists them all).
+- `tools/`: `build-output.mjs` (staged publication of the payload), `watch.mjs` and `dev.mjs` (rebuilds and the dev server), `owned-process.mjs` (starting and stopping their child processes), `shader-compact.mjs` (the GLSL compactor), the Python authoring helpers `bake-soil-roughness.py` and `bake-coast-albedo.py`, and the share card's source, `og-card.html` and `og-card-backdrop.webp` ([Architecture](docs/ARCHITECTURE.md#tools) lists them all).
 - `test/`: the test suite, with shared helpers in `test/support/`.
 - `.github/`: workflows and the smoke and audit scripts.
 

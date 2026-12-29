@@ -276,13 +276,4 @@ test("helpers.js restates the estate anchors and terraces from estate-layout.js"
     estatePathDistance(lantern.x, lantern.z) < 1.5,
     "the lantern stands beside the approach",
   );
-  const architecture = await readFile(
-    new URL("../src/scene/architecture.js", import.meta.url),
-    "utf8",
-  );
-  assert.match(
-    architecture,
-    /ESTATE\.lantern\.offset/,
-    "the tree builder places the lantern from ESTATE",
-  );
 });

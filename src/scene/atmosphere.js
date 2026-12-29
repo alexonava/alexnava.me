@@ -121,7 +121,7 @@ export function createSceneAtmosphere({
     followSun(eye, star, shown = false) {
       const u = skyMaterial?.uniforms;
       if (!u) return;
-      const { sun, moon } = PLATE_WINDOWS[cloudOwner?.shown] ?? {},
+      const { sun, bare } = PLATE_WINDOWS[cloudOwner?.shown] ?? {},
         drift = cloudDrift(clock);
       u.uPlateTurn.value = drift;
       u.uPlateSun.value.w = 0;
@@ -131,7 +131,7 @@ export function createSceneAtmosphere({
         z = star.z - eye.z,
         reach = Math.hypot(x, y, z),
         turn = Math.atan2(z, x) - (sun * Math.PI) / 180 + drift;
-      u.uPlateSun.value.set(x / reach, y / reach, z / reach, moon && !shown ? 0 : 1);
+      u.uPlateSun.value.set(x / reach, y / reach, z / reach, bare && !shown ? 0 : 1);
       if (sun !== undefined) u.uPlateTurn.value = Math.atan2(Math.sin(turn), Math.cos(turn));
     },
     dispose() {

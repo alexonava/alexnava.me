@@ -6,7 +6,6 @@ import {
   BufferGeometry,
   CubeUVReflectionMapping,
   DirectionalLight,
-  Group,
   HemisphereLight,
   Mesh,
   MeshStandardMaterial,
@@ -17,17 +16,13 @@ import {
   Scene,
   Texture,
   Vector3,
-  Vector4,
   WebGLRenderTarget,
 } from "three";
-import { materialFor, SWAY_VERTEX } from "../src/scene/architecture.js";
 import * as mist from "../src/scene/drifting-mist.js";
-import { grassMaterial } from "../src/scene/estate-ground-detail.js";
 import { createEstateSkyMaterial } from "../src/scene/estate-sky.js";
 import { createFarFires } from "../src/scene/far-fires.js";
 import * as light from "../src/scene/film-light.js";
 import { filmSwitch } from "../src/scene/film-switch.js";
-import { createFilmTree } from "../src/scene/film-tree.js";
 import { RANGE_MIST } from "../src/scene/hill-silhouette.js";
 import {
   configureGroundShading,
@@ -347,7 +342,7 @@ test("a name the film's sea shares with the shore it borrows is found", async ()
   }
 });
 
-test("the page's other shaders are whole: ground, tree, stone, sky, lights and the lens", (t) => {
+test("the page's other shaders are whole: ground, sky, lights and the lens", (t) => {
   t.after(browserStand());
   for (const tier of ["high", "balanced"])
     for (const lean of tier === "high" ? [false] : [false, true]) {
@@ -361,13 +356,7 @@ test("the page's other shaders are whole: ground, tree, stone, sky, lights and t
           scene.add(mesh);
           return mesh;
         },
-        map = () => new Texture({ width: 8, height: 8 }),
-        asset = {
-          scene: new Group().add(new Mesh(new PlaneGeometry(), new MeshStandardMaterial())),
-        };
-      for (const role of ["tree", "rock"])
-        for (const guard of [null, textGuard]) put(materialFor(asset, 1, role, guard));
-      put(grassMaterial());
+        map = () => new Texture({ width: 8, height: 8 });
       const sky = {
         skyTopColor: 0x181d2d,
         skyBottomColor: 0x4f4d55,
@@ -417,34 +406,4 @@ test("the page's other shaders are whole: ground, tree, stone, sky, lights and t
       assert.deepEqual(stand.read(), [], `${tier}${lean ? ", lean" : ""}`);
       assert.ok(stand.programs.length >= 12, `${stand.programs.length} programs`);
     }
-});
-
-test("the film's tree is whole in both its programs", async () => {
-  const back = browserStand("?film=all");
-  try {
-    const stand = stage(),
-      tree = createFilmTree({
-        renderer: Object.assign(stand.renderer, { initTexture() {} }),
-        link: async (mesh) => stand.renderer.compile(mesh, stand.camera, stand.scene),
-        lib: {
-          breeze: { value: new Vector4() },
-          exposure: light.filmExposure(),
-          shots: ["Portrait"],
-          sway: SWAY_VERTEX,
-          tone: light.FILM_TONE,
-          toneUniform: light.FILM_TONE_UNIFORM,
-          treeHeight: 22,
-        },
-      });
-    tree.near(["Portrait"]);
-    for (const from = performance.now(); !tree.shots.length;) {
-      assert.ok(performance.now() - from < 30000);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    assert.deepEqual(stand.read(), []);
-    assert.deepEqual([...stand.names()].sort(), ["FilmTree", "FilmTreeFlame"]);
-    tree.dispose();
-  } finally {
-    back();
-  }
 });

@@ -398,13 +398,19 @@ export function createCoastWater({
       pending = null;
       tries--;
     },
-    take({ revealed: shown = false, running = true, cut = false, eye = null } = {}) {
+    take({
+      revealed: shown = false,
+      running = true,
+      cut = false,
+      hidden = false,
+      eye = null,
+    } = {}) {
       if (shown) revealed = true;
       start();
       if (landed) return false;
       const jumped = Boolean(eye && last && Math.hypot(...eye.map((v, k) => v - last[k])) > 3);
       last = eye;
-      if (disposed || !active || !owned || (running && !cut && !jumped)) return false;
+      if (disposed || !active || !owned || (running && !cut && !hidden && !jumped)) return false;
       apply(owned);
       landed = true;
       return true;

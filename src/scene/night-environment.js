@@ -24,7 +24,7 @@ import { HORIZON_FILL } from "./clouds.js";
 // itself stays out of every shot), the ranges' dark broken crest along the
 // horizon and the dark ground below it. Materials take it as scene.environment
 // (Three's standard IBL): each role weighs its diffuse sky light and its
-// reflections (architecture.js ENVIRONMENT_ROLES); the ground does its own
+// reflections; the ground does its own
 // (mud-ground.js).
 export const NIGHT_SKY = Object.freeze({
   // The moon's glow, [gain, falloff exponent] pairs about the key's direction.

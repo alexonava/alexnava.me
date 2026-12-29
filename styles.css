@@ -150,8 +150,7 @@ main:focus {
   color: var(--text);
 }
 
-/* Under the canvas, so only the title card shows it: a faint cool haze where
-   the moon sits in the opening shot, over the night gradient. */
+/* Under the canvas, so only the title card shows it: a faint cool haze, over the night gradient. */
 .scene-shell {
   position: fixed;
   inset: 0;
@@ -217,23 +216,6 @@ main:focus {
   .scene-canvas {
     transition: none;
   }
-}
-
-/* The walk (src/scene/walk.js, never under reduced motion): the page fades off
-   the canvas and back over 420ms. Visibility, not display, so every box keeps
-   its layout for the tour's safe area while hidden; the canvas never moves. */
-body.scene-walking > :not(.scene-shell) {
-  transition:
-    opacity 420ms ease,
-    visibility 0s;
-}
-
-body.scene-walk-hidden > :not(.scene-shell) {
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity 420ms ease,
-    visibility 0s linear 420ms;
 }
 
 .scene-vignette {
@@ -631,11 +613,6 @@ body.scene-walk-hidden > :not(.scene-shell) {
     transition: opacity 420ms ease;
   }
 
-  /* The walk hides Contact, so its shade goes with it (and comes back with the page). */
-  body.scene-walk-hidden .scene-canvas::after {
-    opacity: 0;
-  }
-
   .site-footer__contact::before {
     width: 280px;
     height: 170px;
@@ -838,165 +815,6 @@ body.scene-walk-hidden > :not(.scene-shell) {
     rgba(255, 154, 136, 0.035) 88%,
     rgba(255, 150, 132, 0) 100%
   );
-}
-
-/* The watch's is the moon (scene-loader.js `is-moon`): the scene's own picture of it
-   (solar-body.js MOON_LOOK), warmed as the canvas shows it at the reveal, its box
-   1.9 / (2 * 0.47) of the light's 100px (its size there, and its disc's share of the
-   picture). The picture's light is its cover too, so its dark side is the card itself, never a
-   black disc; a browser that cannot mask by light shows the picture whole. */
-.scene-star.is-moon > .scene-star__disc {
-  top: -101.06px;
-  left: -101.06px;
-  width: 202.13px;
-  height: 202.13px;
-  background: rgb(255, 244, 225) url("/images/materials/moon.webp") center / 100% 100%;
-  background-blend-mode: multiply;
-}
-
-@supports (mask-mode: luminance) {
-  .scene-star.is-moon > .scene-star__disc {
-    border-radius: 0;
-    background: rgb(255, 244, 225);
-    mask: url("/images/materials/moon.webp") center / 100% 100% no-repeat luminance;
-  }
-}
-
-/* In a lantern opening the light is the lantern's (scene-loader.js `is-lantern`), as the
-   film's lens sees it (the owner's pick of 2026-10-26, "Camera glare"): a hot core clipped
-   warm white, an amber bloom, a faint, wide veiling glare, the lens's anamorphic streak across
-   it, as the scene draws it over the flame (architecture.js FLAME_STREAK: six glow radii either
-   side, falling as 0.7 exp(-3.6x) + 0.5 exp(-45x²), and as exp(-30y²) across), and a candle's
-   flicker. At the reveal the scene's own streak takes over in the same place. */
-.scene-star.is-lantern > .scene-star__disc {
-  background: radial-gradient(
-    circle closest-side,
-    rgba(255, 251, 240, 1) 0%,
-    rgba(255, 232, 186, 0.96) 5%,
-    rgba(255, 200, 128, 0.82) 11%,
-    rgba(255, 164, 84, 0.56) 20%,
-    rgba(246, 130, 58, 0.32) 33%,
-    rgba(230, 104, 44, 0.16) 50%,
-    rgba(212, 88, 38, 0.07) 70%,
-    rgba(200, 80, 34, 0) 100%
-  );
-  animation: scene-star-flicker 2.3s linear infinite;
-}
-
-.scene-star.is-lantern > .scene-star__disc::after {
-  position: absolute;
-  top: 28.55%;
-  bottom: 28.55%;
-  left: -250%;
-  right: -250%;
-  content: "";
-  background: linear-gradient(
-    90deg,
-    rgba(255, 196, 140, 0) 0%,
-    rgba(255, 196, 140, 0.008) 5%,
-    rgba(255, 196, 140, 0.025) 10%,
-    rgba(255, 196, 140, 0.035) 15%,
-    rgba(255, 196, 140, 0.075) 25%,
-    rgba(255, 196, 140, 0.16) 35%,
-    rgba(255, 200, 146, 0.26) 40%,
-    rgba(255, 206, 156, 0.51) 45%,
-    rgba(255, 214, 170, 0.65) 47.5%,
-    rgba(255, 226, 190, 0.75) 50%,
-    rgba(255, 214, 170, 0.65) 52.5%,
-    rgba(255, 206, 156, 0.51) 55%,
-    rgba(255, 200, 146, 0.26) 60%,
-    rgba(255, 196, 140, 0.16) 65%,
-    rgba(255, 196, 140, 0.075) 75%,
-    rgba(255, 196, 140, 0.035) 85%,
-    rgba(255, 196, 140, 0.025) 90%,
-    rgba(255, 196, 140, 0.008) 95%,
-    rgba(255, 196, 140, 0) 100%
-  );
-  mask-image: linear-gradient(
-    180deg,
-    transparent 25%,
-    rgba(0, 0, 0, 0.07) 35%,
-    rgba(0, 0, 0, 0.38) 41%,
-    #000 50%,
-    rgba(0, 0, 0, 0.38) 59%,
-    rgba(0, 0, 0, 0.07) 65%,
-    transparent 75%
-  );
-}
-
-.scene-star.is-lantern > .scene-star__glow {
-  background: radial-gradient(
-    circle closest-side,
-    rgba(255, 168, 86, 0.36) 0%,
-    rgba(246, 132, 60, 0.21) 16%,
-    rgba(230, 108, 46, 0.11) 34%,
-    rgba(214, 92, 40, 0.05) 58%,
-    rgba(200, 82, 36, 0.018) 80%,
-    rgba(200, 82, 36, 0) 100%
-  );
-  animation: scene-star-flicker-glow 3.7s linear infinite;
-}
-
-/* A candle's flicker: brightness only, so the loading line's warmth (its opacity) and place
-   (its transform) stay the script's. */
-@keyframes scene-star-flicker {
-  0%,
-  100% {
-    filter: brightness(1);
-  }
-  9% {
-    filter: brightness(1.07);
-  }
-  17% {
-    filter: brightness(0.96);
-  }
-  26% {
-    filter: brightness(1.03);
-  }
-  38% {
-    filter: brightness(0.98);
-  }
-  47% {
-    filter: brightness(1.06);
-  }
-  59% {
-    filter: brightness(0.97);
-  }
-  71% {
-    filter: brightness(1.04);
-  }
-  84% {
-    filter: brightness(0.95);
-  }
-}
-
-@keyframes scene-star-flicker-glow {
-  0%,
-  100% {
-    filter: brightness(1);
-  }
-  13% {
-    filter: brightness(1.04);
-  }
-  31% {
-    filter: brightness(0.97);
-  }
-  52% {
-    filter: brightness(1.05);
-  }
-  68% {
-    filter: brightness(0.98);
-  }
-  86% {
-    filter: brightness(1.03);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .scene-star.is-lantern > .scene-star__disc,
-  .scene-star.is-lantern > .scene-star__glow {
-    animation: none;
-  }
 }
 
 @media (forced-colors: active), (prefers-contrast: more) {
@@ -1761,41 +1579,6 @@ body.scene-walk-hidden > :not(.scene-shell) {
   );
 }
 
-/* The moon's through the paper (scene-doors.js `is-moon`): paler and cooler, and gone sooner. */
-.scene-doors.is-moon .scene-doors__glow {
-  background: radial-gradient(
-    circle closest-side,
-    rgba(255, 246, 230, 0.6) 0%,
-    rgba(244, 226, 198, 0.42) 8%,
-    rgba(222, 198, 162, 0.24) 20%,
-    rgba(196, 168, 132, 0.12) 38%,
-    rgba(172, 146, 114, 0.05) 60%,
-    rgba(150, 126, 98, 0.015) 80%,
-    rgba(150, 126, 98, 0) 100%
-  );
-}
-
-/* A lantern opening's light through the paper (scene-doors.js `is-lantern`): the lantern
-   glass's amber, as the drawing's (paper-doors.js PAPER.lantern), flickering as a candle
-   does. */
-.scene-doors.is-lantern .scene-doors__glow {
-  background: radial-gradient(
-    circle closest-side,
-    rgba(255, 178, 117, 0.81) 0%,
-    rgba(250, 145, 77, 0.63) 8%,
-    rgba(232, 112, 53, 0.4) 20%,
-    rgba(204, 86, 40, 0.2) 38%,
-    rgba(172, 72, 35, 0.08) 60%,
-    rgba(150, 64, 32, 0.03) 80%,
-    rgba(150, 64, 32, 0) 100%
-  );
-  animation: scene-star-flicker 2.3s linear infinite;
-}
-
-/* The sun's warm-white seam must not replace the lantern glass's amber. */
-.scene-doors.is-lantern .scene-doors__leaf--left .scene-doors__rim::after {
-  background: rgba(255, 190, 116, 0.42);
-}
 /* The doors drawn as paper (src/doors-entry.js) fade in over these, which then leave
    them alone. */
 .scene-doors__canvas {

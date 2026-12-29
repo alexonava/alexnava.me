@@ -19,7 +19,7 @@ import { sameValues } from "./support/same.mjs";
 test("coastal study response belongs only to the three coast shots in every layout", () => {
   assert.equal(COAST_MOOD.value, 0, "the shared owner starts on the established response");
   assert.equal(shotLight().coastStudy, 0);
-  for (const shot of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree, ...COAST_SHOTS])
+  for (const shot of [...DIRECTED_SHOTS.watch, ...COAST_SHOTS])
     for (const [width, height] of [
       [1920, 1080],
       [2560, 1080],

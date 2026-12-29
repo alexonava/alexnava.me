@@ -294,28 +294,28 @@ test("camera preparation discards stale root and safe-area jobs before publishin
     },
     job = createCameraPreparation(
       camera,
-      () => [root, root],
-      { tree: [shot] },
+      () => ({ coast: root }),
+      { coast: [shot] },
       (value) => value,
       () => area,
       measure,
       fit,
       () => clock,
     );
-  assert.equal(job.prepare("tree", 0, 800, 600), "pending");
+  assert.equal(job.prepare("coast", 0, 800, 600), "pending");
   root.matrixWorld.elements[12] = 3;
-  assert.equal(job.prepare("tree", 0, 800, 600), "pending");
+  assert.equal(job.prepare("coast", 0, 800, 600), "pending");
   assert.equal(released, 1, "the stale measurement generator closed");
   // Advance the new job into its fit, then invalidate the captured safe area.
-  job.prepare("tree", 0, 800, 600);
-  job.prepare("tree", 0, 800, 600);
+  job.prepare("coast", 0, 800, 600);
+  job.prepare("coast", 0, 800, 600);
   area.width = 700;
-  while (job.prepare("tree", 0, 800, 600) === "pending") {}
+  while (job.prepare("coast", 0, 800, 600) === "pending") {}
   assert.deepEqual(published, [[3, 700]]);
-  job.prepare("tree", 0, 800, 600);
+  job.prepare("coast", 0, 800, 600);
   job.cancel();
   available = false;
-  assert.equal(job.prepare("tree", 0, 800, 600), "unavailable");
+  assert.equal(job.prepare("coast", 0, 800, 600), "unavailable");
   assert.deepEqual(published, [[3, 700]], "cancelled work cannot publish late content");
 });
 

@@ -563,22 +563,7 @@ test("flashHook adds the flash after a material's lights, composed and keyed, gu
   Object.assign(FLASH_UNIFORMS, before);
 });
 
-test("every lit film material takes the flash, and none of the scene's lights moves for it", () => {
-  const architecture = flat(source("src/scene/architecture.js"));
-  assert.ok(
-    architecture.includes(
-      'flashHook(material, { sky: role === "tree" ? "babelEnvironment.x*babelSky" : "babelEnvironment.x" }); return mistHook(material);',
-    ),
-    "the tree (by the sky its bark sees) and the rocks",
-  );
-  assert.equal(architecture.match(/flashHook\(\s*mistHook\(new MeshStandardMaterial/g)?.length, 2);
-  assert.ok(
-    flat(source("src/scene/estate-ground-detail.js")).includes(
-      "flashHook(material); return stampDepthLayer(mistHook(material), DEPTH_LAYER.ground);",
-    ),
-    "the growth, litter and rushes",
-  );
-  assert.ok(flat(source("src/scene/lantern.js")).includes("material = flashHook(source.clone());"));
+test("the flash lights materials alone: none of the scene's lights moves for it", () => {
   assert.ok(!flat(source("src/scene/rendering.js")).includes("setFlash"));
   assert.ok(
     !/RIM_UNIFORMS|babelFlashRim|babelFlashView/.test(flat(source("src/scene/lightning.js"))),
@@ -675,8 +660,7 @@ test("index.js fetches the lightning only in season and wires it in film, by sho
     ),
   );
   assert.ok(index.includes("film: () => filmActive,"));
-  // The shot on screen: none while the walk drives the camera (walk.js).
-  assert.ok(index.includes("shot: () => shotOnScreen()?.name ?? null,"));
+  assert.ok(index.includes("shot: () => cinematic.shot?.name ?? null,"));
   // The tour's time to its next capture (LIGHTNING.cutFade), Infinity without one.
   assert.ok(index.includes("cutIn: () => tourCutIn,"));
   assert.ok(

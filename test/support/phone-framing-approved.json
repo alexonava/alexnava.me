@@ -17,56 +17,6 @@
       }
     },
     {
-      "name": "Portrait",
-      "fov": 38,
-      "azimuth": -52,
-      "height": 0.36,
-      "anchor": [0.565, 0.635],
-      "margin": 1.07,
-      "short": { "margin": 1.26, "anchor": [0.565, 0.56] },
-      "move": {
-        "dolly": [1.03, 0.95],
-        "crane": [0, 0.07],
-        "tilt": [0.7, 1.2],
-        "ease": 0.6
-      }
-    },
-    {
-      "name": "Lantern study",
-      "azimuth": -114,
-      "fov": 40,
-      "margin": 0.58,
-      "anchor": [0.55, 0.665]
-    },
-    {
-      "name": "Close-up",
-      "fov": 32,
-      "anchor": [0.5, 0.63],
-      "margin": 0.74,
-      "move": {
-        "dolly": [1.07, 0.96],
-        "crane": [-0.03, 0.03],
-        "ease": 0.5
-      }
-    },
-    {
-      "name": "Root and lantern",
-      "subject": "tree-lantern",
-      "region": [0, 1],
-      "focus": null,
-      "azimuth": -120,
-      "fov": 53,
-      "height": 1.5,
-      "margin": 0.58,
-      "anchor": [0.22, 0.68],
-      "move": {
-        "dolly": [1, 0.96],
-        "crane": [0.3, 0.65],
-        "tilt": [-0.3, 0.3],
-        "ease": 0.6
-      }
-    },
-    {
       "name": "The broken coast",
       "aim": [114.83, 12, 128.95],
       "azimuth": -115.6,
@@ -74,7 +24,9 @@
       "rise": 12,
       "fov": 60,
       "anchor": [0.5, 0.3],
-      "short": { "wide": 0.515 },
+      "short": {
+        "wide": 0.515
+      },
       "move": {
         "dolly": [1.01, 0.973],
         "tilt": [0, -2],
@@ -90,7 +42,9 @@
       "fov": 43,
       "fovMax": 43,
       "anchor": [0.5, 0.405],
-      "short": { "anchor": [0.5, 0.36] },
+      "short": {
+        "anchor": [0.5, 0.36]
+      },
       "shadow": [80, 82],
       "move": {
         "dolly": [1.035, 1],
@@ -105,7 +59,11 @@
       "rise": 31,
       "fov": 54,
       "anchor": [0.5, 0.47],
-      "short": { "wide": 0.52, "full": 2.04, "anchor": [0.35, 0.56] },
+      "short": {
+        "wide": 0.52,
+        "full": 2.04,
+        "anchor": [0.35, 0.56]
+      },
       "move": {
         "dolly": [1.06, 0.95],
         "crane": [0.3, 0],
@@ -122,7 +80,10 @@
       "reach": 112,
       "rise": 22,
       "anchor": [0.24, 0.42],
-      "move": { "zoom": [17, 15.2], "ease": 0.6 }
+      "move": {
+        "zoom": [17, 15.2],
+        "ease": 0.6
+      }
     },
     "compact": {
       "focus": null,
@@ -132,7 +93,10 @@
       "reach": 112,
       "rise": 22,
       "anchor": [0.32, 0.42],
-      "move": { "zoom": [17, 15.2], "ease": 0.6 }
+      "move": {
+        "zoom": [17, 15.2],
+        "ease": 0.6
+      }
     },
     "squat": {
       "focus": null,
@@ -142,7 +106,10 @@
       "reach": 112,
       "rise": 24,
       "anchor": [0.3, 0.37],
-      "move": { "zoom": [14.5, 13], "ease": 0.6 }
+      "move": {
+        "zoom": [14.5, 13],
+        "ease": 0.6
+      }
     },
     "square": {
       "focus": null,
@@ -152,8 +119,18 @@
       "reach": 112,
       "rise": 22,
       "anchor": [0.18, 0.57],
-      "move": { "zoom": [21, 19], "ease": 0.6 }
+      "move": {
+        "zoom": [21, 19],
+        "ease": 0.6
+      }
     },
-    "low": { "move": { "zoom": [46, 36], "dollyZoom": true, "tilt": [-3, 2.5], "ease": 0.6 } }
+    "low": {
+      "move": {
+        "zoom": [46, 36],
+        "dollyZoom": true,
+        "tilt": [-3, 2.5],
+        "ease": 0.6
+      }
+    }
   }
 }

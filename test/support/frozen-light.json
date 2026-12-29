@@ -55,7 +55,6 @@
         "strength": 0.2232
       },
       "ambientStrength": 0.0168,
-      "lantern": 1,
       "tone": {
         "exposure": 0.39632,
         "contrast": 1.85,
@@ -78,199 +77,6 @@
       "mist": {
         "color": [0.27, 0.26, 0.29],
         "amount": 0.75
-      }
-    },
-    "Portrait": {
-      "sun": {
-        "direction": [0.81627, 0.45405, 0.35712],
-        "azimuth": 23.62938,
-        "height": 27.00396,
-        "color": [1, 0.76, 0.48],
-        "strength": {
-          "high": 34.645,
-          "balanced": 31.447
-        },
-        "shared": true,
-        "plate": "moon"
-      },
-      "fill": {
-        "direction": [-0.64431, 0.47249, -0.60135],
-        "color": [0.42, 0.48, 0.72],
-        "strength": 0.05796
-      },
-      "hemisphere": {
-        "sky": [0.42, 0.48, 0.72],
-        "ground": [0.42, 0.3, 0.2],
-        "strength": 0.248
-      },
-      "ambientStrength": 0.01536,
-      "lantern": 1.2,
-      "tone": {
-        "exposure": 0.48778,
-        "contrast": 1.85,
-        "mid": 0.3,
-        "share": 1.6
-      },
-      "highlightLimit": {
-        "lit": 1.60412,
-        "whiteWater": 3.01202
-      },
-      "phoneTone": null,
-      "horizonAir": [1.20264, 0.39744, 0.10298],
-      "environment": {
-        "skyHorizon": [1.54123, 0.50235, 0.1257],
-        "skyMid": [0.18964, 0.22256, 0.56995],
-        "skyZenith": [0.01281, 0.06337, 0.44596],
-        "ranges": [0.3503, 0.15404, 0.12915],
-        "ground": [0.32362, 0.14933, 0.06239]
-      },
-      "mist": {
-        "color": [0.23, 0.26, 0.335],
-        "amount": 0.8
-      }
-    },
-    "Lantern study": {
-      "sun": {
-        "direction": [0.81627, 0.45405, 0.35712],
-        "azimuth": 23.62938,
-        "height": 27.00396,
-        "color": [1, 0.76, 0.48],
-        "strength": {
-          "high": 29.315,
-          "balanced": 26.609
-        },
-        "shared": true,
-        "plate": "moon"
-      },
-      "fill": {
-        "direction": [-0.64431, 0.47249, -0.60135],
-        "color": [0.42, 0.48, 0.72],
-        "strength": 0.06762
-      },
-      "hemisphere": {
-        "sky": [0.42, 0.48, 0.72],
-        "ground": [0.42, 0.3, 0.2],
-        "strength": 0.2728
-      },
-      "ambientStrength": 0.01824,
-      "lantern": 1.4,
-      "tone": {
-        "exposure": 0.39632,
-        "contrast": 1.7,
-        "mid": 0.3,
-        "share": 1.3
-      },
-      "highlightLimit": {
-        "lit": 1.11371,
-        "whiteWater": 1.75873
-      },
-      "phoneTone": null,
-      "horizonAir": [1.31464, 0.43446, 0.11257],
-      "environment": {
-        "skyHorizon": [1.72084, 0.56089, 0.14035],
-        "skyMid": [0.19056, 0.22581, 0.59483],
-        "skyZenith": [0.00987, 0.05813, 0.42292],
-        "ranges": [0.36179, 0.15065, 0.12455],
-        "ground": [0.33244, 0.14562, 0.0529]
-      },
-      "mist": {
-        "color": [0.27, 0.26, 0.29],
-        "amount": 0.45
-      }
-    },
-    "Close-up": {
-      "sun": {
-        "direction": [0.91947, 0.35757, 0.16346],
-        "azimuth": 10.0806,
-        "height": 20.95111,
-        "color": [1, 0.76, 0.48],
-        "strength": {
-          "high": 37.31,
-          "balanced": 33.866
-        },
-        "shared": false,
-        "plate": "close-up"
-      },
-      "fill": {
-        "direction": [-0.41043, 0.27028, -0.87091],
-        "color": [1, 0.72, 0.44],
-        "strength": 2.52126
-      },
-      "hemisphere": {
-        "sky": [0.42, 0.48, 0.72],
-        "ground": [0.42, 0.3, 0.2],
-        "strength": 0.4464
-      },
-      "ambientStrength": 0.0336,
-      "lantern": 1,
-      "tone": {
-        "exposure": 0.57924,
-        "contrast": 1.95,
-        "mid": 0.3,
-        "share": 1.9
-      },
-      "highlightLimit": {
-        "lit": 1.36886,
-        "whiteWater": 2.48857
-      },
-      "phoneTone": null,
-      "horizonAir": [1.08502, 0.35857, 0.09291],
-      "environment": {
-        "skyHorizon": [1.37348, 0.44767, 0.11202],
-        "skyMid": [0.17836, 0.20927, 0.53555],
-        "skyZenith": [0.01482, 0.06352, 0.43249],
-        "ranges": [0.32805, 0.14784, 0.12469],
-        "ground": [0.30336, 0.14378, 0.06394]
-      },
-      "mist": null
-    },
-    "Root and lantern": {
-      "sun": {
-        "direction": [0.52091, 0.06011, 0.85149],
-        "azimuth": 58.54318,
-        "height": 3.44586,
-        "color": [1, 0.76, 0.48],
-        "strength": {
-          "high": 29.315,
-          "balanced": 26.609
-        },
-        "shared": false,
-        "plate": "root-and-lantern"
-      },
-      "fill": {
-        "direction": [-0.64431, 0.47249, -0.60135],
-        "color": [0.42, 0.48, 0.72],
-        "strength": 0.06762
-      },
-      "hemisphere": {
-        "sky": [0.42, 0.48, 0.72],
-        "ground": [0.42, 0.3, 0.2],
-        "strength": 0.2728
-      },
-      "ambientStrength": 0.01824,
-      "lantern": 1.4,
-      "tone": {
-        "exposure": 0.39632,
-        "contrast": 1.7,
-        "mid": 0.3,
-        "share": 1.3
-      },
-      "highlightLimit": {
-        "lit": 1.28041,
-        "whiteWater": 3.83063
-      },
-      "phoneTone": null,
-      "horizonAir": [1.31464, 0.43446, 0.11257],
-      "environment": {
-        "skyHorizon": [1.72084, 0.56089, 0.14035],
-        "skyMid": [0.19056, 0.22581, 0.59483],
-        "skyZenith": [0.00987, 0.05813, 0.42292],
-        "ranges": [0.36179, 0.15065, 0.12455],
-        "ground": [0.33244, 0.14562, 0.0529]
-      },
-      "mist": {
-        "color": [0.27, 0.26, 0.29],
-        "amount": 0.45
       }
     },
     "The broken coast": {
@@ -297,7 +103,6 @@
         "strength": 0.2976
       },
       "ambientStrength": 0.0168,
-      "lantern": 1.2,
       "tone": {
         "exposure": 0.54876,
         "contrast": 1.75,
@@ -346,7 +151,6 @@
         "strength": 0.2232
       },
       "ambientStrength": 0.01248,
-      "lantern": 1.2,
       "tone": {
         "exposure": 0.39632,
         "contrast": 1.75,
@@ -395,7 +199,6 @@
         "strength": 0.20832
       },
       "ambientStrength": 0.01152,
-      "lantern": 1.2,
       "tone": {
         "exposure": 0.39632,
         "contrast": 1.75,

@@ -98,7 +98,7 @@ float D1=max(-riverHeight(texture2D(rForm,riverUv(at+way*D0*.8))),0.),D=mix(D0,D
 vec2 bedAt=riverUv(at+way*D);float deep=smoothstep(.05,.75,D0);vec4 bed=texture2D(rBed,bedAt,1.1*deep-.3),broad=textureLod(rBed,bedAt,4.6);
 vec3 stone=mix(bed.rgb*bed.rgb,broad.rgb*broad.rgb,.05+.36*deep);bed.a=mix(bed.a,broad.a,.35+.35*deep);stone=mix(stone,vec3(dot(stone,vec3(.2126,.7152,.0722)))*vec3(1.16,.98,.80),.55);
 // (Its sun was laid for a sun fourteen degrees up; a lower one gives it less.)
-float share=bed.a*.8*min(seaKey.y/.242,1.4),keepSun=seaSun;vec3 key=seaKeyColor*.36*seaSun;seaSun=0.;vec3 sky3=landLight(vec3(0.,1.,0.),P,sky,lampOn);seaSun=keepSun;
+float share=bed.a*.8*min(seaKey.y/.242,1.4),keepSun=seaSun;vec3 key=seaKeyColor*.36*seaSun;seaSun=0.;vec3 sky3=landLight(vec3(0.,1.,0.),sky);seaSun=keepSun;
 // The evening's gold, not the clouds' violet: as film-plain.js lights its ground.
 sky3=mix(sky3,vec3(dot(sky3,vec3(.2126,.7152,.0722)))*vec3(1.18,1.,.78),.75);
 // The ripples gather what light comes down into moving threads on the bed.

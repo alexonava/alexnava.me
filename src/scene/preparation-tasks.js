@@ -1,4 +1,3 @@
-export { createOpeningFlame } from "./opening-flame.js";
 export { createOpeningPresentation } from "./opening-presentation.js";
 
 // Lazy builders keep their exact generator order while yielding between short
@@ -180,7 +179,7 @@ export function createCameraPreparation(
         cancel();
         return "unavailable";
       }
-      const root = roots()[kind === "tree" ? 1 : 0],
+      const root = roots()[kind],
         area = { ...safeArea(width, height) },
         page = area.page ?? height,
         shot = resolveShot(base, width, page);

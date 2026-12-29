@@ -9,11 +9,9 @@ import {
   SUN_SCATTER,
 } from "../src/scene/clouds.js";
 import { CLOUD_PLATES, createCloudPlate } from "../src/scene/cloud-plate.js";
-import { DIRECTED_SHOTS, EVENING_SUN, resolveDirectedShot } from "../src/scene/directed-shots.js";
+import { DIRECTED_SHOTS, EVENING_SUN } from "../src/scene/directed-shots.js";
 import { createEstateSkyMaterial } from "../src/scene/estate-sky.js";
 import { COAST_SHOTS } from "../src/scene/ocean.js";
-import { PLAIN_SHOTS, plainUniforms, setPlainShot } from "../src/scene/plain-ground.js";
-import { source } from "./support/code.mjs";
 
 test("the clouds lie premultiplied over the golden sky, under the shown sun's own scatter", () => {
   const config = { sunDirection: new Vector3(0, 1, 0), shellOpacity: 0.52 };
@@ -58,13 +56,8 @@ test("each plate's window keeps the whole sky, in order, with its pixels where i
 });
 
 const bearing = ([x, , z]) => (Math.atan2(z, x) * 180) / Math.PI;
-const heightOf = ([x, y, z]) => (Math.atan2(y, Math.hypot(x, z)) * 180) / Math.PI;
-
 test("every shot that shows the sun shows it in the evening's one place", () => {
-  // Root and lantern alone moves the disc, a little to the right, so that it shows past the
-  // trunk's edge (the owner's evening of 2026-12-27, one sun): this much and no more.
-  const ROOT_ALLOWANCE = 1.25;
-  const treeShots = new Set(
+  const ownShots = new Set(
     Object.values(DIRECTED_SHOTS)
       .flat()
       .map(({ name }) => name),
@@ -78,14 +71,10 @@ test("every shot that shows the sun shows it in the evening's one place", () => 
       continue;
     }
     shows.push(name);
-    const off = bearing(sun.star.at) - bearing(EVENING_SUN.star.at);
-    if (name === "Root and lantern") {
-      assert.ok(off > 0 && off <= ROOT_ALLOWANCE, `${name}: ${off} degrees`);
-      assert.ok(Math.abs(heightOf(sun.star.at) - heightOf(EVENING_SUN.star.at)) < 0.02, name);
-    } else assert.deepEqual(sun.star.at, EVENING_SUN.star.at, name);
+    assert.deepEqual(sun.star.at, EVENING_SUN.star.at, name);
     assert.equal(sun.star.reach, EVENING_SUN.star.reach, `${name}: one size`);
     // Its path on the sea lies under it, never under another light's place.
-    if (sun.road || treeShots.has(name))
+    if (sun.road || ownShots.has(name))
       assert.ok(
         Math.abs(bearing(sun.road ?? sun.at) - bearing(EVENING_SUN.at)) < 12,
         `${name}: path`,
@@ -93,55 +82,9 @@ test("every shot that shows the sun shows it in the evening's one place", () => 
     // On squarish windows The broken coast's waits behind the bar, straight over its own place.
     if (sun.star.under) assert.ok(Math.abs(bearing(sun.star.under) - bearing(sun.star.at)) < 1e-9);
   }
-  assert.deepEqual(shows, [
-    "Portrait",
-    "Close-up",
-    "Root and lantern",
-    "The broken coast",
-    "Over the fault",
-  ]);
-  // The watch shows the moon, and Lantern study neither (index.js commitShotSky()).
-  for (const name of ["The watch", "Lantern study"])
-    assert.equal(
-      Object.values(DIRECTED_SHOTS)
-        .flat()
-        .find((shot) => shot.name === name).sun,
-      undefined,
-      name,
-    );
-});
-
-test("Root and lantern shows its sun past the trunk's edge on phones turned sideways too", () => {
-  const root = DIRECTED_SHOTS.tree.find(({ name }) => name === "Root and lantern"),
-    sideways = resolveDirectedShot(root, 844, 390);
-  // They look 5 degrees further left than the wide view, and there the trunk hid the whole disc.
-  // It, its path on the sea and its glints on the sand all move right together, and the light stays.
-  assert.equal(sideways.sun.at, root.sun.at);
-  assert.equal(sideways.sun.plate, root.sun.plate);
-  const glow = PLAIN_SHOTS["Root and lantern"].glow;
-  for (const [own, wide] of [
-    [sideways.sun.star.at, root.sun.star.at],
-    [sideways.sun.road, root.sun.road],
-    [sideways.sun.sand, glow],
-  ]) {
-    const by = bearing(own) - bearing(wide);
-    assert.ok(by > 3.6 && by < 4, `${by} degrees`);
-    assert.ok(Math.abs(heightOf(own) - heightOf(wide)) < 0.1, "at its height");
-  }
-  assert.equal(sideways.sun.star.reach, EVENING_SUN.star.reach);
-  // An upright phone has the evening's own sun, whole in the open right of the trunk.
-  assert.equal(resolveDirectedShot(root, 390, 844).sun, root.sun);
-  const uniforms = plainUniforms();
-  setPlainShot(uniforms, "Root and lantern", null, sideways.sun.sand);
-  assert.deepEqual(uniforms.plainGlow.value.toArray(), [...sideways.sun.sand, glow[3]]);
-  assert.equal(uniforms.plainGlowLimit.value, glow[4]);
-  // The cut hands it over with the shot.
-  assert.match(
-    source("src/scene/index.js"),
-    /setPlainShot\(plainGround, name, look, sun\?\.sand\);/,
-  );
-  setPlainShot(uniforms, "Root and lantern", null, root.sun.sand);
-  assert.deepEqual(uniforms.plainGlow.value.toArray(), glow.slice(0, 4));
+  assert.deepEqual(shows, ["The broken coast", "Over the fault"]);
+  // The watch shows the clouds alone (index.js commitShotSky()).
+  assert.equal(DIRECTED_SHOTS.watch[0].sun, undefined);
 });
 
 test("a shot that shows the sun stands under a plate that turns with it", () => {
@@ -156,9 +99,6 @@ test("a shot that shows the sun stands under a plate that turns with it", () => 
     if (lit !== undefined) assert.ok(Math.abs(azimuth - lit) < 14, `${name}: ${azimuth}`);
   }
   assert.deepEqual(plates, {
-    Portrait: "moon",
-    "Close-up": "close-up",
-    "Root and lantern": "root-and-lantern",
     "The broken coast": "broken-coast",
     "Over the fault": "moon",
   });
@@ -197,14 +137,14 @@ test("the sky opens on The watch's plate, fetches a deep-linked shot's own, and 
   assert.equal(await owner.prepare(), true);
   assert.deepEqual(calls, ["watch"]);
   assert.equal(await owner.want("watch"), false, "already here");
-  await owner.want("close-up");
-  assert.equal(owner.commit("close-up"), true);
-  assert.equal(owner.shown, "close-up");
+  await owner.want("broken-coast");
+  assert.equal(owner.commit("broken-coast"), true);
+  assert.equal(owner.shown, "broken-coast");
   // Before the shared plate arrives, a shot without its own keeps The watch's sky.
   assert.equal(owner.commit("moon"), true);
   assert.equal(owner.shown, "watch");
   await owner.startBackground();
-  assert.deepEqual(calls, ["watch", "close-up", "moon", "broken-coast", "root-and-lantern"]);
+  assert.deepEqual(calls, ["watch", "broken-coast", "moon"]);
   assert.equal(owner.commit("moon"), true);
   assert.equal(owner.shown, "moon");
   owner.dispose();
@@ -228,7 +168,7 @@ test("an opening whose plate fails is held for one deadline, never a second requ
   assert.deepEqual(calls, ["watch"]);
   assert.equal(owner.commit("watch"), false, "the sky's clear gradient stands");
   // A shot with a plate of its own still gets it.
-  assert.equal(await owner.want("close-up"), true);
-  assert.equal(owner.commit("close-up"), true);
+  assert.equal(await owner.want("broken-coast"), true);
+  assert.equal(owner.commit("broken-coast"), true);
   owner.dispose();
 });

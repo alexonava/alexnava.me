@@ -1,67 +1,26 @@
 # Assets
 
-Every binary file the site ships or builds from: what it is, its size and limits, how it is made and how to replace it. Sizes are bytes, read from the files. Provenance and rights are in [Credits](CREDITS.md); how the scene loads and releases models is in [Architecture](ARCHITECTURE.md#scene-lifecycle). Terms such as startup tier, film, stand-in lantern and procedural ground are defined in the [Glossary](GLOSSARY.md).
-
-## Models
-
-`images/architecture/ROLE-TIER.glb`. The startup tier picks the set: high or balanced, never both, and an adaptive quality step never loads another ([architecture-assets.js](../src/scene/architecture-assets.js) `setQuality`).
-
-| File                           |     Bytes | Triangles | Embedded maps                                                    |
-| ------------------------------ | --------: | --------: | ---------------------------------------------------------------- |
-| `tree-high.glb`                | 2,243,148 |    47,997 | colour WebP 2048, sky-roughness-flame WebP 512, normal WebP 2048 |
-| `tree-balanced.glb`            |   948,364 |    27,999 | colour WebP 1280, sky-roughness-flame WebP 512, normal WebP 1152 |
-| `lantern-high.glb`             |   242,568 |     5,842 | evening light WebP 1024, flame light WebP 512                    |
-| `lantern-balanced.glb`         |   130,688 |     5,842 | evening light WebP 512, flame light WebP 512                     |
-| `lichen-rock-high.glb`         |   287,212 |     2,990 | colour, normal: WebP 1024                                        |
-| `lichen-rock-balanced.glb`     |   113,000 |     1,194 | colour, normal: WebP 512                                         |
-| `weathered-stone-high.glb`     |   279,764 |     2,990 | colour, normal: WebP 1024                                        |
-| `weathered-stone-balanced.glb` |   111,632 |     1,194 | colour, normal: WebP 512                                         |
-
-Every model is a binary glTF 2.0 with one mesh of one indexed triangle primitive, all buffers and images embedded, and `KHR_mesh_quantization` and `EXT_texture_webp` required. Positions are normalized 16-bit integers. Both rocks store tangents; the tree and the lantern do not. The lantern's scene `extras.lantern` holds its `authoredHeight` (2.48) and `luminousCenter`, where [lantern.js](../src/scene/lantern.js) places the light.
-
-The tree is one sculpted piece on both tiers, cut from a 12-million-point model whose outline, pose, bounds and ground contacts are the earlier tree's, and its three maps are baked from that model for the page's own shading ([architecture.js](../src/scene/architecture.js) `BARK_NORMAL`, `BARK_LIGHT`): the colour holds the fine dark of the cracks and no baked daylight; the metal-roughness slot holds G roughness as glTF has it, R how much sky the wood sees and B how much of the lantern's flame, past the roots and the lantern's iron, from where the lantern stands; the normal map is packed for WebP and needs `BARK_NORMAL`: another glTF viewer shows its light wrong. The normals are baked against the page's softened vertex normals, so a point moved, rescaled or re-quantized no longer fits its map. A lantern that moves needs B baked again. The high tier's normal map is 2048, above the usual size, because the bark's relief is what the close shots show. The scripts and the full model are in the owner's `Assets/Film standard 20261222`. `test/landmark-geometry.test.mjs` pins both files.
-
-The lantern carries its light, not its surface: two maps, both path-traced in Blender from the site's own lantern camera and written in scene light, so the page adds no lamp, sky or shadow to its iron. The base colour is the evening on it (sky, sand, low sun and their bounce, shine and wear included; its strength is `baseColorFactor`), the emission the flame's light and the lit pool's (its strength is `extras.lantern.ironGain`). The balanced tier's evening map is 512, the high tier's 1024; the geometry is the same.
-
-The tree is required: without it the scene returns to the title card. A Lantern study opening prepares that tree and the settled replacement or fallback lantern before reveal. A Watch opening needs no model: it frames the stored outline of a lookout the site no longer draws (its source models stay in the owner's `Assets/Architecture/tower-v2`). The lantern and rocks are optional. If the lantern fails, the tree keeps the stand-in lantern, an iron post lantern [architecture.js](../src/scene/architecture.js) builds in code; if a rock fails, there are no rocks.
-
-### What the loader accepts
-
-[architecture-assets.js](../src/scene/architecture-assets.js) `loadArchitectureAsset` and `validateEmbeddedGlb` refuse a model, and its role falls back, when:
-
-- the response is not OK, or its `Content-Length` or body exceeds the tier's per-model limit (`ARCHITECTURE_ASSET_BUDGETS`);
-- the header is not `glTF` version 2 with a length equal to the file's and a 4-byte-aligned JSON chunk;
-- any buffer or image has a `uri` (everything must be embedded);
-- it has skins or animations;
-- `extensionsRequired` or `extensionsUsed` names anything but `EXT_texture_webp` and `KHR_mesh_quantization`;
-- a mesh is not one triangle primitive, a primitive has an attribute other than `POSITION`, `NORMAL`, `TANGENT`, `TEXCOORD_0` and `COLOR_0`, or an accessor is sparse or has no buffer view;
-- an embedded image fails to decode.
-
-`test/architecture-assets.test.mjs` also requires one mesh with one triangle primitive, at least one image, and `POSITION`, `NORMAL` and `TEXCOORD_0`; `test/lantern.test.mjs` requires the lantern's two light maps, its 5,842 triangles, a positive `emissiveFactor`, both strengths and the emitter metadata.
+Every binary file the site ships or builds from: what it is, its size and limits, how it is made and how to replace it. Sizes are bytes, read from the files. Provenance and rights are in [Credits](CREDITS.md); how the scene loads and releases models is in [Architecture](ARCHITECTURE.md#scene-lifecycle).
 
 ## The wet plain
 
 `images/materials/`: the film's ground. Six pictures and two gzipped files for each tier, made by this project in Blender and NumPy with no other maker's material (`Assets/Film standard 20261222/ground/source`, private). The pictures hold numbers, so they load with no colour space, unflipped and unmultiplied ([plain-ground.js](../src/scene/plain-ground.js) `readyPlainTexture`), once the film is on ([filmic-earth.js](../src/scene/filmic-earth.js) `FILM_GROUND_PRESETS.plain`); a picture of another size is refused and the procedural ground stays. The lift, the stones and the grass come with the lazy terrain chunk ([plain-shape.js](../src/scene/plain-shape.js)): without the lift the sand keeps the height it was built with, and without the other file it stands bare.
 
-| File                              |   Bytes | Size      | Tier     | Holds                                                 |
-| --------------------------------- | ------: | --------- | -------- | ----------------------------------------------------- |
-| `plain-broad.webp`                | 170,378 | 1024      | high     | slope and height over the water, 256 units            |
-| `plain-broad-balanced.webp`       |  29,696 | 512       | balanced | slope and height over the water, 256 units            |
-| `plain-near.webp`                 |  93,380 | 1024      | high     | the same, the 48 units about the tree and the lantern |
-| `plain-near-balanced.webp`        |  21,118 | 512       | balanced | the same, the 48 units about the tree and the lantern |
-| `plain-tile.webp`                 | 133,376 | 1024      | high     | ripples, sand grain and slow tone, repeating          |
-| `plain-tile-balanced.webp`        |  16,012 | 384       | balanced | ripples, sand grain and slow tone, repeating          |
-| `plain-light-broad.webp`          | 228,028 | 1024      | high     | the shared sun, Root and lantern's sun, the open sky  |
-| `plain-light-broad-balanced.webp` |  93,744 | 512       | balanced | the shared sun, Root and lantern's sun, the open sky  |
-| `plain-light-near.webp`           | 246,138 | 1024      | high     | the same, close                                       |
-| `plain-light-near-balanced.webp`  |  98,696 | 512       | balanced | the same, close                                       |
-| `plain-mirror.webp`               |  89,758 | 1024      | high     | the tree and the lantern as the water sees them       |
-| `plain-mirror-balanced.webp`      |  32,710 | 512       | balanced | the tree and the lantern as the water sees them       |
-| `plain-lift.bin`                  |  24,798 | 256 × 256 | both     | how far the sand stands over the built terrain        |
-| `plain-props.bin`                 |  43,176 |           | high     | the stones and the grass                              |
-| `plain-props-balanced.bin`        |  14,880 |           | balanced | the stones and the grass                              |
+| File                              |   Bytes | Size      | Tier     | Holds                                          |
+| --------------------------------- | ------: | --------- | -------- | ---------------------------------------------- |
+| `plain-broad.webp`                | 170,378 | 1024      | high     | slope and height over the water, 256 units     |
+| `plain-broad-balanced.webp`       |  29,696 | 512       | balanced | slope and height over the water, 256 units     |
+| `plain-near.webp`                 |  93,380 | 1024      | high     | the same, the near 48 units                    |
+| `plain-near-balanced.webp`        |  21,118 | 512       | balanced | the same, the near 48 units                    |
+| `plain-tile.webp`                 | 133,376 | 1024      | high     | ripples, sand grain and slow tone, repeating   |
+| `plain-tile-balanced.webp`        |  16,012 | 384       | balanced | ripples, sand grain and slow tone, repeating   |
+| `plain-light-broad.webp`          | 228,028 | 1024      | high     | the shared sun, the open sky                   |
+| `plain-light-broad-balanced.webp` |  93,744 | 512       | balanced | the shared sun, the open sky                   |
+| `plain-light-near.webp`           | 246,138 | 1024      | high     | the same, close                                |
+| `plain-light-near-balanced.webp`  |  98,696 | 512       | balanced | the same, close                                |
+| `plain-lift.bin`                  |  24,798 | 256 × 256 | both     | how far the sand stands over the built terrain |
 
-The picture formats, their squares and the shoreline they carry are described at the top of plain-ground.js; the files' layouts are read in plain-shape.js. All of them are one set: a new form needs its slopes, its light, its lift and its stones made again together. The two light pictures are lossless: Root and lantern's sun shares them with the light every other shot takes, and a lossy picture, remade for the one, would change the other (its own channel is kept in steps of 4 to save bytes).
+The picture formats, their squares and the shoreline they carry are described at the top of plain-ground.js; the files' layouts are read in plain-shape.js. All of them are one set: a new form needs its slopes, its light, its lift and its stones made again together.
 
 ## Slate maps
 
@@ -80,13 +39,13 @@ The picture formats, their squares and the shoreline they carry are described at
 
 The grit and relief maps are the close soil near the lens (mud-ground.js `SLATE_CLOSE`), which only the high tier draws: phones and laptops take the lite ground and never request them (filmic-earth.js `kindsFor`). They are greyscale albedo detail and height from CC0 PolyHaven "Dirt" ([Credits](CREDITS.md)), made by `Assets/Materials/dirt-close-v1/scripts/make-dirt-close.py`.
 
-The independent optional `slate-soil-roughness-512.webp` is 3,042 bytes, on high only: the close soil alone samples it, and index.js passes the ground no `onSoilRoughnessChange`, so no page requests it. It is grayscale linear data (`NoColorSpace`), prepared before a close tree opening, or requested after other reveals, with a 12 KiB streamed-body limit and an eight-second deadline. Its owner stages it until a cut or a still frame; failure preserves all five required ground maps. The shader subtracts its encoded mean, 0.9450162550982307, before adding its close-range variation to exposed soil, leaving water and coastal bedrock alone. `tools/bake-soil-roughness.py` verifies the original 16-bit Dirt source SHA-256, normalizes before filtering and produces the 512px WebP at quality 78/method 6. The tile adds about 1.33 MiB of decoded RGBA mip storage. Adaptive quality retains the same asset; disposal restores its binding before freeing the texture and bitmap.
+The independent optional `slate-soil-roughness-512.webp` is 3,042 bytes, on high only: the close soil alone samples it, and index.js passes the ground no `onSoilRoughnessChange`, so no page requests it. Its owner stages it until a cut or a still frame; failure preserves all five required ground maps. The shader subtracts its encoded mean, 0.9450162550982307, before adding its close-range variation to exposed soil, leaving water and coastal bedrock alone. `tools/bake-soil-roughness.py` verifies the original 16-bit Dirt source SHA-256, normalizes before filtering and produces the 512px WebP at quality 78/method 6. The tile adds about 1.33 MiB of decoded RGBA mip storage. Adaptive quality retains the same asset; disposal restores its binding before freeing the texture and bitmap.
 
 ## Coast detail
 
 `images/materials/`, two independent optional rock maps shared by high and balanced. [coast-detail.js](../src/scene/coast-detail.js) requests them only after reveal while the coast is active, then stages each until a cut or a still frame. Each can fail without blocking the others or the reveal. Procedural shading remains available for each missing input.
 
-The river adds no downloaded assets; the falls, the beach and the sea have [their own](#coast-water). The river's upper water surface shares the ground's indexed geometry and material; the solid bed remains the height used by walking and planting. The current terrain ceiling is 78,000 solid-bed triangles plus 8,000 water-surface triangles, separately enforced by the river-channel regressions. These water limits are separate from the coast's stone (26,000 triangles high, 12,000 balanced).
+The river adds no downloaded assets; the falls, the beach and the sea have [their own](#coast-water). The current terrain ceiling is 78,000 solid-bed triangles plus 8,000 water-surface triangles, separately enforced by the river-channel regressions. These water limits are separate from the coast's stone (26,000 triangles high, 12,000 balanced).
 
 | File                    |  Bytes | Size | Tier |
 | ----------------------- | -----: | ---- | ---- |
@@ -162,7 +121,7 @@ Together 4,921,330 bytes, fetched once the opening is over (`afterOpening()`, [f
 
 A `.bin` holds one mesh: a 40-byte header (`CRK1`, points, faces, unpacked bytes, the box's two corners as floats), then one raw deflate stream of byte planes: triangle indices counted back from the highest used so far, then x, y, z, u and v as 16-bit differences.
 
-A light map stores the light leaving the full sculpt toward the lens, path-traced in Blender, not a surface colour: the page lights this stone with nothing else. It is two pictures. The grey one holds how much light: a stored value s is linear light 0.15·s²/(1−s²) (`FILM_ROCK.knee`), kept in one channel. The `-hue` one, half its size, holds the square root of the light's colour over its strongest channel; the shader takes only its proportions. Apart they keep a crest one pixel wide in the sun its true colour, where one lossy colour picture halved the colour's detail and drew false red and green rims. `coast` is The broken coast's sun and `day` the 14° sun of The falls and Over the fault, there the bake of the sky alone and the bake of the sun alone, each with its own gain, added. A change to either shot's sun or camera, or to the sculpt, needs a new bake.
+A light map stores the light leaving the full sculpt toward the lens, path-traced in Blender, not a surface colour: the page lights this stone with nothing else. It is two pictures. The grey one holds how much light: a stored value s is linear light 0.15·s²/(1−s²) (`FILM_ROCK.knee`), kept in one channel. Apart they keep a crest one pixel wide in the sun its true colour, where one lossy colour picture halved the colour's detail and drew false red and green rims. `coast` is The broken coast's sun and `day` the 14° sun of The falls and Over the fault, there the bake of the sky alone and the bake of the sun alone, each with its own gain, added. A change to either shot's sun or camera, or to the sculpt, needs a new bake.
 
 On the card each stone has three maps, made from its four pictures by [film-pack.js](../src/scene/film-pack.js): both greys as the two channels of one map, and each hue as green and blue over red, all block-compressed (`RED_GREEN_RGTC2_Format`, one byte a texel) with their smaller copies, or plain two-channel maps on a card without `EXT_texture_compression_rgtc`. On high that is 16 MiB for both stones with 3 MiB for the shore, where the pictures as they come would take 45.7. Once the stacks stand, the coast's own stone sheets are packed the same way, 24 MiB to 9, for the cliff still needs them.
 
@@ -204,22 +163,18 @@ Together 2,322,280 bytes, fetched on the high tier alone after the reveal. The b
 
 ## The sky's plates
 
-`images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` stands opposite the evening's sun: its small far cloud is lit by that sun alone (4.5 degrees up at 58.5), its great cloud by a third of it, for a thin warm edge, and by a raking light 8.5 degrees up at bearing 29.5, 29 degrees round from the sun, chosen for looks: under the true sun alone most of its face lay in shade. `moon` is lit from the shared key's direction (the code keeps the night's name) for every shot that keeps the shown sun out of frame, and `close-up`, `root-and-lantern` and `broken-coast` each for its own shot, by the evening's one sun. Close-up's bank shades its own left end and its whole base from that sun, so three weak lights stand in for the bright sky about it: a glow from under the horizon at bearing 72 on its base (0.13 of the sun), one from behind on the edges of its left end alone (bearing 16, 12 degrees up, 0.6), and one from the lens's right that lifts the billows off their shade (bearing 140, 8 degrees up, 0.06). They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.
+`images/materials/cloud-<key>.webp`, the sky's clouds ([clouds.js](../src/scene/clouds.js)): own artwork, volumetric clouds path traced offline, denoised and graded to the page's own sky. `watch` stands opposite the evening's sun: its small far cloud is lit by that sun alone (4.5 degrees up at 58.5), its great cloud by a third of it, for a thin warm edge, and by a raking light 8.5 degrees up at bearing 29.5, 29 degrees round from the sun, chosen for looks: under the true sun alone most of its face lay in shade. They are display-referred RGBA with premultiplied colour, laid over the sky's own gradient and sampled as `NoColorSpace`. Each runs once round the sky and from the horizon to the zenith, u the azimuth and v the altitude, but spends its pixels where its shot looks: `PLATE_WINDOWS` holds that window. The renderer is not in this repository.
 
-| File                                   | Pixels    |   Bytes | Tier     | Lit by           |
-| -------------------------------------- | --------- | ------: | -------- | ---------------- |
-| `cloud-watch.webp`                     | 3072×1344 | 121,004 | high     | The watch        |
-| `cloud-moon.webp`                      | 4096×896  | 103,666 | high     | shared key       |
-| `cloud-close-up.webp`                  | 3072×1152 |  91,912 | high     | Close-up         |
-| `cloud-root-and-lantern.webp`          | 3072×1024 |  87,458 | high     | Root and lantern |
-| `cloud-broken-coast.webp`              | 4096×1024 |  72,102 | high     | The broken coast |
-| `cloud-watch-balanced.webp`            | 1536×672  |  53,028 | balanced | The watch        |
-| `cloud-moon-balanced.webp`             | 2048×448  |  45,384 | balanced | shared key       |
-| `cloud-close-up-balanced.webp`         | 1536×576  |  37,606 | balanced | Close-up         |
-| `cloud-root-and-lantern-balanced.webp` | 1536×512  |  35,126 | balanced | Root and lantern |
-| `cloud-broken-coast-balanced.webp`     | 2048×512  |  28,720 | balanced | The broken coast |
+| File                               | Pixels    |   Bytes | Tier     | Lit by           |
+| ---------------------------------- | --------- | ------: | -------- | ---------------- |
+| `cloud-watch.webp`                 | 3072×1344 | 121,004 | high     | The watch        |
+| `cloud-moon.webp`                  | 4096×896  | 103,666 | high     | shared key       |
+| `cloud-broken-coast.webp`          | 4096×1024 |  72,102 | high     | The broken coast |
+| `cloud-watch-balanced.webp`        | 1536×672  |  53,028 | balanced | The watch        |
+| `cloud-moon-balanced.webp`         | 2048×448  |  45,384 | balanced | shared key       |
+| `cloud-broken-coast-balanced.webp` | 2048×512  |  28,720 | balanced | The broken coast |
 
-The high set is 476,142 bytes and the balanced set 199,864. The two sets are one artwork: balanced is a LANCZOS resize to half each way.
+The high set is 296,772 bytes and the balanced set 127,132. The two sets are one artwork: balanced is a LANCZOS resize to half each way.
 
 To swap a plate, replace its two files under the same names (balanced is the high one resized to half each way), put its window, sun and fill in `PLATE_WINDOWS`, and update the table above and the sizes under [Budgets](#budgets). Nothing else names a plate's figures; the build fingerprints the new files and the tests check their alpha, limits, windows and suns.
 
@@ -235,81 +190,20 @@ environment reflection publish only while hidden or on a tour cut. Disposal rest
 uniforms, aborts owned requests, frees textures and closes bitmaps; late decodes are freed
 without rebinding.
 
-## The moon
-
-`images/materials/moon.webp`, The watch's moon ([solar-body.js](../src/scene/solar-body.js) `MOON_LOOK`): own artwork, one grey picture for every tier, a display value sampled as `NoColorSpace`, the disc 0.94 of its width. `python tools/bake-moon.py out.png` (numpy and Pillow, offline) draws it from the places of the moon's own seas, rays and craters and lights it from the evening sun's side: `--lit` is the share of its disc that is lit (0.85; the sun's true distance from it would light 0.725) and `LIMB` the turn of its bright limb, so a new sun for the coast or place for the moon needs a new picture. Encode it with ImageMagick at quality 94. The title card shows the same file. Nothing waits for it: until it lands, or without it, the sky there is clear.
-
-| File        | Bytes | Size | Tier |
-| ----------- | ----: | ---- | ---- |
-| `moon.webp` | 9,428 | 400  | both |
-
 ## The mountain ranges
 
-`images/materials/`, one picture strip a tier, lossy WebP with alpha: the land round the horizon as the lens sees it, standing on a cylinder about the camera ([hill-silhouette.js](../src/scene/hill-silhouette.js) `RANGES`). It replaces no geometry the visitor can walk to; everything nearer hides it.
+`images/materials/`, one picture strip a tier, lossy WebP with alpha: the land round the horizon as the lens sees it, standing on a cylinder about the camera ([hill-silhouette.js](../src/scene/hill-silhouette.js) `RANGES`).
 
 | File                   | Size     |  Bytes | Tier     | Limit   | Texture memory with mipmaps |
 | ---------------------- | -------- | -----: | -------- | ------- | --------------------------- |
 | `ranges.webp`          | 3072×256 | 99,420 | high     | 150 KiB | 4.19 MB                     |
 | `ranges-balanced.webp` | 2048×160 | 58,310 | balanced | 75 KiB  | 1.75 MB                     |
 
-Each strip covers azimuths 117° to 361.4° (measured from +x toward +z) and altitudes −0.35° to 6.65°. The rest of the ring is the open sea past the fault. Its colour is stored as shown, premultiplied by its cover, as the sky plates' is, so the page blends it over the sky and grades neither twice. Its columns are not evenly spaced: the arcs the tour's shots look along (117° to 149° for Portrait, 344.5° to 361.4° for Close-up) take the most texels a degree, and the arcs only the walk turns to the fewest. `RANGES.tiers.high.density` and `balanced.density` record that packing, and `rangeColumns()` turns them back into places on the strip.
+Each strip covers azimuths 117° to 361.4° (measured from +x toward +z) and altitudes −0.35° to 6.65°. The rest of the ring is the open sea past the fault. Its colour is stored as shown, premultiplied by its cover, as the sky plates' is, so the page blends it over the sky and grades neither twice. `RANGES.tiers.high.density` and `balanced.density` record that packing, and `rangeColumns()` turns them back into places on the strip.
 
 The strip is requested once, straight after the reveal, through the sky plates' own loader ([cloud-plate.js](../src/scene/cloud-plate.js) `loadCloudPlateTexture`) with the limits above and an 8 s deadline. It never holds the opening. It lands whole on a tour cut or in a still picture and fades in over 1.8 s anywhere else; until then, and if it fails, clean sky stands there. The haze in the picture was made against the evening's sky at the horizon; the shader turns it seven tenths of the way (`RANGES.tint`) to the sky the page draws at each pixel, on every tier, so the land never reads more orange than the air about it on a phone.
 
 To swap a strip, replace its file under the same name. If its size, arc or packing changes, change `RANGES` with it, and rewrite `test/support/ranges-skyline.json` (each file's SHA-256, its columns and its skyline), which the framing tests project; `test/hill-silhouette.test.mjs` fails while the record and the files differ.
-
-## Film tree
-
-`images/film/`, the film level's tree, requested by the film's one rule ([film-switch.js](../src/scene/film-switch.js), [film-tree.js](../src/scene/film-tree.js)). Every file is fingerprinted by the build.
-
-| File               |     Bytes | Holds                                                                                 |
-| ------------------ | --------: | ------------------------------------------------------------------------------------- |
-| `tree.bin`         |   922,381 | the mesh: 110,264 points, 139,880 triangles                                           |
-| `close-c.webp`     |   239,556 | Close-up: baked colour, 2048×2048                                                     |
-| `close-d.webp`     |    60,080 | Close-up: the still, colour, 1560×1160                                                |
-| `close-s.webp`     |   601,304 | Close-up: the still, brightness, 3120×2320                                            |
-| `close-y.webp`     | 1,603,994 | Close-up: baked brightness, 4096×4096                                                 |
-| `portrait-c.webp`  |   188,266 | Portrait: baked colour, 1536×1536                                                     |
-| `portrait-d.webp`  |    27,834 | Portrait: the still, colour, 852×772                                                  |
-| `portrait-s.webp`  |   245,524 | Portrait: the still, brightness, 1704×1545                                            |
-| `portrait-y.webp`  |   907,980 | Portrait: baked brightness, 3072×3072                                                 |
-| `root-c.webp`      |   121,928 | Root and lantern: baked colour, 1536×1536                                             |
-| `root-d.webp`      |    48,286 | Root and lantern: the still, colour, 1385×965                                         |
-| `root-f.webp`      |    53,392 | Root and lantern: baked, the flame's light, 1024×1024                                 |
-| `root-g.webp`      |    37,002 | Root and lantern: the still, the flame's light, 1385×965                              |
-| `root-s.webp`      |   500,416 | Root and lantern: the still, brightness, 2770×1930                                    |
-| `root-y.webp`      |   803,638 | Root and lantern: baked brightness, 3072×3072                                         |
-| `tree-mirror.webp` |    94,394 | what the wet plain mirrors in Portrait, Lantern study and Root and lantern, 1024×1024 |
-| `study-c.webp`     |   100,108 | Lantern study: baked colour, 1536×1536                                                |
-| `study-d.webp`     |    82,562 | Lantern study: the still, colour, 2250×815                                            |
-| `study-f.webp`     |    38,294 | Lantern study: baked, the flame's light, 1024×1024                                    |
-| `study-g.webp`     |    66,940 | Lantern study: the still, the flame's light, 2250×815                                 |
-| `study-s.webp`     |   727,502 | Lantern study: the still, brightness, 4500×1630                                       |
-| `study-y.webp`     |   501,380 | Lantern study: baked brightness, 3072×3072                                            |
-
-- **The file.** `FT02`, the point, triangle and shot counts (uint32), then one raw-deflated run of byte planes: x, y, z (int16, 32767 for the master's 27.709 height), u and v (uint16, from the top), each the zigzagged difference from the point before, low bytes then high; one byte a point for each of the four shots (`FILM_TREE_SHOTS`, film-switch.js), how far it shows that shot's still; then each corner as the zigzag of (next unseen point − corner) in three planes. `decodeFilmTree()` refuses anything else.
-- **The still.** `NAME-s.webp` is the shot's wood itself, path-traced from the full sculpt (12.6 million points) through the shot's own lens at the middle of its move, two pixels to a 1920-wide screen's one (Portrait three): the square root of its brightness over `top`; `NAME-d.webp`, half the size, holds its red and blue shares between `red` and `blue`. `lens` is the way from a place on the wood, in tree heights, to the picture. What the page's film passes blur is put back into it beforehand, so the page shows the still's own contrast.
-- **The baked light.** `NAME-y.webp` and `NAME-c.webp` hold the same light on the same scale laid on the mesh, only for wood the still's lens could not see; the rest is left plain and costs little. `NAME-g.webp` and `NAME-f.webp`, where a shot has them, are the flame's light alone, in the still and on the mesh, in the colour `flame`. Close-up's front light (directed-shots.js `fill`) is in none of its pictures: the page adds it by the way each point faces (`front`). `FILM_TREE_PICTURES` holds the numbers, printed by the script that makes the files.
-- **Cost.** At most 9 MB in all (`FILM_TREE.budget`, held by [film-tree.test.mjs](../test/film-tree.test.mjs)) and about 141 MiB of maps on the graphics card with their smaller copies; the page tree's 44 MiB leave it once all four shots stand.
-- **The mirror.** `tree-mirror.webp` is the plain's own mirror sheet (`plain-mirror.webp`, same planes, same scale) with this tree in place of the page's: each shot's tree drawn from its lens mirrored in the water. `film/tree/source/round14` holds the steps: `bake-mirror.mjs` (draws it in a built page), then `pack-mirror.py`.
-- **The thin branches.** In Close-up the wood under about 0.6 units through is darkened to the target's brown and the big right bough keeps more of its own detail (`round14`: `thick.py`, `mkthin.py`, which makes `pictures3.py` from round 13's `pictures2.py`).
-- **Remaking them.** `film/tree/source/round12` and `round13` (kept with the full mesh outside this repository) hold the steps: `hybrid3.py` (the sculpt: two of them, the approved bark kept only where it is finished, so each crown limb is one wood; `knob.py` then gives the Close-up's upper knob its finished approved bark back), `low.sh` and `atlas.sh` (cut, charts, atlas; `low3.py` moves a finished cut to a corrected sculpt), `weights.py` and `stump.py` (what the still covers), `still.sh` and `bakes2.sh` (the light, in Blender on the processor), then `build2.sh` or, for the two crown shots alone, `chain5.sh` and `pics5.sh` (pictures, this folder and `FILM_TREE_PICTURES`). It needs about three hours and keeps what is done, so it can be stopped and started again.
-
-**A phone's own set.** The same tree in the same files for a phone held upright (`FILM_TREE_PHONE_PICTURES`), lit and drawn for the phone's cameras in Portrait and Close-up: 1,747,005 bytes, held to 1,750,000 by its test. No visitor loads it beside the film's own, so it stands outside the film's 16,000,000. The film's rules above hold, with three differences: Close-up's still does hold the front light and the page adds the same as on a computer, `azimuth` is the side each was made from, and the plain keeps the page's own mirror sheet.
-
-| File                    |   Bytes | Holds                                                   |
-| ----------------------- | ------: | ------------------------------------------------------- |
-| `phone-tree.bin`        | 908,417 | the mesh, with a byte a point for each of its two shots |
-| `phone-close-c.webp`    |  77,336 | Close-up: baked colour, 1024×1024                       |
-| `phone-close-d.webp`    |  15,386 | Close-up: the still, colour, 495×581                    |
-| `phone-close-s.webp`    |  89,990 | Close-up: the still, brightness, 990×1162               |
-| `phone-close-y.webp`    | 345,574 | Close-up: baked brightness, 2048×2048                   |
-| `phone-portrait-c.webp` |  58,498 | Portrait: baked colour, 768×768                         |
-| `phone-portrait-d.webp` |   7,472 | Portrait: the still, colour, 356×357                    |
-| `phone-portrait-s.webp` |  46,744 | Portrait: the still, brightness, 712×714                |
-| `phone-portrait-y.webp` | 197,588 | Portrait: baked brightness, 1536×1536                   |
-
-`film/tree/phone` beside the full mesh holds the steps: `phone_lens.py` (the phone's cameras, taken from a built page at six sizes), `phone_weights.py` (what each still covers through the whole move at all six), `still.py` and `bake4.py` (the light, in tiles that each keep the full mesh only near their own faces, so Blender stays under 6 GB), `denoise3.py`, `phone_pics.py` and `phone_pack.py`. A new azimuth or lens for either shot needs all of them again.
 
 ## The opening's paper
 
@@ -358,12 +252,9 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 
 | Assets                        | Made                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rocks                         | Decimated in Blender, maps re-baked with Cycles, from supplied Meshy models ([Credits](CREDITS.md))                                                                                                                                                                                                                                                                                                                                         |
 | Mountain ranges               | Real massifs (the Grandes Jorasses, the Dents du Midi and the Weisshorn) from public elevation data, set round the lens, weathered by a water-erosion pass and path-traced in Blender Cycles as the lens sees them, sun and sky apart, with the haze and the clouds' display curve laid on after; packed into one strip a tier in the private `Assets/Film standard 20261222/ranges` ([Credits](CREDITS.md#real-mountains-elevation-data)). |
-| Tree                          | Sculpted and baked in Blender inside the outline of a supplied Meshy model (`Assets/Film standard 20261222/{bark,crown,tree}`)                                                                                                                                                                                                                                                                                                              |
-| Lantern                       | Rebuilt in code inside the supplied lantern's outline and height, its light path-traced in Blender 4.5 as the lantern shots see it, and packed by a Python script (`Assets/Film standard 20261222/lantern/source`; `make-final.sh` runs the whole of it)                                                                                                                                                                                    |
 | The wet plain                 | Modelled and baked by this project in Blender; no other maker's material                                                                                                                                                                                                                                                                                                                                                                    |
-| Slate maps                    | Baked in Blender from a supplied Meshy model                                                                                                                                                                                                                                                                                                                                                                                                |
+| Slate maps                    | Baked in Blender from a supplied model                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Coast detail                  | The normal/roughness tile is downsampled and packed from CC0 Poly Haven “Seaside Rock.” `tools/bake-coast-albedo.py` checks the diffuse source MD5, downsamples it to 512px and reports the colour tile's measured linear RGB mean. Original maps, metadata and the packed-data preparation are in `Assets/Materials/coast-detail-v1` ([Credits](CREDITS.md#coast-rock-detail)).                                                            |
 | The opening's paper           | Greyscale tiles from the CC0 ambientCG "Paper 006" 1K scan: its colour's luminance against its own local mean (detail) and its displacement at half contrast (height), made by `Assets/Materials/paper-v1/make-paper.ps1` from the archived source set ([Credits](CREDITS.md#the-openings-paper)).                                                                                                                                          |
 | Fonts                         | woff2 subsets of the two OFL fonts made with fontTools ([below](#change-a-font))                                                                                                                                                                                                                                                                                                                                                            |
@@ -373,48 +264,27 @@ Runtime assets are committed in their delivered form. Local authoring helpers al
 
 ## Budgets
 
-| Budget                                                                                                                                                                          | Limit                                                       | Now                 | Enforced by                                                                               |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
-| Any one model, high                                                                                                                                                             | 6 MiB (6,291,456)                                           | 2,243,148 (tree)    | The loader (`ARCHITECTURE_ASSET_BUDGETS`) and `bundle-output`                             |
-| Any one model, balanced                                                                                                                                                         | 3 MiB (3,145,728)                                           | 948,364 (tree)      | The same                                                                                  |
-| The page's own scene, high: four models, the wet plain's pictures and files, two optional coast maps, the coast's stone and water, the five sky plates, the moon and the ranges | 7.25 MiB (7,602,176)                                        | 5,947,337           | `bundle-output`: "the page's own scene fits 7.25 MiB on high…", with all optional maps    |
-| The page's own scene, balanced                                                                                                                                                  | 3.5 MiB (3,670,016)                                         | 2,618,611           | The same                                                                                  |
-| The film's full detail, high: all its files and its three scripts together, fetched after the opening and not counted in the page's own scene                                   | 16,000,000                                                  | 15,219,204 of files | `bundle-output`: "the film's full detail, every file and script of it together…"          |
-| A phone's own film tree                                                                                                                                                         | 1,750,000                                                   | 1,747,005           | `film-tree`                                                                               |
-| The film's files, high, each part for itself                                                                                                                                    | stacks 6.5 MiB (6,815,744), water 2,330,000, tree 9,000,000 |                     | `film-rock`, `film-water` and `film-tree`                                                 |
-| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                                                         | under 36 KiB                                                |                     | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
-| Scene entry and the chunks it imports statically                                                                                                                                | under 844 KiB, exactly two files                            |                     | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
-| `public/og.png`                                                                                                                                                                 | opaque, exactly 1200×630, at most 300 KB (300,000)          | 299,419             | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
+| Budget                                                                                                                                                    | Limit                                              | Now                | Enforced by                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------- |
+| The page's own scene, high: the wet plain's pictures and files, two optional coast maps, the coast's stone and water, the three sky plates and the ranges | 2.5 MiB (2,621,440)                                | 2,572,913          | `bundle-output`: "the page's own scene fits 2.5 MiB on high…", with all optional maps     |
+| The page's own scene, balanced                                                                                                                            | 1.25 MiB (1,310,720)                               | 1,185,177          | The same                                                                                  |
+| The film's full detail, high: all its files and its three scripts together, fetched after the opening and not counted in the page's own scene             | 8,000,000                                          | 7,246,443 of files | `bundle-output`: "the film's full detail, every file and script of it together…"          |
+| The film's files, high, each part for itself                                                                                                              | stacks 6.5 MiB (6,815,744), water 2,330,000        |                    | `film-rock` and `film-water`                                                              |
+| UI bundle and capability worker (`app.HASH.js` + `webgl-probe.HASH.js`)                                                                                   | under 36 KiB                                       |                    | `bundle-output`: "UI and capability worker together stay under the existing LCP budget"   |
+| Scene entry and the chunks it imports statically                                                                                                          | under 844 KiB, exactly two files                   |                    | `bundle-output`: "scene bundle stays under the deferred-payload budget"                   |
+| `public/og.png`                                                                                                                                           | opaque, exactly 1200×630, at most 300 KB (300,000) | 299,419            | `hosting`: "the share image is an opaque 1200x630 PNG of at most 300 KB, as its tags say" |
 
-The film's three scripts (`scene.film-rock`, `scene.film-water` and `scene.film-tree`) are about 170 kB of its sum; what they import, the page has already.
-
-The UI and the one-shot capability worker share a 36 KiB budget; the worker does not import Three.js. Lazy scene chunks are outside the script budget, and so is the doors' script (`doors.HASH.js`, about 16 kB), which loads only on the live path, beside the scene bundle, and with the height tile draws the doors as paper. The geometry preparation helper, `architecture-prepare.js`, loads after a required model has parsed; a failed chunk leaves the established synchronous constructor available. The scene entry, within its 844 KiB budget, carries The watch's stored outline, which frames that shot and places its loading star ([opening-outline.js](../src/scene/opening-outline.js), about 10 kB of it). The supplied lantern's outline, which places a Lantern study opening's light ([opening-lantern.js](../src/scene/opening-lantern.js), fitted by [opening-flame.js](../src/scene/opening-flame.js)), rides in the lazy preparation chunk that every scene visit fetches. Script sizes change with every build; `npm run build:dist` prints them.
+The UI and the one-shot capability worker share a 36 KiB budget; the worker does not import Three.js. Lazy scene chunks are outside the script budget, and so is the doors' script (`doors.HASH.js`, about 16 kB), which loads only on the live path, beside the scene bundle, and with the height tile draws the doors as paper. The scene entry, within its 844 KiB budget, carries The watch's stored outline, which frames that shot and places its loading star ([opening-outline.js](../src/scene/opening-outline.js), about 10 kB of it). Script sizes change with every build; `npm run build:dist` prints them.
 
 ## Publication
 
-The build publishes these sources only as `name.HASH.ext`, eight hex digits of the file's SHA-256, cached immutably for a year: every model, the wet plain's files, the coast maps, its stone and water, the 10 sky plates, the two range strips, the opening's two paper maps and the fonts ([build.mjs](../build.mjs) `isFingerprintedSource`), besides the scripts and stylesheet. Pages, the stylesheet, the scene and the doors' script name only the hashed copies (the paper's through `paperAssetManifest` and `__BABEL_PAPER_URLS__`). Optional coastal URLs remain in the lazy terrain chunk, outside the entry's slate manifest. `public/` files are copied under their stable names.
+The build publishes these sources only as `name.HASH.ext`, eight hex digits of the file's SHA-256, cached immutably for a year: the wet plain's files, the coast maps, its stone and water, the 6 sky plates, the two range strips, the opening's two paper maps and the fonts ([build.mjs](../build.mjs) `isFingerprintedSource`), besides the scripts and stylesheet. Pages, the stylesheet, the scene and the doors' script name only the hashed copies (the paper's through `paperAssetManifest` and `__BABEL_PAPER_URLS__`). Optional coastal URLs remain in the lazy terrain chunk, outside the entry's slate manifest. `public/` files are copied under their stable names.
 
-`test/bundle-output.test.mjs` fails when a file in `images/` is published under its plain name or is missing under its hashed name, and `test/hosting.test.mjs` expects exactly 73 such files in `images/` (8 models, the wet plain's 15 files, 7 slate maps and the soil roughness, which are not published at all, two coast maps, the 10 files of the coast's stone, 15 of its water, 10 sky plates, 2 range strips and both paper maps); a new file there means updating that count. `images/` holds only `architecture/`, `materials/` and `paper/`, and the stylesheet requests no picture: its only URLs are the hashed fonts, the paper's hashed detail map and `data:` URIs (`test/bundle-output.test.mjs`). `.gitignore` ignores `*.png` except `og.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png`, so a new PNG must be added there as an exception before Git sees it.
+`test/bundle-output.test.mjs` fails when a file in `images/` is published under its plain name or is missing under its hashed name, and `test/hosting.test.mjs` expects exactly 56 such files in `images/` (the wet plain's 11 files, 7 slate maps and the soil roughness, which are not published at all, two coast maps, the 10 files of the coast's stone, 15 of its water, 10 sky plates, 2 range strips and both paper maps); a new file there means updating that count. `images/` holds only `architecture/`, `materials/` and `paper/`, and the stylesheet requests no picture: its only URLs are the hashed fonts, the paper's hashed detail map and `data:` URIs (`test/bundle-output.test.mjs`). `.gitignore` ignores `*.png` except `og.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png`, so a new PNG must be added there as an exception before Git sees it.
 
 ## How to
 
-### Replace a model
-
-1. Prepare the GLB to the loader's rules above, within its tier's limit, with the same role and tier name. Keep the supplied silhouettes, UVs and map resolutions ([Style](STYLE.md#materials-and-lighting)).
-2. Keep each tier's own scene (the page's, without the film's full detail) within its budget.
-3. When the tree changes, run `node tools/bake-root-shade.mjs` and paste the `ROOT_RESTS`, `ROOT_SHADE` and `ROOT_COVER` it prints over those constants in [terrain-build.js](../src/scene/terrain-build.js); `test/terrain-build.test.mjs` re-bakes both tree variants and fails on any difference. When the lantern changes, run `node tools/bake-lantern-outline.mjs` and paste the `OPENING_LANTERN` it prints over the one in [opening-lantern.js](../src/scene/opening-lantern.js); `test/opening-star.test.mjs` re-bakes both lantern variants and fails on any difference.
-4. Recheck every shot it appears in ([Scene modes](SCENE-MODES.md#capture-recipe)); `test/framing.test.mjs` fits the directed shots to the delivered tree and lantern on both tiers.
-5. Update the tables in this file and the model's entry in [Credits](CREDITS.md).
-
-The build hashes the new bytes, so the file needs no other wiring. Replacing the tree also changes the UI bundle, which names its URL and size for the early request and the loading line.
-
-### Add a model role
-
-Name the role in [build.mjs](../build.mjs) `architectureAssetManifest` and in [architecture-assets.js](../src/scene/architecture-assets.js) `ROLES`, add both tier files, and give it a consumer (a channel in `createArchitectureAssetController`, or a rock type in [rock-scatter.js](../src/scene/rock-scatter.js) `ROCK_TYPES`). Then update the role lists in `test/bundle-output.test.mjs`, `test/architecture-assets.test.mjs` and `test/build.test.mjs`, the image count in `test/hosting.test.mjs`, the budgets and this file.
-
 ### Replace the wet plain's files
-
-Make the whole set again with the tools named above, under the same names and sizes; update the table, the totals and, if the lantern or the tree has moved, `PLAIN_SHOTS` (each reflection's standing plane). Compare every tree shot on every level.
 
 ### Replace the slate maps
 

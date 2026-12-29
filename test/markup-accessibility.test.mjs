@@ -131,26 +131,6 @@ test("the title card paints no picture, and its hidden loading line sits between
   }
 });
 
-test("the walk fades the page off the canvas and back, keeping every box's layout and never the canvas", async () => {
-  const styles = await readStyles();
-  const walking = cssRule(styles, "body.scene-walking > :not(.scene-shell)"),
-    hidden = cssRule(styles, "body.scene-walk-hidden > :not(.scene-shell)");
-  assert.match(walking, /transition:\s*opacity 420ms ease,\s*visibility 0s;/);
-  assert.match(hidden, /opacity:\s*0;\s*visibility:\s*hidden;/);
-  assert.match(hidden, /transition:\s*opacity 420ms ease,\s*visibility 0s linear 420ms;/);
-  // Visibility, never display: the tour's safe area measures the hidden boxes.
-  for (const { selector, body } of cssRules(styles, (list) => list.includes("scene-walk")))
-    assert.doesNotMatch(
-      `${selector}{${body}`,
-      /display|scene-canvas(?!::after)|scene-shell\s*>/,
-      selector,
-    );
-  // Contact's shade over the picture's foot goes with the page, over the same time.
-  const bare = "body.scene-walk-hidden .scene-canvas::after";
-  assert.match(cssRule(styles, bare), /opacity:\s*0;/);
-  assert.match(cssRule(styles, ".scene-canvas::after"), /transition:\s*opacity 420ms ease;/);
-});
-
 test("the canvas keeps one 480ms fade over the title card, and the loading line finishes within it", async () => {
   const styles = await readStyles();
   const canvas = cssRule(styles, ".scene-canvas");
@@ -184,48 +164,21 @@ test("the canvas keeps one 480ms fade over the title card, and the loading line 
       `${selector} is immediate for reduced motion`,
     );
   }
-  // The line and its star move only with real progress: no glint sweeps them, for anyone,
-  // and the star has no transition of its own (the canvas's fade covers it at the reveal). A
-  // lantern opening's light is the lantern as the film's lens sees it (the owner's pick of
-  // 2026-10-26, "Camera glare"): it carries the lens's streak, which holds still, and
-  // flickers as a candle does by brightness alone, its place and warmth still the script's.
+  // The line and its star move only with real progress: no glint sweeps them, for anyone, and
+  // the star has no transition of its own (the canvas's fade covers it at the reveal).
   const layers = cssRules(
     styles,
     (selector) => /scene-loader|scene-star/.test(selector) && /::(?:after|before)/.test(selector),
   );
-  assert.deepEqual(
-    layers.map(({ selector }) => selector),
-    [".scene-star.is-lantern > .scene-star__disc::after"],
-    "no decorative layer on the loading line but the lantern's streak",
-  );
-  assert.doesNotMatch(layers[0].body, /animation|transition/, "the streak holds still");
-  assert.doesNotMatch(styles, /@keyframes scene-loader|glint/, "no glint keyframes");
-  const frames = [...styles.matchAll(/@keyframes (scene-star[\w-]*) \{([\s\S]*?)\n\}/g)];
-  assert.deepEqual(
-    frames.map(([, name]) => name),
-    ["scene-star-flicker", "scene-star-flicker-glow"],
-  );
-  for (const [, name, body] of frames)
-    assert.doesNotMatch(body, /opacity|transform|translate|scale\(/, `${name} is brightness alone`);
+  assert.deepEqual(layers, [], "no decorative layer on the loading line");
+  assert.doesNotMatch(styles, /@keyframes scene-(?!doors)|glint/, "no keyframes of its own");
   assert.doesNotMatch(
-    cssRules(
-      styles,
-      (selector) => /scene-loader|scene-star/.test(selector) && !/is-lantern/.test(selector),
-    )
+    cssRules(styles, (selector) => /scene-loader|scene-star/.test(selector))
       .map(({ body }) => body)
       .join(""),
     /animation/,
-    "nothing on the loading line animates but the lantern's flicker",
+    "nothing on the loading line animates",
   );
-  for (const { selector, body } of cssRules(styles, (list) =>
-    list.includes("scene-star.is-lantern"),
-  ))
-    for (const [, value] of body.matchAll(/animation:\s*([^;]+);/g))
-      assert.match(
-        value,
-        /^(?:scene-star-flicker(?:-glow)? [\d.]+s linear infinite|none)$/,
-        selector,
-      );
   assert.doesNotMatch(
     cssRules(styles, (selector) => selector.includes("scene-star"))
       .map(({ body }) => body)

@@ -784,7 +784,7 @@ export const SLATE_LIGHT = Object.freeze({
 // reflects, the water and the soil's own highlights (a puddle's moon glint
 // among them), then passes a luminance knee, text[1];
 // beside Contact so do the bark's highlights from the lantern and the crown's
-// fill (architecture.js, through SLATE_TEXT_GUARD). The knee is blended in
+// fill (SLATE_TEXT_GUARD). The knee is blended in
 // over the whole reach (slateTextKnee()), never scaled into its divisor, where
 // a knee that low would crush bright glare at a few percent of the guard and
 // end the wet plain's moon glare in a hard wall beside the name. Half the
@@ -807,7 +807,7 @@ export const SLATE_WATER = Object.freeze({
 });
 
 // The text guard's screen test, shared by the ground and the bark
-// (architecture.js): slateBehindText() is 1 behind the name and intro
+// (SLATE_TEXT_GUARD): slateBehindText() is 1 behind the name and intro
 // (slateText) or Contact (slateAbout, slateBehindAbout(): named for About, the
 // label Contact replaced), boxes in the canvas's UV, easing to 0 over
 // SLATE_WATER.text[2] or text[3] of the screen's smaller side (slateAspect,
@@ -829,9 +829,9 @@ uniform vec4 slateText, slateAbout;
 ${SLATE_TEXT_GLSL}`;
 
 // Contact darkening on the slate: slateContacts[i] = (x, z, radius, strength),
-// darkest within 0.55 radius and gone by 1.35. The first two (the tree's roots
-// and the lantern, LANTERN_CONTACT) are always on; the rest are the scattered rocks
-// (rock-scatter.js), gated by slateRockContact until they appear. Uniforms, so
+// darkest within 0.55 radius and gone by 1.35. The first two (the roots and
+// LANTERN_CONTACT) are always on; the rest are scattered rocks
+// gated by slateRockContact until they appear. Uniforms, so
 // shadows switching on or off (gain 0.6 with, 1 without) never recompiles.
 export const SLATE_CONTACTS = 18;
 // The lantern's own contact, in its slot as (x, z, half its foot's width, strength): what its

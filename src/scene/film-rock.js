@@ -554,12 +554,12 @@ vSlateClip=gl_Position;
       tries--;
       status = "waiting";
     },
-    take({ cut = false, eye = null } = {}) {
+    take({ cut = false, hidden = false, eye = null } = {}) {
       start();
       // The Next button is no cut of the tour's, but its eye jumps.
       const jumped = Boolean(eye && last && Math.hypot(...eye.map((v, k) => v - last[k])) > 3);
       last = eye;
-      if (pageMaps && !swapped && (cut || jumped)) {
+      if (pageMaps && !swapped && (cut || hidden || jumped)) {
         swapped = true;
         pageStone.swap(pageMaps);
       }

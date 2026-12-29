@@ -9,16 +9,10 @@ import {
 
 // The sky's plates by key (clouds.js PLATE_WINDOWS; build.mjs restates them), in the order the
 // tour shows them: The watch's, which opens it, the one every shot without a sun of its own
-// shares (`moon`, lit from the shared key's direction), and one for each shot that shows its
-// own sun (directed-shots.js, ocean.js `sun.plate`). The first loads for the opening; the
+// shares (`moon`, lit from the shared key's direction), and The broken coast's, which shows the
+// evening's sun (ocean.js `sun.plate`). The first loads for the opening; the
 // others follow in the background, each only ever shown from a cut.
-export const CLOUD_PLATES = Object.freeze([
-  "watch",
-  "moon",
-  "broken-coast",
-  "close-up",
-  "root-and-lantern",
-]);
+export const CLOUD_PLATES = Object.freeze(["watch", "moon", "broken-coast"]);
 export const CLOUD_PLATE_LIMITS = Object.freeze({
   bytes: 640 * 1024,
   pixels: 4096 * 1024,
@@ -50,14 +44,13 @@ function release(texture) {
   texture.image?.close?.();
 }
 
-// main.js requests the opening's plate and its moon beside the scene's scripts
-// (scene.prefetchedSky, and prefetchedMoon for solar-body.js). The first picture asked for from
-// `slot` takes its response where the URL matches, and stops it otherwise.
-export function fetchPlate(url, { signal, slot = "prefetchedSky" }) {
+// main.js requests the opening's plate beside the scene's scripts (scene.prefetchedSky). The first
+// picture asked for takes its response where the URL matches, and stops it otherwise.
+export function fetchPlate(url, { signal }) {
   const scene = globalThis.BabelSite?.scene,
-    early = scene?.[slot];
+    early = scene?.prefetchedSky;
   if (!early) return globalThis.fetch(url, { signal });
-  scene[slot] = null;
+  scene.prefetchedSky = null;
   if (early.url !== url) {
     early.abort();
     return globalThis.fetch(url, { signal });

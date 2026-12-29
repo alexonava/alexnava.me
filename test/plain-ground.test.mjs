@@ -5,24 +5,21 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { gunzipSync } from "node:zlib";
 import { MeshStandardMaterial, ShaderLib } from "three";
-import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
 import { configureGroundShading, createSlateContacts } from "../src/scene/mud-ground.js";
 import {
   PLAIN,
   PLAIN_ANCHORS,
   PLAIN_FILES,
   PLAIN_KINDS,
-  PLAIN_SHOTS,
   plainUniforms,
   setPlainMaps,
   setPlainShot,
   shadePlain,
 } from "../src/scene/plain-ground.js";
 import { COAST_SHOTS } from "../src/scene/ocean.js";
-import { loadPlainShape, PLAIN_LIFT, readPlainProps } from "../src/scene/plain-shape.js";
-import { LANTERN_FOOT, shadedCompile, shadeSlateGround } from "../src/scene/terrain-build.js";
+import { PLAIN_LIFT, loadPlainLift } from "../src/scene/plain-shape.js";
+import { shadedCompile, shadeSlateGround } from "../src/scene/terrain-build.js";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
 import { preprocess } from "./support/glsl.mjs";
 
@@ -56,46 +53,21 @@ test("every picture and file of the plain is here, for each tier", () => {
   assert.deepEqual([...PLAIN_LIFT.corner, PLAIN_LIFT.size], [...PLAIN.broad]);
 });
 
-test("each tree shot that stands on the plain has its own light, and a cut leaves nothing of the last one", () => {
-  const names = DIRECTED_SHOTS.tree.map(({ name }) => name);
-  for (const name of Object.keys(PLAIN_SHOTS)) assert.ok(names.includes(name), name);
-  const fresh = (name) => {
-    const uniforms = plainUniforms();
-    setPlainShot(uniforms, name);
-    return values(uniforms);
-  };
-  const shared = fresh(null),
-    moving = plainUniforms();
-  assert.equal(shared.plainShare[3], 0, "no reflection of the tree outside its three shots");
-  for (const name of ["Portrait", "Lantern study", "Root and lantern", "Portrait"]) {
-    setPlainShot(moving, name);
-    assert.deepEqual(values(moving), fresh(name), name);
-    assert.equal(values(moving).plainShare[3], 1);
-    // The sheet's part is a share of the whole picture.
-    const [x, y, w, h] = values(moving).plainSheet;
-    assert.ok(x >= 0 && y >= 0 && x + w <= 1 && y + h <= 1, name);
-  }
-  // A phone's Portrait mirrors the sky a little softer (its look's `pool`); no other look does.
-  assert.equal(plainUniforms().plainStill.value, 0.05);
-  setPlainShot(moving, "Portrait", { pool: 0.15 });
-  assert.equal(moving.plainStill.value, 0.15);
-  for (const shot of DIRECTED_SHOTS.tree)
-    assert.deepEqual(
-      [shot.look, shot.portrait?.look, shot.phone?.look].map((look) => look?.pool),
-      [undefined, undefined, shot.name === "Portrait" ? 0.15 : undefined],
-      shot.name,
-    );
-  setPlainShot(moving, null);
+test("the plain asks its two shares of each shot's look, and a cut leaves nothing of the last one", () => {
+  const moving = plainUniforms();
   assert.equal(moving.plainStill.value, 0.05);
-  // Far off it is calmed where a phone sees the falls from before (its look's `face`), and nowhere else.
-  assert.equal(plainUniforms().plainFar.value, 0);
-  for (const { name, look, portrait, phone } of [...DIRECTED_SHOTS.tree, ...COAST_SHOTS])
-    for (const own of [look, portrait?.look, phone?.look]) {
-      setPlainShot(moving, name, own);
-      assert.equal(moving.plainFar.value, Number(name === "The falls" && own === phone.look), name);
-    }
-  setPlainShot(moving, null);
   assert.equal(moving.plainFar.value, 0);
+  // Far off it is calmed where a phone sees the falls from before (its look's `face`), and nowhere else.
+  for (const { name, look, portrait, phone } of COAST_SHOTS)
+    for (const own of [look, portrait?.look, phone?.look]) {
+      setPlainShot(moving, own);
+      assert.equal(moving.plainFar.value, Number(name === "The falls" && own === phone.look), name);
+      assert.equal(moving.plainStill.value, own?.pool ?? 0.05, name);
+    }
+  setPlainShot(moving, { pool: 0.15 });
+  assert.equal(moving.plainStill.value, 0.15);
+  setPlainShot(moving, null);
+  assert.deepEqual([moving.plainStill.value, moving.plainFar.value], [0.05, 0]);
   // On the lite path alone: high's program never names it.
   const [lite, high] = [true, false].map((small) =>
     preprocess(program(small).fragmentShader)
@@ -104,25 +76,6 @@ test("each tree shot that stands on the plain has its own light, and a cut leave
   );
   assert.match(lite, /plainFar/);
   assert.doesNotMatch(high, /plainFar/);
-  const { plainPlane, plainWindow, plainSheet, ...rest } = values(moving);
-  for (const [name, value] of Object.entries(rest)) assert.deepEqual(value, shared[name], name);
-});
-
-test("only Root and lantern's shown sun lays a glow of its own on the wet sand", () => {
-  const uniforms = plainUniforms(),
-    glow = () => [uniforms.plainGlow.value.w, uniforms.plainGlowLimit.value];
-  const shared = glow();
-  assert.equal(shared[0], 0, "0: the light's own direction and spread");
-  setPlainShot(uniforms, "Root and lantern");
-  assert.ok(uniforms.plainGlow.value.w > 0);
-  // It lies toward the shown sun, within the few degrees the roots and the stack ask for.
-  const bearing = ([x, , z]) => (Math.atan2(z, x) * 180) / Math.PI,
-    { sun } = DIRECTED_SHOTS.tree.find(({ name }) => name === "Root and lantern");
-  assert.ok(Math.abs(bearing(PLAIN_SHOTS["Root and lantern"].glow) - bearing(sun.star.at)) < 3);
-  for (const name of Object.keys(PLAIN_SHOTS).filter((name) => name !== "Root and lantern")) {
-    setPlainShot(uniforms, name);
-    assert.deepEqual(glow(), shared, name);
-  }
 });
 
 test("the pictures bind and withdraw as one, and without them the plain is damp sand", () => {
@@ -132,10 +85,10 @@ test("the pictures bind and withdraw as one, and without them the plain is damp 
   setPlainMaps(uniforms, maps);
   assert.equal(bound(), PLAIN_KINDS.length);
   assert.equal(uniforms.plainLightNear.value.kind, "light-near");
-  assert.equal(uniforms.plainState.value.y, 1);
+  assert.equal(uniforms.plainReady.value, 1);
   setPlainMaps(uniforms, null);
   assert.equal(bound(), 0);
-  assert.equal(uniforms.plainState.value.y, 0);
+  assert.equal(uniforms.plainReady.value, 0);
 });
 
 test("the plain owns the ground's light in both programs, and leaves the coast its rock, river and mist", () => {
@@ -155,16 +108,13 @@ test("the plain owns the ground's light in both programs, and leaves the coast i
       // Its ripples are filtered by the long side of a pixel's reach, or they sparkle as the lens moves.
       "plPm=max(plPa,plPb)",
       "plainWaves(vMudWorld.xz,plPm,",
-      // What stands on the plain is mirrored about the plain's height on this screen, which its shape moves.
-      "h.y+plainRise",
-      "-plainRise",
       // Its far edge keeps its own tone, and no face turned from the lens mirrors more than level water does.
       "earthHorizon *= (1.-plainW)*smoothstep(",
       "max(dot(plW,plV),plV.y)",
       "smoothstep(.015,.12,plPm)",
     ])
       assert.ok(code.includes(term), term);
-    assert.doesNotMatch(code, /PLAIN_(SKY|FLAME|FLAME_Y|LAMP_WINDOW|LAMP_SHEET)\b/);
+    assert.doesNotMatch(code, /PLAIN_(SKY|FLAME|LAMP)\b/);
     assert.equal(/^#define SLATE_LITE/m.test(code), lite);
   }
   // Before the film's terrain lands the ground has no rock and no river's clock: the plain reads neither.
@@ -179,31 +129,6 @@ test("the plain owns the ground's light in both programs, and leaves the coast i
   assert.deepEqual(untouched, { uniforms: {}, fragmentShader: "void main(){}" });
 });
 
-test("the plain's stones and grass read whole, stand on its square, and thin on balanced", async () => {
-  const read = (name) =>
-      readPlainProps(new Uint8Array(gunzipSync(readFileSync(file(name)))).buffer),
-    high = read("plain-props.bin"),
-    balanced = read("plain-props-balanced.bin"),
-    [x0, z0, size] = PLAIN.broad;
-  for (const props of [high, balanced])
-    for (const part of [props.stones, props.grass]) {
-      const { position, color, index } = part,
-        count = position.length / 3;
-      assert.equal(color.length, position.length);
-      assert.ok(index.length % 3 === 0 && index.every((i) => i < count));
-      assert.ok(color.every((v) => v >= 0 && v <= 1));
-      for (let i = 0; i < count; i++) {
-        const [x, , z] = position.subarray(i * 3, i * 3 + 3);
-        assert.ok(x > x0 && z > z0 && x < x0 + size && z < z0 + size);
-        // Clear of the lantern's own foot.
-        assert.ok(Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) > 0.3);
-      }
-    }
-  assert.ok(balanced.stones.index.length < high.stones.index.length);
-  assert.ok(balanced.grass.index.length < high.grass.index.length);
-  assert.throws(() => readPlainProps(new ArrayBuffer(64)), /not a PLP1 file/);
-});
-
 test("a file that cannot be had, or read, is nothing: never an error", async () => {
   const tries = [
     async () => ({ ok: false, status: 404 }),
@@ -213,22 +138,17 @@ test("a file that cannot be had, or read, is nothing: never an error", async () 
     async () => new Response("not gzip"),
   ];
   for (const get of tries) {
-    const { lift, props } = loadPlainShape("high", { get });
-    assert.deepEqual(await Promise.all([lift, props]), [null, null]);
+    assert.equal(await loadPlainLift({ get }), null);
   }
   const wanted = [];
-  const { lift, props } = loadPlainShape("balanced", {
+  const lift = loadPlainLift({
     get: async (url) => {
       wanted.push(url);
       return new Response(readFileSync(new URL(`..${url}`, import.meta.url)));
     },
   });
   assert.equal(typeof (await lift), "function");
-  assert.ok((await props).stones.position.length > 0);
-  assert.deepEqual(wanted, [
-    "/images/materials/plain-lift.bin",
-    "/images/materials/plain-props-balanced.bin",
-  ]);
+  assert.deepEqual(wanted, ["/images/materials/plain-lift.bin"]);
 });
 
 test("the plain finds its places in the ground's shader as written and as the build compacts it", async () => {
