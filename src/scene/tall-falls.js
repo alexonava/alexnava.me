@@ -269,6 +269,8 @@ void main() {
   // The back sheet is other water: another place and time of the same pictures, run a little slower.
   float t = uTime - age;
   vec2 p = vec2((a + ${SHEET.from.toFixed(1)}) / ${SHEET.width.toFixed(1)}, t / ${SHEET.seconds.toFixed(1)});
+  // The picture sways along the lip, there and back in no whole number of its turns, so none comes back in its place.
+  p.x += .022 * sin(t * .47) + .012 * sin(t * .173);
   if (uLayer > .5) p = vec2(p.x + .021 * sin(t * .7), t / 9.7 + .413);
   float water = waterAt(p, live), beside;
 #ifndef LEAN
@@ -276,9 +278,9 @@ void main() {
 #else
   beside = water - .10 * (water - .5);
 #endif
-  // The river comes over in pulses, slower than the pictures repeat.
-  float pulse = texture2D(tLace, vec2(a / 61., t / 37.)).b;
-  water *= .62 + .80 * pulse;
+  // The river comes over in pulses, and falls in fronts.
+  float pulse = texture2D(tLace, vec2(a / 43., t / 13.7)).b;
+  water *= .52 + 1.05 * pulse;
   water *= smoothstep(0., .5, flow) * mix(1.25, 1., smoothstep(.1, .8, live));
   float fine = texture2D(tLace, vec2(a / 4.1, t * 1.9 + a * .03)).g;
   water *= mix(1., .55 + .9 * fine, smoothstep(.5, 1.4, live) * .7);
@@ -375,7 +377,7 @@ void main() {
     float much = 1.25 * body + .85 * (l.r - .5) + .75 * (g - .5) + .8 * (f - .5) - .42 * vPuff.z;
     cover = .62 * vPuff.w * smoothstep(.12, .95, much) * smoothstep(0., .12, body);
     vec3 lit = unpackLight(texture2D(tWater, uv).rgb);
-    c = SUN * .30 * (.45 + .75 * g) * clamp(.35 + .5 * dot(lit, vec3(.333)), .3, 1.) + SKY * .42;
+    c = SUN * .30 * (.45 + .75 * g) * clamp(.62 + .3 * dot(lit, vec3(.333)), .6, 1.) + SKY * .42;
   }
   c = mix(c, AIR, airOver(length(vPlace - uEye), vPlace.y - SEA));
   gl_FragColor = vec4(c, cover * (1. - hidden * (uMist > .5 ? .55 : 1.)));
