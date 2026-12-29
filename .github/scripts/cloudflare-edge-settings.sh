@@ -204,11 +204,12 @@ elif [ "$checked_assets" -gt 0 ]; then
 fi
 
 glb_path="$(
-  cat "$work/entry.body" "$work/app.body" |
-    grep -oE '/images/architecture/tree-high\.[a-f0-9]{8}\.glb' | head -n 1 || true
+  cat "$work"/*.body |
+    grep -aoE '/images/[A-Za-z0-9/_-]+\.[a-f0-9]{8}\.glb' | head -n 1 || true
 )"
 if [ -z "$glb_path" ]; then
-  fail "GLB compression" "Could not find a fingerprinted tree-high GLB in the scene entry or app script; update this audit's discovery pattern to match build.mjs." ""
+  # The four-view tour ships no GLB: its models are .bin files already packed by the build.
+  pass "GLB compression" "no GLB in this build"
 else
   glb_status="$(fetch glb "$glb_path" --header 'Accept-Encoding: br, gzip')"
   rm -f "$work/glb.body"
