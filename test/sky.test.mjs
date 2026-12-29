@@ -338,7 +338,7 @@ test("in The watch neither the mist nor the air about it takes a sun's warm ligh
   // shows its own sun under that plate.
   assert.deepEqual(
     Object.keys(PLATE_WINDOWS).filter((plate) => PLATE_WINDOWS[plate].bare),
-    ["watch"],
+    ["watch", "watch-phone"],
   );
   assert.match(
     flat(source("src/scene/atmosphere.js")),

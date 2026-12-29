@@ -71,6 +71,11 @@ col=filmUntoneShot(col*${glsl(shell)})/${glsl(shell)};
 const SHARED_SKY = [
   "uCloudMap",
   "uCloudMix",
+  "uCloudNext",
+  "uCloudFlow",
+  "uCloudGrow",
+  "uCloudReach",
+  "uCloudFar",
   "uPlateTurn",
   "uPlateAz",
   "uPlateAlt",

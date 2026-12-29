@@ -9,9 +9,33 @@
 // the fine band's altitudes (degrees) and `band` the shares of the height below and in it.
 // `sun`: the shown sun's azimuth as rendered, which the plate follows (none: its sun is never
 // in frame); The watch's stands where no body is drawn (`bare`), about which the air scatters nothing. `fill`: what the amber horizon lends the rocks, the sand and the sea
-// (HORIZON_FILL). A plate rendered anew needs its files and its own figures here.
+// (HORIZON_FILL). `watch-phone` is The watch's for upright phones, whose lens sees a sixth of the
+// width: its one cloud, near enough to show its smallest billows. `flow`: how far, at most, a place
+// moves on the way to the plate's later state (a share of the plate; see CLOUD_GROWTH). `far`: how
+// much of the thin far layer shows (CLOUD_FAR). A plate rendered anew needs its files and its own figures here.
 export const PLATE_WINDOWS = Object.freeze({
-  watch: { az: 155, half: 54, share: 0.84, alt: [3, 54], band: [0.03, 0.9], sun: 180, bare: true },
+  watch: {
+    az: 155,
+    half: 54,
+    share: 0.84,
+    alt: [3, 54],
+    band: [0.03, 0.9],
+    sun: 180,
+    bare: true,
+    flow: 0.025,
+    far: 1,
+  },
+  "watch-phone": {
+    az: 184.9,
+    half: 9.7,
+    share: 0.88,
+    alt: [5, 26],
+    band: [0.03, 0.92],
+    sun: 180,
+    bare: true,
+    flow: 0.05,
+    far: 1,
+  },
   moon: { az: 85, half: 72, share: 0.86, alt: [0, 27], band: [0, 0.88], fill: 7 },
   "broken-coast": {
     az: 52,
@@ -42,6 +66,14 @@ export function plateWarp(key) {
 // little before the plate's own place to past it, a fourteenth of a degree a second as the shot
 // opens and ever slower, so that however long a view is held they stay within a degree of it.
 export const cloudDrift = (seconds) => RAD * (1 - 1.6 * Math.exp(-seconds / 22));
+// The watch's clouds grow: a second picture of the same clouds a little later (`-later`) and the way
+// each place goes from one to the other (`-flow`, two planes, half grey standing still). Each picture
+// is carried along that way, so that edges and folds lie on one another as the light and the new
+// billows of the later one come up in them, each part of the cloud in its own time (`stagger`), never
+// the whole at once. It runs `seconds` from the cut, ever slower, and stays there.
+export const CLOUD_GROWTH = Object.freeze({ seconds: 26, stagger: 0.8 });
+export const cloudGrowth = (seconds) =>
+  1 - (1 - Math.min(1, Math.max(0, seconds) / CLOUD_GROWTH.seconds)) ** 2;
 // Higher clouds are nearer and pass faster: over these altitudes (degrees) they gain this share.
 export const CLOUD_NEARER = Object.freeze({ from: 8, to: 46, share: 0.8 });
 // The masses billow: broad swellings and smaller heads on them, each a slow noise whose slope pushes
@@ -58,6 +90,16 @@ export const CLOUD_ROLL = Object.freeze({
   far: 0.3,
   near: 24,
   light: 0.1,
+});
+// Far above and behind The watch's masses a thin sheet of high cloud, drawn out along the wind, drifts
+// at a third of their pace: it is there to set them forward, and stays barely seen. light: the colour
+// it leans to, and how far at most; along, across: its streaks a unit of the sheet; pace: units a second.
+export const CLOUD_FAR = Object.freeze({
+  light: Object.freeze([0.5, 0.39, 0.42]),
+  most: 0.2,
+  along: 0.55,
+  across: 2.1,
+  pace: 0.0011,
 });
 const float = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(+v.toFixed(6)));
 // The noise's mean slope a cell (simplex noise whose lattice gradients turn, each at its own pace).
@@ -85,7 +127,7 @@ return vec3(near*d.xy,d.z);}
 // cloudPlate(view): the plate's premultiplied colour and cover along a view direction. Its u
 // wraps at one azimuth, so it is read with the smaller of the plain and the half-turned u's
 // gradients, or the mip jump there draws a dashed line up the sky.
-export const CLOUD_GLSL = `${CLOUD_ROLL_GLSL}uniform sampler2D uCloudMap;uniform float uCloudMix,uPlateTurn,uCloudDrift;
+export const CLOUD_GLSL = `${CLOUD_ROLL_GLSL}uniform sampler2D uCloudMap,uCloudNext,uCloudFlow;uniform float uCloudMix,uPlateTurn,uCloudDrift,uCloudGrow,uCloudReach,uCloudFar;
 uniform vec4 uPlateAz,uPlateAlt,uPlateSun;uniform vec2 uPlateTop;
 vec4 cloudPlate(vec3 view){
 float a=(view.x*view.x+view.z*view.z<1e-10?0.:atan(view.z,view.x))-uPlateTurn-uPlateAz.x;
@@ -101,10 +143,16 @@ vec2 cu=vec2(u,1.-h);
 #if __VERSION__>=300
 vec2 w=vec2(fract(cu.x+.5),cu.y),gX=dFdx(cu),gY=dFdy(cu),hX=dFdx(w),hY=dFdy(w);
 if(abs(hX.x)<abs(gX.x))gX.x=hX.x;if(abs(hY.x)<abs(gY.x))gY.x=hY.x;
-vec4 c=textureGrad(uCloudMap,cu,gX,gY);
+#define PLATE(map,at) textureGrad(map,at,gX,gY)
 #else
-vec4 c=texture2D(uCloudMap,cu);
+#define PLATE(map,at) texture2D(map,at)
 #endif
+vec4 c;
+if(uCloudGrow>0.){
+vec2 way=(texture2D(uCloudFlow,cu).rg-.50196)*2.*uCloudReach;
+float turned=smoothstep(0.,1.,uCloudGrow*${float(1 + CLOUD_GROWTH.stagger)}-${float(CLOUD_GROWTH.stagger)}*clamp(.5+.5*roll.z,0.,1.));
+c=mix(PLATE(uCloudMap,cu-way*uCloudGrow),PLATE(uCloudNext,cu+way*(1.-uCloudGrow)),turned);
+}else c=PLATE(uCloudMap,cu);
 c.rgb*=1.+${float(CLOUD_ROLL.light)}*roll.z;return c;
 }
 `;
@@ -118,6 +166,14 @@ export const HORIZON_FILL = `if(uHorizonFill>0.)col+=vec3(.5,.2,.085)*uHorizonFi
 export const SUN_SCATTER = Object.freeze([0.22, 4.2, 0.046, 16.5]);
 // Lays the clouds and the scatter over the sky's gradient `col`, which the shell still scales
 // by its opacity (`shell`).
+const FAR_GLSL = (lift) => `if(uCloudFar>0.&&cp.a<.99&&lookAt.y>0.){
+vec2 sheet=lookAt.xz/(lookAt.y+.12);
+sheet=vec2(sheet.x*.42+sheet.y*.9075+${float(CLOUD_FAR.pace)}*uCloudTime,sheet.y*.42-sheet.x*.9075);
+vec3 broad=cloudNoise(sheet*vec2(${float(CLOUD_FAR.along)},${float(CLOUD_FAR.across)}),0.);
+float thin=.5+.5*broad.x+.22*cloudNoise(sheet*vec2(${float(CLOUD_FAR.along * 3)},${float(CLOUD_FAR.across * 3.4)})+.12*broad.yz+5.,0.).x;
+thin=smoothstep(.35,1.15,thin)*smoothstep(.06,.2,lookAt.y)*(1.-smoothstep(.55,.85,lookAt.y));
+col=mix(col,vec3(${CLOUD_FAR.light.map(float).join(",")})*${lift},${float(CLOUD_FAR.most)}*uCloudFar*thin);
+}`;
 export const cloudsMain = (shell) => {
   const [near, nearReach, far, farReach] = SUN_SCATTER,
     lift = (1 / shell).toFixed(6);
@@ -127,6 +183,7 @@ vec4 cp=cloudPlate(lookAt)*uCloudMix;
 // Behind the text the frame's knee brings pale cloud down to the sky's own brightness, where
 // cream reads green beside amber: the clouds there lean to rose first.
 cp.rgb*=mix(vec3(1.),vec3(1.035,.975,.985),cloudTextAt(vCloudClip));
+${FAR_GLSL(lift)}
 col=col*(1.-cp.a)+cp.rgb*${lift};
 float away=degrees(acos(clamp(dot(lookAt,uPlateSun.xyz),-1.,1.)));
 vec3 shine=vec3(1.,.66,.34)*(${near.toFixed(3)}*exp(-away/${nearReach.toFixed(1)})+${far.toFixed(3)}*exp(-away/${farReach.toFixed(1)}))*uPlateSun.w;

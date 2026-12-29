@@ -2060,10 +2060,16 @@ test("the lens's fringes and flare live in the final pass, in film, off the text
   pipeline.setTextShade(fault.shade);
   assert.deepEqual(now.toArray(), [gain, knee, cap, fault.shade.waterCap]);
   assert.ok(fault.shade.waterCap > cap && fault.shade.waterCap <= 0.18);
+  // Its white water runs under Contact on upright phones, dimmed there alone and evenly.
+  const contact = pipeline.passes.vignetteGrain.uniforms.uAboutShade.value;
+  assert.deepEqual(contact.toArray(), [fault.shade.about, 1]);
+  assert.ok(fault.shade.about >= 0.85 && fault.shade.about < 1);
+  assert.match(shader, /if \(about < 1\.0 && uTextLong > 0\.5\) color \*= mix\(1\.0, pow\(about/);
   pipeline.setTextShade({ gain: 0.62, knee: 0.085, cap: 0.118 });
   assert.deepEqual(now.toArray(), [0.62, 0.085, 0.118, waterCap]);
   pipeline.setTextShade(null);
   assert.deepEqual(now.toArray(), [gain, knee, cap, waterCap]);
+  assert.equal(contact.x, 1);
   // ShaderPass copies its uniforms: the water's switch must be the shared one, or it never acts.
   assert.equal(pipeline.passes.vignetteGrain.uniforms.uTextNear, TEXT_NEAR);
   assert.match(

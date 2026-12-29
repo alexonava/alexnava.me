@@ -430,6 +430,9 @@ export const TEXT_KNEE = Object.freeze({
   // down the page as slowly as the evening's sky does (`uTextLong`).
   long: 0.45,
   star: Object.freeze([2, 5]),
+  // On those phones a shot may also dim the frame evenly behind Contact, easing out over this reach
+  // (its `shade.about`: the light it keeps).
+  about: 0.16,
 });
 const textShade = (shade, into = new Vector4()) => {
   const { gain, knee, cap, waterCap } = { ...TEXT_KNEE, ...(shade ?? {}) };
@@ -580,6 +583,8 @@ const VIGNETTE_GRAIN_SHADER = {
     // The text's knee, live and kept (setTextShade()): gain, knee, cap, waterCap.
     uTextShade: { value: textShade() },
     uTextShadePrev: { value: textShade() },
+    // Contact's gain, live and kept.
+    uAboutShade: { value: new Vector2(1, 1) },
     uBlur: { value: 0 },
     uBlurPrev: { value: 0 },
     // How far the ground nearer the lens than the focus softens, at most, in
@@ -626,6 +631,7 @@ uniform vec2 uCodeTexel;
 uniform vec2 uCssTexel;
 uniform vec4 uTextShade;
 uniform vec4 uTextShadePrev;
+uniform vec2 uAboutShade;
 uniform float uBlur;
 uniform float uBlurPrev;
 uniform float uBlurNear;
@@ -941,6 +947,9 @@ void main() {
       }
       color *= mix(1.0, pow(T / max(L, 1e-5), 1.0 / 2.2), behind);
     }
+    // Contact's own (TEXT_KNEE.about), a plain gain: the water under it keeps its light and dark.
+    float about = mix(uAboutShade.y, uAboutShade.x, uProgress);
+    if (about < 1.0 && uTextLong > 0.5) color *= mix(1.0, pow(about, 1.0 / 2.2), lensBehind(slateAbout, vUv, ${lensNumber(TEXT_KNEE.about)}));
   }
   float textShade = smoothstep(1.0 - uTextBottom - .12, 1.0 - uTextBottom + .10, vUv.y);
   color *= 1.0 - .28 * protection * textShade;
@@ -1768,6 +1777,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
           finalUniforms.uBlurNearPrev.value = finalUniforms.uBlurNear.value;
           finalUniforms.uGroundPrev.value.copy(finalUniforms.uGround.value);
           finalUniforms.uTextShadePrev.value.copy(finalUniforms.uTextShade.value);
+          finalUniforms.uAboutShade.value.y = finalUniforms.uAboutShade.value.x;
         }
       } else if (progress >= 1 || phase === ARMED) {
         phase = IDLE;
@@ -1781,6 +1791,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     // The shot's own shade behind the name and intro (TEXT_KNEE without one), set on its cut.
     setTextShade(shade = null) {
       textShade(shade, finalUniforms.uTextShade.value);
+      finalUniforms.uAboutShade.value.x = shade?.about ?? 1;
     },
     // The shot's lens: background blur in CSS px, set with the shot (on a cut), and
     // its focus on the camera's subject at `focus`: the plain (a level plane at

@@ -320,6 +320,10 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     return controls?.overrideTier || readStartupTier(capabilities);
   }
 
+  // An upright phone, as the scene frames one (scene/directed-shots.js isUprightPhone()).
+  const isUprightPhone = () =>
+    window.innerWidth < 600 && 5 * window.innerHeight >= 7 * window.innerWidth;
+
   // The opening's sky plate, which its reveal waits for, requested once the tier that picks its
   // file is known rather than after the scene has run. scene/cloud-plate.js takes the response
   // where its URL matches, once.
@@ -327,7 +331,7 @@ import { createOpeningPreparation } from "./scene/opening-preparation.js";
     const scene = (site.scene = site.scene || {}),
       url =
         typeof __BABEL_SKY_PREFETCH_URLS__ !== "undefined"
-          ? __BABEL_SKY_PREFETCH_URLS__[tier]
+          ? __BABEL_SKY_PREFETCH_URLS__[isUprightPhone() ? "phone" : tier]
           : null;
     if (!url || scene.prefetchedSky || typeof AbortController !== "function") return;
     const controller = new AbortController();

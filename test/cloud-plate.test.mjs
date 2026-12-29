@@ -6,7 +6,9 @@ import {
   CLOUD_PLATES,
   CLOUD_PLATE_LIMITS,
   CLOUD_PLATE_BALANCED_LIMITS,
+  PHONE_PLATE,
   createCloudPlate,
+  laterPlates,
   loadCloudPlateTexture,
 } from "../src/scene/cloud-plate.js";
 import { CLOUD_GLSL, PLATE_WINDOWS, plateWarp } from "../src/scene/clouds.js";
@@ -262,6 +264,73 @@ test("each plate after the opening's is sent ahead of its cut, while it is still
   assert.ok(sent.every(([, live]) => !live()));
 });
 
+test("a phone opens on its own plate; what it grows into binds once both parts are on the card", async () => {
+  const target = { ...uniforms(), uCloudNext: { value: null }, uCloudFlow: { value: null } },
+    keys = [...CLOUD_PLATES, PHONE_PLATE, ...laterPlates("watch"), ...laterPlates(PHONE_PLATE)],
+    owned = Object.fromEntries(keys.map((key) => [key, ownedTexture()])),
+    calls = [],
+    sent = [];
+  const owner = createCloudPlate({
+    uniforms: target,
+    urls: Object.fromEntries(keys.map((key) => [key, key])),
+    phone: true,
+    load: async (key) => {
+      calls.push(key);
+      return owned[key].texture;
+    },
+    send: (texture, live, there) => void sent.push(there),
+  });
+  await owner.prepare();
+  assert.deepEqual(calls, [PHONE_PLATE], "the wide plate is never asked for");
+  assert.equal(owner.commit(PHONE_PLATE), true);
+  await owner.startBackground();
+  assert.deepEqual(calls, [PHONE_PLATE, ...laterPlates(PHONE_PLATE), "moon", "broken-coast"]);
+  assert.equal(owner.grows, false, "nothing shows before the card has it");
+  sent[0]();
+  assert.equal(owner.grows, false);
+  sent[1]();
+  assert.equal(owner.grows, true);
+  assert.equal(target.uCloudNext.value, owned[`${PHONE_PLATE}-later`].texture);
+  assert.equal(target.uCloudFlow.value, owned[`${PHONE_PLATE}-flow`].texture);
+  // On its side the page keeps the phone's sky until the wide plate is here, never the shared one.
+  assert.equal(owner.commit("watch"), false);
+  assert.equal(owner.shown, PHONE_PLATE);
+  const turned = owner.turnTo("watch");
+  assert.equal(await owner.turnTo("watch"), false, "asked for once");
+  assert.equal(await turned, true);
+  assert.equal(owner.commit("watch"), true);
+  assert.equal(owner.grows, false, "its own later state is still to come");
+  // A shot without a later state lets go of both.
+  assert.equal(owner.commit("moon"), true);
+  assert.equal(target.uCloudNext.value, null);
+  assert.equal(await owner.turnTo("moon"), false, "only The watch's plates answer a turn");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  owner.dispose();
+  assert.equal(target.uCloudFlow.value, null);
+  for (const key of keys) assert.deepEqual(owned[key].counts, { disposed: 1, closed: 1 }, key);
+});
+
+test("an opening plate that failed is not asked for again by a later cut", async () => {
+  let asked = 0;
+  const owner = createCloudPlate({
+    uniforms: uniforms(),
+    phone: true,
+    urls: { high: { [PHONE_PLATE]: "phone", moon: "moon" } },
+    load: async (url) => {
+      if (url !== "phone") return ownedTexture().texture;
+      asked++;
+      throw new Error("lost");
+    },
+  });
+  assert.equal(await owner.prepare(), false);
+  await owner.startBackground();
+  owner.commit(PHONE_PLATE);
+  assert.equal(owner.shown, "moon");
+  assert.equal(await owner.turnTo(PHONE_PLATE), false);
+  assert.equal(asked, 1);
+  owner.dispose();
+});
+
 test("a decode completing after cancellation is released without rebinding the sky", async () => {
   const pending = deferred(),
     target = uniforms(),
@@ -440,7 +509,7 @@ function projection(key, turned = 0) {
 }
 
 test("the emitted plate projection is finite at the zenith and stays on the plate at any turn", () => {
-  for (const key of CLOUD_PLATES)
+  for (const key of Object.keys(PLATE_WINDOWS))
     for (const turned of [0, 0.017, -3, 3.1, 40]) {
       const project = projection(key, turned);
       for (const [x, z] of [
@@ -463,7 +532,7 @@ test("the emitted plate projection is finite at the zenith and stays on the plat
 });
 
 test("each plate's fine window lies where its shot looks, and its sun where the plate drew it", () => {
-  for (const key of CLOUD_PLATES) {
+  for (const key of Object.keys(PLATE_WINDOWS)) {
     const { az, half, share, alt, band, sun } = PLATE_WINDOWS[key];
     const at = (azimuth, altitude, turned) => {
       const a = (azimuth * Math.PI) / 180,
@@ -526,8 +595,8 @@ test("the plate is read with seam-free gradients where its u wraps, and plainly 
   const read = CLOUD_GLSL.match(/#if __VERSION__>=300\n([\s\S]*?)#else\n([\s\S]*?)#endif/);
   assert.ok(read, "the plate read is split by GLSL version");
   assert.match(read[1], /w=vec2\(fract\(cu\.x\+\.5\),cu\.y\)/);
-  assert.match(read[1], /vec4 c=textureGrad\(uCloudMap,cu,gX,gY\);/);
-  assert.equal(read[2].trim(), "vec4 c=texture2D(uCloudMap,cu);");
+  assert.match(read[1], /#define PLATE\(map,at\) textureGrad\(map,at,gX,gY\)/);
+  assert.equal(read[2].trim(), "#define PLATE(map,at) texture2D(map,at)");
   // The smaller of the two u gradients is the true one: at the wrap the plain u jumps by
   // about 1 across a pixel while the half-turned u stays smooth, and elsewhere they agree.
   const pick = (plain, turned) => (Math.abs(turned) < Math.abs(plain) ? turned : plain);

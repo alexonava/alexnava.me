@@ -55,6 +55,12 @@ export function createEstateSkyMaterial(config, textGuard = null) {
       uFilm: { value: 0 },
       uCloudMap: { value: null },
       uCloudMix: { value: 0 },
+      // The same clouds later, the way there, how far along they are and how far that way reaches.
+      uCloudNext: { value: null },
+      uCloudFlow: { value: null },
+      uCloudGrow: { value: 0 },
+      uCloudReach: { value: 0 },
+      uCloudFar: { value: 0 },
       // The plate's window and turn, and the shown sun's direction from the lens (clouds.js).
       uPlateTurn: { value: 0 },
       // How far the nearer, higher clouds have passed ahead, and the clock they billow by.

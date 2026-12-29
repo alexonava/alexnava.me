@@ -164,7 +164,9 @@ async function filmAssetManifest() {
 }
 
 // The sky's plates, by key (src/scene/cloud-plate.js CLOUD_PLATES restates them).
-const CLOUD_PLATE_KEYS = ["watch", "moon", "broken-coast"];
+const CLOUD_PLATE_KEYS = ["watch", "watch-later", "moon", "broken-coast"];
+// One file for both tiers: a phone's plates, and the ways the clouds grow.
+const CLOUD_SHARED_KEYS = ["watch-flow", "watch-phone", "watch-phone-later", "watch-phone-flow"];
 // The old slate's maps (images/materials/slate-*.webp) are not published at all: no page asks
 // for them (isFingerprintedSource() keeps their plain names out as well).
 async function materialAssetManifest() {
@@ -207,6 +209,13 @@ async function materialAssetManifest() {
       if (key === "ranges") rangeUrls[tier] = url;
       else cloudPlateUrls[tier][key] = url;
     }
+  }
+  for (const key of CLOUD_SHARED_KEYS) {
+    const bytes = await readFile(join(__dirname, "images", "materials", `cloud-${key}.webp`)),
+      hashedName = `cloud-${key}.${sha8(bytes)}.webp`;
+    files.push({ hashedName, bytes });
+    for (const tier of ["high", "balanced"])
+      cloudPlateUrls[tier][key] = `/images/materials/${hashedName}`;
   }
   // The coast's stone (src/scene/coast-rock.js): each tier's mesh and its two lights.
   const coastRockUrls = {};
@@ -385,14 +394,11 @@ async function buildScriptBundle(
           __BABEL_SCENE_MODULE_PRELOADS__: JSON.stringify(modulePreloads),
           __BABEL_SCENE_OPENING_PRELOADS__: JSON.stringify(openingPreloads),
           // The sky plate each tier opens under (src/scene/cloud-plate.js).
-          __BABEL_SKY_PREFETCH_URLS__: JSON.stringify(
-            Object.fromEntries(
-              Object.entries(materials.cloudPlateUrls).map(([tier, plates]) => [
-                tier,
-                plates.watch,
-              ]),
-            ),
-          ),
+          __BABEL_SKY_PREFETCH_URLS__: JSON.stringify({
+            high: materials.cloudPlateUrls.high.watch,
+            balanced: materials.cloudPlateUrls.balanced.watch,
+            phone: materials.cloudPlateUrls.balanced["watch-phone"],
+          }),
           __BABEL_WEBGL_PROBE_URL__: JSON.stringify(webglProbeUrl ?? ""),
           __BABEL_DOORS_URL__: JSON.stringify(doorsUrl ?? ""),
         };

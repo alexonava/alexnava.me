@@ -30,6 +30,7 @@ const webglProbePath = path.join(projectRoot, "src", "shared", "webgl-probe.js")
 const SKY_URLS = {
   high: "/images/materials/sky.webp",
   balanced: "/images/materials/sky-balanced.webp",
+  phone: "/images/materials/sky-phone.webp",
 };
 
 // The scene chunks the build names in the UI bundle: the entry's shared Three.js chunk and
@@ -1344,6 +1345,10 @@ test("the live scene asks for its opening sky after requesting the bundle", asyn
     [{ hardwareConcurrency: 4 }, "balanced"],
     [{ search: "?quality=balanced" }, "balanced"],
     [{ reducedMotion: true, search: "?quality=high" }, "high"],
+    // An upright phone has a plate of its own on either tier; the same page on its side has not.
+    [{ width: 402, height: 660, search: "?quality=balanced" }, "phone"],
+    [{ width: 402, height: 660, search: "?quality=high" }, "phone"],
+    [{ width: 844, height: 390, search: "?quality=balanced" }, "balanced"],
   ]) {
     const harness = createContext({
       ...CAPABLE,
