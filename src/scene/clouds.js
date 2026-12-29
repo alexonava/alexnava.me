@@ -38,30 +38,74 @@ export function plateWarp(key) {
   };
 }
 
-// The clouds' calm drift past the sun (radians at the sky's clock, still under reduced motion):
-// one degree either way over five minutes, at most about 0.7 CSS px/s, so none covers the sun.
-export const cloudDrift = (seconds) => RAD * Math.sin((seconds * Math.PI) / 150);
+// The clouds' drift past the sun (radians, `seconds` after the shot's cut): always the same way, from a
+// little before the plate's own place to past it, a fourteenth of a degree a second as the shot
+// opens and ever slower, so that however long a view is held they stay within a degree of it.
+export const cloudDrift = (seconds) => RAD * (1 - 1.6 * Math.exp(-seconds / 22));
+// Higher clouds are nearer and pass faster: over these altitudes (degrees) they gain this share.
+export const CLOUD_NEARER = Object.freeze({ from: 8, to: 46, share: 0.8 });
+// The masses billow: broad swellings and smaller heads on them, each a slow noise whose slope pushes
+// the plate's own edges and folds out and in (never a second picture faded over the first, which would
+// blur them), so their shape changes and never comes round again. cell: degrees across; swing: how
+// far it pushes, about (degrees); turn: how fast it changes (radians a second); rise: how fast it climbs
+// through the mass (degrees a second). Low, far clouds keep `far` of it. light: how much the sun on
+// a mass comes and goes with the broad ones.
+export const CLOUD_ROLL = Object.freeze({
+  layers: Object.freeze([
+    Object.freeze({ cell: 12, swing: 0.32, turn: 0.13, rise: 0 }),
+    Object.freeze({ cell: 4.6, swing: 0.06, turn: 0.22, rise: 0.06 }),
+  ]),
+  far: 0.3,
+  near: 24,
+  light: 0.1,
+});
+const float = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(+v.toFixed(6)));
+// The noise's mean slope a cell (simplex noise whose lattice gradients turn, each at its own pace).
+const ROLL_SLOPE = 2.571;
+const CLOUD_ROLL_GLSL = `uniform float uCloudTime;
+float cloudHash(vec2 p){vec3 q=fract(p.xyx*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+vec3 cloudNoise(vec2 p,float a){
+vec2 i=floor(p+dot(p,vec2(.3660254))),x0=p-i+dot(i,vec2(.2113249)),o=x0.x>x0.y?vec2(1.,0.):vec2(0.,1.),x1=x0-o+.2113249,x2=x0-.5773503;
+vec3 h=vec3(cloudHash(i),cloudHash(i+o),cloudHash(i+1.)),r=h*6.2831853+a*(h-.5)*4.;
+vec2 g0=vec2(cos(r.x),sin(r.x)),g1=vec2(cos(r.y),sin(r.y)),g2=vec2(cos(r.z),sin(r.z));
+vec3 t=max(.5-vec3(dot(x0,x0),dot(x1,x1),dot(x2,x2)),0.),t2=t*t,t4=t2*t2,gx=vec3(dot(g0,x0),dot(g1,x1),dot(g2,x2)),m=-8.*t2*t*gx;
+return 70.*vec3(dot(t4,gx),m.x*x0+m.y*x1+m.z*x2+t4.x*g0+t4.y*g1+t4.z*g2);}
+// How far (degrees of azimuth and altitude) the plate is read aside at p, and the broad swelling's own height.
+vec3 cloudRoll(vec2 p){
+float near=mix(${float(CLOUD_ROLL.far)},1.,smoothstep(0.,${float(CLOUD_ROLL.near)},p.y));vec3 n,d=vec3(0.);
+${CLOUD_ROLL.layers
+  .map(
+    ({ cell, swing, turn, rise }, i) =>
+      `n=cloudNoise(vec2(p.x,p.y-${float(rise)}*uCloudTime)/${float(cell)}+${float(i * 7.3)},${float(turn)}*uCloudTime);d+=vec3(${float(swing / ROLL_SLOPE)}*n.yz,${i ? "0." : "n.x"});`,
+  )
+  .join("\n")}
+return vec3(near*d.xy,d.z);}
+`;
 
 // cloudPlate(view): the plate's premultiplied colour and cover along a view direction. Its u
 // wraps at one azimuth, so it is read with the smaller of the plain and the half-turned u's
 // gradients, or the mip jump there draws a dashed line up the sky.
-export const CLOUD_GLSL = `uniform sampler2D uCloudMap;uniform float uCloudMix,uPlateTurn;
+export const CLOUD_GLSL = `${CLOUD_ROLL_GLSL}uniform sampler2D uCloudMap;uniform float uCloudMix,uPlateTurn,uCloudDrift;
 uniform vec4 uPlateAz,uPlateAlt,uPlateSun;uniform vec2 uPlateTop;
 vec4 cloudPlate(vec3 view){
 float a=(view.x*view.x+view.z*view.z<1e-10?0.:atan(view.z,view.x))-uPlateTurn-uPlateAz.x;
 a=(fract(a*.15915494+.5)-.5)*2.;
+float e=asin(clamp(view.y,0.,1.))*.63661977;
+vec3 roll=cloudRoll(vec2(a*180.,e*90.));
+a+=roll.x*.0055555556-uCloudDrift*.31830989*smoothstep(${float(CLOUD_NEARER.from / 90)},${float(CLOUD_NEARER.to / 90)},e);
+e=clamp(e+roll.y*.011111111,0.,1.);
 float s=a<0.?-1.:1.,q=abs(a);
 float u=.5+.5*s*(q<uPlateAz.y?q*uPlateAz.z:1.-(1.-q)*uPlateAz.w);
-float e=asin(clamp(view.y,0.,1.))*.63661977;
 float h=e<uPlateAlt.x?e*uPlateAlt.z:(e<uPlateAlt.y?uPlateTop.x+(e-uPlateAlt.x)*uPlateAlt.w:1.-(1.-e)*uPlateTop.y);
 vec2 cu=vec2(u,1.-h);
 #if __VERSION__>=300
 vec2 w=vec2(fract(cu.x+.5),cu.y),gX=dFdx(cu),gY=dFdy(cu),hX=dFdx(w),hY=dFdy(w);
 if(abs(hX.x)<abs(gX.x))gX.x=hX.x;if(abs(hY.x)<abs(gY.x))gY.x=hY.x;
-return textureGrad(uCloudMap,cu,gX,gY);
+vec4 c=textureGrad(uCloudMap,cu,gX,gY);
 #else
-return texture2D(uCloudMap,cu);
+vec4 c=texture2D(uCloudMap,cu);
 #endif
+c.rgb*=1.+${float(CLOUD_ROLL.light)}*roll.z;return c;
 }
 `;
 // The sky about these plates is nearly clear: what it lends the rocks, the sand and the sea (the

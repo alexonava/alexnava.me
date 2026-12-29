@@ -8,7 +8,7 @@ import {
   SrcAlphaFactor,
   ZeroFactor,
 } from "three";
-import { cloudDrift, PLATE_WINDOWS, plateWarp } from "./clouds.js";
+import { CLOUD_NEARER, cloudDrift, PLATE_WINDOWS, plateWarp } from "./clouds.js";
 
 export function createSceneAtmosphere({
   parent,
@@ -23,7 +23,10 @@ export function createSceneAtmosphere({
   let disposed = false;
   let film = false;
   // The clouds' clock (seconds of scene time; it holds under reduced motion).
-  let clock = 0;
+  let clock = 0,
+    // When the shot on screen was cut to, from which its clouds drift, and whether they hold still.
+    cutAt = 0,
+    still = false;
   let cloudOwner = null,
     cloudPending = null;
 
@@ -113,7 +116,12 @@ export function createSceneAtmosphere({
       await cloudOwner?.want(plate);
       return commitPlate(plate);
     },
+    // On a cut the shot's clouds start their drift.
+    startShot() {
+      cutAt = clock;
+    },
     setRevealed() {
+      cutAt = clock;
       cloudOwner?.startBackground();
     },
     // Each frame, and on a cut: the clouds drift, and a plate that shows its sun turns with the
@@ -122,8 +130,10 @@ export function createSceneAtmosphere({
       const u = skyMaterial?.uniforms;
       if (!u) return;
       const { sun, bare } = PLATE_WINDOWS[cloudOwner?.shown] ?? {},
-        drift = cloudDrift(clock);
+        drift = still ? 0 : cloudDrift(clock - cutAt);
       u.uPlateTurn.value = drift;
+      u.uCloudDrift.value = CLOUD_NEARER.share * drift;
+      u.uCloudTime.value = clock;
       u.uPlateSun.value.w = 0;
       if (sun === undefined && !shown) return;
       const x = star.x - eye.x,
@@ -158,7 +168,8 @@ export function createSceneAtmosphere({
     },
     update({ elapsedSeconds = 0, reducedMotion = false } = {}) {
       if (disposed) return false;
-      if (!reducedMotion) clock = elapsedSeconds;
+      still = reducedMotion;
+      if (!still) clock = elapsedSeconds;
       return true;
     },
   };

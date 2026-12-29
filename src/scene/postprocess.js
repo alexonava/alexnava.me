@@ -1,12 +1,16 @@
 import {
   AdditiveBlending,
+  AlwaysStencilFunc,
   Color,
   CustomBlending,
+  EqualStencilFunc,
   Group,
   HalfFloatType,
+  KeepStencilOp,
   Mesh,
   NoBlending,
   OneFactor,
+  ReplaceStencilOp,
   ShaderMaterial,
   SrcAlphaFactor,
   Vector2,
@@ -180,6 +184,35 @@ const GRADE_PRINT_GLSL = `  color += uPrintTint * uPrint.x * (1.0 - smoothstep(0
   vec3 over = max(color - 0.75, 0.0);
   color = mix(color, min(color, 0.75) + 0.25 * (1.0 - exp(-over / 0.25)), uLayerRelief * (1.0 - scene));`;
 
+// Which half of the woven frame (WEAVE) a pixel lies in, and what the grade reads there: the half
+// just drawn, halfway to its last drawing; the other, its newest.
+const WEAVE_HALF =
+  "vec2 block_=floor(gl_FragCoord.xy*.5);float half_=step(.5,mod(block_.x+block_.y,2.));";
+const WEAVE_GLSL = `uniform sampler2D tWeave;
+uniform vec3 uWeave;
+// What the other half shows at v: that half was drawn last where fresh is not this pixel's own.
+vec4 wovenBeside(vec2 v, bool fresh) {
+  if (!fresh) return 0.5 * (texture2D(tDiffuse, v) + texture2D(tWeave, v));
+  return uWeave.z > 0.5 ? texture2D(tWeave, v) : texture2D(tDiffuse, v);
+}
+vec4 wovenAt(vec4 first) {
+  if (uWeave.x < 0.5) return first;
+  ${WEAVE_HALF}
+  vec4 second = texture2D(tWeave, vUv);
+  bool fresh = abs(half_ - uWeave.y) < 0.5;
+  vec4 own = fresh ? 0.5 * (first + second) : uWeave.z > 0.5 ? second : first;
+  // Where the picture moves fast the two halves still tell a little apart, as a fine chessboard: there each
+  // block takes half its light from its neighbours, along the line that changes least. Still water keeps all.
+  float moved = smoothstep(0.03, 0.15, dot(abs(first.rgb - second.rgb), vec3(1.0)) / (0.15 + dot(own.rgb, vec3(1.0))));
+  if (moved <= 0.0) return own;
+  vec2 px = 2.0 / vec2(textureSize(tWeave, 0));
+  vec4 l = wovenBeside(vUv - vec2(px.x, 0.0), fresh), r = wovenBeside(vUv + vec2(px.x, 0.0), fresh);
+  vec4 d = wovenBeside(vUv - vec2(0.0, px.y), fresh), u = wovenBeside(vUv + vec2(0.0, px.y), fresh);
+  float across = dot(abs(l.rgb - r.rgb), vec3(1.0)), up = dot(abs(d.rgb - u.rgb), vec3(1.0));
+  vec3 beside = 0.5 * mix(l.rgb + r.rgb, d.rgb + u.rgb, across / max(across + up, 1e-5));
+  return vec4(mix(own.rgb, beside, 0.5 * moved), own.a);
+}`;
+
 const GRADING_SHADER = {
   name: "BabelGradingShader",
   uniforms: {
@@ -202,6 +235,9 @@ const GRADING_SHADER = {
     // Clean edges: the multisampled scene, whose alpha still holds the sky's mark, and 1 where it is drawn.
     tCover: { value: null },
     uEdges: { value: 0 },
+    // The woven frame's second target, and how the two make a frame (FrameWeave).
+    tWeave: { value: null },
+    uWeave: { value: new Vector3() },
   },
   vertexShader: PASS_VERTEX_SHADER,
   fragmentShader: /* glsl */ `
@@ -236,6 +272,9 @@ vec3 saturateColor(vec3 color, float amount) {
   float luma = dot(color, vec3(0.299, 0.587, 0.114));
   return mix(vec3(luma), color, amount);
 }
+#ifdef WOVEN
+${WEAVE_GLSL}
+#endif
 #ifdef CLEAN_EDGES
 ${CLEAN_EDGES_GLSL}
 // The same grade for the farther surface: before the ink and the halation, and after.
@@ -252,6 +291,9 @@ ${GRADE_PRINT_GLSL}
 
 void main() {
   vec4 texel = texture2D(tDiffuse, vUv);
+#ifdef WOVEN
+  texel = wovenAt(texel);
+#endif
 #ifdef CLEAN_EDGES
   vec4 back;
   float share = splitEdge(texel, back), sceneBehind = 0.0;
@@ -534,8 +576,6 @@ const VIGNETTE_GRAIN_SHADER = {
     uLayered: { value: 0 },
     uStagger: { value: new Vector2(LAYER_STAGGER.step, LAYER_STAGGER.window) },
     uCodeTexel: { value: new Vector2(1, 1) },
-    uPrevScale: { value: 1 },
-    uPrevOrigin: { value: new Vector2(0.5, 0.5) },
     uCssTexel: { value: new Vector2(1, 1) },
     // The text's knee, live and kept (setTextShade()): gain, knee, cap, waterCap.
     uTextShade: { value: textShade() },
@@ -583,8 +623,6 @@ uniform float uProgress;
 uniform float uLayered;
 uniform vec2 uStagger;
 uniform vec2 uCodeTexel;
-uniform float uPrevScale;
-uniform vec2 uPrevOrigin;
 uniform vec2 uCssTexel;
 uniform vec4 uTextShade;
 uniform vec4 uTextShadePrev;
@@ -776,18 +814,14 @@ vec3 starSky(vec2 uv, vec2 c, float r, vec2 aspect, vec3 own) {
 void main() {
   float guard = uLayered > 0.5 ? max(lensBehind(slateText, vUv, ${lensNumber(LENS_FX.text[0])}), lensBehind(slateAbout, vUv, ${lensNumber(LENS_FX.text[1])})) : 0.0;
   vec4 texel = uLayered > 0.5 ? lensView(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uKeep, guard) : lensSample(tDiffuse, vUv);
-  // The kept frame pushes in about its origin: here it shows its own pixel prevUv,
-  // so its lens (fringes and kept rect) is placed in its own UV and
-  // stays on its own star.
-  vec2 prevUv = uPrevOrigin + (vUv - uPrevOrigin) * uPrevScale;
   float protection = uTextProtection, w = 1.0, turnPrev = 1.0, turnNow = 1.0;
   if (uProgress < 1.0) {
     float start = 0.0, span = 1.0, subPrev = 0.0, subNow = 0.0;
     if (uLayered > 0.5) {
       // The outgoing frame never holds a place past its own layer: the sky beside a subject
       // turns as sky (no rim of old cloud along it), and the subject leaves from its edges in.
-      float nearPrev = layerCode(tPrev, prevUv), nearNow = layerCode(tDiffuse, vUv);
-      float codePrev = ${DISSOLVE_SOFT.on ? "min(softCode(tPrev, prevUv, nearPrev, subPrev), nearPrev)" : "nearPrev"}, codeNow = ${DISSOLVE_SOFT.on ? "softCode(tDiffuse, vUv, nearNow, subNow)" : "nearNow"};
+      float nearPrev = layerCode(tPrev, vUv), nearNow = layerCode(tDiffuse, vUv);
+      float codePrev = ${DISSOLVE_SOFT.on ? "min(softCode(tPrev, vUv, nearPrev, subPrev), nearPrev)" : "nearPrev"}, codeNow = ${DISSOLVE_SOFT.on ? "softCode(tDiffuse, vUv, nearNow, subNow)" : "nearNow"};
       start = 3.0 * uStagger.x * clamp(max(codePrev, codeNow), 0.0, 1.0);
       span = uStagger.y;${
         DISSOLVE_BRUSH.on
@@ -803,7 +837,7 @@ void main() {
       }
     }
     w = smoothstep(start, start + span, uProgress);
-    vec4 prevTexel = uLayered > 0.5 ? lensView(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uKeepPrev, guard) : lensSample(tPrev, prevUv);${
+    vec4 prevTexel = uLayered > 0.5 ? lensView(tPrev, vUv, vUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uKeepPrev, guard) : lensSample(tPrev, vUv);${
       DISSOLVE_SOFT.on
         ? /* glsl */ `
     // The incoming subject washes in on one long weight, its gaps with it (DISSOLVE_SOFT.wash).
@@ -819,18 +853,18 @@ void main() {
       // its disc turns (starTurn), so it never shows through that layer early.
       vec2 aspect = lensAspect();
       if (uStarPrev.w > 0.0) {
-        float away = length((prevUv - uStarPrev.xy) * aspect) / uStarPrev.z;
-        float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.foot[0])}, ${lensNumber(DISSOLVE_SOFT.foot[1])}, away)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tPrev, prevUv).a));
+        float away = length((vUv - uStarPrev.xy) * aspect) / uStarPrev.z;
+        float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.foot[0])}, ${lensNumber(DISSOLVE_SOFT.foot[1])}, away)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tPrev, vUv).a));
         turnPrev = smoothstep(${lensNumber(DISSOLVE_SOFT.leave[0])}, ${lensNumber(DISSOLVE_SOFT.leave[1])}, uProgress);
         if (foot > 0.0) {
-          prevTexel.rgb = mix(prevTexel.rgb, starSky(prevUv, uStarPrev.xy, uStarPrev.z, aspect, prevTexel.rgb), foot * turnPrev);
+          prevTexel.rgb = mix(prevTexel.rgb, starSky(vUv, uStarPrev.xy, uStarPrev.z, aspect, prevTexel.rgb), foot * turnPrev);
           w = mix(w, min(w, turnPrev), foot);
         }
       }
       if (uStar.w > 0.0) {
         float away = length((vUv - uStar.xy) * aspect) / uStar.z;
         float foot = (1.0 - smoothstep(${lensNumber(DISSOLVE_SOFT.disc[0])}, ${lensNumber(DISSOLVE_SOFT.disc[1])}, away)) * (1.0 - smoothstep(0.25, 0.3, lensSample(tDiffuse, vUv).a));
-        turnNow = smoothstep(0.0, ${lensNumber(DISSOLVE_SOFT.arrive)}, starTurn(tPrev, uPrevOrigin + (uStar.xy - uPrevOrigin) * uPrevScale, uStar.z * uPrevScale, aspect));
+        turnNow = smoothstep(0.0, ${lensNumber(DISSOLVE_SOFT.arrive)}, starTurn(tPrev, uStar.xy, uStar.z, aspect));
         w = mix(w, turnNow, foot);
       }
     }`
@@ -845,7 +879,7 @@ void main() {
   // The star through the lens, going with each frame's own star's turn (starTurn), off the text.
   if (uLayered > 0.5 && uLens.y > 0.0) {
     vec3 flare = lensFlare(vUv, uStar);
-    if (uProgress < 1.0) flare = lensFlare(prevUv, uStarPrev) * (1.0 - turnPrev) + flare * turnNow;
+    if (uProgress < 1.0) flare = lensFlare(vUv, uStarPrev) * (1.0 - turnPrev) + flare * turnNow;
     color = 1.0 - (1.0 - color) * exp(-flare * (1.0 - guard));
   }`
       : ""
@@ -889,7 +923,7 @@ void main() {
       // The long shade keeps off each frame's star, going with that star's own turn.
       float off = uStar.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((vUv - uStar.xy) * lensAspect()) / uStar.z) : 1.0;
       if (uProgress < 1.0) {
-        float offPrev = uStarPrev.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((prevUv - uStarPrev.xy) * lensAspect()) / uStarPrev.z) : 1.0;
+        float offPrev = uStarPrev.w > 0.0 ? smoothstep(${lensNumber(TEXT_KNEE.star[0])}, ${lensNumber(TEXT_KNEE.star[1])}, length((vUv - uStarPrev.xy) * lensAspect()) / uStarPrev.z) : 1.0;
         off = mix(1.0, off, turnNow) * mix(offPrev, 1.0, turnPrev);
       }
       behind = max(behind * off * (1.0 - uTextNear), lensBehind(slateText, vUv, mix(${lensNumber(TEXT_KNEE.near)}, ${lensNumber(TEXT_KNEE.water)}, uTextNear)));
@@ -972,6 +1006,173 @@ void main() {
   gl_FragColor.a -= ${lensNumber(SKY_MARK)} * skyShare(gl_FragColor.a);
 }`;
 
+// The woven frame, where the scene has one sample a pixel (phones, tablets and the balanced laptops). The tour's
+// views stand on a tripod, so from one frame to the next only the water, the clouds and what falls
+// change, a fraction of a pixel in a sixtieth of a second. So each frame draws one half of the picture,
+// in blocks of two pixels as a card shades them, turned about like the squares of a chessboard, and
+// takes the other half as the frame before drew it: a picture that stands still is the same to the
+// bit, and a view of water costs little over half. Shown as they come, two halves a frame apart
+// would part along every moving glint; so the half just drawn is shown halfway to its own last
+// drawing, two frames back, and both stand for the same moment (WEAVE_GLSL). The pattern
+// lies in the targets' stencil, so no material knows of it. A frame is drawn whole after a cut, a new size, a
+// flash, any move of the camera past `turn` (radians), `shift` (units) and `lens`, and after a pause
+// (`gap` ms), so one drawn by itself is always whole.
+export const WEAVE = Object.freeze({
+  on: 1,
+  turn: 1e-4,
+  shift: 3e-3,
+  lens: 1e-4,
+  gap: 60,
+  flash: 0.01,
+});
+const weaveMaterial = (name, fragmentShader, options) =>
+  new ShaderMaterial({
+    name,
+    uniforms: { uClear: { value: new Vector4() } },
+    vertexShader: CopyShader.vertexShader,
+    fragmentShader,
+    blending: NoBlending,
+    depthTest: false,
+    depthWrite: false,
+    ...options,
+  });
+class FrameWeave {
+  constructor(uniforms) {
+    // tDiffuse: the first target; uWeave: [woven, the half just drawn, the target of the other half].
+    this.uniforms = uniforms;
+    this.targets = [];
+    this.laid = [false, false];
+    this.newest = [0, 0];
+    this.half = 0;
+    this.last = null;
+    this.at = -Infinity;
+    this.flash = 0;
+    this.colour = new Color();
+    this.pattern = weaveMaterial(
+      "BabelWeave",
+      `void main(){${WEAVE_HALF}if(half_<.5)discard;gl_FragColor=vec4(0.);}`,
+      {
+        colorWrite: false,
+        stencilWrite: true,
+        stencilRef: 1,
+        stencilFunc: AlwaysStencilFunc,
+        stencilZPass: ReplaceStencilOp,
+      },
+    );
+    this.blank = weaveMaterial(
+      "BabelWeaveBlank",
+      "uniform vec4 uClear;void main(){gl_FragColor=uClear;}",
+    );
+    this.quad = new FullScreenQuad(this.pattern);
+  }
+  // The materials its first frames would else link in passing.
+  get materials() {
+    return [this.pattern, this.blank];
+  }
+  size(width, height) {
+    if (this.targets.length) return this.targets.forEach((target) => target.setSize(width, height));
+    this.targets = [0, 1].map((k) => {
+      const target = new WebGLRenderTarget(width, height, {
+        type: HalfFloatType,
+        stencilBuffer: true,
+      });
+      // A new size and a lost context both let go of its storage, and the pattern with it.
+      target.addEventListener("dispose", () => {
+        this.laid[k] = false;
+        this.last = null;
+      });
+      return target;
+    });
+    this.uniforms.tWeave.value = this.targets[1].texture;
+  }
+  // Whether this frame may stand on the last one.
+  follows(camera, now, flash) {
+    camera.updateMatrixWorld();
+    const pose = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements],
+      was = this.last,
+      follows =
+        was !== null &&
+        now - this.at <= WEAVE.gap &&
+        Math.abs(flash - this.flash) <= WEAVE.flash &&
+        pose.every(
+          (value, i) =>
+            Math.abs(value - was[i]) <=
+            (i >= 16 ? WEAVE.lens : i >= 12 && i < 15 ? WEAVE.shift : WEAVE.turn),
+        );
+    // Measured from the last whole frame, so a slow drift is drawn whole now and then, never smeared.
+    if (!follows) this.last = pose;
+    this.at = now;
+    this.flash = flash;
+    return follows;
+  }
+  clear(renderer, target, colour, pattern) {
+    const { scissorTest } = target;
+    target.scissorTest = false;
+    renderer.setRenderTarget(target);
+    renderer.clear(colour, true, pattern);
+    target.scissorTest = scissorTest;
+  }
+  // Draws the frame with `draw(target)`.
+  render(renderer, camera, flash, draw) {
+    // Three clears a target before each quad of its own accord, the pattern with it.
+    const { autoClear } = renderer;
+    renderer.autoClear = false;
+    try {
+      if (this.follows(camera, performance.now(), flash)) this.renderHalf(renderer, draw);
+      else {
+        this.clear(renderer, this.targets[0], true, false);
+        this.newest = [0, 0];
+        this.uniforms.uWeave.value.set(0, 0, 0);
+        draw(this.targets[0]);
+      }
+    } finally {
+      renderer.autoClear = autoClear;
+    }
+  }
+  renderHalf(renderer, draw) {
+    const half = (this.half = 1 - this.half),
+      to = 1 - this.newest[half],
+      target = this.targets[to],
+      { stencil } = renderer.state.buffers;
+    this.clear(renderer, target, false, !this.laid[to]);
+    if (!this.laid[to]) {
+      this.quad.material = this.pattern;
+      this.quad.render(renderer);
+      this.laid[to] = true;
+    }
+    stencil.setTest(true);
+    stencil.setFunc(EqualStencilFunc, half, 1);
+    stencil.setOp(KeepStencilOp, KeepStencilOp, KeepStencilOp);
+    stencil.setLocked(true);
+    try {
+      renderer.getClearColor(this.colour);
+      this.blank.uniforms.uClear.value.set(
+        this.colour.r,
+        this.colour.g,
+        this.colour.b,
+        renderer.getClearAlpha(),
+      );
+      this.quad.material = this.blank;
+      this.quad.render(renderer);
+      draw(target);
+    } finally {
+      stencil.setLocked(false);
+      stencil.setTest(false);
+    }
+    this.newest[half] = to;
+    this.uniforms.uWeave.value.set(1, half, this.newest[1 - half]);
+  }
+  dispose() {
+    for (const target of this.targets) target.dispose();
+    this.targets = [];
+    this.uniforms.tWeave.value = null;
+    this.uniforms.uWeave.value.set(0, 0, 0);
+    this.pattern.dispose();
+    this.blank.dispose();
+    this.quad.dispose();
+  }
+}
+
 // The composer's scene pass. With samples it draws into its own multisampled
 // target, which Three resolves once per frame, and copies the result into the
 // read buffer. Bloom and grading then draw their full-screen quads into
@@ -984,6 +1185,8 @@ class SceneRenderPass extends RenderPass {
     this.sampledTarget = null;
     this.width = 1;
     this.height = 1;
+    // The woven frame (setWeave()), read by the grade in the read buffer's place.
+    this.weave = null;
     this.copyQuad = new FullScreenQuad(
       new ShaderMaterial({
         name: "BabelSceneCopy",
@@ -1009,14 +1212,31 @@ class SceneRenderPass extends RenderPass {
     return true;
   }
 
+  // Only for a scene without samples; returns whether it changed.
+  setWeave(on, uniforms) {
+    if (on === (this.weave !== null)) return false;
+    this.weave?.dispose();
+    this.weave = on ? new FrameWeave(uniforms) : null;
+    this.weave?.size(this.width, this.height);
+    return true;
+  }
+
   // Device pixels, from the composer.
   setSize(width, height) {
     this.width = width;
     this.height = height;
+    this.weave?.size(width, height);
     this.sampledTarget?.setSize(width, height);
   }
 
   render(renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
+    const woven = this.renderToScreen ? null : this.weave;
+    if (woven) {
+      this.clear = false;
+      return woven.render(renderer, this.camera, FLASH_UNIFORMS.babelFlashLight.value.w, (target) =>
+        super.render(renderer, writeBuffer, target, deltaTime, maskActive),
+      );
+    }
     const target = this.renderToScreen ? null : this.sampledTarget;
     this.clear = !this.clearWhole(renderer, target ?? readBuffer, true);
     super.render(renderer, writeBuffer, target ?? readBuffer, deltaTime, maskActive);
@@ -1041,6 +1261,8 @@ class SceneRenderPass extends RenderPass {
   dispose() {
     this.sampledTarget?.dispose();
     this.sampledTarget = null;
+    this.weave?.dispose();
+    this.weave = null;
     this.copyQuad.material.dispose();
     this.copyQuad.dispose();
   }
@@ -1106,6 +1328,9 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
   const cleanEdges =
     sampleCount({ postprocessSamples: options.samples ?? qualityProfile?.postprocessSamples }) > 0;
   if (cleanEdges) gradingPass.material.defines.CLEAN_EDGES = 1;
+  // One that does not may weave its frames (WEAVE), and carries that code.
+  const canWeave = WEAVE.on === 1 && !cleanEdges && renderer.capabilities?.isWebGL2 === true;
+  if (canWeave) gradingPass.material.defines.WOVEN = 1;
   const vignetteGrainPass = new ShaderPass(VIGNETTE_GRAIN_SHADER);
   // (A pass copies its shader's uniforms: a shared one has to be handed over.)
   vignetteGrainPass.uniforms.uTextNear = TEXT_NEAR;
@@ -1153,7 +1378,6 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     CAPTURED = 2,
     BLENDING = 3;
   const finalUniforms = vignetteGrainPass.uniforms;
-  const toUv = (offset) => Math.min(1, Math.max(0, (1 - offset) / 2));
   let phase = IDLE,
     capturing = false,
     disposed = false,
@@ -1193,7 +1417,12 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
   const renderScene = renderPass.render.bind(renderPass);
   renderPass.render = (passRenderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
     const share = hiddenShare();
-    for (const target of [writeBuffer, readBuffer, renderPass.sampledTarget]) {
+    for (const target of [
+      writeBuffer,
+      readBuffer,
+      renderPass.sampledTarget,
+      ...(renderPass.weave?.targets ?? []),
+    ]) {
       if (!target) continue;
       const [first, count] = keepRows(target.height, share);
       target.scissor.set(0, first, target.width, count);
@@ -1217,11 +1446,6 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       } else if (prevTarget.width !== width || prevTarget.height !== height) {
         prevTarget.setSize(width, height);
       }
-      const elements = camera?.projectionMatrix?.elements;
-      finalUniforms.uPrevOrigin.value.set(
-        elements ? toUv(elements[8]) : 0.5,
-        elements ? toUv(elements[9]) : 0.5,
-      );
       finalUniforms.uCodeTexel.value.set(1 / width, 1 / height);
       // The kept frame keeps its lens: the outgoing star and kept rect.
       finalUniforms.uStarPrev.value.copy(finalUniforms.uStar.value);
@@ -1232,7 +1456,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     renderGrading(
       passRenderer,
       capturing ? prevTarget : writeBuffer,
-      readBuffer,
+      renderPass.weave?.targets[0] ?? readBuffer,
       deltaTime,
       maskActive,
     );
@@ -1372,14 +1596,22 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
   }
 
   function applySamples(profile) {
-    const samples = sampleCount(profile);
-    if (!renderPass.setSamples(samples)) return;
+    const samples = sampleCount(profile),
+      // Never on high, whose bloom reads the read buffer itself.
+      woven =
+        canWeave &&
+        samples === 0 &&
+        profile?.postprocessBloom !== true &&
+        profile?.tier !== "high" &&
+        profile?.postprocessGrading !== false,
+      changed = renderPass.setSamples(samples);
+    if (!renderPass.setWeave(woven, gradingPass.uniforms) && !changed) return;
     syncEdges();
     // With its own target the scene leaves only full-screen passes in the
     // ping-pong targets, which need no depth. Three allocates GPU storage on
     // first use; disposal forces a rebuild.
     for (const target of [composer.renderTarget1, composer.renderTarget2]) {
-      target.depthBuffer = samples === 0;
+      target.depthBuffer = samples === 0 && !woven;
       target.dispose();
     }
   }
@@ -1438,6 +1670,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
           composer.renderTarget2,
           prevTarget,
           renderPass.sampledTarget,
+          ...(renderPass.weave?.targets ?? []),
           bloomPass?.renderTargetBright,
           ...(bloomPass?.renderTargetsHorizontal ?? []),
           ...(bloomPass?.renderTargetsVertical ?? []),
@@ -1461,6 +1694,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       };
       const offscreen = group([
         renderPass.copyQuad.material,
+        ...(renderPass.weave?.materials ?? []),
         ...(bloomPass
           ? [
               bloomPass.materialHighPassFilter,
@@ -1517,7 +1751,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       syncProtection();
       applyProfile(currentProfile);
     },
-    // Takes the tour's { capture, cut, progress, zoom } once per frame, before
+    // Takes the tour's { capture, cut, progress } once per frame, before
     // the draw. The capture frame keeps grading's output; from the cut the
     // final pass mixes it out along a smoothstep, staggered by depth layer in
     // film. A capture that never drew, or any settled frame, leaves a hard cut;
@@ -1525,7 +1759,6 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     setTransition(transition = null) {
       const value = transition?.progress;
       const progress = Math.min(1, Math.max(0, Number.isFinite(value) ? value : 1));
-      const zoom = Math.min(0.02, Math.max(0, Number(transition?.zoom) || 0));
       const wasIdle = phase === IDLE;
       if (transition?.capture === true) {
         // The kept frame dissolves with the outgoing shot's focus.
@@ -1542,7 +1775,6 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
         phase = BLENDING;
       }
       finalUniforms.uProgress.value = phase === BLENDING ? progress : 1;
-      finalUniforms.uPrevScale.value = 1 / (1 + zoom * progress);
       syncProtection();
       if (wasIdle !== (phase === IDLE)) applyProfile(currentProfile);
     },

@@ -420,15 +420,18 @@ function projection(key, turned = 0) {
     vec = ([x, y, z, w]) => ({ x, y, z, w });
   const body = CLOUD_GLSL.match(/vec4 cloudPlate\(vec3 view\)\{\n([^]*?)#if/)[1]
     .replace(/vec2 cu=vec2\(([^;]+)\);/, "return [$1];")
-    .replace(/\bfloat /g, "let ");
+    .replace(/\b(float|vec3) /g, "let ");
   const run = new Function(
     ...["view", "uPlateTurn", "uPlateAz", "uPlateAlt", "uPlateTop"],
+    // (The clouds' billows and their nearer ones' lead at rest.)
+    ...["cloudRoll", "vec2", "uCloudDrift", "smoothstep"],
     ...["fract", "atan", "asin", "abs", "clamp"],
     body,
   );
   return (view) =>
     run(
       ...[vec(view), turned, vec(turn), vec(rise), vec(top)],
+      ...[() => ({ x: 0, y: 0 }), () => {}, 0, () => 0],
       (x) => x - Math.floor(x),
       // GLSL atan(0, 0) is undefined; JavaScript's defined zero must not hide that case.
       (y, x) => (x === 0 && y === 0 ? NaN : Math.atan2(y, x)),
@@ -523,8 +526,8 @@ test("the plate is read with seam-free gradients where its u wraps, and plainly 
   const read = CLOUD_GLSL.match(/#if __VERSION__>=300\n([\s\S]*?)#else\n([\s\S]*?)#endif/);
   assert.ok(read, "the plate read is split by GLSL version");
   assert.match(read[1], /w=vec2\(fract\(cu\.x\+\.5\),cu\.y\)/);
-  assert.match(read[1], /return textureGrad\(uCloudMap,cu,gX,gY\);/);
-  assert.equal(read[2].trim(), "return texture2D(uCloudMap,cu);");
+  assert.match(read[1], /vec4 c=textureGrad\(uCloudMap,cu,gX,gY\);/);
+  assert.equal(read[2].trim(), "vec4 c=texture2D(uCloudMap,cu);");
   // The smaller of the two u gradients is the true one: at the wrap the plain u jumps by
   // about 1 across a pixel while the half-turned u stays smooth, and elsewhere they agree.
   const pick = (plain, turned) => (Math.abs(turned) < Math.abs(plain) ? turned : plain);

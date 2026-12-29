@@ -1,5 +1,4 @@
-import { DIRECTED_SHOTS, shotPose } from "./directed-shots.js";
-import { PUSH_IN } from "./cinematic.js";
+import { DIRECTED_SHOTS } from "./directed-shots.js";
 
 // Visitors get each shot's own hold; ?tour=3, 5 and 20 are fixed cadences for review.
 export const TOUR_PER_SHOT = "shot";
@@ -37,17 +36,16 @@ export function readTourInterval(search = "") {
 // shots, and all geometry, materials and decoded images remain loaded.
 // Shots join by a depth-staggered dissolve: the post-process pipeline keeps the
 // outgoing shot's last frame and dissolves it into the live one over 1 second,
-// or 30% of a shorter hold, sky first, then mountains, ground and subject. The
-// kept frame keeps pushing in by `zoom`, matching the drift it replaces. The
+// or 30% of a shorter hold, sky first, then mountains, ground and subject. Both
+// stand still: the camera is on a tripod (directed-shots.js STAND). The
 // upcoming shot is fitted in idle time `prepareAfter` seconds after the
 // dissolve, or by mid-hold.
 export const TOUR_TRANSITION = Object.freeze({
   dissolve: 1,
   maxShare: 0.3,
   prepareAfter: 1,
-  minZoom: 0.004,
 });
-export const TOUR_IDLE = Object.freeze({ capture: false, cut: false, progress: 1, zoom: 0 });
+export const TOUR_IDLE = Object.freeze({ capture: false, cut: false, progress: 1 });
 
 export function createCameraTour({
   camera,
@@ -63,17 +61,6 @@ export function createCameraTour({
     cadence === TOUR_PER_SHOT
       ? (DIRECTED_SHOTS[camera.current]?.[camera.angle]?.hold ?? TOUR_HOLD_FALLBACK)
       : cadence;
-  // The outgoing shot's push at its cut, per hold: how fast the subject grows
-  // there (a dolly-in, a narrowing lens), so the kept frame carries it on; a
-  // pull-out or a dolly-zoom's steady subject keeps the minimum.
-  const closingPush = () => {
-    const shot = camera.shot ?? DIRECTED_SHOTS[camera.current]?.[camera.angle];
-    if (!shot?.move) return PUSH_IN;
-    const a = shotPose(shot, 0.98),
-      b = shotPose(shot, 1),
-      size = (pose) => 1 / (pose.scale * Math.tan((pose.fov * Math.PI) / 360));
-    return Math.max(0, (size(b) / size(a) - 1) / 0.02);
-  };
   const dissolve = () => Math.min(TOUR_TRANSITION.dissolve, TOUR_TRANSITION.maxShare * hold());
   const transition = { ...TOUR_IDLE };
   let elapsed = 0,
@@ -91,7 +78,6 @@ export function createCameraTour({
     cut = false,
     dissolving = false,
     dissolveSeconds = 0,
-    zoom = 0,
     prepared = false,
     // A shot whose hold has run out while the next shot cannot show yet (update's
     // cutReady) stays at its last pose.
@@ -153,7 +139,6 @@ export function createCameraTour({
       transition.capture = capturing;
       transition.cut = cut;
       transition.progress = dissolving ? elapsed / dissolveSeconds : 1;
-      transition.zoom = capturing || dissolving ? zoom : 0;
       return transition;
     },
     get running() {
@@ -223,7 +208,6 @@ export function createCameraTour({
           elapsed = seconds;
           capturing = true;
           dissolveSeconds = dissolve();
-          zoom = Math.max(TOUR_TRANSITION.minZoom, (closingPush() * dissolveSeconds) / seconds);
         } else if (!cut && prepareDue()) prepareUpcoming();
       }
       lastTime = elapsedSeconds;

@@ -11,6 +11,7 @@ import {
   shortPage,
   fitPoses,
   shotPose,
+  STAND,
   PUSH_IN,
   LETTERBOX,
   letterboxShare,
@@ -135,7 +136,6 @@ export function createCinematicCamera({
   let watch = null,
     coast = null,
     disposed = false,
-    started = null,
     applied = false,
     preparation;
   let status = { watch: "pending", coast: "pending" };
@@ -286,7 +286,6 @@ export function createCinematicCamera({
         return false;
       selected = kind;
       angle = nextAngle;
-      started = null;
       lock = null;
       return true;
     },
@@ -342,15 +341,7 @@ export function createCinematicCamera({
     setStatus(record) {
       if (!disposed) status[record.kind] = record.status;
     },
-    apply({
-      width,
-      height,
-      elapsedSeconds = 0,
-      reducedMotion = false,
-      fallbackFov = 45,
-      tourPhase = null,
-      prepare,
-    }) {
+    apply({ width, height, fallbackFov = 45, tourPhase = null, prepare }) {
       if (disposed) return false;
       const view = resolved(),
         at = view === selected ? angle : 0;
@@ -369,7 +360,6 @@ export function createCinematicCamera({
         prepare();
         return false;
       }
-      started ??= elapsedSeconds;
       const root = view === "coast" ? coast : watch;
       root.updateWorldMatrix(true, true);
       // Fitted for the page (phonePageArea()): a canvas taller than it shows more below.
@@ -396,26 +386,13 @@ export function createCinematicCamera({
         nearestScale = Math.min(...fitPoses(shot).map((pose) => pose.scale));
       currentShot = shot;
       target.copy(measured.target);
-      // A shot with a move travels its path (below). Others drift at a constant
-      // rate so the camera never settles before a cut; a 2.5% breath follows the
-      // 48-second arc without a tour. A tour shot's dolly-in reaches 4.5% at its
-      // cut; the fit keeps a 15% margin.
-      const phase = Math.min(1, Math.max(0, tourPhase ?? 0));
+      // The camera stands as on a tripod, at one pose of the shot's framing (directed-shots.js
+      // STAND): the clouds and the water move, never the view.
       let fov = shot.fov,
         nearest = fitted.distance,
         pitch = null;
       if (shot.move) {
-        // A move travels its path through a tour hold; without a tour it
-        // breathes out and back over the 48-second arc; reduced motion holds
-        // its middle pose.
-        const pose = shotPose(
-          shot,
-          reducedMotion
-            ? 0.5
-            : tourPhase !== null
-              ? phase
-              : 0.5 - 0.5 * Math.cos(((elapsedSeconds - started) * Math.PI * 2) / 48),
-        );
+        const pose = shotPose(shot, STAND);
         const yaw = ((shot.azimuth + pose.yaw) * Math.PI) / 180,
           reach = fitted.distance * pose.scale,
           side = pose.truck * reach,
@@ -440,38 +417,16 @@ export function createCinematicCamera({
         if (shot.move.tilt) pitch = pose.tilt;
         nearest = fitted.distance * nearestScale;
       } else {
-        const arc = reducedMotion
-          ? 0
-          : tourPhase !== null
-            ? (phase - 0.5) * shot.arc
-            : Math.sin(((elapsedSeconds - started) * Math.PI * 2) / 48) * shot.arc;
-        const push = reducedMotion
-          ? 0
-          : tourPhase !== null
-            ? PUSH_IN * phase
-            : 0.025 * (0.5 - 0.5 * Math.cos(((elapsedSeconds - started) * Math.PI * 2) / 48));
-        const distance = fitted.distance * (1 - push);
-        const yaw = ((shot.azimuth + arc) * Math.PI) / 180;
+        const yaw = (shot.azimuth * Math.PI) / 180;
         camera.position.set(
-          target.x + Math.cos(yaw) * distance,
+          target.x + Math.cos(yaw) * fitted.distance,
           fitted.cameraY,
-          target.z + Math.sin(yaw) * distance,
+          target.z + Math.sin(yaw) * fitted.distance,
         );
         camera.lookAt(target);
       }
-      // A move's tilt travels its path and ease (shotPose), inside the fit. A
-      // shot's own tilt pitches the camera after the fit, from tilt[0] at its
-      // cut to tilt[1] at the next; without a tour it breathes between them
-      // over the 48-second arc.
-      if (shot.tilt && pitch === null) {
-        const [from, to] = shot.tilt;
-        pitch = reducedMotion
-          ? (from + to) / 2
-          : tourPhase !== null
-            ? from + (to - from) * phase
-            : (from + to) / 2 +
-              ((to - from) / 2) * Math.sin(((elapsedSeconds - started) * Math.PI * 2) / 48);
-      }
+      // A shot's own tilt pitches the camera after the fit, a move's inside it.
+      if (shot.tilt && pitch === null) pitch = shot.tilt[0] + (shot.tilt[1] - shot.tilt[0]) * STAND;
       if (pitch) camera.rotateX((pitch * Math.PI) / 180);
       // The aim lands on the shot's anchor in the safe area (its centre unless
       // the shot places it). A kept fit becomes a crop anchored to the top of

@@ -57,6 +57,9 @@ export function createEstateSkyMaterial(config, textGuard = null) {
       uCloudMix: { value: 0 },
       // The plate's window and turn, and the shown sun's direction from the lens (clouds.js).
       uPlateTurn: { value: 0 },
+      // How far the nearer, higher clouds have passed ahead, and the clock they billow by.
+      uCloudDrift: { value: 0 },
+      uCloudTime: { value: 0 },
       uPlateAz: { value: new Vector4(0, 0.5, 1, 1) },
       uPlateAlt: { value: new Vector4(0, 0.5, 0, 1) },
       uPlateTop: { value: new Vector2(0, 1) },

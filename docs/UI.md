@@ -116,7 +116,7 @@ On the 404 the scene shell (0) holds the star field and the vignette with its gr
 
 The first paint on every path and the last on the static path ([Glossary](GLOSSARY.md)). It needs no script and requests no image.
 
-- **Night.** `body`'s vertical gradient, `--night-900` to `--night-800` at 34% to `#0d1119`, under `.scene-shell`'s own background: two faint cool hazes, one where the moon sits in the opening shot (78% across, 16% down), over a veil that darkens toward the foot.
+- **Night.** `body`'s vertical gradient, `--night-900` to `--night-800` at 34% to `#0d1119`, under `.scene-shell`'s own background: two faint cool hazes, one high on the right (78% across, 16% down), over a veil that darkens toward the foot.
 - **Star field.** `.scene-shell::before`: two tiling SVG data URIs of 40 stars each, on 640px and 1040px tiles that never line up. The stars are warm (`#efe8da`) with a few cool ones (`#d6dee8`), 0.4 to 1.1px in radius, and fade from 36% of the height to nothing at 84%. They and the hazes lie under the canvas, so only the title card shows them.
 - **Vignette.** `.scene-vignette`: two faint pale glows in the upper left and upper centre, an elliptical darkening toward the edges and a vertical darkening toward the foot. It is the title card's veil, not the film's: at the reveal `#home-scene` gains `is-ready`, and `.scene-canvas.is-ready + .scene-vignette` fades it out with the canvas's 480ms fade-in (at once under reduced motion), so nothing of the page greys the live picture's sun, blacks or bars; the film's own vignette is in its print (postprocess.js). No `:has()` is needed. When the scene drops `is-ready` (a lost WebGL context, a failure after the reveal or teardown), the canvas fades out and the veil returns. It stays on the static path and on the 404.
 - **Grain.** `.scene-vignette::before`: a 150px tile of fractal noise (`feTurbulence`, seed 7) split into faint white and black specks whose alphas balance near code value 23, on the night, so 8-bit screens show the gradients dithered rather than stepped. It lies above the canvas and below all text, leaves and returns with the vignette it belongs to, and is removed in forced colours and increased contrast.
@@ -149,7 +149,7 @@ The first paint on every path and the last on the static path ([Glossary](GLOSSA
 
 ### Loading line's star
 
-`#scene-star`, in the scene shell before the host: the scene's star as the opening shot will show it ([Style](STYLE.md#homepage-title-card-and-footer)).
+`#scene-star`, in the scene shell before the host: the scene's star, where the opening shot shows one (The watch does not, and it stays hidden) ([Style](STYLE.md#homepage-title-card-and-footer)).
 
 - **Box.** `.scene-star` is absolutely placed at the shell's top-left with no size, at `z-index: 0`: above the shell's background and its star field, and under the canvas (1). It takes no pointer events. scene-loader.js translates it to the star's centre.
 - **Parts.** Two spans, in order: `.scene-star__glow` and `.scene-star__disc`. Each is a 100px box centred on the star's centre (`top` and `left` −50px), at opacity 0 until the script writes it, and sized by its transform.

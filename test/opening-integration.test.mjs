@@ -459,14 +459,6 @@ test("the actual bootstrap keeps phase zero hidden and starts the complete first
   h.owner.step();
   assert.equal(h.owner.state.canvasShown, false);
   assert.ok(h.poses.every((pose) => pose.tourPhase === 0));
-  assert.ok(
-    h.poses.every((pose) => pose.elapsedSeconds === 0),
-    "hidden fitting cannot seed a non-tour breathing clock before reveal",
-  );
-  assert.ok(
-    h.poses.every((pose) => pose.elapsedSeconds === 0),
-    "legacy still-shot motion also starts at reveal",
-  );
   await h.prepare();
   h.owner.step();
   assert.equal(h.warms.length, 1);
@@ -479,8 +471,7 @@ test("the actual bootstrap keeps phase zero hidden and starts the complete first
   h.env.elapsedTime = 12.1;
   h.owner.step();
   assert.equal(h.poses.at(-1).tourPhase, 0, "cold preparation consumed none of the hold");
-  assert.ok(Math.abs(h.poses.at(-1).elapsedSeconds - 0.1) < 1e-10);
-  h.env.elapsedTime = 15.1;
+  h.env.elapsedTime = 18.1;
   h.owner.step();
   assert.ok(Math.abs(h.poses.at(-1).tourPhase - 0.5) < 1e-10);
   h.owner.dispose();

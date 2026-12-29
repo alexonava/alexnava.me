@@ -28,12 +28,12 @@ URL parameters, shots, pauses and the status objects used for review and capture
 
 | URL                  | Shot             | Dwell | In the tour |
 | -------------------- | ---------------- | ----- | ----------- |
-| `view=watch`         | The watch        | 6 s   | 1st         |
-| `view=coast&angle=1` | The broken coast | 7 s   | 2nd         |
-| `view=coast&angle=2` | The falls        | 7 s   | 3rd         |
-| `view=coast&angle=3` | Over the fault   | 7 s   | 4th         |
+| `view=watch`         | The watch        | 12 s  | 1st         |
+| `view=coast&angle=1` | The broken coast | 16 s  | 2nd         |
+| `view=coast&angle=2` | The falls        | 14 s  | 3rd         |
+| `view=coast&angle=3` | Over the fault   | 16 s  | 4th         |
 
-The tour is these four on every device (the owner's call of 2026-12-29: static shots of moving water and cloud). It goes round from whichever shot opened. The watch holds until the coast's stone and water stand, its clouds moving, and then cuts to The broken coast. The coast shots' own `measure` and `fit` place their camera and aim in the estate frame, and the fit's `shadow` centres the film shadow on the visible land. All four cameras, with their viewport variants, match the owner's preferred framing, and upright phones' own views theirs (`test/preferred-framing.test.mjs`).
+The tour is these four on every device (the owner's call of 2026-12-29: static shots of moving water and cloud). The camera stands as on a tripod: a shot's `move` is held at its middle (directed-shots.js `STAND`), the pose reduced motion shows, so a page that turns motion off sees the same frame. It goes round from whichever shot opened. The watch holds until the coast's stone and water stand, its clouds moving, and then cuts to The broken coast. The coast shots' own `measure` and `fit` place their camera and aim in the estate frame, and the fit's `shadow` centres the film shadow on the visible land. All four cameras, with their viewport variants, match the owner's preferred framing, and upright phones' own views theirs (`test/preferred-framing.test.mjs`).
 
 ### Viewport variants
 
@@ -53,14 +53,14 @@ The scene's size picks each shot's variant (directed-shots.js `resolveDirectedSh
 | Landscape from 1000 wide and over 500 tall, bars over 2% (narrower than about 2.29:1), such as 1440×900 (letterboxed)                                   | None: no shot defines `letterbox`         |
 | Anything else, such as 2560×1080 or a square over 1024                                                                                                  | None: the shot itself                     |
 
-Every moving shot's `landscape` variant drops its move (`move: null`), The watch's aside. The watch's `landscape`, `compact`, `squat` and `square` are one view set down directly (directed-shots.js `WATCH_SIDEWAYS`, a `DIRECT_VIEW` with its own `page`): the name and Contact on open dark sky, the far cloud, lit through, filling the right, and a slow push. There the great cloud, whose lit side the words' shade would crush to a flat brown patch, stays above the frame. Its `low` keeps the shot's own view and only opens looking lower (tilt −3° to 2.5°), so the name starts clear of that cloud's lit foot. The `compact` variant is unrelated to the `compact` composition profile in `sceneDebug.composition`. The safe area the shot is fitted in follows the hero's layout too ([Contracts](CONTRACTS.md#hero-breakpoints)).
+Every moving shot's `landscape` variant drops its move (`move: null`), The watch's aside. The watch's `landscape`, `compact`, `squat` and `square` are one view set down directly (directed-shots.js `WATCH_SIDEWAYS`, a `DIRECT_VIEW` with its own `page`): the name and Contact on open dark sky, the far cloud, lit through, filling the right. There the great cloud, whose lit side the words' shade would crush to a flat brown patch, stays above the frame. Its `low` keeps the shot's own view and only opens looking lower (tilt −3° to 2.5°), so the name starts clear of that cloud's lit foot. The `compact` variant is unrelated to the `compact` composition profile in `sceneDebug.composition`. The safe area the shot is fitted in follows the hero's layout too ([Contracts](CONTRACTS.md#hero-breakpoints)).
 
 Upright phones (`isUprightPhone()`: under 600px wide and at least 7:5 tall) take every shot's `phone` variant, laid over its `portrait` one (the owner's ask of 2026-12-27, each shot framed for the phone):
 
 | Shot             | On upright phones                                                                                                                                                                                                           |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The watch        | Set down directly (`DIRECT_VIEW`), from 13.5°, over one great cloud (anchor 0.5, 0.74), a dolly zoom from 33 to 29 degrees with a slight tilt                                                                               |
-| The broken coast | Aimed at the sunlit stack from −115.6°, rise 12, a 60° lens, the sun whole beside it, dollying in with a slight tilt                                                                                                        |
+| The watch        | Set down directly (`DIRECT_VIEW`), from 13.5°, over one great cloud (anchor 0.5, 0.74), through a 31-degree lens                                                                                                            |
+| The broken coast | Aimed at the sunlit stack from −115.6°, rise 12, a 60° lens, the sun whole beside it                                                                                                                                        |
 | The falls        | From before (azimuth 14.5°), low (rise 3.1), a 43° lens, brink, curtain and plunge whole, a little higher on a short page; its look's `face` draws the water and the wall for it ([Style](STYLE.md#materials-and-lighting)) |
 | Over the fault   | Down on a stack and the beach from −127.4°, rise 31, a 54° lens; its `sun` is the shot's own without the path on the sea                                                                                                    |
 
@@ -70,9 +70,9 @@ The page a phone's shot is framed for is the one the words are laid out in. On t
 
 `DIRECT_VIEW` ([directed-shots.js](../src/scene/directed-shots.js)) is for a view of the sky, which has no subject to fit: the camera stands `reach` from `aim` along `azimuth`, `rise` over the ground, and its lens opens or closes with the page's shape from 390×844, so every phone sees the same width of sky.
 
-The falls' portrait variant uses azimuth −55°, reach 44, rise 24 and a 62° lens cap. Tablets, tall monitors and squat windows resolve it; there are no separate overrides. Desktop uses azimuth −44°, reach 33, rise 10.25 and a 48° cap; short landscape phones hold still from −55°, reach 42 and rise 15. Its fit includes the delivered falling volume and pool/spray envelope and keeps one stable lens throughout the move. Over the fault keeps its own wide view down the bay, with aim [90, −8.75, 90], azimuth −125°, reach 45, rise 23.25 and a 58° lens.
+The falls' portrait variant uses azimuth −55°, reach 44, rise 24 and a 62° lens cap. Tablets, tall monitors and squat windows resolve it; there are no separate overrides. Desktop uses azimuth −44°, reach 33, rise 10.25 and a 48° cap; short landscape phones hold still from −55°, reach 42 and rise 15. Its fit includes the delivered falling volume and pool/spray envelope and keeps one stable lens. Over the fault keeps its own wide view down the bay, with aim [90, −8.75, 90], azimuth −125°, reach 45, rise 23.25 and a 58° lens.
 
-The broken coast pans 18° right through its move (`pan` [18, 18]) to take in the river and its falls; its `portrait` variant keeps its aim, the dolly alone, and the coast's own exposure.
+The broken coast is turned 18° right (`pan` [18, 18]) to take in the river and its falls; its `portrait` variant keeps its aim and the coast's own exposure.
 
 The watch's variants also key its stored outline, the lookout's, which frames it ([opening-outline.js](../src/scene/opening-outline.js), [Architecture](ARCHITECTURE.md#title-card-and-loading-line)). The phone's form needs none (`DIRECT_VIEW`).
 
@@ -80,9 +80,9 @@ The watch's variants also key its stored outline, the lookout's, which frames it
 
 Independent of the loading line, 15 s without progress fails the opening, and one 30 s visible-time budget covers entry/shared downloads, setup and preparation together. Hidden tabs and static-preference pauses spend no time; an eligible preference recovery keeps the time already spent. A timed-out download cannot initialize the scene later. Failure returns to the title card and cleans pending scene resources. A preselected visitor pause keeps that complete prepared first frame.
 
-- Before reveal, the independent preparation gate keeps the opening camera at phase zero and resets the tour for its complete visible dwell.
+- Before reveal, the independent preparation gate holds the clouds at their cut and resets the tour for its complete visible dwell.
 - A hidden tab or an off-screen canvas renders nothing. Reduced motion holds camera motion whenever the live scene runs with it: forced by `quality=high|balanced` or `sceneDebug`, or turned on after the scene loaded. The hidden opening then asks for each of its frames itself until it shows (index.js), since the scheduler draws a still scene only when it is asked to.
-- `BabelSite.scene.setVisitorPaused(true)` holds the tour on its current shot, ends a dissolve in progress on its incoming shot, stops drift and cloud motion, and then stops rendering. `setVisitorPaused(false)` continues the same shot without a time jump. `BabelSite.scene.isVisitorPaused()` reads the state.
+- `BabelSite.scene.setVisitorPaused(true)` holds the tour on its current shot, ends a dissolve in progress on its incoming shot, stops the clouds and the water, and then stops rendering. `setVisitorPaused(false)` continues the same shot without a time jump. `BabelSite.scene.isVisitorPaused()` reads the state.
 - A script may set `BabelSite.scene.visitorPausedPreference = true` before the scene loads; the pause applies at the reveal and keeps the first revealed frame.
 - While paused, a resize, context restore or content change (model, map, shader, font) draws one still frame. Scroll never does.
 

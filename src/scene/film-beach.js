@@ -42,7 +42,7 @@ export const BEACH = Object.freeze({
   soaked: Object.freeze([0.5, 0.465, 0.43]),
   film: 0.2,
   // How much darker it is yet where a sheet has only just gone, and the seconds that takes to fade.
-  fresh: Object.freeze([0.26, 2.6]),
+  fresh: Object.freeze([0.34, 3.2]),
   // The sand's own fine relief at its three tile sizes, feet; and twice the mean square of the
   // slopes a far pixel cannot hold.
   grain: Object.freeze([0.0045, 0.0022, 0.012]),

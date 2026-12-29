@@ -5,6 +5,7 @@ import { Scene } from "three";
 import {
   BEACH,
   beachGeometry,
+  beachRunGlsl,
   foamGlsl,
   fromBeach,
   readBeach,
@@ -65,13 +66,18 @@ test("the beach rides in the sea's own mesh, hidden until it lands, and gives it
   assert.equal(beach.name, "estate-beach");
   assert.ok(beach.parent === sea.mesh);
   assert.ok(beach.renderOrder > sea.mesh.renderOrder);
-  assert.ok(fragment.includes("if(waterOn<.5)discard;"));
+  assert.ok(
+    flat(beach.material.vertexShader).includes("if(waterOn<.5)gl_Position=vec4(2.,2.,2.,1.);"),
+  );
   // Both take the same swell, so the water on the sand meets the sea beside it.
   const swell = (code) => flat(code).match(/float seaSwell\(vec2 p\)\{.+?\+\.05\*bay;\}/)?.[0];
   assert.ok(swell(sea.material.vertexShader));
   assert.equal(swell(beach.material.vertexShader), swell(sea.material.vertexShader));
   assert.equal(swell(beach.material.fragmentShader), swell(sea.material.vertexShader));
   assert.deepEqual([beach.material.blendSrcAlpha, beach.material.blendDstAlpha], [200, 201]);
+  // And the same waves: what breaks on the sea is what runs up the sand.
+  for (const code of [sea.material.fragmentShader, beach.material.fragmentShader])
+    assert.equal(code.split(beachRunGlsl).length - 1, 1);
   // Toward The broken coast's low sun a wet strip shows little of its mirror.
   assert.ok(COAST_SHOTS.some(({ name }) => name in BEACH.gleam));
   assert.ok(
@@ -81,6 +87,19 @@ test("the beach rides in the sea's own mesh, hidden until it lands, and gives it
   );
   sea.dispose();
   assert.equal(beach.parent, null);
+});
+
+test("the waves on the beach climb quickly, slide back slowly and never repeat within a hold", () => {
+  const { every, up, reach, dries, mark } = BEACH.run;
+  assert.ok(up < 0.5 && up > 0.2);
+  // A visit sees two of them whole at the least.
+  for (const { hold } of COAST_SHOTS) assert.ok(hold > 2 * every);
+  // Dry sand is left above the highest, and what they wet outlasts its film.
+  assert.ok(
+    reach[0] > 0 && reach[1] * 1.3 < 2.4,
+    "the bar behind stands about 2.4 ft over the sea",
+  );
+  assert.ok(dries[0] > dries[1] && mark < every);
 });
 
 test("without its pictures the sea is calm, plain water", () => {

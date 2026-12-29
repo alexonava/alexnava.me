@@ -331,6 +331,120 @@ function createWebGL2Renderer({ isWebGL2 = true, maxSamples = 8, colorBufferFloa
   };
 }
 
+test("a view on its tripod draws half its picture a frame, and whole whatever would show the seam", () => {
+  const log = [],
+    stencil = { on: false, ref: null, locked: false },
+    camera = new PerspectiveCamera(40, 0.6, 1, 100);
+  let target = null,
+    drawnTo = -1;
+  const renderer = {
+    ...createWebGL2Renderer(),
+    autoClear: true,
+    state: {
+      buffers: {
+        stencil: {
+          setTest: (on) => (stencil.on = on),
+          setFunc: (func, ref) => (stencil.ref = ref),
+          setOp() {},
+          setLocked: (on) => (stencil.locked = on),
+        },
+      },
+    },
+    getClearColor: (color) => color.set(0),
+    getClearAlpha: () => 0,
+    setRenderTarget: (next) => (target = next),
+    clear: (color, depth, pattern) => log.push(["clear", color, depth, pattern]),
+    render(object) {
+      assert.equal(renderer.autoClear, false, "a clear would take the pattern");
+      const half = stencil.on ? (assert.ok(stencil.locked), stencil.ref) : "whole";
+      log.push([object.isMesh ? object.material.name : "scene", half]);
+      drawnTo = pipeline.passes.render.weave.targets.indexOf(target);
+    },
+  };
+  const phone = { tier: "balanced", postprocessGrading: true, postprocessSamples: 0 };
+  const pipeline = createPostprocessPipeline(renderer, { isScene: true }, camera, phone, {
+    matchMedia: createMatchMedia(),
+  });
+  const render = pipeline.passes.render,
+    { readBuffer, writeBuffer } = pipeline.composer,
+    { now } = performance;
+  let clock = 1000;
+  performance.now = () => clock;
+  const frame = (ms = 17) => {
+    clock += ms;
+    log.length = 0;
+    render.render(renderer, writeBuffer, readBuffer);
+    assert.deepEqual([stencil.on, stencil.locked, renderer.autoClear], [false, false, true]);
+    return log.find(([name]) => name === "scene")[1];
+  };
+  try {
+    const { uWeave, tWeave } = pipeline.passes.grading.uniforms,
+      names = () => log.map(([name]) => name);
+    assert.equal(frame(), "whole");
+    assert.deepEqual([names(), drawnTo], [["clear", "scene"], 0]);
+    assert.deepEqual(uWeave.value.toArray(), [0, 0, 0]);
+    // The halves in turn, each into the target it did not last use: both keep its last two drawings,
+    // and the grade is told where the other half's newest lies.
+    const seen = [];
+    for (let i = 0; i < 6; i++) {
+      const half = frame();
+      if (i < 2)
+        assert.ok(names().includes("BabelWeave") === (i === 0), "the pattern is laid once");
+      seen.push([half, drawnTo, ...uWeave.value.toArray()]);
+    }
+    assert.deepEqual(seen, [
+      [1, 1, 1, 1, 0],
+      [0, 1, 1, 0, 1],
+      [1, 0, 1, 1, 1],
+      [0, 0, 1, 0, 0],
+      [1, 1, 1, 1, 0],
+      [0, 1, 1, 0, 1],
+    ]);
+    assert.deepEqual(log[0], ["clear", false, true, false], "the other half's colour stays");
+    assert.deepEqual(log[1], ["BabelWeaveBlank", 0]);
+    assert.equal(tWeave.value, render.weave.targets[1].texture);
+    // A cut, or any move; a pause; a flash of lightning; a new size.
+    camera.position.x = 1;
+    camera.updateMatrixWorld();
+    assert.equal(frame(), "whole");
+    assert.deepEqual(names(), ["clear", "scene"]);
+    assert.equal(frame(), 1);
+    assert.equal(frame(400), "whole", "a frame drawn by itself is whole");
+    assert.equal(frame(), 0);
+    FLASH_UNIFORMS.babelFlashLight.value.w = 0.5;
+    assert.equal(frame(), "whole");
+    assert.equal(frame(), 1);
+    FLASH_UNIFORMS.babelFlashLight.value.w = 0;
+    assert.equal(frame(), "whole");
+    pipeline.composer.setSize(640, 480);
+    assert.equal(frame(), "whole");
+    frame();
+    assert.ok(
+      log.some(([name]) => name === "BabelWeave"),
+      "a new size lays it again",
+    );
+    // The grade reads the woven frame, never the read buffer.
+    const read = [];
+    pipeline.passes.grading.fsQuad.render = () =>
+      read.push(pipeline.passes.grading.uniforms.tDiffuse.value);
+    pipeline.passes.grading.render(renderer, writeBuffer, readBuffer);
+    assert.deepEqual(read, [render.weave.targets[0].texture]);
+  } finally {
+    performance.now = now;
+    FLASH_UNIFORMS.babelFlashLight.value.w = 0;
+  }
+  // Not on high, nor on WebGL1.
+  pipeline.setQualityProfile({ ...phone, tier: "high", postprocessSamples: 4 });
+  assert.equal(render.weave, null);
+  pipeline.dispose();
+  const old = createPostprocessPipeline(createRendererMock(), {}, {}, phone, {
+    matchMedia: createMatchMedia(),
+  });
+  assert.equal(old.passes.render.weave, null);
+  assert.equal(old.composer.renderTarget1.depthBuffer, true);
+  old.dispose();
+});
+
 test("only the scene pass multisamples on the high tier, and a change rebuilds its target", () => {
   const high = { postprocessGrading: true, postprocessSamples: 4 };
   const balanced = { postprocessGrading: true, postprocessSamples: 0 };
@@ -458,7 +572,7 @@ test("a multisampled scene resolves once and is copied into the read buffer", ()
 
   draws.length = 0;
   render.renderToScreen = false;
-  pipeline.setQualityProfile({ postprocessGrading: true, postprocessSamples: 0 });
+  pipeline.setQualityProfile({ tier: "high", postprocessGrading: true, postprocessSamples: 0 });
   render.render(renderer, writeBuffer, readBuffer);
   assert.deepEqual(
     draws,
@@ -556,7 +670,7 @@ test("the sky is marked and edges are taken apart only in film, while the scene 
   const shader = lean.passes.grading.material.fragmentShader;
   assert.ok(shader.includes("float share = splitEdge(texel, back)"));
   assert.doesNotMatch(
-    shader.replace(/#ifdef CLEAN_EDGES[^]*?(?:#else|#endif)/g, ""),
+    shader.replace(/#ifdef (?:CLEAN_EDGES|WOVEN)[^]*?(?:#else|#endif)/g, ""),
     /splitEdge|tCover|uEdges|textureSize|share|behind|\bback\b|develop|finish/,
     "all of it stands behind the define",
   );
@@ -969,7 +1083,7 @@ function createRecordedPipeline(profile, camera = {}, { bloom } = {}) {
     return draws.slice();
   };
   const capture = () => {
-    pipeline.setTransition({ capture: true, cut: false, progress: 1, zoom: 0.01 });
+    pipeline.setTransition({ capture: true, cut: false, progress: 1 });
     return frame();
   };
   return { capture, draws, frame, pipeline };
@@ -1019,23 +1133,21 @@ test("a tour capture keeps grading's output with no added draw, and the cut mixe
   assert.equal(kept.texture.type, UnsignedByteType);
   assert.equal(kept.depthBuffer, false);
   assert.deepEqual([kept.width, kept.height], [readBuffer.width, readBuffer.height]);
-  assert.deepEqual(final.uPrevOrigin.value.toArray(), [0.6, 0.45], "the off-axis centre, in UV");
   assert.equal(pipeline.composer.readBuffer, readBuffer, "the ping-pong is untouched");
   assert.equal(pipeline.composer.writeBuffer, writeBuffer);
 
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.5, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.5 });
   assert.deepEqual(frame(), normal, "the cut draws as an ordinary frame");
   assert.equal(final.tDiffuse.value, writeBuffer.texture);
   assert.equal(final.tPrev.value, kept.texture);
   assert.equal(final.uProgress.value, 0.5);
-  assert.equal(final.uPrevScale.value, 1 / 1.005, "the kept frame keeps pushing in");
-  pipeline.setTransition({ progress: 0.25, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.25 });
   assert.equal(final.uProgress.value, 0.25, "linear: the final pass eases it");
 
   pipeline.setQualityProfile(GRADING_ONLY);
   assert.equal(pipeline.passes.vignetteGrain.enabled, true, "a quality step keeps the blend");
   pipeline.composer.setPixelRatio(1.5);
-  pipeline.setTransition({ progress: 0.5, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.5 });
   assert.equal(final.uProgress.value, 0.5, "so does a pixel-ratio change");
   pipeline.setTransition({ capture: false, cut: false, progress: 1, zoom: 0 });
   assert.equal(final.uProgress.value, 1);
@@ -1167,12 +1279,12 @@ test("grading alone adds the final pass only for a crossfade; a capture that nev
   assert.equal(pass.enabled, false);
   assert.deepEqual(frame().at(-1), ["BabelGradingShader", null], "grading draws to the canvas");
 
-  pipeline.setTransition({ capture: true, cut: false, progress: 1, zoom: 0.01 });
+  pipeline.setTransition({ capture: true, cut: false, progress: 1 });
   assert.equal(pass.enabled, true, "grading draws off-screen for the capture");
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.1, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.1 });
   assert.equal(pass.uniforms.uProgress.value, 1, "nothing was kept, so the cut is hard");
   assert.equal(pass.enabled, false);
-  pipeline.setTransition({ progress: 0.2, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.2 });
   assert.equal(pass.uniforms.uProgress.value, 1);
 
   const captured = capture();
@@ -1185,8 +1297,7 @@ test("grading alone adds the final pass only for a crossfade; a capture that nev
     ],
   );
   const kept = captured[1][1];
-  assert.deepEqual(pass.uniforms.uPrevOrigin.value.toArray(), [0.5, 0.5], "no projection: centre");
-  pipeline.setTransition({ progress: 0.25, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.25 });
   assert.equal(pass.uniforms.uProgress.value, 0.25);
   const blending = capture();
   assert.notEqual(blending[1][1], kept, "a capture mid-blend is ignored");
@@ -1198,7 +1309,7 @@ test("a CSS resize or a lost context ends a crossfade; the same size keeps it", 
   const pass = pipeline.passes.vignetteGrain;
   const startBlend = () => {
     capture();
-    pipeline.setTransition({ capture: false, cut: true, progress: 0.25, zoom: 0.01 });
+    pipeline.setTransition({ capture: false, cut: true, progress: 0.25 });
     assert.equal(pass.uniforms.uProgress.value, 0.25);
   };
 
@@ -1208,7 +1319,7 @@ test("a CSS resize or a lost context ends a crossfade; the same size keeps it", 
   pipeline.resize(800, 520);
   assert.equal(pass.uniforms.uProgress.value, 1, "the kept frame no longer matches the canvas");
   assert.equal(pass.enabled, false);
-  pipeline.setTransition({ progress: 0.5, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.5 });
   assert.equal(pass.uniforms.uProgress.value, 1, "an ended blend is not resumed");
 
   startBlend();
@@ -1257,7 +1368,7 @@ test("the phone text band follows each pixel's dissolve instead of switching at 
   pipeline.setTextProtection(true, 0.3);
   assert.equal(v.uTextProtection.value, 1);
   capture();
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.25, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.25 });
   pipeline.setTextProtection(false, 0.3);
   // The final pass mixes the kept frame's band into the live one by each pixel's weight.
   assert.equal(v.uTextProtectionFrom.value, 1);
@@ -1507,7 +1618,7 @@ test("film always draws the final pass, staggered and opaque; outside film it is
   pipeline.setQualityProfile({ ...GRADING_ONLY });
   assert.equal(pass.enabled, true);
   capture();
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.5, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.5 });
   pipeline.setTransition({ progress: 1 });
   assert.equal(pass.enabled, true, "and after a dissolve");
   pipeline.setFilmTreatment(false);
@@ -1742,7 +1853,7 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   assert.doesNotMatch(shader, /, own \* |closing/, "no subject held whole against the sky");
   assert.match(
     shader,
-    /float nearPrev = layerCode\(tPrev, prevUv\), nearNow = layerCode\(tDiffuse, vUv\);\s*float codePrev = min\(softCode\(tPrev, prevUv, nearPrev, subPrev\), nearPrev\), codeNow = softCode\(tDiffuse, vUv, nearNow, subNow\);\s*start = 3\.0 \* uStagger\.x \* clamp\(max\(codePrev, codeNow\), 0\.0, 1\.0\);\s*span = uStagger\.y;/,
+    /float nearPrev = layerCode\(tPrev, vUv\), nearNow = layerCode\(tDiffuse, vUv\);\s*float codePrev = min\(softCode\(tPrev, vUv, nearPrev, subPrev\), nearPrev\), codeNow = softCode\(tDiffuse, vUv, nearNow, subNow\);\s*start = 3\.0 \* uStagger\.x \* clamp\(max\(codePrev, codeNow\), 0\.0, 1\.0\);\s*span = uStagger\.y;/,
   );
   // The incoming subject washes in on one long weight, its gaps with it (`wash`): never a
   // stencil of the outgoing frame.
@@ -1772,7 +1883,7 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   assert.match(sky, /return weight > 1e-4 \? sum \/ weight : own;/);
   assert.match(
     shader,
-    /turnPrev = smoothstep\([0-9.]+, [0-9.]+, uProgress\);\s*if \(foot > 0\.0\) \{\s*prevTexel\.rgb = mix\(prevTexel\.rgb, starSky\(prevUv, uStarPrev\.xy, uStarPrev\.z, aspect, prevTexel\.rgb\), foot \* turnPrev\);/,
+    /turnPrev = smoothstep\([0-9.]+, [0-9.]+, uProgress\);\s*if \(foot > 0\.0\) \{\s*prevTexel\.rgb = mix\(prevTexel\.rgb, starSky\(vUv, uStarPrev\.xy, uStarPrev\.z, aspect, prevTexel\.rgb\), foot \* turnPrev\);/,
   );
   assert.match(shader, /w = mix\(w, min\(w, turnPrev\), foot\);/);
   // The incoming star turns as one when the outgoing frame's nearest layer over its disc turns.
@@ -1792,15 +1903,15 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   );
   assert.match(
     shader,
-    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, uStar\.z \* uPrevScale, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
+    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uStar\.xy, uStar\.z, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
   );
-  assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tPrev, prevUv\)\.a\)\)/);
+  assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tPrev, vUv\)\.a\)\)/);
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tDiffuse, vUv\)\.a\)\)/);
   // In film the kept frame dissolves through the outgoing shot's lens: its focus,
   // and its fringes and kept rect (LENS_FX).
   assert.match(
     shader,
-    /w = smoothstep\(start, start \+ span, uProgress\);\s*vec4 prevTexel = uLayered > 0\.5 \? lensView\(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uKeepPrev, guard\) : lensSample\(tPrev, prevUv\);[\s\S]*?texel = mix\(prevTexel, texel, w\);\s*protection = mix\(uTextProtectionFrom, uTextProtection, w\);/,
+    /w = smoothstep\(start, start \+ span, uProgress\);\s*vec4 prevTexel = uLayered > 0\.5 \? lensView\(tPrev, vUv, vUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uKeepPrev, guard\) : lensSample\(tPrev, vUv\);[\s\S]*?texel = mix\(prevTexel, texel, w\);\s*protection = mix\(uTextProtectionFrom, uTextProtection, w\);/,
   );
   assert.match(
     shader,
@@ -1855,7 +1966,7 @@ test("the lens's fringes and flare live in the final pass, in film, off the text
   assert.deepEqual(final.uStarPrev.value.toArray(), [0.8, 0.7, 0.04, 1]);
   assert.deepEqual(final.uKeepPrev.value.toArray(), keep);
   pipeline.setLensSources();
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.4, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.4 });
   frame();
   assert.deepEqual(final.uStar.value.toArray(), [0, 0, 0, 0]);
   assert.deepEqual(final.uKeep.value.toArray(), [2, 2, -1, -1]);
@@ -2008,44 +2119,8 @@ test("the sun through the lens: the aureole past the sun's own, no ghosts, no ra
   // Each frame's flare goes with its own star's turn in the dissolve.
   assert.match(
     shader,
-    /if \(uProgress < 1\.0\) flare = lensFlare\(prevUv, uStarPrev\) \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
+    /if \(uProgress < 1\.0\) flare = lensFlare\(vUv, uStarPrev\) \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
   );
-  pipeline.dispose();
-});
-
-test("the kept frame's lens stays on its own star and flame as the frame pushes in", () => {
-  // An off-axis outgoing shot: the kept frame pushes in about its principal point.
-  const elements = new Array(16).fill(0);
-  elements[8] = -0.2;
-  elements[9] = 0.1;
-  const { capture, pipeline } = createRecordedPipeline(GRADING_ONLY, {
-    projectionMatrix: { elements },
-  });
-  const final = pipeline.passes.vignetteGrain.uniforms;
-  pipeline.setFilmTreatment(true);
-  pipeline.resize(1600, 900);
-  const star = [0.83, 0.79, 0.04, 1];
-  pipeline.setLensSources({ star, keep: [0, 0, 0.6875, 0.4889] });
-  capture();
-  pipeline.setLensSources({});
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.8, zoom: 0.02 });
-  const shader = pipeline.passes.vignetteGrain.material.fragmentShader;
-  // The pixel at vUv shows the kept frame's own pixel prevUv; its heat, fringes and
-  // kept rect are all evaluated there, with the outgoing sources.
-  assert.match(shader, /vec2 prevUv = uPrevOrigin \+ \(vUv - uPrevOrigin\) \* uPrevScale;/);
-  assert.ok(shader.indexOf("vec2 prevUv =") < shader.indexOf("lensView(tPrev, prevUv, prevUv,"));
-  assert.doesNotMatch(shader, /lensView\(tPrev, prevUv, vUv,/);
-  // So where the kept star shows on screen (pushed out from the origin by
-  // 1 / uPrevScale), its lens is centred on it exactly.
-  const origin = final.uPrevOrigin.value.toArray(),
-    scale = final.uPrevScale.value,
-    shown = [0, 1].map((i) => origin[i] + (star[i] - origin[i]) / scale),
-    prevUv = shown.map((v, i) => origin[i] + (v - origin[i]) * scale);
-  assert.ok(scale < 1, "the kept frame is pushing in");
-  assert.ok(Math.hypot(prevUv[0] - star[0], prevUv[1] - star[1]) < 1e-12);
-  // Read in the screen's UV instead, the lens would sit several pixels off it.
-  const off = Math.hypot((shown[0] - star[0]) * 1600, (shown[1] - star[1]) * 900);
-  assert.ok(off > 5, `${off.toFixed(1)} px`);
   pipeline.dispose();
 });
 
@@ -2155,7 +2230,7 @@ test("the shot's lens blurs only in film, the bars cut the frame and the grain s
   assert.equal(final.uBlurNearPrev.value, 0.5, "and its near softening");
   assert.deepEqual(final.uGroundPrev.value, kept, "and its focus");
   pipeline.setLens({ blur: 10 });
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.4, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.4 });
   assert.equal(final.uBlur.value, 10);
   assert.equal(final.uBlurPrev.value, 5, "the dissolve keeps the outgoing focus");
 
@@ -2328,12 +2403,12 @@ test("no pass draws behind the bars: the rows they hide, past the lens's reach, 
 
   // The kept frame is whole (the incoming star is looked up in it, bar or not); the dissolve
   // then reads a softened mask's radius past the picture, and the settled shot no more.
-  pipeline.setTransition({ capture: true, cut: false, progress: 1, zoom: 0.01 });
+  pipeline.setTransition({ capture: true, cut: false, progress: 1 });
   const kept = frame();
   assert.deepEqual([kept[0][2], kept[0][0]], ["whole", "clear"]);
   assert.equal(kept.find(([name]) => name === "BabelGradingShader")[2], "whole");
   assert.deepEqual(kept.at(-1)[2], [146, 608], "the canvas shows only the picture of it");
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.4, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.4 });
   assert.equal(firstRow(), Math.floor((first / 900 - DISSOLVE_SOFT.radius) * 900 + 0.9));
   pipeline.setTransition({ capture: false, cut: false, progress: 1, zoom: 0 });
   assert.equal(firstRow(), first);
