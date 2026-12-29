@@ -127,6 +127,7 @@ export function createRockScatter({
     started = false,
     disposed = false,
     rocks = null,
+    warmed = false,
     preparing = false,
     openingDone = false,
     opening = null,
@@ -219,6 +220,7 @@ export function createRockScatter({
           loadAsset: openingAsset,
         });
         rocks.setFilmActive(film);
+        if (warmed) rocks.warm();
       })
       .catch(() => {
         if (!disposed) status({ status: "fallback", tier });
@@ -267,6 +269,11 @@ export function createRockScatter({
       if (disposed || !["ready", "fallback"].includes(status)) return;
       settled = true;
       start();
+    },
+    // Once the lights they stand in are lit (rock-build.js warm()).
+    warm() {
+      warmed = true;
+      rocks?.warm();
     },
     setRevealed() {
       if (disposed) return;

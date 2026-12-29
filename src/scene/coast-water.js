@@ -142,9 +142,12 @@ export function createPlanePress(renderer, compile = null) {
     .catch(() => false);
   return {
     linked,
-    lay(name, images) {
+    // The grey picture `name`'s plane is drawn from, whose owner disposes it.
+    tile: (name, images) =>
+      picture(images[PLANES[name].from ?? name], { format: RedFormat, mips: false }),
+    lay(name, tile) {
       const plane = PLANES[name],
-        image = images[plane.from ?? name],
+        image = tile.image,
         height = image.height / plane.planes,
         into = renderer.getRenderTarget(),
         { autoClear } = renderer,
@@ -159,8 +162,7 @@ export function createPlanePress(renderer, compile = null) {
           magFilter: LinearFilter,
           colorSpace: NoColorSpace,
           anisotropy: plane.anisotropy ?? 8,
-        }),
-        tile = picture(image, { format: RedFormat, mips: false });
+        });
       [target.texture.wrapS, target.texture.wrapT] =
         plane.wrap ?? Array(2).fill(plane.clamp ? ClampToEdgeWrapping : RepeatWrapping);
       material.uniforms.tile.value = tile;
@@ -186,7 +188,6 @@ export function createPlanePress(renderer, compile = null) {
         renderer.autoClear = autoClear;
         renderer.shadowMap.autoUpdate = shadows;
         renderer.info.autoReset = counts;
-        tile.dispose();
       }
       return target;
     },
@@ -201,8 +202,10 @@ export function createPlanePress(renderer, compile = null) {
 }
 
 // Draws the grey planes into maps of their own, one in each idle moment, once their program
-// has linked; none once `signal` stops them. Those already drawn go with the signal itself: a lost
-// context is still lost then, and by the next idle moment another may stand in its place.
+// has linked, each picture sent to the card once for all the planes in it (and ahead, in strips,
+// where it came in them: pictures.js sendPicture()); none once `signal` stops them. Those already
+// drawn go with the signal itself: a lost context is still lost then, and by the next idle moment
+// another may stand in its place.
 export async function layPlanes(renderer, images, press = createPlanePress(renderer), signal) {
   const made = {},
     free = () => {
@@ -212,18 +215,26 @@ export async function layPlanes(renderer, images, press = createPlanePress(rende
       }
     };
   signal?.addEventListener("abort", free);
+  let tile = null;
   try {
     await press.linked;
     for (const name of Object.keys(PLANES)) {
+      if (!tile || tile.image !== images[PLANES[name].from ?? name]) {
+        tile?.dispose();
+        tile = press.tile(name, images);
+        if (globalThis.BabelSite?.scene?.sendPicture)
+          await stage(renderer, [tile], () => !signal?.aborted);
+      }
       await idle();
       if (signal?.aborted) throw new Error("Coast water stopped");
-      made[name] = press.lay(name, images);
+      made[name] = press.lay(name, tile);
     }
   } catch (error) {
     free();
     throw error;
   } finally {
     signal?.removeEventListener("abort", free);
+    tile?.dispose();
     press.dispose();
   }
   return made;

@@ -1197,15 +1197,18 @@ test("rock GLBs start beside coastal linking but their layout waits for the coas
     }
     await r.step(2);
     const root = r.root.getObjectByName("film-rocks");
-    assert.equal(root.children.length, 0, "loaded assets cannot place rocks against future ground");
+    const placed = () =>
+      root.children.some(({ instanceMatrix: { array } }) => array[12] !== 0 || array[14] !== 0);
+    assert.equal(placed(), false, "loaded assets cannot place rocks against future ground");
     assert.equal(rocks.take({ cut: true, running: true }), false);
     await r.link();
-    assert.equal(root.children.length, 0, "linked coast still waits for a cut");
+    assert.equal(placed(), false, "linked coast still waits for a cut");
     r.tour.transition.cut = true;
     await r.step(2);
     assert.equal(await height.ready, true);
     assert.ok(r.ground.geometry === r.terrain);
     assert.equal(root.children.length, 2);
+    assert.equal(placed(), true);
     assert.equal(root.visible, false, "rock programs and placement retain their own cut gate");
     rocks.take({ cut: false, running: true, nowMs: 0 });
     rocks.take({ cut: false, running: true, nowMs: 1000 });
@@ -1257,7 +1260,7 @@ test("loaded rocks waiting for a coastal cut release on terrain failure or scatt
         "the pending build owns its loaded assets",
       );
       const root = r.root.getObjectByName("film-rocks");
-      assert.equal(root.children.length, 0);
+      assert.ok(root.children.every(({ count }) => count === 0));
       if (owner === "terrain") {
         r.film.dispose();
         assert.equal(await height.ready, false);

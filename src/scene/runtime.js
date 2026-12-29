@@ -316,6 +316,28 @@ export function createSceneFrameScheduler({
   };
 }
 
+// Whether one-time work went into the frame before this one: a program, a picture or a mesh new to the card
+// or let go since. Asked once a frame. Its length tells nothing of the card's pace, so the governor, the
+// shot levels and the phone's ladder leave it out, at most `most` of them a visit (fresh() at a cut), so
+// that a scene that never comes to rest is still measured.
+export function createWorkWatch(info, most = 30) {
+  let last = null,
+    left = most;
+  return {
+    fresh() {
+      left = most;
+    },
+    frame() {
+      const count = `${info?.programs?.length} ${info?.memory?.textures} ${info?.memory?.geometries}`,
+        worked = last !== null && count !== last;
+      last = count;
+      if (!worked || left <= 0) return false;
+      left -= 1;
+      return true;
+    },
+  };
+}
+
 // Marks the end of what the card has been given so far. The answer, asked as often as wanted and
 // never waited for, says whether the card has come that far; after `limit` ms it is always yes.
 export function cardMark(gl, limit) {

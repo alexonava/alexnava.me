@@ -213,6 +213,7 @@ export function createRocks(
     tier,
     anisotropy = 4,
     compile = () => false,
+    ahead = null,
     contacts = null,
     textGuard = null,
     loadAsset = lib.loadArchitectureAsset,
@@ -234,6 +235,7 @@ export function createRocks(
     stood = false,
     busyAt = -Infinity,
     committed = false,
+    warmed = false,
     placed = NONE;
   const abort = new AbortController();
   // Start observing a promised sampler and its cut immediately, while GLBs
@@ -245,17 +247,31 @@ export function createRocks(
     return height;
   });
   terrainReady.catch(() => {});
-  const step = lib.createDeferredQualityStep({
-    prepare() {
-      // Linking needs the meshes visible for this one synchronous traversal.
-      root.visible = true;
-      try {
-        return compile(root);
-      } finally {
-        sync();
-      }
-    },
-  });
+  // Linking needs the meshes visible for this one synchronous traversal.
+  function link() {
+    root.visible = true;
+    try {
+      return Promise.resolve(compile(root)).then(drawAhead);
+    } finally {
+      sync();
+    }
+  }
+  // Again once they are placed, for warm() may never have come: nothing where it has.
+  const step = lib.createDeferredQualityStep({ prepare: link });
+  // Then each stone is drawn once out of sight (draw-ahead.js), one instance of it: a card may only then
+  // finish its own code for the program, the longest of a tour's cuts on an iPhone (The falls', which
+  // shows the first of them).
+  async function drawAhead() {
+    if (disposed || committed || !ahead) return;
+    for (const mesh of meshes) mesh.count = 1;
+    try {
+      await ahead(meshes, () => !disposed);
+    } catch {
+      // The cut draws them first instead.
+    } finally {
+      if (!committed) for (const mesh of meshes) mesh.count = 0;
+    }
+  }
   function sync() {
     root.visible = film && committed;
   }
@@ -265,8 +281,9 @@ export function createRocks(
       set.forEach((resource) => (kind === "bitmaps" ? resource.close() : resource.dispose?.())),
     );
   }
+  // The stones without their places, which wait for the ground: their programs need neither.
   function build(assets) {
-    const layout = createRockLayout(lib, { groundHeight: groundHeight?.film ?? groundHeight }),
+    const layout = rockFootprints(lib),
       color = new Color();
     Object.keys(lib.ROCK_TYPES).forEach((type, index) => {
       const rocks = layout.filter((rock) => rock.type === type),
@@ -282,16 +299,22 @@ export function createRocks(
         rocks.length,
       );
       mesh.name = `film-rocks-${type}`;
-      rocks.forEach((rock, i) => {
-        mesh.setMatrixAt(i, rock.matrix);
-        mesh.setColorAt(i, color.setScalar(rock.tone));
-      });
+      rocks.forEach((rock, i) => mesh.setColorAt(i, color.setScalar(rock.tone)));
       mesh.count = 0;
       // Every tier that loads the rocks (high and balanced) draws the moon's
       // shadow map: they cast into it and take the tree's, as the lantern does.
       mesh.castShadow = mesh.receiveShadow = true;
       meshes.push(mesh);
       root.add(mesh);
+    });
+  }
+  function place() {
+    const layout = createRockLayout(lib, { groundHeight: groundHeight?.film ?? groundHeight });
+    Object.keys(lib.ROCK_TYPES).forEach((type, index) => {
+      layout
+        .filter((rock) => rock.type === type)
+        .forEach((rock, i) => meshes[index].setMatrixAt(i, rock.matrix));
+      meshes[index].instanceMatrix.needsUpdate = true;
     });
     if (contacts) writeRockContacts(contacts, layout);
     placed = layout;
@@ -316,9 +339,11 @@ export function createRocks(
         throw new Error("Rock asset unavailable");
       // Downloads overlap coastal linking. Own completed assets while waiting,
       // so disposal can release them even if no coastal cut ever arrives.
+      build(assets);
+      if (warmed) void link().catch(() => {});
       groundHeight = await terrainReady;
       if (disposed) return;
-      build(assets);
+      place();
     } catch {
       release();
       if (!disposed) onStatus({ status: "fallback", tier });
@@ -339,11 +364,18 @@ export function createRocks(
       film = Boolean(active);
       sync();
     },
+    // The lights the stones will stand in are all there (index.js): their programs link and are drawn
+    // once, now or as soon as they have loaded, however long their ground takes.
+    warm() {
+      if (warmed || disposed) return;
+      warmed = true;
+      if (meshes.length && placed === NONE) void link().catch(() => {});
+    },
     // Called each frame: queues the link once built, clear of a cut while a tour runs, and commits on the first
     // cut after it settles (at once when no tour runs and the link is done).
     take({ cut = false, running = false, nowMs = 0 } = {}) {
       if (cut) busyAt = nowMs;
-      if (disposed || committed || !meshes.length) return false;
+      if (disposed || committed || placed === NONE) return false;
       if (!stood) {
         stood = true;
         busyAt = nowMs;

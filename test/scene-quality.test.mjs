@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { Group } from "three";
 import { createArchitectureAssetController } from "../src/scene/architecture-assets.js";
 import { createEarthDetail } from "../src/scene/filmic-earth.js";
+import { createWorkWatch } from "../src/scene/runtime.js";
 import { createShotLevels } from "../src/scene/shot-levels.js";
 import { createSceneSubsystemRegistry } from "../src/scene/subsystem.js";
 
@@ -779,6 +780,98 @@ test("each shot keeps its own resolution: a heavy shot's step lowers that shot a
     search: "?quality=balanced",
   });
   assert.equal(createShotLevels(pinned).enter("tree:1", { profile: pinned.getProfile() }), null);
+});
+
+// The holds an iPhone 16 Pro showed in its first round (?stats, 2026-12-28), ms by the frame of their view.
+const PHONE_HOLDS = [
+  [9, { 0: 50, 1: 25, 5: 26, 11: 23 }],
+  [7, {}],
+  [6, {}],
+  [7, { 0: 168, 18: 52 }],
+  [6, { 0: 52 }],
+  [6, { 0: 54 }],
+  [7, {}],
+];
+test("a phone's holds at its cuts are no slow card, a run of long frames is, whatever work is told of them", async () => {
+  const scene = await loadQuality(createContext()),
+    phone = () =>
+      scene.createSceneQualityState({
+        navigatorInfo: { hardwareConcurrency: 6 },
+        caps: { maxTextureSize: 8192, maxAnisotropy: 16 },
+        viewport: { width: 402, height: 874 },
+        touchPrimary: true,
+        saveData: false,
+      });
+  for (const told of [true, false]) {
+    const state = phone(),
+      shots = createShotLevels(state);
+    let now = 0,
+      profile = state.getProfile();
+    const frame = (frameMs, worked) => {
+      now += frameMs;
+      shots.sample(frameMs, worked);
+      return state.sampleRevealed({ frameMs, nowMs: now, timestamp: now, profile, worked });
+    };
+    PHONE_HOLDS.forEach(([seconds, holds], view) => {
+      profile = shots.enter(view, { nowMs: now, profile }) ?? profile;
+      for (let i = 0; i < seconds * 60; i++)
+        assert.equal(frame(holds[i] ?? 1000 / 60, told && i in holds), null, `view ${view}, ${i}`);
+      assert.equal(state.resolveDprCap(profile), 1.25);
+    });
+    // The same phone in a view it cannot draw in time: down within some three seconds, as before.
+    shots.enter("heavy", { nowMs: now, profile });
+    let count = 0,
+      step = null;
+    while (!step && count < 200) {
+      count++;
+      step = frame(25, false);
+    }
+    assert.ok(count * 25 < 3200, `${count}`);
+    assert.equal(state.resolveDprCap(step), 1);
+  }
+  // Nor can a scene that always has work in hand hide a slow card: at most so many a visit.
+  const info = { programs: [], memory: { textures: 0, geometries: 0 } },
+    watch = createWorkWatch(info, 5);
+  const count = () => {
+    let left = 0;
+    for (let i = 0; i < 20; i++) {
+      info.memory.textures++;
+      if (watch.frame()) left++;
+    }
+    return left;
+  };
+  assert.equal(watch.frame(), false, "nothing to compare with");
+  assert.equal(watch.frame(), false);
+  assert.deepEqual([count(), count()], [5, 0]);
+  watch.fresh();
+  assert.equal(count(), 5);
+});
+
+test("a light view climbs all the way where the card says it has the room, and not at all where it has none", async () => {
+  const scene = await loadQuality(createContext());
+  for (const [room, expected] of [
+    [true, { tier: "balanced", resolutionLevel: 0 }],
+    [null, { tier: "low", resolutionLevel: 1 }],
+    [false, { tier: "low", resolutionLevel: 2 }],
+  ]) {
+    const state = scene.createSceneQualityState({
+        navigatorInfo: { hardwareConcurrency: 6 },
+        caps: { maxTextureSize: 8192, maxAnisotropy: 16 },
+        viewport: { width: 402, height: 874 },
+        touchPrimary: true,
+        saveData: false,
+      }),
+      shots = createShotLevels(state);
+    let profile = state.takeLevel(
+      { tier: "low", resolutionLevel: 2 },
+      { nowMs: 0, profile: state.getProfile() },
+    );
+    assert.equal(state.resolveDprCap(profile), 0.85);
+    shots.enter("light", { profile });
+    for (let i = 0; i < 300; i++) shots.sample(1000 / 60);
+    shots.enter("other", { profile, room });
+    assert.deepEqual({ ...shots.levelOf("light") }, expected);
+  }
 });
 
 test("a desktop's step from high holds for every shot; below it each shot keeps its own", async () => {

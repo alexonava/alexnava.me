@@ -122,11 +122,11 @@ for (const tier of ["high", "balanced"])
           [tier, "weathered-stone"],
         ],
       );
-      assert.equal(
-        r.root().children.length,
-        0,
-        "downloads finish before queued terrain, without layout",
-      );
+      const placed = () =>
+        r
+          .root()
+          .children.some(({ instanceMatrix: { array } }) => array[12] !== 0 || array[14] !== 0);
+      assert.equal(placed(), false, "downloads finish before queued terrain, without layout");
       assert.ok(
         r.owned.every((record) => record.freed === 0),
         "loaded sources stay leased while terrain is pending",
@@ -135,7 +135,7 @@ for (const tier of ["high", "balanced"])
       assert.deepEqual(r.owner.footprints, []);
       terrain.resolve(height);
       await flush();
-      assert.equal(r.root().children.length, 0, "sampler publication alone is not the coastal cut");
+      assert.equal(placed(), false, "sampler publication alone is not the coastal cut");
       cut.resolve(true);
       await flush();
       const layout = createRockLayout(ROCK_LIB, { groundHeight: stable });

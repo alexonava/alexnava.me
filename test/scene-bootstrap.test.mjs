@@ -166,7 +166,7 @@ test("models and maps keep the startup tier, and quality samples only revealed f
   // at the reveal), stands in for a step queued on the outgoing shot.
   assert.match(
     index,
-    /if \(canvasShown && shotKey !== enteredShot && \(transition\.cut \|\| enteredShot === null\)\) \{ enteredShot = shotKey; shotProfile = shotLevels\.enter\(shotKey, \{ nowMs, profile: state\.profile \}\); \} const adaptiveProfile = shotProfile \?\? queuedProfile;[^]*?if \(adaptiveProfile\) applyActiveQualityProfile\(adaptiveProfile, "adaptive", transition\.cut\);[^]*?else if \(ratioDue\) \{/,
+    /if \(canvasShown && shotKey !== enteredShot && \(transition\.cut \|\| enteredShot === null\)\) \{ enteredShot = shotKey; shotProfile = shotLevels\.enter\(shotKey, \{ nowMs, profile: state\.profile, room: sharpness\.room\(\) \}\); \} const adaptiveProfile = shotProfile \?\? queuedProfile;[^]*?if \(adaptiveProfile\) applyActiveQualityProfile\(adaptiveProfile, "adaptive", transition\.cut\);[^]*?else if \(ratioDue\) \{/,
   );
   assert.match(index, /if \(transition\.capture\) qualityState\.skipSamples\?\.\(3\);/);
 });
@@ -686,8 +686,8 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
     scene = new Function(
       ...["state", "window", "qualityState", "renderer", "subsystemRegistry", "assetTier"],
       ...["updateSceneDebug", "canvasShown", "retireOpening", "cardMark", "CUT_WAIT_MS"],
-      ...["createPhoneSharpness", "shaderWarmup"],
-      `${apply}; return { apply: applyActiveQualityProfile, ready: () => cutDrawn(), frame(adaptiveProfile, transition) { ${land} ${drawn} } };`,
+      ...["createPhoneSharpness", "createWorkWatch", "shaderWarmup"],
+      `${apply}; return { apply: applyActiveQualityProfile, ready: () => cutDrawn(), frame(adaptiveProfile, transition) { const shotKey = "watch"; ${land} ${drawn} } };`,
     )(
       { profile: { name: "first" } },
       { devicePixelRatio: 2 },
@@ -713,8 +713,10 @@ test("a cut's quality step leaves the canvas its size for that frame and takes t
       () => ({
         ratio: (cap) => (cap === 1.25 ? sharp : cap),
         cut: () => (sharp = sharper),
+        room: () => null,
         drawn() {},
       }),
+      () => ({ fresh() {}, frame: () => false }),
       { pending: false },
     ),
     cut = { cut: true },

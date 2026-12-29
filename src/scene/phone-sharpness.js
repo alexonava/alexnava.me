@@ -1,11 +1,11 @@
 // More of a phone's own pixels, where it can draw them. A phone starts at the quality tier's 1.25
 // pixels a CSS pixel (quality.js), a 3x screen's two and a half device pixels each, whose edges show as
-// stairs. No list of devices: a phone that keeps up earns a step at a cut, after a visit to a shot in
-// which its frames held their pace, until one does not hold: then it goes back a step at once and stays
-// there for the visitor's session. The opening is always drawn at the first ratio, and a phone the
-// governor has stepped down gets no step at all, so nothing here makes a weak phone slower than it was.
-//
-// One ratio for the whole tour, so a cut between two shots never changes the canvas's size.
+// stairs. No list of devices: a shot that kept its pace, and whose frames the card finished early enough
+// for the larger size to fit, is drawn sharper on its next visit. One that then fails goes back a step at
+// once and stays there. Each shot has its own step, as it has its own level (shot-levels.js): the heaviest
+// views cost ten times the lightest, so what one can take says nothing of the next, and a heavy one the
+// governor has stepped down takes nothing from the rest. A first visit is always drawn at the tier's ratio
+// or below, so nothing here makes a phone's first round slower than it was.
 export const SHARPNESS = Object.freeze({
   // Pixels a CSS pixel, and the most the canvas may hold: its own buffers, the two linear targets with
   // their depth and the kept frame take about 40 bytes a pixel (402 x 874: 22 MB at 1.25, 32 at 1.5,
@@ -20,13 +20,19 @@ export const SHARPNESS = Object.freeze({
   // work's, a run of them the card's.
   window: 12,
   long: 4,
-  // The card's own word, where it gives one: still at work `busy` ms into the frame on most of the
-  // frames asked, it has no room for more.
-  busy: 13,
+  // When the card is asked whether it is done, in ms from the frame's start; the most frames asked in a
+  // visit, and the fewest that tell. A larger ratio fits when the time they took, grown with the pixels,
+  // stays within `fits`; one that would come over `slow` is not worth trying.
+  asks: Object.freeze([4, 6, 8, 10, 13, 16]),
+  askedMost: 24,
+  askedLeast: 6,
+  fits: 13,
+  // Failed steps in a session, after which no shot tries another.
+  fails: 3,
   // Frames left out after a cut or a change of size.
   settle: 8,
 });
-const KEY = "babel-phone-sharpness";
+const KEY = "babel-phone-sharpness-2";
 
 export function createPhoneSharpness({
   // The canvas's size in CSS pixels where it is a phone's held upright, or null.
@@ -39,119 +45,181 @@ export function createPhoneSharpness({
   now = () => performance.now(),
 } = {}) {
   const last = SHARPNESS.ratios.length - 1;
-  let step = 0,
+  // Per shot: its step, and whether one has failed there. `proven` is the highest step any shot has
+  // held for a visit; `ceiling` the highest the page may try at all.
+  const shots = new Map();
+  let shot = { step: 0, failed: false },
     ceiling = last,
     proven = 0,
+    fails = 0,
+    // The ratio the tier gives the shot on screen (a governor's step lowers it).
+    base = SHARPNESS.ratios[0],
+    visit = 0,
     frames = 0,
     late = 0,
     skip = SHARPNESS.settle,
     asked = 0,
-    busy = 0,
+    took = [],
     recent = [];
   try {
     const kept = JSON.parse(storage()?.getItem(KEY) ?? "null");
     if (Number.isInteger(kept?.ceiling)) ceiling = Math.max(0, Math.min(last, kept.ceiling));
     if (Number.isInteger(kept?.proven)) proven = Math.max(0, Math.min(ceiling, kept.proven));
+    if (Number.isInteger(kept?.fails)) fails = Math.max(0, kept.fails);
+    for (const [key, step, failed] of Array.isArray(kept?.shots) ? kept.shots : [])
+      if (Number.isInteger(step))
+        shots.set(key, { step: Math.max(0, Math.min(proven, step)), failed: failed === true });
   } catch {
     // No storage: the page learns afresh.
   }
+  // `most` below the ceiling while a step is on trial: a page closed then for want of memory comes back
+  // without it.
   const keep = (most = ceiling) => {
     try {
-      storage()?.setItem(KEY, JSON.stringify({ ceiling: most, proven }));
+      storage()?.setItem(
+        KEY,
+        JSON.stringify({
+          ceiling: most,
+          proven,
+          fails,
+          shots: [...shots].map(([key, { step, failed }]) => [key, Math.min(step, proven), failed]),
+        }),
+      );
     } catch {
       // As above.
     }
   };
   const fresh = () => {
-    frames = late = asked = busy = 0;
+    frames = late = asked = 0;
+    took = [];
     recent = [];
     skip = SHARPNESS.settle;
+    visit++;
   };
   const fits = (at) => {
     const page = view();
     return !!page && page.width * page.height * SHARPNESS.ratios[at] ** 2 <= SHARPNESS.pixels;
   };
+  // The step drawn now: none under the tier's own ratio, on a phone turned over or a screen too large.
+  const drawn = () =>
+    base === SHARPNESS.ratios[0] && shot.step > 0 && fits(shot.step) ? shot.step : 0;
+  // When the card had done all but the slowest quarter of this visit's frames, in ms from their start;
+  // null with too few asked.
+  const done = () =>
+    took.length < SHARPNESS.askedLeast
+      ? null
+      : took.sort((a, b) => a - b)[Math.ceil(0.75 * took.length) - 1];
+  // That time at `ratio`, were it all the pixels'.
+  const at = (ratio) => {
+    const ms = done();
+    return ms === null ? null : ms * (ratio / (drawn() ? SHARPNESS.ratios[drawn()] : base)) ** 2;
+  };
   // Back a step, for the rest of the visitor's session. False at the first ratio.
   const drop = () => {
-    if (step === 0) return false;
-    ceiling = step -= 1;
-    proven = Math.min(proven, step);
+    const from = drawn();
+    if (from === 0) return false;
+    shot.step = from - 1;
+    shot.failed = true;
+    fails++;
     keep();
     fresh();
     return true;
   };
+  // Leaving a shot: the step its next visit is drawn at.
+  function leave() {
+    if (!view() || base !== SHARPNESS.ratios[0]) return;
+    if (frames < SHARPNESS.frames || late > SHARPNESS.late * frames) return;
+    const from = drawn();
+    if (from > proven) {
+      proven = from;
+      keep();
+    }
+    if (shot.failed || fails >= SHARPNESS.fails || !settled()) return;
+    let to = from;
+    while (to < ceiling && fits(to + 1)) {
+      const ms = at(SHARPNESS.ratios[to + 1]);
+      // A card that says nothing (WebGL1) is taken a step at a time.
+      if (ms === null ? gl?.fenceSync || to > from : ms > SHARPNESS.fits) break;
+      to++;
+    }
+    if (to > from) shot.step = to;
+  }
   return {
     drop,
     get step() {
-      return step;
+      return drawn();
     },
     get ceiling() {
-      return ceiling;
+      return shot.failed || fails >= SHARPNESS.fails ? shot.step : ceiling;
     },
     // The ratio to draw at instead of the tier's `cap`.
     ratio(cap) {
-      return step > 0 && cap === SHARPNESS.ratios[0] && fits(step) ? SHARPNESS.ratios[step] : cap;
+      base = cap;
+      return drawn() ? SHARPNESS.ratios[drawn()] : cap;
     },
-    // A frame, and the display interval before it. True when the canvas must go back a step now.
-    frame(ms) {
+    // Whether this visit's shot would hold at `ratio`: true, false, or null where the card has not told.
+    // For the governor's steps back up (shot-levels.js).
+    room(ratio = SHARPNESS.ratios[0]) {
+      const ms = view() ? at(ratio) : null;
+      return ms === null || (ms > SHARPNESS.fits && ms <= SHARPNESS.slow)
+        ? null
+        : ms <= SHARPNESS.fits;
+    },
+    // A frame, and the display interval before it; `worked`, that one-time work was done in it, which says
+    // nothing of the card's pace. True when the canvas must go back a step now.
+    frame(ms, worked = false) {
       if (skip > 0) {
         skip -= 1;
         return false;
       }
+      if (worked) return false;
       const slow = ms > SHARPNESS.slow;
       frames += 1;
       if (slow) late += 1;
-      if (step === 0) return false;
+      if (drawn() === 0) return false;
       recent.push(slow);
       if (recent.length > SHARPNESS.window) recent.shift();
       if (recent.filter(Boolean).length < SHARPNESS.long) return false;
       return drop();
     },
-    // After every eighth frame is handed to the card: whether it is still at it `busy` ms after the frame
-    // began. Asked once, in a task of its own, and never waited for.
+    // After every eighth frame is handed to the card: when it is done with it, asked at the times above,
+    // each in a task of its own, and never waited for.
     drawn(began) {
-      if (step >= ceiling || skip > 0 || frames % 8 !== 0 || !gl?.fenceSync) return;
+      const more = base < SHARPNESS.ratios[0] || (!shot.failed && drawn() < ceiling);
+      if (!more || !view() || skip > 0 || frames % 8 !== 0 || !gl?.fenceSync) return;
+      if (asked >= SHARPNESS.askedMost) return;
       const mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       if (!mark) return;
       gl.flush();
-      schedule(
-        () => {
-          if (gl.isContextLost()) return;
-          asked += 1;
-          if (gl.getSyncParameter(mark, gl.SYNC_STATUS) !== gl.SIGNALED) busy += 1;
-          gl.deleteSync(mark);
-        },
-        Math.max(0, SHARPNESS.busy - (now() - began)),
-      );
+      asked += 1;
+      const of = visit;
+      const ask = (i) =>
+        schedule(
+          () => {
+            if (gl.isContextLost()) return;
+            const past = gl.getSyncParameter(mark, gl.SYNC_STATUS) === gl.SIGNALED;
+            if (!past && of === visit && i + 1 < SHARPNESS.asks.length) return ask(i + 1);
+            gl.deleteSync(mark);
+            // A timer that came late says when it was asked, not when the card was done.
+            if (of === visit)
+              took.push(past ? Math.max(SHARPNESS.asks[i], now() - began) : Infinity);
+          },
+          Math.max(0, SHARPNESS.asks[i] - (now() - began)),
+        );
+      ask(0);
     },
-    // At a cut, `cap` being the ratio the governor gives the shot that comes: under the tier's own there
-    // is nothing to raise, in this visit or later. True when the ratio changes with this cut.
-    cut(cap) {
-      const was = step,
-        full = cap === SHARPNESS.ratios[0],
-        kept = frames >= SHARPNESS.frames && late <= SHARPNESS.late * frames,
-        cardFull = asked >= 6 && 2 * busy > asked;
-      if (!view()) step = 0;
-      else if (!full) {
-        if (ceiling > 0) {
-          ceiling = proven = 0;
-          keep();
-        }
-        step = 0;
-      } else {
-        if (kept && step > proven) {
-          proven = step;
-          keep();
-        }
-        if (step < proven && settled() && fits(proven)) step = proven;
-        else if (kept && !cardFull && step < ceiling && settled() && fits(step + 1)) {
-          step += 1;
-          // Until it has held for a visit a page that comes back, closed for want of memory, goes one lower.
-          if (step > proven) keep(step - 1);
-        }
-      }
+    // At a cut to shot `key`, `cap` being the ratio the governor gives it. True when the ratio changes
+    // with this cut.
+    cut(cap, key) {
+      const was = this.ratio(base);
+      leave();
+      if (!shots.has(key)) shots.set(key, { step: 0, failed: false });
+      shot = shots.get(key);
+      shot.step = Math.min(shot.step, ceiling);
       fresh();
-      return step !== was;
+      const ratio = this.ratio(cap);
+      if (drawn() > proven) keep(drawn() - 1);
+      return ratio !== was;
     },
     // A new canvas size: the next frames say nothing.
     hold: fresh,
@@ -159,7 +227,7 @@ export function createPhoneSharpness({
     // the step on trial may be tried again.
     away(hidden) {
       fresh();
-      if (step > proven) keep(hidden ? ceiling : step - 1);
+      if (drawn() > proven) keep(hidden ? ceiling : drawn() - 1);
     },
   };
 }

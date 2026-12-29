@@ -20,14 +20,17 @@ export async function unhurried(steps, live) {
 }
 
 // Pictures that wait for a cut go to the card beforehand, one an idle moment, so the cut that
-// first shows them does not take them all in one frame. `live` false ends it.
+// first shows them does not take them all in one frame, a large one in strips where it came in them
+// (pictures.js sendPicture()). `live` false ends it.
 export async function stage(renderer, maps, live) {
   if (typeof renderer?.initTexture !== "function") return;
   for (const map of maps) {
     if (map.isRenderTargetTexture) continue;
     await idle();
     if (!live()) return;
-    renderer.initTexture(map);
+    const send = globalThis.BabelSite?.scene?.sendPicture;
+    if (send) await send(renderer, map, live);
+    else renderer.initTexture(map);
   }
 }
 

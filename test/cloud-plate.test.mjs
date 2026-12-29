@@ -248,6 +248,30 @@ test("The watch's plate settles preparation; the others follow and show only fro
   for (const key of CLOUD_PLATES) assert.deepEqual(owned[key].counts, { disposed: 1, closed: 1 });
 });
 
+test("each plate after the opening's is sent ahead of its cut, while it is still wanted", async () => {
+  const sent = [],
+    owned = Object.fromEntries(CLOUD_PLATES.map((key) => [key, ownedTexture()])),
+    owner = createCloudPlate({
+      uniforms: uniforms(),
+      urls: Object.fromEntries(CLOUD_PLATES.map((key) => [key, key])),
+      load: async (key) => owned[key].texture,
+      send(texture, live) {
+        sent.push([texture, live]);
+        if (sent.length === 1) throw new Error("the card is lost");
+      },
+    });
+  await owner.prepare();
+  assert.equal(sent.length, 0, "the opening's goes with its own first frame");
+  await owner.startBackground();
+  assert.deepEqual(
+    new Set(sent.map(([texture]) => texture)),
+    new Set(CLOUD_PLATES.slice(1).map((key) => owned[key].texture)),
+  );
+  assert.ok(sent.every(([, live]) => live()));
+  owner.dispose();
+  assert.ok(sent.every(([, live]) => !live()));
+});
+
 test("a decode completing after cancellation is released without rebinding the sky", async () => {
   const pending = deferred(),
     target = uniforms(),

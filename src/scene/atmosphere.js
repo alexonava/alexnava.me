@@ -10,7 +10,12 @@ import {
 } from "three";
 import { cloudDrift, PLATE_WINDOWS, plateWarp } from "./clouds.js";
 
-export function createSceneAtmosphere({ parent, profile, assetTier = profile?.tier ?? "high" }) {
+export function createSceneAtmosphere({
+  parent,
+  profile,
+  assetTier = profile?.tier ?? "high",
+  sendPlate = null,
+}) {
   const root = new Group();
   parent.add(root);
 
@@ -34,7 +39,11 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
     cloudPending = import("./cloud-plate.js")
       .then((module) => {
         if (disposed) return;
-        cloudOwner = module.createCloudPlate({ uniforms: skyMaterial.uniforms, tier: assetTier });
+        cloudOwner = module.createCloudPlate({
+          uniforms: skyMaterial.uniforms,
+          tier: assetTier,
+          send: sendPlate,
+        });
         cloudOwner.setEnabled(film);
         return cloudOwner.prepare();
       })

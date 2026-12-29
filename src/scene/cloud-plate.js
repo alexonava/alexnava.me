@@ -71,7 +71,8 @@ export async function loadCloudPlateTexture(
   signal,
   {
     fetchImpl = fetchPlate,
-    decode = globalThis.BabelSite?.scene?.decodePicture ?? globalThis.createImageBitmap,
+    // Whole: a plate has an alpha of its own, which a strip could not keep (pictures.js).
+    decode = globalThis.BabelSite?.scene?.decodePicture?.whole ?? globalThis.createImageBitmap,
     limits = CLOUD_PLATE_LIMITS,
   } = {},
 ) {
@@ -121,6 +122,8 @@ export function createCloudPlate({
       limits: tier === "balanced" ? CLOUD_PLATE_BALANCED_LIMITS : CLOUD_PLATE_LIMITS,
     }),
   urls = defaultUrls,
+  // Gives a plate that comes after the first to the card ahead of the cut that shows it (index.js).
+  send = null,
   scheduleTimeout = setTimeout,
   cancelTimeout = clearTimeout,
 } = {}) {
@@ -171,7 +174,13 @@ export function createCloudPlate({
         .then(() => load(selectedUrls[key], abort.signal))
         .then((texture) => {
           if (disposed || abort.signal.aborted) release(texture);
-          else textures.set(key, texture);
+          else {
+            textures.set(key, texture);
+            if (key !== CLOUD_PLATES[0])
+              void Promise.resolve(send?.(texture, () => textures.get(key) === texture)).catch(
+                () => {},
+              );
+          }
         })
         .catch(() => {})
         .finally(() => {

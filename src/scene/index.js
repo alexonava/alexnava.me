@@ -120,6 +120,7 @@ import {
   createSceneResizeController,
   createShaderWarmup,
   createVisitorHold,
+  createWorkWatch,
 } from "./runtime.js";
 import { createSceneSubsystemRegistry, runSceneInitialization } from "./subsystem.js";
 
@@ -162,6 +163,9 @@ const OPENING_FRAME_MS = 40;
 const GROUND_WAIT_S = 6;
 // How long the frame after a cut waits for the card before it takes the canvas's new size.
 const CUT_WAIT_MS = 60;
+// The sky's other plates go to the card this long after the reveal, one every so often.
+const PLATES_AFTER_S = 2.5,
+  PLATE_EVERY_S = 0.25;
 
 (() => {
   const site = (window.BabelSite = window.BabelSite || {});
@@ -442,12 +446,13 @@ const CUT_WAIT_MS = 60;
       // with still shows.
       let ratioDue = 0,
         cutDrawn = () => true;
-      // A phone's own pixels, a step at a cut while its frames keep their pace (phone-sharpness.js).
+      // A phone's own pixels, a shot at a time, where its last visit left the room (phone-sharpness.js).
       const sharpness = createPhoneSharpness({
           view: () => (uprightPhone() ? viewport : null),
           settled: () => toursCuts > 1 && !programsWait(),
           gl: renderer.getContext?.(),
         }),
+        workWatch = createWorkWatch(renderer.info),
         dueRatio = () =>
           Math.min(
             window.devicePixelRatio || 1,
@@ -475,10 +480,24 @@ const CUT_WAIT_MS = 60;
       }
       const sceneRoot = new Group();
       homeScene.add(sceneRoot);
+      // The sky's other plates go to the card between two frames, before the cuts that first show them:
+      // one at a time, once the reveal's own work has passed and nothing links, which a picture waits for.
+      const platesDue = [];
+      let plateAt = 0;
+      function sendPlates(seconds) {
+        if (!platesDue.length || !canvasShown || shaderWarmup.pending) return;
+        if (seconds < Math.max(revealTime + PLATES_AFTER_S, plateAt + PLATE_EVERY_S)) return;
+        plateAt = seconds;
+        const { texture, live } = platesDue.shift();
+        setTimeout(() => {
+          if (!runtimeDisposed && webglContextAvailable && live()) renderer.initTexture(texture);
+        });
+      }
       const atmosphereSystem = createSceneAtmosphere({
         parent: homeScene,
         profile: state.profile,
         assetTier,
+        sendPlate: (texture, live) => void platesDue.push({ texture, live }),
       });
       subsystemRegistry.register(atmosphereSystem);
       applyActiveQualityProfile(qualityState.getProfile(), "initial");
@@ -839,6 +858,11 @@ const CUT_WAIT_MS = 60;
             environmentRoot.visible = visible;
           }
         },
+        ahead: async (meshes, valid) =>
+          canvasShown &&
+          filmScene?.drawAhead(meshes, {
+            valid: () => valid() && !runtimeDisposed && webglContextAvailable,
+          }),
         contacts: groundContacts.slateContacts.value,
         textGuard: groundContacts,
         onStatus: (status) => {
@@ -1115,7 +1139,11 @@ const CUT_WAIT_MS = 60;
             return meshes.length && filmScene.drawAhead(meshes, { linkMs, valid: hidden });
           })
           .catch(() => {})
-          .then(linkGroundAhead);
+          .then(() => {
+            // The lamp's light is part of the stones' program (rock-build.js).
+            if (canvasShown && lanternMount.committed) rockScatter.warm();
+            linkGroundAhead();
+          });
       }
       // A lost context took every program and every first draw with it. The shot on screen gets its
       // own back as it draws; the later shots' link here, not in the cuts that show them: the
@@ -1587,6 +1615,7 @@ const CUT_WAIT_MS = 60;
       }) {
         const frameStart = firstFrameDrawn ? 0 : sceneNow(),
           frameBegan = performance.now();
+        sendPlates(elapsedTime);
         // Resize observers update the viewport between frames, never during one.
         const { width, height } = viewport;
         if (++groundTextFrames % 30 === 1 || groundTextStale) {
@@ -1598,7 +1627,8 @@ const CUT_WAIT_MS = 60;
         // not while a step waits for its cut.
         const revealed = canvasShown && cinematic.ready;
         const nowMs = 1000 * elapsedTime;
-        const heldLevel = qualityState.governor.getLevel();
+        const heldLevel = qualityState.governor.getLevel(),
+          worked = workWatch.frame();
         const sampledProfile =
           revealed && !reducedMotion && !shaderWarmup.pending && !adaptiveSteps.pending
             ? qualityState.sampleRevealed?.({
@@ -1606,6 +1636,7 @@ const CUT_WAIT_MS = 60;
                 nowMs,
                 timestamp,
                 profile: state.profile,
+                worked,
               })
             : null;
         // A phone drawn above its tier's ratio gives that up first (phone-sharpness.js).
@@ -1618,8 +1649,8 @@ const CUT_WAIT_MS = 60;
         else if (sampledProfile) adaptiveSteps.queue(sampledProfile, nowMs);
         // The shot's own visit: whether it kept up (shot-levels.js).
         if (revealed && !reducedMotion && !shaderWarmup.pending) {
-          shotLevels.sample(1000 * sampleDeltaSeconds);
-          if (sharpness.frame(1000 * sampleDeltaSeconds)) softer();
+          shotLevels.sample(1000 * sampleDeltaSeconds, worked);
+          if (sharpness.frame(1000 * sampleDeltaSeconds, worked)) softer();
         }
         // The walk holds the tour: its shot and hold stay put. A cut to a tree shot waits for
         // the film's own ground (GROUND_WAIT_S).
@@ -1661,13 +1692,18 @@ const CUT_WAIT_MS = 60;
         let shotProfile = null;
         if (canvasShown && shotKey !== enteredShot && (transition.cut || enteredShot === null)) {
           enteredShot = shotKey;
-          shotProfile = shotLevels.enter(shotKey, { nowMs, profile: state.profile });
+          shotProfile = shotLevels.enter(shotKey, {
+            nowMs,
+            profile: state.profile,
+            room: sharpness.room(),
+          });
         }
         const adaptiveProfile = shotProfile ?? queuedProfile;
         if (transition.cut && canvasShown) {
           toursCuts++;
           programsWait = () => shaderWarmup.pending;
-          sharpness.cut(qualityState.resolveDprCap(adaptiveProfile ?? state.profile));
+          workWatch.fresh();
+          sharpness.cut(qualityState.resolveDprCap(adaptiveProfile ?? state.profile), shotKey);
         }
         if (adaptiveProfile) applyActiveQualityProfile(adaptiveProfile, "adaptive", transition.cut);
         else if (transition.cut && dueRatio() !== renderer.getPixelRatio()) {

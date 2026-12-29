@@ -334,18 +334,21 @@ export function createNightEnvironment(
       prefilter = prepared ?? filter ?? createGenerator();
     if (prefilter !== filter) dropFilter();
     try {
+      // The sky is always drawn at one size, so a cut draws over the last one: nothing that is drawn
+      // reads it meanwhile, and the card is asked for no new targets (16 MB) under the cut.
+      const again = target && prefilter === filter;
+      if (again) prefilter._allocateTargets = () => target;
       const next = prefilter.fromScene(scene, 0, 0.1, 100);
-      target?.dispose();
+      if (next !== target) target?.dispose();
       target = next;
-      // The generator stays for the next cut's draw: its blur program would otherwise link
-      // again inside each one, which a first visit's driver takes over 20 ms for. Its working
-      // target (6 MB) is freed; Three allocates it again on its next use.
+      // The generator stays for the next cut's draw, with its working target (6 MB): its blur program
+      // would otherwise link again inside each one, which a first visit's driver takes over 20 ms for.
       if (prefilter._pingPongRenderTarget) {
-        prefilter._pingPongRenderTarget.dispose();
         filter = prefilter;
         if (!clear) holdClear();
       }
     } finally {
+      delete prefilter._allocateTargets;
       if (prefilter !== filter) prefilter.dispose();
     }
     status = "ready";

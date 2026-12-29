@@ -501,7 +501,10 @@ export function createFilmTree({
     for (const texture of textures) {
       await nextFrame();
       onCard();
-      renderer.initTexture(texture);
+      const inStrips = globalThis.BabelSite?.scene?.sendPicture;
+      if (inStrips) await inStrips(renderer, texture, () => !gone());
+      else renderer.initTexture(texture);
+      if (gone()) throw new Error("Film tree called off");
       texture.image?.close?.();
     }
   }

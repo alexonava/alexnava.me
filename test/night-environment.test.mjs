@@ -91,21 +91,27 @@ test("the first environment capture waits for both sky and filter programs and c
   texture.dispose();
 });
 
-test("the filter stays between the cuts' draws, its working target freed, and goes with the sky", () => {
+test("the filter and its targets stay between the cuts' draws, and go with the sky", () => {
   const renderer = parallelRenderer();
   renderer.extensions.has = () => false;
   let made = 0,
     freed = 0,
-    working = 0,
+    kept = 0,
+    asked = 0,
     fail = false;
   const environment = createNightEnvironment(renderer, {
     createGenerator: () => {
       made++;
       return {
-        _pingPongRenderTarget: { dispose: () => working++ },
+        _pingPongRenderTarget: { dispose: () => assert.fail("the generator's own") },
+        // As Three's, which asks for its targets by this name.
+        _allocateTargets() {
+          asked++;
+          return { texture: new Texture(), dispose: () => kept-- };
+        },
         fromScene() {
           if (fail) throw new Error("lost");
-          return { texture: new Texture(), dispose() {} };
+          return this._allocateTargets();
         },
         dispose: () => freed++,
       };
@@ -116,7 +122,8 @@ test("the filter stays between the cuts' draws, its working target freed, and go
   assert.ok(environment.capture());
   assert.ok(environment.refresh());
   assert.ok(environment.refresh());
-  assert.deepEqual([made, freed, working], [1, 0, 3], "one filter, its programs linked once");
+  assert.deepEqual([made, freed], [1, 0], "one filter, its programs linked once");
+  assert.deepEqual([asked, kept], [1, 0], "every cut draws into the same target");
   environment.contextLost();
   assert.equal(freed, 1);
   environment.restore();

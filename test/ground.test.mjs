@@ -290,7 +290,16 @@ test("rock downloads overlap queued film terrain while placement takes its root-
     for (let i = 0; i < 4; i++) await tick();
     assert.equal(downloads, 2, "both assets load while terrain is still queued");
     const root = parent.getObjectByName("film-rocks");
-    assert.equal(root.children.length, 0, "no layout before terrain settles");
+    assert.ok(
+      root.children.every(
+        (mesh) =>
+          mesh.count === 0 &&
+          mesh.instanceMatrix.array[12] === 0 &&
+          mesh.instanceMatrix.array[14] === 0,
+      ),
+      "no layout before terrain settles",
+    );
+    assert.equal(rocks.take({ cut: true, nowMs: 5000 }), false);
     assert.deepEqual(rocks.footprints, [], "no solids for the walk yet");
     // The earth comparison's film has no root supports: the analytic ground.
     release(terrainHeight);
@@ -309,6 +318,54 @@ test("rock downloads overlap queued film terrain while placement takes its root-
         ),
       );
     }
+    rocks.dispose();
+  }
+});
+
+test("the stones' programs are drawn once, one stone each and out of sight, when their lights are lit", async () => {
+  for (const early of [true, false]) {
+    const drawn = [],
+      linked = [],
+      parent = new Group();
+    let release;
+    const rocks = createRockScatter({
+      tier: "balanced",
+      parent,
+      groundHeight: flat,
+      load: async () => ({ createRocks }),
+      loadAsset: async () => ({ scene: fakeAsset() }),
+      terrain: () => new Promise((resolve) => (release = resolve)),
+      compile: (root) => linked.push(root.visible),
+      ahead: async (meshes, valid) => {
+        drawn.push(meshes.map(({ count }) => count));
+        assert.equal(valid(), true);
+        await tick();
+        throw new Error("the card is lost");
+      },
+    });
+    rocks.setFilmActive(true);
+    rocks.setTreeStatus("ready");
+    if (early) rocks.warm();
+    rocks.setRevealed();
+    for (let i = 0; i < 4; i++) await tick();
+    if (!early) {
+      assert.deepEqual(linked, [], "not under lights that will change");
+      rocks.warm();
+      rocks.warm();
+      await tick();
+    }
+    assert.deepEqual([linked, drawn], [[true], [[1, 1]]], "before the ground stands");
+    await tick();
+    const root = parent.getObjectByName("film-rocks");
+    assert.equal(root.visible, false);
+    assert.ok(root.children.every(({ count }) => count === 0));
+    release(flat);
+    for (let i = 0; i < 4; i++) await tick();
+    rocks.take({ cut: false, running: true, nowMs: 0 });
+    rocks.take({ cut: false, running: true, nowMs: 1000 });
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(rocks.take({ cut: true, running: true, nowMs: 2000 }), true);
+    assert.ok(root.children.every(({ count }) => count > 1));
     rocks.dispose();
   }
 });

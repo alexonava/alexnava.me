@@ -1224,6 +1224,8 @@ async function warmupHarness({ shown = true, storm = null, outcome = "ready" } =
     },
     groundMapsReady: false,
     drawingAhead: Promise.resolve(),
+    lanternMount: { committed: false },
+    rockScatter: { warm: () => context.warmed?.() },
     measureScene() {},
     qualityDebug: {},
     rendering: {
@@ -1999,6 +2001,14 @@ test("what stands on the ground is drawn ahead once its programs have linked, on
   off.visible = true;
   await warm();
   assert.deepEqual(calls.at(-1), ["off"], "each once");
+  // The stones' programs, which count the lamp's light, once it stands.
+  let warmed = 0;
+  h.context.warmed = () => warmed++;
+  await warm();
+  assert.equal(warmed, 0);
+  h.context.lanternMount.committed = true;
+  await warm();
+  assert.equal(warmed, 1);
   // The ground's own shaded program follows them, once its maps are final.
   h.context.prelinked = () => calls.push("ground");
   await warm();
