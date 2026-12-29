@@ -1,7 +1,10 @@
 import { loadPlainShape, plainPropMeshes } from "./plain-shape.js";
 import { Box3, BufferAttribute, BufferGeometry, Group, Mesh, Sphere, Vector3 } from "three";
-import { COAST_ALBEDO } from "./coast-detail.js";
+import { COAST_ALBEDO, loadCoastImage } from "./coast-detail.js";
 import {
+  FALLS_SHOT,
+  FALLS_VIEW,
+  SEA_SHARED,
   SEA,
   coastDistance,
   coastLand,
@@ -31,7 +34,7 @@ import {
   COAST_GOLD,
 } from "./ocean.js";
 import { drawAhead } from "./draw-ahead.js";
-import { drain, idle } from "./steps.js";
+import { drain, idle, stage } from "./steps.js";
 
 // index.js draws what stands on the ground ahead too (film-scene.js drawAhead()).
 export { drawAhead };
@@ -4848,7 +4851,44 @@ export function settleRoots(
   // scattered about the camera: the wet plain is an open, calm floor.
   height.updateForeground = (frame = {}) => {
     if (frame.revealed) openingPreparing = false;
+    tallFalls?.frame(frame);
   };
+  // The falls (tall-falls-stage.js) stand by themselves. Their chunk and files are asked for once the
+  // opening is over, on every tier: their picture is theirs alone, and their shot waits for it.
+  let tallFalls = null;
+  const { filmSwitch } = lib ?? {},
+    fetchFalls = () =>
+      void import("./tall-falls-stage.js")
+        .then(({ createFallsStage }) => {
+          if (!live) return;
+          tallFalls = createFallsStage({
+            rendering,
+            parent: ground.parent,
+            view: { ...FALLS_VIEW, layer: SEA_SHARED.layer },
+            loadImage: loadCoastImage,
+            stage,
+            drawAhead,
+            shot: coastShot(FALLS_SHOT, ground.parent),
+            shots: shotList,
+            clock: dripClock({ value: 40 }, motionHeld()),
+            tour,
+            turn: filmSwitch.filmTurn,
+            onCard: () => filmSwitch.phoneCard?.(),
+            invalidate,
+          });
+          tallFalls.setActive(active);
+          if (globalThis.BabelSite?.sceneDebug)
+            globalThis.BabelSite.sceneDebug.tallFalls = tallFalls;
+        })
+        .catch((error) => {
+          globalThis.BabelSite?.sceneDebug && console.warn("tall falls", error);
+        }),
+    callOffFalls =
+      shotList && ground.parent && filmSwitch?.afterOpening
+        ? filmSwitch.afterOpening(fetchFalls, () =>
+            filmSwitch.openingOver(renderer?.domElement?.parentNode),
+          )
+        : null;
   height.prepareOpening = () => {
     openingPreparing = true;
     if (opening) return opening;
@@ -4892,6 +4932,7 @@ export function settleRoots(
   };
   height.setActive = (next) => {
     active = Boolean(next);
+    tallFalls?.setActive(active);
     if (active) {
       if (live && !landed && !checking) check();
       return;
@@ -4920,7 +4961,10 @@ export function settleRoots(
   };
   terrain.addEventListener("dispose", () => {
     live = false;
+    callOffFalls?.();
     height.setActive(false);
+    tallFalls?.dispose();
+    tallFalls = null;
     resolveReady(false);
     for (const part of shore.splice(0)) part.dispose();
     if (material.userData.coastRockUniforms === coastRock) {

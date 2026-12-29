@@ -39,6 +39,7 @@ import {
   lipDipGlsl,
 } from "./coast-river.js";
 import { createCoastWater, loadCoastWater } from "./coast-water.js";
+import { FALLS_AIM, FALLS_STAND, FALLS_VIEW, fallsLens } from "./falls-lens.js";
 import {
   FORM,
   fallsFlowGeometry,
@@ -2214,69 +2215,6 @@ export const COAST_SHOTS = Object.freeze([
     }),
     look: Object.freeze({ ...COAST_LOOK.look, tone: Object.freeze([1.8, 1.75, 0.3]) }),
   }),
-  // Across the bay to the falls on the cliff wall, easing in toward them (from
-  // within the sky's shell: the falls stand about 115 from the watch, so the
-  // camera looks across the bay's head, never from out at sea).
-  Object.freeze({
-    ...COAST_LOOK,
-    name: "The falls",
-    after: "Lantern study",
-    sun: COAST_SUN,
-    light: Object.freeze({ ...COAST_LOOK.light, key: 2.4 }),
-    look: FALLS_LOOK,
-    frameFalls: true,
-    aim: Object.freeze([80.5, -8, 82.3]),
-    // Upright screens stand farther back, round toward the land and higher, so
-    // they look over the near rim into the bay, and may open the lens further
-    // (their frame is narrow), so the falls never shrink into a thread.
-    // Their shadow centres nearer them, so it still holds the land at their feet.
-    portrait: Object.freeze({
-      azimuth: -55,
-      reach: 44,
-      rise: 24,
-      fovMax: 62,
-      shadow: Object.freeze([62, 70]),
-    }),
-    // Upright phones stand before the falls, low over the bay: the wall and the water its whole
-    // height at the frame's foot, the river and the ranges over the lip, sky behind the words.
-    // The lens keeps its own width (fovMax).
-    phone: Object.freeze({
-      aim: Object.freeze([78.4, 3, 80.98]),
-      azimuth: 14.5,
-      reach: 44,
-      rise: 3.1,
-      fov: 43,
-      fovMax: 43,
-      anchor: Object.freeze([0.5, 0.405]),
-      // (A little higher on a short page, the pool under them clear of its foot.)
-      short: Object.freeze({ anchor: Object.freeze([0.5, 0.36]) }),
-      shadow: Object.freeze([80, 82]),
-      move: Object.freeze({
-        dolly: Object.freeze([1.035, 1]),
-        crane: Object.freeze([0.15, -0.05]),
-        ease: 0.5,
-      }),
-      look: Object.freeze({ ...FALLS_LOOK, foam: 1, face: 1 }),
-    }),
-    // Short landscape phones hold it still, farther back, higher and a little
-    // wider for their short frame.
-    landscape: Object.freeze({
-      move: null,
-      azimuth: -55,
-      reach: 42,
-      rise: 15,
-      fovMax: 48,
-      shadow: Object.freeze([62, 70]),
-    }),
-    azimuth: -44,
-    reach: 33,
-    rise: 10.25,
-    shadow: Object.freeze([83, 90]),
-    fov: 34,
-    // Its lens opens to fit the falls, their pool and spray, but no further.
-    fovMax: 48,
-    move: Object.freeze({ dolly: Object.freeze([1.04, 0.95]), ease: 0.5 }),
-  }),
   // Down the fault's broken V from above, its stacks in their surf across the
   // top, craning down toward them; the tree stands behind the lens.
   Object.freeze({
@@ -2341,6 +2279,27 @@ export const COAST_SHOTS = Object.freeze([
     }),
   }),
 ]);
+
+export { FALLS_VIEW };
+// The falls (tall-falls-stage.js): 82 ft of water off the coast's wall, from one lens that never moves;
+// the water does all the moving. Their stone is lit by its own low sun, some 11 degrees round from the
+// coast's; the shot's `sun` is only what the sky behind them, out of sight, is lit by. It joins the tour
+// when they are ready.
+export const FALLS_SHOT = Object.freeze({
+  ...COAST_LOOK,
+  name: "The falls",
+  after: "Lantern study",
+  sun: COAST_SUN,
+  light: Object.freeze({ ...COAST_LOOK.light, key: 2.4 }),
+  look: FALLS_LOOK,
+  aim: FALLS_AIM,
+  ...FALLS_STAND,
+  fov: 45,
+  crop: fallsLens,
+  landscape: null,
+  move: Object.freeze({ dolly: Object.freeze([1, 1]) }),
+  shadow: Object.freeze([83, 90]),
+});
 
 // A coast shot for the cinematic camera (cinematic.js): its own measure and
 // fit stand in for a subject's, setting its aim and camera in the estate's
@@ -2411,6 +2370,8 @@ export function coastShot(shot, frame, falls = null) {
         area,
         shadow: at(view.shadow[0], 1.25, view.shadow[1]),
       };
+      // A shot may set its lens by the window itself.
+      if (view.crop && area) return Object.assign(fitted, view.crop(area, width, height));
       if (!detail.length || !area) return fitted;
       const point = new Vector3(),
         eye = new Vector3(),

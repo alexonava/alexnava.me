@@ -254,4 +254,6 @@ export const filmSwitch = Object.freeze({
   filmTurn,
   phoneLoad,
   phoneShown: () => phoneTrial.shown(),
+  // (The trial is a phone's alone.)
+  phoneCard: () => uprightPhone() && phoneTrial.watch(),
 });

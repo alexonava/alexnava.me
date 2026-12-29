@@ -170,20 +170,21 @@ async function fontAssetManifest() {
 
 // The film's own models and maps (images/film/*), asked for after the opening where the film may
 // load (film-switch.js): each part's lazy chunk alone names its files (film-rock.js the rock-*,
-// film-water.js the water-*, film-tree.js the rest).
+// film-water.js the water-*, tall-falls-stage.js the falls-*, film-tree.js the rest).
 async function filmAssetManifest() {
   const rock = {},
     water = {},
+    falls = {},
     tree = {},
     files = [];
   for (const name of (await readdir(join(__dirname, "images", "film")).catch(() => [])).sort()) {
     const bytes = await readFile(join(__dirname, "images", "film", name)),
       hashedName = name.replace(/\.(\w+)$/, `.${sha8(bytes)}.$1`);
-    (name.startsWith("rock-") ? rock : name.startsWith("water-") ? water : tree)[name] =
-      `/images/film/${hashedName}`;
+    const part = { rock, water, falls }[name.split("-")[0]] ?? tree;
+    part[name] = `/images/film/${hashedName}`;
     files.push({ hashedName, bytes });
   }
-  return { rock, water, tree, files };
+  return { rock, water, falls, tree, files };
 }
 
 // The sky's plates, by key (src/scene/cloud-plate.js CLOUD_PLATES restates them).
@@ -420,6 +421,7 @@ async function buildScriptBundle(
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
           __BABEL_FILM_ROCK_URLS__: JSON.stringify(JSON.stringify(film.rock)),
           __BABEL_FILM_WATER_URLS__: JSON.stringify(JSON.stringify(film.water)),
+          __BABEL_TALL_FALLS_URLS__: JSON.stringify(JSON.stringify(film.falls)),
           __BABEL_FILM_TREE_URLS__: JSON.stringify(JSON.stringify(film.tree)),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
           __BABEL_MOON_URL__: JSON.stringify(materials.moonUrl),
