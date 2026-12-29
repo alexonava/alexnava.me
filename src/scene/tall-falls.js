@@ -83,7 +83,9 @@ vec2 seaSlope(vec2 p, float calm, float far) {
 }
 // Broken water is torn lace: \`amount\` is the share of the water it covers, soft where it is thin.
 float torn(float amount, float lace, float soft) { return smoothstep(1. - amount - soft, 1. - amount + soft, lace); }
-vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card) {
+// How near a place is to the pool's own shore, right of the fall (0 to 1).
+float rimAt(vec2 p) { vec2 d = p - LANDING; return smoothstep(46., 30., length(d)) * smoothstep(2., 12., dot(d, uRight.xz)); }
+vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card, float brim) {
   vec2 q = (p - PLAN.xy) * PLAN.zw;
   vec2 inside2 = smoothstep(vec2(0.), vec2(.06, .10), q) * smoothstep(vec2(0.), vec2(.06, .10), 1. - q);
   float inside = inside2.x * smoothstep(0., .10, 1. - q.y);
@@ -97,9 +99,16 @@ vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card) {
   vec2 fromFall = p - LANDING; float fallen = length(fromFall * vec2(1., .86)), pool = smoothstep(22., 7., fallen);
   lift *= 1. - .6 * pool;
   float depth = lift - height;
+  // Its rim is no line: the bed rises and dips along it, with stones that stand out of the shallows.
+  float rim = rimAt(p);
+  if (rim > 0.) {
+    vec3 broad = texture2D(tLace, p / 27. + .13, 2.).rgb; float stones = texture2D(tLace, p / 11.3 + .4, 2.).b;
+    depth += rim * smoothstep(3.6, .2, abs(depth)) * (1.6 * (broad.g - .5) - 2.2 * smoothstep(.56, .72, stones));
+  }
   float ragged = depth + pool * .9 * (texture2D(tLace, p / 9. + .02 * uTime).g - .5);
   float wet = smoothstep(-.12, mix(.16, 1.3, pool), ragged);
-  if (wet <= 0.) return vec4(0.);
+  // Above it the stone is wet as far as spray and swell reach.
+  if (wet <= 0.) return vec4(under * .58, rim * smoothstep(-1.9, -.7, depth));
   vec2 slope = seaSlope(p, mix(.19, .36, smoothstep(4., 40., shore)), far);
   slope += normalize(fromFall + 1e-3) * .15 * sin(fallen * 1.3 + 7. * wander.x + 5. * wander.y - 7.5 * uTime) * smoothstep(34., 12., fallen) * smoothstep(5., 13., fallen);
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
@@ -133,7 +142,8 @@ vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card) {
 #endif
   float edge = smoothstep(.55, .0, abs(depth - .18)) * (.35 + .5 * surge) * smoothstep(40., 10., shore);
   float amount = .74 * (1. - exp(-1.25 * max(surf * (.45 + .75 * surge) - .10, 0.)));
-  amount = max(amount, .30 * edge);
+  amount = max(amount, .30 * edge * (1. - rim));
+  amount = max(amount, brim * (.50 + .16 * sin(beat * 1.7 + .9 * uTime + 9. * wander.x + .3 * fallen)));
   float round2 = fallen + 5. * wander.x + 3. * (lace.b - .5);
   amount = max(amount, .94 * smoothstep(15., 5.5, round2) + .42 * smoothstep(30., 11., round2) * (.6 + .4 * sin(fallen * .75 - 3.6 * uTime + 6. * wander.y)));
   amount = max(amount, .16 * smoothstep(34., 4., shore) * smoothstep(.45, .8, lace.b));
@@ -149,6 +159,8 @@ vec4 seaAt(vec2 p, float height, vec3 ray, float way, vec3 under, vec3 card) {
   vec3 white = card * 1.62 * clamp(relief, .45, 1.35);
   c = mix(c, white, clamp(foam, 0., .93));
   float haze = airOver(way, 0.);
+  // The shallows let their wet bed through.
+  c = mix(under * .55, c, mix(1., wet * mix(1., max(.30, foam), brim), rim)); wet = mix(wet, 1., rim);
   return vec4(mix(c, AIR, haze), wet);
 }`;
 
@@ -160,6 +172,16 @@ void main() {
   vec3 c = unpackLight(texture2D(tRock, uv).rgb), data = texture2D(tData, uv).rgb;
   float height = data.r * 12. - 4.;
   vec3 ray = normalize(uForward + at.x * uRight + at.y * uUp);
+  // The pool's shore, read a few feet to and fro: ragged as the shingle there, not the bed's own even slope.
+  vec2 shore = uEye.xz + ray.xz * (SEA - uEye.y) / min(ray.y, -.02);
+  float rim = rimAt(shore), brim = 0.;
+  if (rim > 0.) {
+    vec2 to = (texture2D(tLace, shore / 31., 3.).rg - .5) * 2.4 + (texture2D(tLace, shore / 13., 2.).gb - .5) * .8;
+    vec2 there = uv + to * rim * .030 * uBox.zw, step2 = vec2(.0125, .0075) * uBox.zw;
+    height = mix(height, texture2D(tData, there).r * 12. - 4., rim);
+    // (How near the bank is on either hand: froth gathers along it.)
+    brim = rim * smoothstep(-1.6, .4, max(max(texture2D(tData, there + step2).r, texture2D(tData, there - step2).r), max(texture2D(tData, there + step2 * vec2(1., -1.)).r, texture2D(tData, there - step2 * vec2(1., -1.)).r)) * 12. - 4.);
+  }
   if (height < 1.6 && ray.y < -.02) {
     float way = (SEA - uEye.y) / ray.y;
     // The wall's shadow lies on moving water, so its edge breaks up; what light it leaves is the sky's, grey on white water.
@@ -167,7 +189,7 @@ void main() {
     vec3 card = unpackLight(texture2D(tWater, uv + ruffle * .009).rgb);
     float light = dot(card, vec3(.3, .5, .2));
     card = mix(light * vec3(.99, 1., 1.02), card * vec3(.99, 1.04, .88), smoothstep(.15, 1.3, light));
-    vec4 sea = seaAt(spot, height, ray, way, c, card);
+    vec4 sea = seaAt(spot, height, ray, way, c, card, brim);
     c = mix(c, sea.rgb, sea.a);
   }
   gl_FragColor = vec4(c, LAYER);
@@ -190,6 +212,9 @@ void main() {
   vec2 p = vPlace.xz; float depth = max(vStream.z, .02), speed = vMore.y;
   // Water keeps to its line (\`line\`, ft) and passed the far end at \`left\`: whatever it carries is drawn out
   // where it quickens, crowds where it slows and never slides against the flow.
+  // (The far pools, past the solved reach, shoal to ragged banks.)
+  float far = step(p.x, 15.) + step(p.y, 25.), bank = far < .5 ? 1. : smoothstep(-.4, 3.6, vMore.z + 4.6 * (texture2D(tLace, p / 7.).g - .5));
+  depth *= bank;
   float left = uTime - vStream.y, line = vStream.x + .8 * sin(left * .41) + .45 * sin(left * .93 + .2 * vStream.x);
   vec2 q = (p - vec2(15., 25.)) / 84., inside = step(vec2(0.), q) * step(q, vec2(1.));
   vec3 plan = texture2D(tStream, q).rgb; float known = inside.x * inside.y;
@@ -197,7 +222,7 @@ void main() {
   // Waves that stand below each stone and sill, trembling where they stand; small ones ride down.
   vec2 stand = (plan.gb - .5) * 1.25 * known * (1. + .22 * sin(uTime * 3.1 + line * 1.9 + p.x));
   // (Past the solved reach its own are borrowed from the wind's.)
-  stand += (1. - known) * (texture2D(tWaves, p * mat2(.72, -.69, .69, .72) / vec2(9., 14.)).rg - .5) * .42;
+  stand += (1. - known) * (texture2D(tWaves, p * mat2(.72, -.69, .69, .72) / vec2(9., 14.) + vec2(.02, .05) * uTime).rg - .5) * .62;
   vec2 ride = texture2D(tWaves, vec2(left / 2.3, line / 9.)).rg - .5;
 #ifndef LEAN
   ride += .7 * (texture2D(tWaves, vec2(left / .97, line / 4.3 + .3)).rg - .5);
@@ -211,7 +236,8 @@ void main() {
   vec3 bed = unpackLight(texture2D(tRock, uv + bend * uBox.zw).rgb);
   vec3 c = bed * exp(-depth * vec3(.30, .44, .80)) + vec3(.040, .028, .013) * sun * (1. - exp(-.6 * depth));
   vec3 back = reflect(ray, n); back.y = abs(back.y);
-  c = mix(c, skyAt(back) * vec3(.98, 1.16, 1.34), clamp(mirror * 1.2, 0., mix(.42, .8, known)) * smoothstep(.02, .35, depth));
+  c = mix(c, skyAt(back) * vec3(.98, 1.16, 1.34), clamp(mirror * 1.2, 0., mix(.22 + .40 * texture2D(tLace, p / 23. + .01 * uTime).b, .8, known) * (.35 + .65 * bank)) * smoothstep(.02, .35, depth));
+  c *= clamp(1. + far * 2.4 * dot(stand, vec2(.6, .5)), .55, 1.6);
   // White where the solved river breaks; below that it is drawn out in lines that thin toward the next pool.
   // (Along its own line, and riding the stream as a whole: the first alone would comb out to hair where lines crowd.)
   vec2 whole = p - ALONG * 5.2 * uTime;
@@ -237,7 +263,7 @@ void main() {
 // A sheet's point is its place along the brink (`a`, ft) and its water's age; the row of the brink it left
 // says from where and how fast. The folds a sheet falls in left with the water, so they fall with it.
 const SHEET_VERTEX = `const float LIMIT = ${FALL.limit.toFixed(1)};
-uniform vec3 uEye;
+uniform vec3 uEye, uRight;
 attribute vec4 brink; attribute vec4 left2; attribute vec4 along; attribute vec2 out2; attribute vec2 seat;
 uniform float uTime, uLayer;
 varying vec3 vPlace; varying vec4 vSheet; varying vec3 vOut; varying vec2 vThick; varying vec2 vOther;
@@ -257,6 +283,8 @@ void main() {
   float loose = pow(live, 1.25);
   float deep = .15 * loose, here = fold(a + 7. * uLayer, t), lean = (fold(a + 7. * uLayer + .2, t) - fold(a + 7. * uLayer - .2, t)) / .4 * deep;
   at.xz += out2 * (here * deep + uLayer * (.25 + .55 * loose));
+  // The two ends hang free: they swing along the lip, and what lets go there falls apart from the rest.
+  at.xz += uRight.xz * (exp(-left2.w / 3.) * loose * (.75 * sin(t * 1.27 + 1.) + .55 * sin(t * 3.1 + a * .6) + .25 * sin(t * 7.3)));
   // Which way the sheet faces: across its own line, which spreads as it falls and folds.
   vec2 line = along.xy + along.zw * ${FALL.throw.toFixed(2)} * carry + out2 * lean, turned = normalize(vec2(line.y, -line.x));
   turned *= sign(dot(turned, out2) + 1e-4);
@@ -280,10 +308,11 @@ void main() {
   if (hidden > .98) discard;
   float a = vSheet.x, age = vSheet.y, flow = vSheet.w, live = max(age, 0.), other = uLayer * 3.1;
   float left = uTime - age, soon = uTime - vOther.x, late = uTime - vOther.y;
-  float torn = smoothstep(.40, 1.25, live), wide = smoothstep(.95, 2.0, live), low = smoothstep(1.45, 2.35, live);
+  vec3 wave3 = texture2D(tLace, vec2(a / 37., left / 11.7)).rgb, broad = texture2D(tLace, vec2(a / 19. + .4, left / 4.7)).rgb;
+  // Some of it lets go early and some holds together far down, so its fronts stand at no one height.
+  float torn = smoothstep(.40, 1.25, live + 1.3 * (wave3.g - .5) + .7 * (broad.r - .5)), wide = smoothstep(.95, 2.0, live), low = smoothstep(1.45, 2.35, live);
   // Where the lip is deepest the fall is heaviest; between the columns the wall shows. The river comes over in pulses.
-  float drift = 1.1 * sin(left * .23) + .7 * sin(left * .61 + 2.), column = .30 + COLUMNS;
-  vec3 wave3 = texture2D(tLace, vec2(a / 37., left / 11.7)).rgb;
+  float drift = 1.1 * sin(left * .23) + .7 * sin(left * .61 + 2.), column = .36 + COLUMNS;
   float heavy = column * (.62 + .85 * wave3.b) * smoothstep(0., .8, flow);
   vec2 here = seat(a + other, left, 25.6, 8.), quick = seat(a * .86 + 9. + other, soon, 25.6, 6.7), slow = seat(a * .74 + 4. + other, late, 25.6, 9.4);
   float rope = texture2D(tPlumes, here).r, comet = texture2D(tPlumes, quick).g, plume = texture2D(tPlumes, slow).b, bunch = comet;
@@ -291,15 +320,19 @@ void main() {
   // Small ones among the large.
   bunch = max(comet, .78 * texture2D(tPlumes, seat(a * 1.62 + 3. + other, soon, 25.6, 4.3)).g);
 #endif
-  float body = mix(mix(.72, rope * 1.35, smoothstep(.02, .8, live) * .72), max(bunch * 1.18, .52 * rope), torn * .94);
+  // Neighbours run together into sheets.
+  float joined = 1.0 * smoothstep(.46, .78, broad.b + .22 * (rope - .5));
+  float body = mix(mix(.72, max(rope * 1.35, joined), smoothstep(.02, .8, live) * .72), max(max(bunch * 1.18, .52 * rope), .42 * joined * (1. - wide)), torn * .94);
   body = mix(body, .42 * bunch + 1.0 * plume + .16 * rope, wide * .85);
   // Beside it on the sun's side, and just above it: what stands before this water and shades it.
-  float beside = mix(texture2D(tPlumes, here + vec2(-.016, .004)).r * 1.35, mix(texture2D(tPlumes, quick + vec2(-.020, .006)).g, texture2D(tPlumes, slow + vec2(-.034, .010)).b, wide), torn);
-  float mine = mix(rope * 1.35, mix(comet, plume, wide), torn), relief = clamp((mine - beside) * 1.5, -.6, .6);
+  float beside = mix(max(texture2D(tPlumes, here + vec2(-.016, .004)).r * 1.35, .8 * joined), mix(texture2D(tPlumes, quick + vec2(-.020, .006)).g, texture2D(tPlumes, slow + vec2(-.034, .010)).b, wide), torn);
+  float mine = mix(max(rope * 1.35, .8 * joined), mix(comet, plume, wide), torn), relief = clamp((mine - beside) * 1.5, -.6, .6);
   float water = body * heavy * mix(1.5, 1.15, smoothstep(0., .6, live));
   // Its two sides end in single strands: only the thickest ropes stand there, and fewer the lower they get.
-  float side = vThick.y - 3.2 * (wave3.r - .5) - 1.6 * (texture2D(tLace, vec2(a / 9., left / 2.1)).g - .5), in3 = smoothstep(-.6, 4.6 + 1.6 * live, side);
+  // (The far end turns away from the lens, so more of it must part to show.)
+  float side = vThick.y - smoothstep(26., 36., a) * (1.2 + 9. * smoothstep(.42, .75, broad.g)) - 5.5 * (wave3.r - .42) - 2.6 * (texture2D(tLace, vec2(a / 9., left / 2.1)).g - .5), in3 = smoothstep(-.6, 4.6 + 1.6 * live, side);
   water = max(water - .62 * (1. - in3) * smoothstep(.05, .5, live), 0.) * mix(1.9, 1., in3);
+  water *= mix(smoothstep(.12, .55, mix(rope, bunch, smoothstep(.2, .8, live))), 1., max(in3, smoothstep(.4, .0, live)));
   // What the air has torn off hangs behind it, and takes over toward the foot.
   float spray = (.16 * wide + .34 * low) * (.35 + 1.1 * plume) * (.45 + .55 * heavy) * smoothstep(-1.5, 5., side);
   float dense = 1. - exp(-THICK * water * water * (1.7 - .5 * low));
@@ -330,8 +363,48 @@ void main() {
   float high = vPlace.y - SEA;
   // (Where the sheet turns edge on, feet of it crowd into a pixel and would draw a line.)
   float crowd = length(vec2(dFdx(a), dFdy(a))) / max(length(vec2(dFdx(at.x), dFdy(at.x))) * dot(vPlace - uEye, uForward), 1e-5);
-  cover *= smoothstep(-.8, 3.5, high) * smoothstep(.24, .86, vOut.z + (bunch - .5) * .34) * smoothstep(2.5, 1.35, crowd);
+  cover *= smoothstep(-.8, 3.5, high) * smoothstep(.24, .86, vOut.z + (bunch - .5) * .34) * smoothstep(2.1, 1.1, crowd);
   gl_FragColor = vec4(c, cover * (1. - hidden));
+}`;
+
+// What slips over the lower left of the lip: a thin stream of its own on the wall. Its map, solved offline by
+// letting drops go over the wall itself, holds where the water runs (red), where it strikes a ledge (green) and the
+// stone it wets (blue); the seconds it takes to come down are a cubic by height. So it parts and meets as the
+// ledges have it, and what it carries slides down through that.
+const SPILL = [-0.235, -0.09, -0.42, 0.235];
+const SPILL_FRAGMENT = `${LIGHT_GLSL}
+${PLANE_GLSL}
+uniform sampler2D tSpill, tPlumes, tLace;
+uniform float uTime;
+void main() {
+  vec2 at = plane(), uv = pictureAt(at), q = (at - vec2(${SPILL[0].toFixed(3)}, ${SPILL[2].toFixed(3)})) / vec2(${(SPILL[1] - SPILL[0]).toFixed(3)}, ${(SPILL[3] - SPILL[2]).toFixed(3)});
+  float down = 1. - q.y; vec3 way = texture2D(tSpill, vec2(q.x, down)).rgb;
+  if (way.r + way.b < .02) discard;
+  // A foot of wall is about .0095 of the picture plane here.
+  float left = uTime - (1.025 + down * (18.017 + down * (8.102 * down - 19.39)));
+  float a = (at.x + .163 - .051 * smoothstep(.02, .22, at.y)) * 105. + .37 * left + .5 * sin(left * .7);
+  // It comes in gushes, broken into runs and drops.
+  float gush = texture2D(tLace, vec2(a / 41., left / 7.3)).b;
+  float run = texture2D(tPlumes, vec2(a / 19., left / 5.9)).g, thread = texture2D(tPlumes, vec2(a / 12.8 + .3, left / 9.3)).r;
+#ifndef LEAN
+  run = max(run, .85 * texture2D(tPlumes, vec2(a / 9.7 + .6, left / 3.7)).g);
+  float drops = texture2D(tLace, vec2(a / 3.1, left / 1.9)).g;
+#else
+  float drops = texture2D(tLace, vec2(a / 4.7, left / 2.3)).g;
+#endif
+  float much = way.r * (.86 + .40 * gush) + .45 * way.g, torn = .42 * run + .33 * thread + .25 * drops;
+  float white = smoothstep(.0, .55, much * 1.15 - 1.52 + torn * 1.9) * smoothstep(.05, .3, way.r);
+  // The light on the wall behind it, without the wall's own marks.
+  float sunny = smoothstep(.03, .32, dot(unpackLight(texture2D(tRock, uv, 5.).rgb), vec3(.4, .4, .2)));
+  float relief = -.10 + 1.6 * torn + .25 * way.g;
+  vec3 stone = unpackLight(texture2D(tRock, uv).rgb), snow = SUN * vec3(1., .93, .84) * .20 * sunny * relief + SKY * vec3(1., .97, 1.) * (.10 + .24 * relief);
+  // Wet stone is darker, and where water slides on it unbroken it holds a little of the sky.
+  float wet = way.b * .86, film = smoothstep(.10, .5, much) * (.30 + .70 * smoothstep(.3, .8, torn));
+  vec3 dark = stone * .27 + (SKY * .055 + SUN * .012 * sunny) * film;
+  float solid = .80 * white, cover = solid + (1. - solid) * wet;
+  vec3 c = (snow * solid + dark * (1. - solid) * wet) / max(cover, 1e-3);
+  c = mix(c, AIR, .05 + .10 * smoothstep(.6, 1., down));
+  gl_FragColor = vec4(c, cover * smoothstep(0., .02, down) * smoothstep(.94, .89, down));
 }`;
 
 // The landing. Each puff is one throw of water: it goes up, slows, spreads and comes down, then another
@@ -412,7 +485,8 @@ function sheetGeometry({ brink, rows }, steps, sea) {
     seat = [],
     along = [],
     index = [],
-    pours = (i) => brink[i * F + 6] > 0.25;
+    // (The first feet on the left go down the wall as a stream of their own.)
+    pours = (i) => i * 0.4 >= FALL.from && brink[i * F + 6] > 0.25;
   let first = 0,
     end = rows - 1;
   while (first < end && !pours(first)) first++;
@@ -457,7 +531,8 @@ export function landingLine({ brink, rows }, sea) {
     line = [];
   for (let i = 0; i < rows; i++) {
     const [x, z, , , ux, uz, q] = brink.subarray(i * F, (i + 1) * F);
-    if (q > 0.6) line.push([x + ux * FALL.throw * carry, z + uz * FALL.throw * carry, q]);
+    if (q > 0.6 && i * 0.4 >= FALL.from)
+      line.push([x + ux * FALL.throw * carry, z + uz * FALL.throw * carry, q]);
   }
   return line;
 }
@@ -531,7 +606,7 @@ function riverGeometry({ river, points, index }) {
 }
 
 // The falls from their loaded parts: `maps` (textures: rock, data, water, fall, plumes, stream, lace,
-// waves, plan), the unpacked `form` and the picture's reach `box`; `view` is the lens (falls-lens.js FALLS_VIEW). `root` stands in the estate's frame.
+// waves, plan, spill), the unpacked `form` and the picture's reach `box`; `view` is the lens (falls-lens.js FALLS_VIEW). `root` stands in the estate's frame.
 export function createTallFalls({ maps, form, box, view, tier = "high", time = { value: 0 } }) {
   const detail = DETAIL[tier] ?? DETAIL.balanced,
     { right, up, forward } = view.basis,
@@ -591,6 +666,7 @@ export function createTallFalls({ maps, form, box, view, tier = "high", time = {
     };
   root.name = "tall-falls";
   add("FallsStone", planeGeometry(box, view), PLACE_VERTEX, BACK_FRAGMENT, {}, false);
+  add("FallsSpill", planeGeometry(SPILL, view), PLACE_VERTEX, SPILL_FRAGMENT, {});
   add("FallsRiver", riverGeometry(form), RIVER_VERTEX, RIVER_FRAGMENT, {});
   const line = landingLine(form, view.sea),
     sheet = sheetGeometry(form, detail.rows, view.sea),

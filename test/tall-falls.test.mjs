@@ -158,10 +158,9 @@ test("no window looks past the edge of its picture", () => {
 
 const maps = () =>
   Object.fromEntries(
-    ["rock", "data", "water", "fall", "plumes", "stream", "lace", "waves", "plan"].map((name) => [
-      name,
-      { image: null, dispose() {} },
-    ]),
+    ["rock", "data", "water", "fall", "plumes", "stream", "lace", "waves", "plan", "spill"].map(
+      (name) => [name, { image: null, dispose() {} }],
+    ),
   );
 const view = { ...FALLS_VIEW, layer: "0.6667" };
 
@@ -171,6 +170,13 @@ test("an upright phone draws its sheets with fewer rows, and fewer puffs, than a
     points = (tier) =>
       parts(tier).reduce((sum, { geometry }) => sum + geometry.attributes.position.count, 0);
   assert.equal(parts("lean").length, parts("high").length);
+  // The stream on the wall is a part of its own, under the river, and the fall begins past it with rock between.
+  const names = parts("lean").map(({ name }) => name);
+  assert.ok(
+    names.indexOf("FallsSpill") > 0 && names.indexOf("FallsSpill") < names.indexOf("FallsRiver"),
+  );
+  assert.ok(FALL.from >= 4);
+  assert.ok(COLUMNS.every(([middle]) => middle > FALL.from));
   assert.ok(points("lean") < 0.75 * points("high"));
   for (const { material } of parts("lean")) assert.equal(material.defines.LEAN, 1);
   for (const { material } of parts("high")) assert.equal(material.defines.LEAN, undefined);
@@ -310,7 +316,7 @@ test("each of the falls' files keeps within the size its reader takes", () => {
     for (const name of ["data", "water", "fall"])
       assert.ok(file(`falls-${set}-${name}.webp`).length <= map);
   }
-  for (const name of ["plumes", "stream", "lace", "waves", "plan"])
+  for (const name of ["plumes", "stream", "lace", "waves", "plan", "spill"])
     assert.ok(file(`falls-${name}.webp`).length <= map);
   assert.ok(file("falls-form.bin").length <= most);
   assert.equal(FALLS_AIM.length + FALLS_EYE.length, 6);

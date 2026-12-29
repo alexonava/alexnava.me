@@ -1953,6 +1953,15 @@ test("the lens's fringes and flare live in the final pass, in film, off the text
   assert.deepEqual(now.toArray(), [0.62, 0.085, 0.118, waterCap]);
   pipeline.setTextShade(null);
   assert.deepEqual(now.toArray(), [gain, knee, cap, waterCap]);
+  // Only a shot that asks for it ends the long shade under the words (The falls), and only on an upright phone.
+  const under = pipeline.passes.vignetteGrain.uniforms.uTextUnder.value;
+  assert.deepEqual(under.toArray(), [0, 0]);
+  pipeline.setTextShade({ under: 0.16 });
+  assert.deepEqual(under.toArray(), [0, 0.16]);
+  pipeline.setTextShade(null);
+  assert.deepEqual(under.toArray(), [0, 0]);
+  assert.ok(COAST_SHOTS.every(({ shade }) => !shade?.under));
+  assert.match(shader, /if \(uTextLong > 0\.5 && uTextUnder\.x \+ uTextUnder\.y > 0\.0\)/);
   // ShaderPass copies its uniforms: the water's switch must be the shared one, or it never acts.
   assert.equal(pipeline.passes.vignetteGrain.uniforms.uTextNear, TEXT_NEAR);
   assert.match(

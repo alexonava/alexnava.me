@@ -31,13 +31,14 @@ const LENS_MAPS = ["rock", "data", "water", "fall"],
     lace: "lace",
     waves: "waves",
     plan: "plan",
+    spill: "spill",
   });
 export const fallsSetFor = (width, height) => (height > width ? "up" : "wide");
 
 function texture(name, image, anisotropy) {
   const map = new Texture(image),
     lens = LENS_MAPS.includes(name),
-    still = lens || name === "plan" || name === "stream";
+    still = lens || ["plan", "stream", "spill"].includes(name);
   map.name = `falls-${name}`;
   map.colorSpace = NoColorSpace;
   map.flipY = false;

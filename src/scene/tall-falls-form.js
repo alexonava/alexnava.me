@@ -3,7 +3,7 @@
 
 // Falling water. It leaves the brink at the river's own pace and the air holds it to `limit` feet a
 // second at most: 82 ft in 2.4 s (2.26 s with no air at all).
-export const FALL = Object.freeze({ gravity: 32.2, limit: 66, throw: 1.12 });
+export const FALL = Object.freeze({ gravity: 32.2, limit: 66, throw: 1.12, from: 4.4 });
 export const fallenAfter = (age, { gravity, limit } = FALL) =>
   ((limit * limit) / gravity) * Math.log(Math.cosh((gravity * age) / limit));
 export const fallSpeed = (age, { gravity, limit } = FALL) =>
@@ -12,9 +12,9 @@ export const ageAt = (fallen, { gravity, limit } = FALL) =>
   (limit / gravity) * Math.acosh(Math.exp((fallen * gravity) / (limit * limit)));
 // Where along the brink (ft) the water comes over heaviest: middle, half width, how much more.
 export const COLUMNS = Object.freeze([
-  // (What spills to the side, on the left, is a broken stream of its own.)
-  Object.freeze([3.6, 1.0, 1.25]),
-  Object.freeze([9.6, 3.2, 0.62]),
+  // (`from`: what spills over before it, on the left, is a stream of its own on the wall.)
+  Object.freeze([7.0, 1.4, 0.8]),
+  Object.freeze([11.2, 2.6, 0.6]),
   Object.freeze([19.5, 2.6, 0.95]),
   Object.freeze([28.0, 2.2, 0.6]),
 ]);
