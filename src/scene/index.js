@@ -111,6 +111,8 @@ const ORBIT_SPEED = 0.06;
 const OPENING_FRAME_MS = 40;
 // How long the frame after a cut waits for the card before it takes the canvas's new size.
 const CUT_WAIT_MS = 60;
+// How long The watch holds past its time for what the first cut shows to link and be drawn ahead.
+const FIRST_CUT_MS = 12000;
 // The sky's other plates go to the card this long after the reveal, one every so often.
 const PLATES_AFTER_S = 2.5,
   PLATE_EVERY_S = 0.25;
@@ -652,7 +654,9 @@ const PLATES_AFTER_S = 2.5,
       // the reveal links through compileAsync instead of blocking the first draw.
       let warmGround = null;
       let groundMapsReady = false;
-      let drawingAhead = Promise.resolve(); // drawGroundAhead()'s turns
+      let drawingAhead = Promise.resolve(), // drawGroundAhead()'s turns
+        aheadDue = 0, // and those not done
+        heldSince = null; // when the first cut was due
       // The name and intro, and the footer (Contact and, while it shows them,
       // the email and LinkedIn), on the canvas, in its UV (y up), where
       // the ground's water eases off (mud-ground.js SLATE_WATER.text); the sky's
@@ -953,7 +957,15 @@ const PLATES_AFTER_S = 2.5,
             if (bolt) links.push(rendering.compileShaders(2000, bolt, null, canvasShown));
             environmentRoot.visible = true;
             if (bolt) links.push(rendering.compileShaders(2000, bolt, null, canvasShown));
-            links.push(rendering.compileShaders(2000, environmentRoot, casters, canvasShown));
+            // The first cut waits for these: on a page that shows, longer than an opening may.
+            links.push(
+              rendering.compileShaders(
+                canvasShown ? FIRST_CUT_MS : 2000,
+                environmentRoot,
+                casters,
+                canvasShown,
+              ),
+            );
           } finally {
             environmentRoot.visible = visible;
           }
@@ -988,20 +1000,26 @@ const PLATES_AFTER_S = 2.5,
       function drawGroundAhead(linkMs) {
         const hidden = () =>
           canvasShown && !environmentRoot.visible && !runtimeDisposed && webglContextAvailable;
+        aheadDue++;
         drawingAhead = drawingAhead
           .then(() => {
-            const meshes = [];
-            if (!hidden()) return;
-            for (const child of environmentRoot.children)
-              child.traverseVisible((object) => {
+            const meshes = [],
+              add = (object) => {
                 if (!object.material || drawnAhead.has(object)) return;
                 drawnAhead.add(object);
                 meshes.push(object);
-              });
+              };
+            if (!hidden()) return;
+            for (const child of environmentRoot.children) child.traverseVisible(add);
+            // The star too: The watch hides it, and the first cut shows it.
+            solarBody.root.traverse(add);
             return meshes.length && filmScene.drawAhead(meshes, { linkMs, valid: hidden });
           })
           .catch(() => {})
-          .then(linkGroundAhead);
+          .then(() => {
+            aheadDue--;
+            linkGroundAhead();
+          });
       }
       // A lost context took every program and every first draw with it. The shot on screen gets its
       // own back as it draws; the later shots' link here, not in the cuts that show them: the
@@ -1223,13 +1241,18 @@ const PLATES_AFTER_S = 2.5,
             softer();
           }
         }
-        // The first cut waits for the coast's views and for programs still linking; The watch holds on.
+        // The first cut waits for the coast's views, for programs still linking and for what it
+        // shows first to be drawn ahead; The watch holds on, FIRST_CUT_MS at the most.
+        heldSince = cameraTour?.waiting ? (heldSince ?? timestamp) : null;
         const tourPhase =
           cameraTour?.update({
             elapsedSeconds: elapsedTime,
             ready: canvasShown && !site.sceneDoors?.closed,
             reducedMotion,
-            cutReady: toursCuts > 0 || !shaderWarmup.pending,
+            cutReady:
+              toursCuts > 0 ||
+              (!shaderWarmup.pending && aheadDue === 0) ||
+              (heldSince !== null && timestamp - heldSince > FIRST_CUT_MS),
           }) ?? null;
         const transition = cameraTour?.transition ?? TOUR_IDLE;
         // Seconds until the tour's next capture, for the lightning (cutFade).

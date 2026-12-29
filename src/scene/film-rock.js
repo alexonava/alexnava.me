@@ -379,6 +379,7 @@ export function createFilmRock({
   mood,
   parent,
   stand,
+  shadow,
   rendering,
   light = () => () => {},
   onLand = () => {},
@@ -453,6 +454,7 @@ vSlateClip=gl_Position;
     const mesh = new Mesh(geometry, material);
     mesh.name = `film-${NAMES[k]}`;
     mesh.castShadow = true;
+    mesh.customDepthMaterial = shadow;
     mesh.onBeforeRender = light(material);
     Object.defineProperty(mesh, "visible", {
       configurable: true,

@@ -31,11 +31,11 @@ import {
   slateShoreEdits,
   COAST_GOLD,
 } from "./ocean.js";
-import { drawAhead } from "./draw-ahead.js";
+import { drawAhead, drawKeptAhead } from "./draw-ahead.js";
 import { drain, idle, stage } from "./steps.js";
 
 // index.js draws what stands on the ground ahead too (film-scene.js drawAhead()).
-export { drawAhead };
+export { drawAhead, drawKeptAhead };
 
 // A lazy chunk: the film terrain with its foothills, the knoll under the tree
 // and its root shading, the puddles and their drips, the tufts, the litter and
@@ -2825,13 +2825,14 @@ function earlyFade(rendering, ms) {
 // a pop on shots that open at the tree.
 export const SHADING_EARLY = 150;
 // How long the shaded program's link is waited on before the switch's draw takes what
-// remains of it: past its slowest measured compile on an integrated GPU (about 5 s). The watch
-// holds on meanwhile.
-export const LINK_WAIT_MS = 12000;
+// remains of it: far past its slowest measured compile on an integrated GPU (about 5 s), for a
+// phone links the coast's dozen in a row. The watch holds on meanwhile.
+export const LINK_WAIT_MS = 20000;
 // How long the tour's first cut to the coast waits for the film's own stone and water once the
-// page's stand, and for the shore's first draws out of sight.
+// page's stand, and for the shore's links and first draws out of sight: a driver that never ends
+// one does not hold the tour for good.
 const FILM_JOIN_MS = 6000,
-  JOIN_DRAW_MS = 4000;
+  JOIN_DRAW_MS = 12000;
 // A driver that has not met the program goes on compiling its own code in the background once
 // the link reports ready, and a first draw inside that time waits it out: 0.5 to 0.65 s after a
 // link of 5 s, on both NVIDIA's and AMD's drivers, on the cut to the first ground shot. So the

@@ -394,8 +394,25 @@ test("the film terrain is film-scene.js's lazy chunk with explicit hidden prepar
   assert.equal(index.match(/import\("\.\/terrain-build\.js"\)/g), null);
 });
 
-test("the first cut waits for the coast and for the programs still linking; content lands meanwhile", () => {
-  assert.match(index, /cutReady: toursCuts > 0 \|\| !shaderWarmup\.pending,?/);
+test("the first cut waits for the coast, for the programs still linking and for what is drawn ahead, but not for ever; content lands meanwhile", () => {
+  const gate = index.match(/heldSince = cameraTour[^;]*;/)[0],
+    ready = index.match(/cutReady: (.*?),? \}\) \?\? null/)[1],
+    look = new Function(
+      "o",
+      `let { toursCuts, shaderWarmup, aheadDue, heldSince, cameraTour, timestamp } = o;
+       const FIRST_CUT_MS = 12000; ${gate} return [${ready}, heldSince];`,
+    ),
+    first = { toursCuts: 0, shaderWarmup: { pending: 0 }, aheadDue: 0, heldSince: null },
+    at = (more) => look({ ...first, cameraTour: { waiting: false }, timestamp: 90000, ...more });
+  assert.deepEqual(at({}), [true, null]);
+  assert.deepEqual(at({ shaderWarmup: { pending: 1 } }), [false, null]);
+  assert.deepEqual(at({ aheadDue: 1 }), [false, null], "linked, but not all drawn yet");
+  assert.deepEqual(at({ aheadDue: 1, toursCuts: 1 }), [true, null], "only the first cut waits");
+  // A driver that never ends holds the tour from the moment the cut was due, not from the page's start.
+  const cameraTour = { waiting: true };
+  assert.deepEqual(at({ aheadDue: 1, cameraTour }), [false, 90000]);
+  assert.deepEqual(at({ aheadDue: 1, cameraTour, heldSince: 79000 }), [false, 79000]);
+  assert.deepEqual(at({ aheadDue: 1, cameraTour, heldSince: 77000 }), [true, 77000]);
   // Until the coast's views have joined the camera has none but The watch to cut to, so it holds on.
   assert.match(
     flat(source("src/scene/cinematic.js")),

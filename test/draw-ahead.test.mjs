@@ -142,28 +142,52 @@ test("drawing ahead stops when its time is up, and a failed draw hands everythin
   assert.equal(await drawAhead({ renderer: {}, homeScene: new Scene() }, [c]), 0);
 });
 
-test("the next mesh waits until the card is done with the last", async () => {
+test("the next mesh waits two frames, and the card is never asked: a phone's page stands still until it answers", async () => {
   const r = aheadRig(),
     a = named("a"),
-    b = named("b");
+    b = named("b"),
+    frames = [],
+    before = globalThis.requestAnimationFrame,
+    moment = () => new Promise((resolve) => setTimeout(resolve, 5));
   r.scene.add(a, b);
-  let done = false,
-    marks = 0,
-    flushed = 0;
-  r.renderer.getContext = () => ({
-    SIGNALED: 1,
-    fenceSync: () => ++marks,
-    flush: () => flushed++,
-    isContextLost: () => false,
-    getSyncParameter: () => (done ? 1 : 0),
-    deleteSync() {},
-  });
-  const all = drawAhead(r.rendering, [a, b]);
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  assert.equal(r.draws.length, 1);
-  assert.equal(flushed, 1, "or the mark itself may never be reached");
-  done = true;
-  assert.equal(await all, 2);
+  r.renderer.getContext = () =>
+    new Proxy(
+      { isContextLost: () => false },
+      { get: (own, name) => own[name] ?? assert.fail(`${String(name)} asked of the card`) },
+    );
+  globalThis.requestAnimationFrame = (task) => frames.push(task);
+  try {
+    const all = drawAhead(r.rendering, [a, b]),
+      drawn = [];
+    for (let i = 0; i < 6; i++) {
+      await moment();
+      drawn.push(r.draws.length);
+      frames.shift()?.();
+    }
+    assert.deepEqual(drawn, [0, 1, 1, 1, 2, 2], "a's two frames, then the moment b waits for");
+    await all;
+  } finally {
+    if (before) globalThis.requestAnimationFrame = before;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
+test("a mesh is drawn ahead into the very kind of target the scene pass draws into", async () => {
+  // A phone's driver finishes a program anew for another depth, stencil or count of samples.
+  for (const [pass, wanted] of [
+    [{ weave: { targets: [new WebGLRenderTarget(64, 64, { stencilBuffer: true })] } }, [0, true]],
+    [{ weave: null, sampledTarget: new WebGLRenderTarget(64, 64, { samples: 2 }) }, [2, false]],
+    [{ weave: null, sampledTarget: null }, [4, false]],
+  ]) {
+    const r = aheadRig(),
+      a = named("a");
+    r.scene.add(a);
+    r.rendering.postprocessPipeline = { passes: { render: pass } };
+    assert.equal(await drawAhead(r.rendering, [a]), 1);
+    const [{ target }] = r.draws;
+    assert.deepEqual([target.samples, target.stencilBuffer, target.width], [...wanted, 4]);
+    r.atRest();
+  }
 });
 
 // A renderer that links as Three does: a program for each count of lights, ready when the driver says so.
@@ -238,7 +262,7 @@ test("a link that never ends leaves its mesh to the cut, and the rest are drawn"
     r.programs.set("fine", new Map([[0, { done: true, isReady: () => true }]]));
     const all = drawAhead(r.rendering, [stuck, fine]);
     await r.pause();
-    ahead = 2500;
+    ahead = 12500;
     assert.equal(await all, 1);
     assert.deepEqual(r.used, [["fine", 0, true]]);
     // Nor is it waited for once it is no longer wanted.
@@ -253,7 +277,7 @@ test("a link that never ends leaves its mesh to the cut, and the rest are drawn"
   r.atRest();
 });
 
-test("a link is waited for two seconds, no less and no more", async () => {
+test("a link is waited for twelve seconds or as long as its caller says, no less and no more", async () => {
   const r = linkingRig(),
     slow = r.mesh("slow"),
     now = performance.now;
@@ -261,14 +285,17 @@ test("a link is waited for two seconds, no less and no more", async () => {
     ended = null;
   performance.now = () => at;
   try {
-    void drawAhead(r.rendering, [slow]).then((drawn) => (ended = drawn));
-    await r.pause();
-    at += 1950;
-    await r.pause();
-    assert.equal(ended, null, "a link that takes this long is still worth its wait");
-    at += 100;
-    await r.pause();
-    assert.equal(ended, 0, "past that the next cut would wait for the list behind it");
+    for (const linkMs of [undefined, 30000]) {
+      ended = null;
+      void drawAhead(r.rendering, [slow], { linkMs }).then((drawn) => (ended = drawn));
+      await r.pause();
+      at += (linkMs ?? 12000) - 50;
+      await r.pause();
+      assert.equal(ended, null, "a link that takes this long is still worth its wait");
+      at += 100;
+      await r.pause();
+      assert.equal(ended, 0, "past that the next cut would wait for the list behind it");
+    }
   } finally {
     performance.now = now;
     // However it went, nothing waits on.

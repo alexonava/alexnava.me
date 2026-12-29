@@ -1,5 +1,8 @@
 export { createOpeningPresentation } from "./opening-presentation.js";
 
+// Where no browser says how long it is idle: a frame at 60 Hz, less what handing it over takes.
+const FRAME_WORK_MS = 10;
+
 // Lazy builders keep their exact generator order while yielding between short
 // tasks. Priority work avoids nested timers' 4 ms clamp; visible refinement
 // retains its idle deadlines. No task advances a hidden or cancelled build.
@@ -100,7 +103,30 @@ export function runPreparationSteps(
       if (host.requestIdleCallback) {
         const id = host.requestIdleCallback(run, { timeout: 100 });
         cancelPending = () => host.cancelIdleCallback?.(id);
-      } else timer(0);
+      } else if (host.requestAnimationFrame && isShown()) afterFrame();
+      else timer(0);
+    }
+    // Before the reveal no frame shows that could come late.
+    let shown = false;
+    const isShown = () =>
+      (shown ||= host.performance.getEntriesByName?.("babel:reveal", "mark").length > 0);
+    // WebKit tells of no idle moment: one slice right after each frame, over by FRAME_WORK_MS from
+    // its start. Slices as fast as the timer allows kept the next frame waiting for one, frame after frame.
+    function afterFrame() {
+      let frame = host.requestAnimationFrame(() => {
+        const ends = host.performance.now() + FRAME_WORK_MS;
+        frame = null;
+        host.clearTimeout(id);
+        id = host.setTimeout(() => run({ timeRemaining: () => ends - host.performance.now() }), 0);
+      });
+      let id = host.setTimeout(() => {
+        host.cancelAnimationFrame?.(frame);
+        run();
+      }, 100);
+      cancelPending = () => {
+        if (frame !== null) host.cancelAnimationFrame?.(frame);
+        host.clearTimeout(id);
+      };
     }
     function visibilityChanged() {
       clearPending();

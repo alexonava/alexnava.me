@@ -1674,14 +1674,14 @@ test("a slow link's program waits for the driver's own compile before a cut may 
   assert.equal(driverWait(NaN), 0);
   assert.equal(driverWait(300), 0, "a program the driver kept waits for nothing");
   assert.equal(driverWait(5000), 1250);
-  assert.equal(driverWait(11000), 1000, "never past the link's own wait");
+  assert.equal(driverWait(LINK_WAIT_MS - 1000), 1000, "never past the link's own wait");
   assert.equal(driverWait(LINK_WAIT_MS + 50), 0);
   assert.equal(driverWait(5000, 400), 400, "nor past the tour's own wait for the ground");
   assert.equal(driverWait(5000, -400), 0);
   for (const [shownBefore, waits] of [
     [0, 1250],
-    [6000, 500],
-    [6500, 0],
+    [LINK_WAIT_MS - 6000, 500],
+    [LINK_WAIT_MS - 5500, 0],
     [60000, 1250],
   ])
     await waitsForDriver(shownBefore, waits);

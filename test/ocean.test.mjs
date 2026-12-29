@@ -1285,6 +1285,10 @@ test("a page that shows builds the shore in idle steps before the ground settles
 });
 
 test("what a cut will land is drawn once out of sight first, the ground before its shore, but never past the time the cut can wait", async () => {
+  const moment = async (r) => {
+    await r.step();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  };
   for (const late of [false, true]) {
     const drawn = [],
       r = coastalFilmRig({
@@ -1309,17 +1313,21 @@ test("what a cut will land is drawn once out of sight first, the ground before i
       assert.equal(drawn.length, 0, "not in the task that links");
       for (let i = 1; i <= made.length; i++) {
         assert.ok(r.ground.geometry === r.original, `not after ${i - 1} draws`);
+        // Two frames after the last one's draw, then an idle moment.
+        for (let k = 0; k < 20 && !r.idles.length; k++) await moment(r);
         assert.equal(r.idles.length, 1, "one a moment");
         r.idles.shift()();
         await r.step(2);
+        assert.equal(drawn.length, i);
         if (late && i === 3) break;
       }
       if (late) {
         // The first cut's wait runs out with most of it still to draw.
         performance.now = () => realNow.call(performance) + LINK_WAIT_MS;
+        for (let k = 0; k < 20 && !r.idles.length; k++) await moment(r);
         r.idles.shift()();
-        await r.step(2);
       }
+      for (let k = 0; k < 20 && r.ground.geometry === r.original; k++) await moment(r);
       const wanted = late ? made.slice(0, 3) : made;
       assert.equal(drawn.length, wanted.length);
       assert.ok(

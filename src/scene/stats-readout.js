@@ -7,21 +7,27 @@
 // not asked: phone-sharpness.js). Under them every change of the ratio, with what asked for it, and the
 // longest holds: each with its view, the seconds since the page began, and where the time went: `frame`, the
 // scene's own script; `page`, other work on the page's thread (decoding, work staged between frames,
-// garbage); `wait`, the rest, the card's or the browser's; then what was asked of the card meanwhile.
+// garbage); `wait`, the rest, the card's or the browser's; then what was asked of the card meanwhile
+// (`first draw`: of a program, `new target`: its first into a target with another depth, which a phone's
+// driver finishes it for anew). A visit with MANY late frames has a line of its own before them, the same
+// for all of those together.
 const LATE = 20,
   HOLD = 25,
   HOLDS = 4,
   VISITS = 11,
   CHANGES = 6,
+  MANY = 12,
   BEAT = 4;
 
 // Counts and times the calls that can hold a frame. A context's methods are its prototype's, so its own
 // stand in for them until dispose().
 export function watchCard(gl, now = () => performance.now()) {
   let did = {};
-  const seen = new WeakSet(),
+  const seen = new WeakMap(),
+    depths = new WeakMap(),
     own = [];
-  let program = null;
+  let program = null,
+    target = null;
   const add = (kind, ms = 0, pixels = 0) => {
     const entry = (did[kind] ??= { n: 0, ms: 0, pixels: 0 });
     entry.n += 1;
@@ -77,7 +83,15 @@ export function watchCard(gl, now = () => performance.now()) {
       return result;
     });
   // The page stands still until the card's side has come this far.
-  for (const name of ["getSyncParameter", "clientWaitSync", "checkFramebufferStatus", "getError"])
+  for (const name of [
+    "fenceSync",
+    "getSyncParameter",
+    "clientWaitSync",
+    "checkFramebufferStatus",
+    "getError",
+    "getParameter",
+    "flush",
+  ])
     wrap(name, (run, args) => {
       const began = now(),
         result = run(...args),
@@ -89,6 +103,15 @@ export function watchCard(gl, now = () => performance.now()) {
     program = args[0];
     run(...args);
   });
+  wrap("bindFramebuffer", (run, args) => {
+    // (Not the side a copy reads.)
+    if (args[0] !== 0x8ca8) target = args[1];
+    run(...args);
+  });
+  wrap("framebufferRenderbuffer", (run, args) => {
+    if (target) depths.set(target, args[1]);
+    run(...args);
+  });
   for (const name of [
     "drawElements",
     "drawArrays",
@@ -97,11 +120,14 @@ export function watchCard(gl, now = () => performance.now()) {
     "drawRangeElements",
   ])
     wrap(name, (run, args) => {
-      if (!program || seen.has(program)) return run(...args);
-      seen.add(program);
+      const depth = (target && depths.get(target)) ?? null,
+        drawn = program && seen.get(program);
+      if (!program || drawn?.has(depth)) return run(...args);
+      if (drawn) drawn.add(depth);
+      else seen.set(program, new Set([depth]));
       const began = now();
       run(...args);
-      add("first draw", now() - began);
+      add(drawn ? "new target" : "first draw", now() - began);
     });
   return {
     // Something the card is not asked for: a cut, a new canvas size, a picture decoded.
@@ -221,9 +247,21 @@ export function createStatsReadout({
     into.sort((a, b) => b.ms - a.ms);
     into.length = Math.min(into.length, HOLDS);
   };
-  const lines = ({ ms, shot: view, at, script: own, busy: other, work }) =>
-    `${Math.round(ms)} ms ${view} ${at.toFixed(1)} s: frame ${Math.round(own)}, page ${Math.round(other)},` +
-    ` wait ${Math.round(Math.max(0, ms - own - other))}${work ? `, ${work}` : ""}`;
+  const spent = ({ ms, script: own, busy: other, work }) =>
+      `frame ${Math.round(own)}, page ${Math.round(other)},` +
+      ` wait ${Math.round(Math.max(0, ms - own - other))}${work ? `, ${work}` : ""}`,
+    lines = (hold) =>
+      `${Math.round(hold.ms)} ms ${hold.shot} ${hold.at.toFixed(1)} s: ${spent(hold)}`;
+  // A visit's late frames together.
+  const gather = (into, ms, work) => {
+    into.ms += ms;
+    into.script += script;
+    into.busy += busy;
+    for (const [kind, one] of Object.entries(work)) {
+      const all = (into.did[kind] ??= { n: 0, ms: 0, pixels: 0 });
+      for (const key of Object.keys(all)) all[key] += one[key];
+    }
+  };
   const cell = (value, width) => String(value).padStart(width);
   const row = ({ shot: view, ratio: at, times, late, card: ms }) => {
     const order = Float32Array.from(times).sort(),
@@ -259,6 +297,12 @@ export function createStatsReadout({
         ({ at: when, shot: view, from, to, why }) =>
           `${when.toFixed(1)} s ${view} ${from.toFixed(2)}>${to.toFixed(2)}${why ? ` ${why}` : ""}`,
       ),
+      ...visits
+        .filter(({ late }) => late >= MANY)
+        .map(
+          ({ shot: view, late, held }) =>
+            `${late} late ${view}: ${spent({ ...held, work: describeWork(held.did) })}`,
+        ),
       "Longest holds",
       ...(list.length ? list.map(lines) : [" none"]),
     ].join("\n");
@@ -294,7 +338,10 @@ export function createStatsReadout({
         longest = Math.max(longest, ms);
         if (visit) {
           if (visit.times.length < 4000) visit.times.push(ms);
-          if (ms > LATE) visit.late += 1;
+          if (ms > LATE) {
+            visit.late += 1;
+            gather(visit.held, ms, work);
+          }
           visit.card = done() ?? visit.card;
         }
         if (ms > HOLD)
@@ -322,7 +369,14 @@ export function createStatsReadout({
       if (view !== shot) {
         if (shot !== null) card.add("cut");
         shot = view;
-        visit = { shot, ratio: 0, times: [], late: 0, card: null };
+        visit = {
+          shot,
+          ratio: 0,
+          times: [],
+          late: 0,
+          held: { ms: 0, script: 0, busy: 0, did: {} },
+          card: null,
+        };
         visits.push(visit);
         if (visits.length > VISITS) visits.shift();
       }

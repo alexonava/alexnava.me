@@ -100,7 +100,7 @@ o=vec4(texelFetch(tile,p,0).r,plan.z>0?texelFetch(tile,p+ivec2(0,plan.z),0).r:0.
 if(scale.x>0.){vec2 d=vec2(at(p+ivec2(1,0))-at(p-ivec2(1,0)),at(p+ivec2(0,1))-at(p-ivec2(0,1)))*vec2(plan.xy)*.5;o.ba=clamp((128.+127.*d/scale.x)/255.,.004,1.);}}`;
 
 // How long the planes wait for their program to link; past it the first draw links it.
-const LAY_LINK_MS = 5000;
+const LAY_LINK_MS = 12000;
 
 // The one small program that lays the planes, linked from the start against such a target
 // by `compile`, shader-programs.js's compilePrograms(), which the rendering lends (linked
