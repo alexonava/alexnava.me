@@ -418,7 +418,9 @@ export const LENS_NEAR = 1.5;
 // A shot over pale sand sets its own (directed-shots.js `shade`): `gain` first dims the frame behind the words
 // evenly, light and shade alike, so the ground keeps its relief instead of flattening against `cap`; and one
 // with dry sunlit stone, not froth, behind the words where the film's water stands, its own `waterCap` (ocean.js).
-// `under` ends an upright phone's long shade that far below the words, for a subject that starts there.
+// `under` ends an upright phone's long shade that far below the words, for a subject that starts there; and `about` has
+// white water that runs under its Contact pass a soft knee of its own, [knee, cap, reach]: what is
+// dark there stays as it is, and the page's own shade under its foot takes the rest.
 export const TEXT_KNEE = Object.freeze({
   gain: 1,
   knee: 0.12,
@@ -431,6 +433,7 @@ export const TEXT_KNEE = Object.freeze({
   // down the page as slowly as the evening's sky does (`uTextLong`).
   long: 0.45,
   star: Object.freeze([2, 5]),
+  about: Object.freeze([0.12, 0.28, 0.2]),
 });
 const textShade = (shade, into = new Vector4()) => {
   const { gain, knee, cap, waterCap } = { ...TEXT_KNEE, ...(shade ?? {}) };
@@ -583,6 +586,8 @@ const VIGNETTE_GRAIN_SHADER = {
     uTextShadePrev: { value: textShade() },
     // How far under the words the long shade ends, kept and live, as a share of the smaller side; 0: at its own reach.
     uTextUnder: { value: new Vector2() },
+    // Whether bright froth is held down behind an upright phone's Contact, kept and live (TEXT_KNEE.about).
+    uTextAbout: { value: new Vector2() },
     uBlur: { value: 0 },
     uBlurPrev: { value: 0 },
     // How far the ground nearer the lens than the focus softens, at most, in
@@ -630,6 +635,7 @@ uniform vec2 uCssTexel;
 uniform vec4 uTextShade;
 uniform vec4 uTextShadePrev;
 uniform vec2 uTextUnder;
+uniform vec2 uTextAbout;
 uniform float uBlur;
 uniform float uBlurPrev;
 uniform float uBlurNear;
@@ -949,6 +955,14 @@ void main() {
         T = mix(T, min(T, pow(mix(pow(E.x, 1.0/2.2), pow(E.y, 1.0/2.2), t), 2.2)), phoneRim.x);
       }
       color *= mix(1.0, pow(T / max(L, 1e-5), 1.0 / 2.2), behind);
+    }
+    if (uTextLong > 0.5 && uTextAbout.x + uTextAbout.y > 0.0) {
+      float L = dot(pow(max(color, 0.0), vec3(2.2)), vec3(.2126, .7152, .0722)), over = max(L - ${lensNumber(TEXT_KNEE.about[0])}, 0.0);
+      if (over > 0.0) {
+        const float span = ${lensNumber(TEXT_KNEE.about[1] - TEXT_KNEE.about[0])};
+        float T = ${lensNumber(TEXT_KNEE.about[0])} + span * (1.0 - exp(-over / span));
+        color *= mix(1.0, pow(T / L, 1.0 / 2.2), lensBehind(slateAbout, vUv, ${lensNumber(TEXT_KNEE.about[2])}) * mix(uTextAbout.x, uTextAbout.y, uProgress));
+      }
     }
   }
   float textShade = smoothstep(1.0 - uTextBottom - .12, 1.0 - uTextBottom + .10, vUv.y);
@@ -1782,6 +1796,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
           finalUniforms.uGroundPrev.value.copy(finalUniforms.uGround.value);
           finalUniforms.uTextShadePrev.value.copy(finalUniforms.uTextShade.value);
           finalUniforms.uTextUnder.value.x = finalUniforms.uTextUnder.value.y;
+          finalUniforms.uTextAbout.value.x = finalUniforms.uTextAbout.value.y;
         }
       } else if (progress >= 1 || phase === ARMED) {
         phase = IDLE;
@@ -1796,6 +1811,7 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     setTextShade(shade = null) {
       textShade(shade, finalUniforms.uTextShade.value);
       finalUniforms.uTextUnder.value.y = shade?.under ?? 0;
+      finalUniforms.uTextAbout.value.y = shade?.about ? 1 : 0;
     },
     // The shot's lens: background blur in CSS px, set with the shot (on a cut), and
     // its focus on the camera's subject at `focus`: the plain (a level plane at

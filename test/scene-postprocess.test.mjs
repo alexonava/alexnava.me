@@ -2079,6 +2079,15 @@ test("the lens's fringes and flare live in the final pass, in film, off the text
   pipeline.setTextShade(null);
   assert.deepEqual(under.toArray(), [0, 0]);
   assert.ok(COAST_SHOTS.every(({ shade }) => !shade?.under));
+  // So too the knee behind its Contact, which with the page's own shade keeps white water there past 5.5:1.
+  const about = pipeline.passes.vignetteGrain.uniforms.uTextAbout.value;
+  pipeline.setTextShade({ about: true });
+  assert.deepEqual(about.toArray(), [0, 1]);
+  pipeline.setTextShade(null);
+  assert.deepEqual(about.toArray(), [0, 0]);
+  assert.ok(COAST_SHOTS.every(({ shade }) => !shade?.about));
+  assert.deepEqual(TEXT_KNEE.about, [0.12, 0.28, 0.2]);
+  assert.match(shader, /if \(uTextLong > 0\.5 && uTextAbout\.x \+ uTextAbout\.y > 0\.0\)/);
   assert.match(shader, /if \(uTextLong > 0\.5 && uTextUnder\.x \+ uTextUnder\.y > 0\.0\)/);
   // ShaderPass copies its uniforms: the water's switch must be the shared one, or it never acts.
   assert.equal(pipeline.passes.vignetteGrain.uniforms.uTextNear, TEXT_NEAR);
