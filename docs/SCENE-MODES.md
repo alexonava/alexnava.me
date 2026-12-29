@@ -115,6 +115,8 @@ An unannounced visitor's mode ([walk.js](../src/scene/walk.js), a lazy chunk fet
 
 With `sceneDebug=1`, `window.BabelSite.sceneDebug` is a plain, read-only status object. It adds no controls and loads no extra code.
 
+`?stats` is for a screenshot from a real phone: a panel at the right, clear of the words ([stats-readout.js](../src/scene/stats-readout.js), loaded for it alone), with the frame rate, the window, page and canvas sizes, the pixel ratio and its step, the tier, the framing in use, samples, WebGL's extensions (`+` or `-`), the detail loaded or why not, and the holds: frames over 25 ms, the first view after the opening on its own, then the longest of the visit, each with its view, its second since the page began, how much was the scene's own script (`frame`) and other work on the page's thread (`page`), and what the card was asked for meanwhile. It publishes `sceneDebug` too, and sends nothing.
+
 Its `opening` snapshot reports the preparation gate's `{ status, completed, total, stage, reason }`; the required close-opening work and independent visible-time deadlines are described above. The final `shaders.opening` warm-up must be ready with parallel linking; a renderer without that extension prepares the same final materials through a real hidden draw before reveal.
 
 | Field                                     | Meaning                                                                                                                                                                                                                                                                                            |

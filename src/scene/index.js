@@ -5,6 +5,7 @@ import { openingStar, watchMeasure } from "./opening-star.js";
 import {
   DIRECTED_SHOTS,
   resolveDirectedShot,
+  SHORT_PAGE,
   measureShot,
   measureShotSteps,
   shotStar,
@@ -214,9 +215,13 @@ const CUT_WAIT_MS = 60;
     // before the scene bundle loads; this covers an unknown probe there.
     if (qualityState.initialTier === "low") return false;
     const qualityControls = qualityState.controls;
+    // ?stats: what the page draws and what held its frames (stats-readout.js), from the object below.
+    const statsWanted = new URLSearchParams(window.location?.search).has("stats");
+    let statsReadout = null;
     // ?sceneDebug=1: a plain status object for captures and checks
     // (docs/SCENE-MODES.md). It has no controls of its own.
-    const qualityDebug = qualityControls.debug ? (window.BabelSite.sceneDebug = {}) : null;
+    const qualityDebug =
+      qualityControls.debug || statsWanted ? (window.BabelSite.sceneDebug = {}) : null;
     // ?perf=1: the frame rate, shot, resolution and governor level in the window's corner.
     const perfReadout = /^(1|true)$/.test(new URLSearchParams(window.location?.search).get("perf"))
       ? createPerfReadout(document.body)
@@ -631,6 +636,31 @@ const CUT_WAIT_MS = 60;
       solarBody.show(null);
       const pictures = createPictureDecoder();
       subsystemRegistry.register(pictures);
+      if (statsWanted)
+        void import("./stats-readout.js").then(({ createStatsReadout }) => {
+          if (runtimeDisposed) return;
+          statsReadout = createStatsReadout({
+            renderer,
+            read: () => ({
+              ratio: renderer.getPixelRatio(),
+              page: pageHeight() || viewport.height,
+              short: SHORT_PAGE,
+              tier: state.profile.tier,
+              step: qualityState.governor.getLevel().resolutionLevel ?? 0,
+              sharp: uprightPhone() ? `${sharpness.step} of ${sharpness.ceiling}` : "no",
+              samples: state.profile.postprocessSamples ?? 0,
+              tree:
+                qualityDebug.filmTree ??
+                (scene.detectSaveData?.()
+                  ? "plain: data saver"
+                  : phoneTrial.open
+                    ? "plain: not for this screen"
+                    : "plain: closed under it before"),
+              pictures: scene.decodePicture ? "in a worker" : "by the browser",
+            }),
+          });
+          subsystemRegistry.register(statsReadout);
+        }, console.warn);
       subsystemRegistry.register({
         applyQuality(profile) {
           setMistTier(liteGround ? "lean" : profile?.tier);
@@ -1587,6 +1617,7 @@ const CUT_WAIT_MS = 60;
       }) {
         const frameStart = firstFrameDrawn ? 0 : sceneNow(),
           frameBegan = performance.now();
+        statsReadout?.frame(canvasShown);
         // Resize observers update the viewport between frames, never during one.
         const { width, height } = viewport;
         if (++groundTextFrames % 30 === 1 || groundTextStale) {
@@ -2102,6 +2133,7 @@ const CUT_WAIT_MS = 60;
         }
         visitorHold?.frameRendered();
         if (canvasShown) sharpness.drawn(frameBegan);
+        statsReadout?.drawn(cinematic.shot?.name);
         if (ratioDue) cutDrawn = cardMark(renderer.getContext(), CUT_WAIT_MS);
         if (perfReadout) {
           const level = qualityState.governor.getLevel();
@@ -2187,6 +2219,7 @@ const CUT_WAIT_MS = 60;
         if (!canvasShown) tickOpening();
         if (!canvasShown) openingPresentation?.reset();
         sharpness.away(document.hidden);
+        statsReadout?.hold();
         if (document.hidden) return;
         qualityState.holdSampling();
         frameScheduler.resume();
