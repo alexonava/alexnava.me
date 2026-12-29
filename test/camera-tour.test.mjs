@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera } from "three";
+import {
+  BoxGeometry,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  RedFormat,
+  Texture,
+} from "three";
 import { createCinematicCamera } from "../src/scene/cinematic.js";
+import { createCoastRock } from "../src/scene/coast-rock.js";
+import { createCoastWater, layPlanes, loadCoastWater } from "../src/scene/coast-water.js";
 import * as tourModule from "../src/scene/camera-tour.js";
 import { DIRECTED_SHOTS, shotAnchor } from "../src/scene/directed-shots.js";
 import { COAST_SHOTS, coastShot } from "../src/scene/ocean.js";
+import { createPictureDecoder } from "../src/scene/pictures.js";
 import { createPostprocessPipeline } from "../src/scene/postprocess.js";
 
 const {
@@ -1034,5 +1046,200 @@ test("a late coast is fitted before its cut, and the shot after it is the tour's
     for (const shot of coast) DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
     tour.dispose();
     f.dispose();
+  }
+});
+
+// A page whose time runs only as the test says: its timers, once a second at most while it is hidden,
+// its frames, none then, and its network. No idle moments are told, as on WebKit.
+function clockPage() {
+  const saved = {},
+    jobs = new Map(),
+    turn = () => new Promise((resolve) => setImmediate(resolve));
+  let now = 0,
+    ids = 0,
+    frames = [];
+  const page = {
+    hidden: false,
+    get now() {
+      return now;
+    },
+    async advance(ms) {
+      now += ms;
+      if (!page.hidden) for (const run of frames.splice(0)) run(now);
+      for (const [id, { at, run }] of [...jobs])
+        if (at <= now && (!page.hidden || now % 1000 === 0)) {
+          jobs.delete(id);
+          run();
+        }
+      for (let i = 0; i < 12; i++) await turn();
+    },
+    after: (ms, signal) =>
+      new Promise((resolve, reject) => {
+        jobs.set(++ids, { at: now + ms, run: resolve });
+        signal?.addEventListener("abort", () => reject(new Error("stopped")));
+      }),
+    restore() {
+      for (const [key, value] of Object.entries(saved))
+        if (value === undefined) delete globalThis[key];
+        else globalThis[key] = value;
+      performance.now = clock;
+    },
+  };
+  const clock = performance.now;
+  performance.now = () => now;
+  for (const [key, value] of Object.entries({
+    setTimeout: (run, ms = 0) => (jobs.set(++ids, { at: now + ms, run }), ids),
+    clearTimeout: (id) => jobs.delete(id),
+    requestAnimationFrame: (run) => frames.push(run),
+    requestIdleCallback: undefined,
+    BabelSite: { scene: {} },
+  })) {
+    saved[key] = globalThis[key];
+    globalThis[key] = value;
+  }
+  return page;
+}
+
+test("once the coast's pictures are in, a loop shows all eight views: in strips, over a slow network and through a hidden tab", async () => {
+  const beach = readFileSync(new URL("../images/materials/coast-water-beach.bin", import.meta.url));
+  const visit = async ({ strips = false, reply = 0.1, hidden = [0, 0], to }) => {
+    const page = clockPage(),
+      f = setup(TOUR_PER_SHOT),
+      estate = new Group(),
+      tree = DIRECTED_SHOTS.tree,
+      sent = [],
+      known = new Map(),
+      names = [];
+    estate.updateMatrixWorld(true);
+    const coast = COAST_SHOTS.map((shot) => coastShot(shot, estate)),
+      of = (thing) => known.get(thing) ?? known.set(thing, {}).get(thing),
+      gl = new Proxy(
+        {
+          isContextLost: () => false,
+          texSubImage2D: (...args) => sent.push(["strip", args[6].height, page.hidden]),
+        },
+        { get: (own, key) => own[key] ?? (/^[A-Z_0-9]+$/.test(key) ? key : () => {}) },
+      ),
+      renderer = {
+        getContext: () => gl,
+        properties: { get: of },
+        state: { bindTexture() {}, unbindTexture() {} },
+        initTexture(texture) {
+          if (!texture.isFramebufferTexture) sent.push(["whole"]);
+          of(texture).__version = texture.version;
+        },
+      },
+      bitmap = (height) => ({ width: 1024, height, close() {} });
+    class Worker {
+      postMessage({ id }) {
+        queueMicrotask(() =>
+          this.onmessage({
+            data: {
+              id,
+              bitmap: bitmap(2400),
+              strips: strips ? [600, 600, 600, 600].map(bitmap) : [],
+            },
+          }),
+        );
+      }
+      terminate() {}
+    }
+    const pictures = createPictureDecoder({
+        page: { ...globalThis, Worker, navigator: { vendor: "Apple Computer, Inc." } },
+        scene: globalThis.BabelSite.scene,
+        url: "/w.js",
+      }),
+      fetcher = async (url, { signal }) => {
+        await page.after(1000 * reply, signal);
+        return url.endsWith(".bin")
+          ? new Response(beach)
+          : new Response(new Uint8Array(64), { headers: { "content-type": "image/webp" } });
+      },
+      plane = () => ({ texture: { dispose() {} }, dispose() {} }),
+      press = {
+        linked: Promise.resolve(),
+        tile: (name, images) =>
+          Object.assign(new Texture(images[name === "riverRun" ? "river" : name]), {
+            format: RedFormat,
+            flipY: false,
+          }),
+        lay: plane,
+        dispose() {},
+      };
+    let waters = 0;
+    const water = createCoastWater({
+        renderer,
+        apply() {},
+        load: (tier, { signal }) => {
+          waters++;
+          return loadCoastWater(tier, {
+            signal,
+            fetcher,
+            renderer,
+            raise: (done) => void done({ size: 1, data: new Uint8Array(4) }),
+            lay: (_renderer, images, _press, stop) => layPlanes(renderer, images, press, stop),
+          });
+        },
+      }),
+      stone = createCoastRock({
+        renderer,
+        apply() {},
+        load: async (_tier, { signal }) => {
+          await page.after(2000 * reply, signal);
+          const image = await globalThis.BabelSite.scene.decodePicture("stone"),
+            map = Object.assign(new Texture(image), { flipY: false });
+          return { geometry: plane(), maps: { map } };
+        },
+      }),
+      parts = [water, stone];
+    let joined = null,
+      seconds = 0;
+    try {
+      pictures.start();
+      parts.forEach((part) => part.setActive(true));
+      f.render(0);
+      while (seconds < to) {
+        page.hidden = page.now >= 1000 * hidden[0] && page.now < 1000 * hidden[1];
+        await page.advance(50);
+        if (page.hidden) continue;
+        seconds += 0.05;
+        f.render(seconds);
+        // As a draw of the ground has it (terrain-build.js beforeRender(), landShots()).
+        const cut = f.transition.cut;
+        for (const part of parts) part.take({ revealed: true, running: true, cut });
+        if (cut) names.push(f.name);
+        if (joined === null && parts.every((part) => part.ready)) {
+          joined = names.length;
+          tree.push(...coast);
+          f.tour.prepareNext();
+        }
+      }
+      return { names, joined, sent, waters };
+    } finally {
+      for (const shot of coast) if (tree.includes(shot)) tree.splice(tree.indexOf(shot), 1);
+      parts.forEach((part) => part.dispose());
+      pictures.dispose();
+      f.dispose();
+      page.restore();
+    }
+  };
+  const stripsOf = ({ sent }) => sent.filter(([kind]) => kind === "strip");
+  for (const strips of [false, true]) {
+    // Quick: here before the first cut, so the first loop is whole.
+    const quick = await visit({ strips, to: 56 });
+    assert.equal(quick.joined, 0);
+    assert.deepEqual(quick.names, LOOP);
+    assert.equal(stripsOf(quick).length > 0, strips);
+    // Slow: each part 8 s on its way, so it joins late: every view comes from the one on screen then to the loop's end.
+    const slow = await visit({ strips, reply: 8, to: 100 });
+    assert.ok(slow.joined > 0);
+    assert.deepEqual(new Set(slow.names.slice(slow.joined - 1, slow.joined + 8)), new Set(LOOP));
+    // Another tab in front as its pictures come, for a moment and past the load's own time limit.
+    for (const until of [4, 60]) {
+      const away = await visit({ strips, reply: 1, hidden: [1.2, until], to: 90 });
+      assert.deepEqual(new Set(away.names.slice(away.joined, away.joined + 8)), new Set(LOOP));
+      assert.ok(away.waters <= 2);
+      assert.ok(away.joined <= 1, `joined after ${away.joined} cuts`);
+    }
   }
 });
