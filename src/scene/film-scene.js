@@ -1,14 +1,21 @@
-import { DIRECTED_SHOTS, measureShot, measureShotSteps } from "./directed-shots.js";
+import { filmSwitch } from "./film-switch.js";
+import { DIRECTED_SHOTS } from "./directed-shots.js";
 import { EARTH } from "./filmic-earth.js";
 import { MIST_PARS, MIST_UNIFORMS } from "./drifting-mist.js";
-import { COAST_MOOD, FLASH_GROUND, HORIZON_AIR_UNIFORM } from "./film-light.js";
-import { RANGE_MIST, SEA_SINK } from "./hill-silhouette.js";
+import {
+  CLOUD_BREAK_UNIFORM,
+  SHOT_ROAD,
+  UPRIGHT_SUN_UNIFORM,
+  FOAM_LOOSE_UNIFORM,
+  COAST_MOOD,
+  FLASH_GROUND,
+  HIGHLIGHT_GLSL,
+  HIGHLIGHT_UNIFORM,
+  HORIZON_AIR_UNIFORM,
+  TEXT_NEAR,
+} from "./film-light.js";
+import { OPEN_SEA, RANGE_MIST } from "./hill-silhouette.js";
 import { SLATE_TEXT_GUARD } from "./mud-ground.js";
-import { createCinematicCamera, cinematicSafeArea } from "./cinematic.js";
-import { grassMaterial, GROWTH } from "./estate-ground-detail.js";
-import { ESTATE, estatePathDistance } from "./estate-layout.js";
-import { rockKeepouts } from "./rock-scatter.js";
-import { watchMeasure } from "./opening-star.js";
 
 // Borrow existing resources; restore originals before freeing the derived terrain.
 export function createFilmScene({
@@ -21,7 +28,6 @@ export function createFilmScene({
   invalidate = () => {},
   tour,
   loadTerrain = () => import("./terrain-build.js"),
-  groundDetail = () => null,
 }) {
   let active = false,
     disposed = false,
@@ -47,18 +53,14 @@ export function createFilmScene({
     get active() {
       return active;
     },
-    get openingState() {
-      return settled?.openingState ?? null;
-    },
-    // Whether the film's own ground has landed (its first commit), or will not: until one
-    // is true the tour holds its cut to a ground shot (index.js).
+    // Whether the film's own ground has landed (its first commit), or will not.
     get landed() {
       return landed;
     },
     get failed() {
       return failed;
     },
-    // The tree opening's ground maps are final: its shaded program starts linking now
+    // The ground's maps are final: its shaded program starts linking now
     // (terrain-build.js prelinkSlateGround()), beside the terrain's build.
     prelinkGround() {
       if (disposed || !active || settled || prelink) return;
@@ -68,10 +70,18 @@ export function createFilmScene({
         )
         .catch(() => null);
     },
-    async prepareOpening(frame) {
-      const height = await pending;
-      if (disposed || !active || !height?.prepareOpening) return false;
-      return height.prepareOpening(frame);
+    // Each of these meshes drawn once out of sight (draw-ahead.js, in the terrain's chunk), when
+    // the driver has had its time after a link of `linkMs` (terrain-build.js driverWait()).
+    async drawAhead(meshes, { linkMs = 0, valid }) {
+      const { drawAhead, drawKeptAhead, driverWait } = await loadTerrain();
+      const wait = driverWait?.(linkMs);
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (valid()) drawKeptAhead?.(rendering);
+      // The bare ground's program, a phone's fifth of a second, is never seen once the terrain
+      // lands, which draws its own ahead (terrain-build.js).
+      return drawAhead?.(rendering, failed ? meshes : meshes.filter((mesh) => mesh !== ground), {
+        valid,
+      });
     },
     setActive(next) {
       if (disposed || active === Boolean(next)) return;
@@ -79,10 +89,9 @@ export function createFilmScene({
       if (active) {
         if (terrain && !settled) ground.geometry = terrain;
         // The lazy owner prepares terrain and shore together, then lands them
-        // unseen. Ready publishes the prepared sampler for parallel rock loads;
-        // its delegated height follows the visible ground until that commit.
+        // unseen.
         pending ||= loadTerrain()
-          .then(async ({ createEarthGeometry, settleRoots }) => {
+          .then(async ({ createEarthGeometry, prepareShore, settleRoots }) => {
             if (disposed) return;
             const built = await createEarthGeometry(
               groundHeight,
@@ -93,36 +102,45 @@ export function createFilmScene({
               typeof settleRoots === "function",
             );
             if (!built) return;
-            // The roots' settlement seats the grass on this terrain and hangs the litter and
-            // the rushes under it, so the grass stands first; the film's ground has then
-            // landed with it (`landed`).
-            await groundDetail();
             // A terrain finished after disposal is freed, never kept.
             if (disposed) return built.dispose();
             terrain = built;
             // The sea (ocean.js, in the terrain's chunk) borrows the entry's shared GLSL and
-            // uniforms, and adds the fault's own shots to the tree's list while it stands.
-            settled = settleRoots?.(terrain, ground, rendering, groundHeight, invalidate, tour, {
+            // uniforms, and adds the coast's shots to the tour while it stands.
+            const lib = {
               SLATE_TEXT_GUARD,
               MIST_PARS,
               MIST_UNIFORMS,
               FLASH_GROUND,
               COAST_MOOD,
+              TEXT_NEAR,
               HORIZON_AIR_UNIFORM,
+              SHOT_ROAD,
+              HIGHLIGHT_GLSL,
+              HIGHLIGHT_UNIFORM,
+              CLOUD_BREAK_UNIFORM,
+              UPRIGHT_SUN_UNIFORM,
+              FOAM_LOOSE_UNIFORM,
               RANGE_MIST,
-              SEA_SINK,
+              OPEN_SEA,
               DIRECTED_SHOTS,
-              createCinematicCamera,
-              cinematicSafeArea,
-              measureShot,
-              measureShotSteps,
-              watchMeasure,
-              grassMaterial,
-              GROWTH,
-              ESTATE,
-              estatePathDistance,
-              rockKeepouts,
               originalGeometry,
+              filmSwitch,
+            };
+            // A page that shows builds the shore a part at a time.
+            const shore = await prepareShore?.(
+              terrain,
+              ground,
+              rendering,
+              groundHeight,
+              lib,
+              () => disposed,
+            );
+            // Let go while it waited to settle: the shore is nobody else's to free.
+            if (disposed) return shore?.parts.forEach((part) => part.dispose());
+            settled = settleRoots?.(terrain, ground, rendering, groundHeight, invalidate, tour, {
+              ...lib,
+              shore,
               active,
             });
             // Its own link has taken the prelinked program from Three's cache.
@@ -171,10 +189,10 @@ export function createFilmScene({
       onGroundChange(active);
       settled?.setActive(active);
     },
-    finishFrame(camera, target, frame, phoneDetail = false, textBottom = 0.25) {
+    finishFrame(camera, target, frame, phoneDetail = false, textBottom = 0.25, textLong = 0) {
       if (!active || disposed) return;
       rendering.focusFilmShadow(frame?.shadow || target, frame?.radius || 20);
-      rendering.postprocessPipeline.setTextProtection?.(phoneDetail, textBottom);
+      rendering.postprocessPipeline.setTextProtection?.(phoneDetail, textBottom, textLong);
     },
     update(frame) {
       if (!active || disposed) return false;

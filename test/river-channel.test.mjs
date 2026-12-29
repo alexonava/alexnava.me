@@ -3,16 +3,14 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { BufferGeometry, Mesh, MeshStandardMaterial, Raycaster, ShaderLib, Vector3 } from "three";
 import {
-  cliffGeometry,
-  coastGeometrySettings,
   coastDistance,
-  fallsGeometry,
-  fallsNotch,
-  FALLS,
+  fallsFrame,
   riverFalls,
   riverRunStart,
   SHORE,
+  SEA,
 } from "../src/scene/ocean.js";
+import { FLOW, fallsRunGeometry } from "../src/scene/falls-flow.js";
 import {
   createEarthGeometry,
   filmHeight,
@@ -30,8 +28,8 @@ import {
   terrainHeight,
 } from "../src/scene/terrain-build.js";
 import { configureGroundShading } from "../src/scene/mud-ground.js";
-import { WALK, integrate, land } from "../src/scene/walk.js";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
+import { coastStone } from "./support/coast-stone.mjs";
 
 function groundBase() {
   const window = {};
@@ -76,7 +74,7 @@ test.after(() => {
   material.dispose();
 });
 
-test("the complete rendered river has a physical metre bed, a separate same-draw cap, and unchanged walking clearance", () => {
+test("the complete rendered river has a physical metre bed, a separate same-draw cap", () => {
   assert.ok(inland.length > 150, "cover the whole inland course, not only the old root rectangle");
   assert.equal(terrain.groups.length, 0);
   assert.ok(prefix > 0 && prefix < terrain.index.count);
@@ -103,17 +101,6 @@ test("the complete rendered river has a physical metre bed, a separate same-draw
         Math.abs(water - actual.point.y - channel.depth(x, z)) < 0.035,
         `physical channel depth at ${x},${z}`,
       );
-      assert.ok(
-        actual.point.y + WALK.eye - 0.6 - water > 1.3,
-        "maximum landing dip leaves the eye above the water",
-      );
-      const body = { x, y: actual.point.y + 0.3, z, vx: 0, vy: -10, vz: 0, grounded: false };
-      for (let tick = 0; tick < 120 && !body.grounded; tick++) {
-        integrate(body, { x: 0, z: 0 }, false, 1 / 60);
-        land(body, actual.point.y);
-        assert.ok(body.y + WALK.eye - 0.6 > water + 1.3, "descending eye clears the water");
-      }
-      assert.equal(body.y, actual.point.y);
       deep++;
     }
   }
@@ -230,15 +217,10 @@ test("the old foreground river is dry ground and the broad water stays six units
 });
 
 for (const tier of ["high", "balanced"])
-  test(`${tier} actual coastal bed and closed head continue the inland water without submerging a landing eye`, () => {
+  test(`${tier} actual coastal bed and closed head continue the inland water over their cut bed`, async () => {
     const drop = riverFalls(RIVER_LINE),
-      cliff = cliffGeometry(
-        terrain.userData.riverCoastHeight,
-        coastGeometrySettings(tier).cliff,
-        undefined,
-        fallsNotch(drop),
-      ),
-      { geometry: fall } = fallsGeometry(drop, terrain.userData.riverCoastHeight),
+      cliff = await coastStone(tier),
+      fall = fallsRunGeometry(fallsFrame(drop, terrain.userData.riverCoastHeight).start, SEA.level),
       cliffMesh = new Mesh(cliff, material),
       fallMesh = new Mesh(fall, material);
     cliffMesh.updateMatrixWorld(true);
@@ -256,10 +238,6 @@ for (const tier of ["high", "balanced"])
           upper.point.y - solid.point.y > 1,
           "the incoming head is a volume above its cut rock bed",
         );
-        assert.ok(
-          solid.point.y + WALK.eye - 0.6 > upper.point.y + 0.5,
-          "actual coastal landing keeps the eye clear",
-        );
         samples++;
       }
       assert.ok(samples >= 2);
@@ -271,17 +249,22 @@ for (const tier of ["high", "balanced"])
 
 test("the cap uses the falls' exact fifteen head vertices and shoals to half a metre", () => {
   const drop = riverFalls(RIVER_LINE),
-    { geometry: falls } = fallsGeometry(drop, terrain.userData.riverCoastHeight),
+    falls = fallsRunGeometry(fallsFrame(drop, terrain.userData.riverCoastHeight).start, SEA.level),
     fp = falls.attributes.position,
+    [columns, rows] = FLOW.run,
     p = terrain.attributes.position,
     surface = terrain.attributes.slateRiverSurface;
   try {
+    const near = (i, [x, z]) => Math.hypot(fp.getX(i) - x, fp.getZ(i) - z) < 0.01,
+      forward = near(0, riverRunStart(drop, -1));
     for (let k = 0; k < 15; k++) {
+      // Its columns run the lip's way, twice as many as the cap's.
+      const c = (forward ? k : 14 - k) * (columns / 14) * (rows + 1);
       const [x, z] = riverRunStart(drop, (k / 14) * 2 - 1),
         top = channel.water(x, z);
-      assert.ok(Math.abs(fp.getX(k) - x) < 0.00001 && Math.abs(fp.getZ(k) - z) < 0.00001);
+      assert.ok(Math.abs(fp.getX(c) - x) < 0.00001 && Math.abs(fp.getZ(c) - z) < 0.00001);
       assert.ok(
-        Math.abs(fp.getY(k) - top) < 0.00001,
+        Math.abs(fp.getY(c) - top) < 0.00001,
         "falls head takes the upper datum, never the deep bed",
       );
       let found = false;
@@ -291,7 +274,7 @@ test("the cap uses the falls' exact fifteen head vertices and shoals to half a m
           Math.abs(p.getX(i) - x) < 0.00001 &&
           Math.abs(-p.getY(i) - z) < 0.00001
         ) {
-          assert.ok(Math.abs(p.getZ(i) - fp.getY(k)) < 0.00001);
+          assert.ok(Math.abs(p.getZ(i) - fp.getY(c)) < 0.00001);
           found = true;
           break;
         }
@@ -299,7 +282,6 @@ test("the cap uses the falls' exact fifteen head vertices and shoals to half a m
     }
     const [x, z] = drop.lip;
     assert.ok(Math.abs(channel.depth(x, z) - 1.64) < 0.001);
-    assert.ok(Math.abs(FALLS.depth - 1.64) < 0.001);
   } finally {
     falls.dispose();
   }

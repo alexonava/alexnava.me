@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AdditiveBlending,
+  Color,
   CustomBlending,
   LinearFilter,
   OneFactor,
@@ -11,13 +12,20 @@ import {
   Vector3,
   ZeroFactor,
 } from "three";
-import { DEPTH_LAYER, STAR_LAYER } from "../src/scene/depth-layers.js";
+import {
+  DEPTH_LAYER,
+  SKY_CODE,
+  SKY_MARK,
+  SKY_SHARE_GLSL,
+  STAR_LAYER,
+} from "../src/scene/depth-layers.js";
 import {
   FILM_TONE,
   FILM_TONE_GLSL,
   FILM_TONE_UNIFORM,
   FILM_UNTONE_GLSL,
   FILM_UNTONE_SHOT_GLSL,
+  FLASH_UNIFORMS,
   HORIZON_AIR_UNIFORM,
   HORIZON_SHARE,
   SHOT_LOOK_DEFAULT,
@@ -25,11 +33,14 @@ import {
   filmExposure,
   filmUntoneShot,
   shotLook,
+  TEXT_NEAR,
 } from "../src/scene/film-light.js";
-import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
+import { DIRECTED_SHOTS, isUprightPhone } from "../src/scene/directed-shots.js";
 import { GOLDEN_SKY } from "../src/scene/estate-sky.js";
+import { COAST_SHOTS, FALLS_SHOT } from "../src/scene/ocean.js";
 import { SOLAR_LOOK } from "../src/scene/solar-body.js";
 import {
+  CLEAN_EDGES,
   createPostprocessPipeline,
   DISSOLVE_BRUSH,
   DISSOLVE_SOFT,
@@ -40,6 +51,7 @@ import {
   LENS_FX,
   TEXT_KNEE,
   LENS_NEAR,
+  keepRows,
   lensSource,
   lensKeepRect,
 } from "../src/scene/postprocess.js";
@@ -102,6 +114,9 @@ function createPipeline(
   });
 }
 
+// The grade as balanced and lean compile it: without high's clean edges.
+const plainGrade = (shader) => shader.replace(/#ifdef CLEAN_EDGES[^]*?#endif\n/g, "");
+
 test("postprocess pipeline creates render, bloom, grading, and vignette-grain passes", () => {
   const pipeline = createPipeline({
     postprocessGrading: true,
@@ -112,7 +127,7 @@ test("postprocess pipeline creates render, bloom, grading, and vignette-grain pa
 
   assert.equal(pipeline.composer.passes.length, 4);
   assert.equal(pipeline.composer.passes[0], pipeline.passes.render);
-  assert.equal(pipeline.composer.passes[1], pipeline.passes.bloom);
+  assert.ok(pipeline.composer.passes[1] === pipeline.passes.bloom);
   assert.equal(pipeline.composer.passes[2], pipeline.passes.grading);
   assert.equal(pipeline.composer.passes[3], pipeline.passes.vignetteGrain);
   assert.equal(pipeline.passes.bloom.strength, 0.18);
@@ -180,7 +195,7 @@ test("balanced tier builds no bloom while keeping grading, vignette, and grain",
   // profile turns it on (index.js builds with high's and applies the startup tier's).
   const high = createPipeline(balanced, { bloom: true });
   assert.equal(high.passes.bloom.enabled, false);
-  assert.equal(high.composer.passes[1], high.passes.bloom);
+  assert.ok(high.composer.passes[1] === high.passes.bloom);
   high.setQualityProfile({ ...balanced, postprocessBloom: true });
   assert.equal(high.passes.bloom.enabled, true);
   high.dispose();
@@ -316,6 +331,133 @@ function createWebGL2Renderer({ isWebGL2 = true, maxSamples = 8, colorBufferFloa
   };
 }
 
+test("a view on its tripod draws half its picture a frame, and whole whatever would show the seam", () => {
+  const log = [],
+    stencil = { on: false, ref: null, locked: false },
+    camera = new PerspectiveCamera(40, 0.6, 1, 100);
+  let target = null,
+    drawnTo = -1;
+  const renderer = {
+    ...createWebGL2Renderer(),
+    autoClear: true,
+    state: {
+      buffers: {
+        stencil: {
+          setTest: (on) => (stencil.on = on),
+          setFunc: (func, ref) => (stencil.ref = ref),
+          setOp() {},
+          setLocked: (on) => (stencil.locked = on),
+        },
+      },
+    },
+    getClearColor: (color) => color.set(0),
+    getClearAlpha: () => 0,
+    setRenderTarget: (next) => (target = next),
+    clear: (color, depth, pattern) => log.push(["clear", color, depth, pattern]),
+    render(object) {
+      assert.equal(renderer.autoClear, false, "a clear would take the pattern");
+      const half = stencil.on ? (assert.ok(stencil.locked), stencil.ref) : "whole";
+      log.push([object.isMesh ? object.material.name : "scene", half]);
+      drawnTo = pipeline.passes.render.weave.targets.indexOf(target);
+    },
+  };
+  const phone = { tier: "balanced", postprocessGrading: true, postprocessSamples: 0 };
+  const pipeline = createPostprocessPipeline(renderer, { isScene: true }, camera, phone, {
+    matchMedia: createMatchMedia(),
+  });
+  const render = pipeline.passes.render,
+    { readBuffer, writeBuffer } = pipeline.composer,
+    { now } = performance;
+  let clock = 1000;
+  performance.now = () => clock;
+  const frame = (ms = 17) => {
+    clock += ms;
+    log.length = 0;
+    render.render(renderer, writeBuffer, readBuffer);
+    assert.deepEqual([stencil.on, stencil.locked, renderer.autoClear], [false, false, true]);
+    return log.find(([name]) => name === "scene")[1];
+  };
+  try {
+    const { uWeave, tWeave } = pipeline.passes.grading.uniforms,
+      names = () => log.map(([name]) => name);
+    assert.equal(frame(), "whole");
+    assert.deepEqual([names(), drawnTo], [["clear", "scene"], 0]);
+    assert.deepEqual(uWeave.value.toArray(), [0, 0, 0]);
+    // The halves in turn, each into the target it did not last use: both keep its last two drawings,
+    // and the grade is told where the other half's newest lies.
+    const seen = [];
+    for (let i = 0; i < 6; i++) {
+      const half = frame();
+      if (i < 2)
+        assert.ok(names().includes("BabelWeave") === (i === 0), "the pattern is laid once");
+      seen.push([half, drawnTo, ...uWeave.value.toArray()]);
+    }
+    assert.deepEqual(seen, [
+      [1, 1, 1, 1, 0],
+      [0, 1, 1, 0, 1],
+      [1, 0, 1, 1, 1],
+      [0, 0, 1, 0, 0],
+      [1, 1, 1, 1, 0],
+      [0, 1, 1, 0, 1],
+    ]);
+    assert.deepEqual(log[0], ["clear", false, true, false], "the other half's colour stays");
+    assert.deepEqual(log[1], ["BabelWeaveBlank", 0]);
+    assert.equal(tWeave.value, render.weave.targets[1].texture);
+    // A cut, or any move; a pause; a flash of lightning; a new size.
+    camera.position.x = 1;
+    camera.updateMatrixWorld();
+    assert.equal(frame(), "whole");
+    assert.deepEqual(names(), ["clear", "scene"]);
+    assert.equal(frame(), 1);
+    assert.equal(frame(400), "whole", "a frame drawn by itself is whole");
+    assert.equal(frame(), 0);
+    // A shot of fast water is drawn whole each frame, and the next one weaves again.
+    pipeline.setWhole(true);
+    assert.deepEqual([frame(), frame(), frame()], ["whole", "whole", "whole"]);
+    assert.deepEqual(uWeave.value.toArray(), [0, 0, 0]);
+    pipeline.setWhole(false);
+    assert.equal(frame(), 1);
+    assert.equal(frame(), 0);
+    FLASH_UNIFORMS.babelFlashLight.value.w = 0.5;
+    assert.equal(frame(), "whole");
+    assert.equal(frame(), 1);
+    FLASH_UNIFORMS.babelFlashLight.value.w = 0;
+    assert.equal(frame(), "whole");
+    pipeline.composer.setSize(640, 480);
+    assert.equal(frame(), "whole");
+    frame();
+    assert.ok(
+      log.some(([name]) => name === "BabelWeave"),
+      "a new size lays it again",
+    );
+    // The grade reads the woven frame, never the read buffer.
+    const read = [];
+    pipeline.passes.grading.fsQuad.render = () =>
+      read.push(pipeline.passes.grading.uniforms.tDiffuse.value);
+    pipeline.passes.grading.render(renderer, writeBuffer, readBuffer);
+    assert.deepEqual(read, [render.weave.targets[0].texture]);
+    // The film's wander would have three frames in ten drawn whole: here the lens stands still.
+    pipeline.setFilmTreatment(true);
+    pipeline.setFilmTime(1.02);
+    assert.deepEqual([...pipeline.weaveOffset()], [0, 0]);
+  } finally {
+    performance.now = now;
+    FLASH_UNIFORMS.babelFlashLight.value.w = 0;
+  }
+  // Not on high, nor on WebGL1.
+  pipeline.setQualityProfile({ ...phone, tier: "high", postprocessSamples: 4 });
+  assert.equal(render.weave, null);
+  pipeline.setFilmTime(1.02);
+  assert.notDeepEqual([...pipeline.weaveOffset()], [0, 0], "whole frames keep the wander");
+  pipeline.dispose();
+  const old = createPostprocessPipeline(createRendererMock(), {}, {}, phone, {
+    matchMedia: createMatchMedia(),
+  });
+  assert.equal(old.passes.render.weave, null);
+  assert.equal(old.composer.renderTarget1.depthBuffer, true);
+  old.dispose();
+});
+
 test("only the scene pass multisamples on the high tier, and a change rebuilds its target", () => {
   const high = { postprocessGrading: true, postprocessSamples: 4 };
   const balanced = { postprocessGrading: true, postprocessSamples: 0 };
@@ -443,7 +585,7 @@ test("a multisampled scene resolves once and is copied into the read buffer", ()
 
   draws.length = 0;
   render.renderToScreen = false;
-  pipeline.setQualityProfile({ postprocessGrading: true, postprocessSamples: 0 });
+  pipeline.setQualityProfile({ tier: "high", postprocessGrading: true, postprocessSamples: 0 });
   render.render(renderer, writeBuffer, readBuffer);
   assert.deepEqual(
     draws,
@@ -453,6 +595,169 @@ test("a multisampled scene resolves once and is copied into the read buffer", ()
     ],
     "no samples, no copy",
   );
+  pipeline.dispose();
+});
+
+// The nearest half-float, as the multisampled target and its resolve store a value.
+const half = (v) => {
+  if (!v) return 0;
+  const step = 2 ** (Math.max(-14, Math.floor(Math.log2(Math.abs(v)))) - 10);
+  return Math.round(v / step) * step;
+};
+const skyShare = new Function(
+  "a",
+  "ceil",
+  SKY_SHARE_GLSL.slice(SKY_SHARE_GLSL.indexOf("{") + 1, SKY_SHARE_GLSL.lastIndexOf("}")),
+);
+
+test("a resolved pixel tells how many of its samples were sky, and its codes come back whole", () => {
+  // Every four samples a pixel can hold: the sky, its star and glow, and the nearer layers.
+  const samples = [
+    [SKY_MARK, 0],
+    [SKY_MARK + STAR_LAYER, STAR_LAYER],
+    [SKY_MARK + 2 * STAR_LAYER, 2 * STAR_LAYER],
+    ...[DEPTH_LAYER.mountains, DEPTH_LAYER.ground, 1].map((code) => [Number(code), Number(code)]),
+  ];
+  const mean = (list, at) => list.reduce((sum, sample) => sum + sample[at], 0) / 4;
+  for (const a of samples)
+    for (const b of samples)
+      for (const c of samples)
+        for (const d of samples) {
+          const pixel = [a, b, c, d],
+            alpha = half(
+              mean(
+                pixel.map(([written]) => [half(written)]),
+                0,
+              ),
+            ),
+            share = skyShare(alpha, Math.ceil);
+          assert.equal(share, pixel.filter(([written]) => written < 0).length / 4);
+          // The scene's copy takes the mark off again.
+          assert.ok(Math.abs(alpha - SKY_MARK * share - mean(pixel, 1)) < 0.003);
+        }
+  assert.equal(skyShare(0, Math.ceil), 0, "an unmarked sky has no share to split");
+  assert.equal(half(SKY_MARK), SKY_MARK, "a whole sky pixel's code is exact");
+});
+
+test("the sky is marked and edges are taken apart only in film, while the scene multisamples", () => {
+  const high = { postprocessGrading: true, postprocessSamples: 4 },
+    balanced = { postprocessGrading: true, postprocessSamples: 0 };
+  const build = (profile, samples) =>
+    createPostprocessPipeline(createWebGL2Renderer(), {}, {}, profile, {
+      matchMedia: createMatchMedia(),
+      samples,
+    });
+  const pipeline = build(high, 4),
+    { grading, render } = pipeline.passes,
+    state = () => [grading.uniforms.uEdges.value, grading.uniforms.tCover.value, SKY_CODE.value];
+  assert.equal(grading.material.defines.CLEAN_EDGES, 1);
+  assert.deepEqual(state(), [0, null, 0], "not outside the film");
+  pipeline.setFilmTreatment(true);
+  assert.deepEqual(state(), [1, render.sampledTarget.texture, SKY_MARK]);
+  // The copy takes the mark off, so the bloom, the lens and the cut read the plain codes.
+  assert.ok(
+    flat(render.copyQuad.material.fragmentShader).includes(
+      `gl_FragColor = texture2D(tDiffuse, vUv); gl_FragColor.a -= ${SKY_MARK} * skyShare(gl_FragColor.a);`,
+    ),
+  );
+  // A drop to balanced leaves no mark behind and frees the target it read; back up, all returns.
+  pipeline.setQualityProfile(balanced);
+  assert.deepEqual(state(), [0, null, 0]);
+  pipeline.setQualityProfile(high);
+  assert.deepEqual(state(), [1, render.sampledTarget.texture, SKY_MARK]);
+  pipeline.setFilmTreatment(false);
+  assert.deepEqual(state(), [0, null, 0]);
+  pipeline.setFilmTreatment(true);
+  pipeline.dispose();
+  assert.equal(SKY_CODE.value, 0, "a disposed pipeline leaves the sky unmarked");
+  // A startup tier without samples never carries the code, so balanced and lean pay nothing: not even
+  // built with high's profile, as index.js builds every pipeline before it applies the startup's.
+  build(balanced).dispose();
+  const lean = build(high, 0);
+  assert.equal(lean.passes.grading.material.defines.CLEAN_EDGES, undefined);
+  lean.setFilmTreatment(true);
+  assert.deepEqual([lean.passes.grading.uniforms.uEdges.value, SKY_CODE.value], [0, 0]);
+  lean.setQualityProfile(balanced);
+  assert.equal(lean.passes.grading.material.defines.CLEAN_EDGES, undefined);
+  assert.equal(SKY_CODE.value, 0);
+  const shader = lean.passes.grading.material.fragmentShader;
+  assert.ok(shader.includes("float share = splitEdge(texel, back)"));
+  assert.doesNotMatch(
+    shader.replace(/#ifdef (?:CLEAN_EDGES|WOVEN)[^]*?(?:#else|#endif)/g, ""),
+    /splitEdge|tCover|uEdges|textureSize|share|behind|\bback\b|develop|finish/,
+    "all of it stands behind the define",
+  );
+  lean.dispose();
+});
+
+test("an edge pixel shows its two surfaces' own tones laid together, not the tone of their average", () => {
+  const pipeline = createPipeline({ postprocessGrading: true });
+  const shader = flat(pipeline.passes.grading.material.fragmentShader);
+  // What the pass computes, run below on whole surfaces; only nearer codes and
+  // the sky with its star are read as whole.
+  for (const line of [
+    "if (share > 0.9 || (!sky && (code < 0.34 || wholeLayer(code)))) return 0.0;",
+    "if (whole && tap.a > code) near = min(near, tap.a);",
+    `if (sky ? tap.a < ${CLEAN_EDGES.sky} : whole && tap.a > 0.3 && tap.a < code) {`,
+    "if (n < 0.5) return 0.0; back = sum / n; if (!sky) share = (near - code) / (near - back.a);",
+    "front = vec4(max(front.rgb - share * back.rgb, 0.0) / (1.0 - share), sky ? min(code / (1.0 - share), 1.0) : near);",
+    "vec4 back; float share = splitEdge(texel, back), sceneBehind = 0.0; vec3 behind = vec3(0.0); if (share > 0.0) behind = develop(back, sceneBehind);",
+    ...[
+      [
+        "mix(",
+        ", vec3(0.035, 0.055, 0.095), clamp(inkContour * uInkMix * skyInk * inkWeight, 0.0, 1.0));",
+      ],
+      ["1.0 - (1.0 - ", ") * (1.0 - clamp(halo * uHalation * warm, 0.0, 1.0));"],
+    ].map(([a, b]) => `color = ${a}color${b} #ifdef CLEAN_EDGES behind = ${a}behind${b} #endif`),
+    "if (share > 0.0) { color = mix(clamp(color, 0.0, 1.0), clamp(finish(behind, sceneBehind), 0.0, 1.0), share);",
+    "if (share >= 0.5 && texel.a <= 0.8) texel.a = back.a;",
+  ])
+    assert.ok(shader.includes(line), line);
+  // The star's code and its glow's still read as sky, a quarter of the ranges over the sky does not.
+  assert.ok(
+    2 * STAR_LAYER < CLEAN_EDGES.sky && CLEAN_EDGES.sky < Number(DEPTH_LAYER.mountains) / 4,
+  );
+  const whole = (code) => Math.abs(((code * 3 + 0.5) % 1) - 0.5) < 0.02;
+  for (const code of Object.values(DEPTH_LAYER).map(Number)) assert.ok(whole(code));
+  assert.ok(whole(1));
+  // Portrait's tone on bark against the warm sky, and the lit layers over each other.
+  const tone = [1.6 * filmExposure(), 1.85, 0.3],
+    mix = (a, b, t) => a * (1 - t) + b * t,
+    oetf = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055),
+    show = (scene) => {
+      const { balance, saturation, shade } = FILM_TONE,
+        x = scene.map((v, i) => v * tone[0] * balance[i]),
+        l = 0.2126 * x[0] + 0.7152 * x[1] + 0.0722 * x[2],
+        kept = mix(shade.saturation, saturation, glslSmoothstep(shade.from, shade.to, l)),
+        t = l ** tone[1] / (l ** tone[1] + tone[2]);
+      return x.map((v) => oetf((mix(l, v, kept) * t) / l));
+    };
+  const sky = [194, 125, 83].map((v) => v / 255),
+    bark = [0.1, 0.07, 0.05],
+    ground = [0.9, 0.6, 0.4],
+    level = (c) => c.map((v) => Math.round(v * 255));
+  const pixel = (nearer, farther, cover, isSky) => {
+    const nearCode = 1,
+      farCode = isSky ? 0 : Number(DEPTH_LAYER.ground),
+      light = nearer.map((v, i) => half(mix(farther[i], v, cover))),
+      marked = half(mix(isSky ? SKY_MARK : farCode, nearCode, cover));
+    let share = skyShare(marked, Math.ceil);
+    const code = marked - SKY_MARK * share;
+    if (!isSky) share = (nearCode - code) / (nearCode - farCode);
+    const front = light.map((v, i) => Math.max(v - share * farther[i], 0) / (1 - share));
+    return show(front).map((v, i) => mix(v, isSky ? farther[i] : show(farther)[i], share));
+  };
+  assert.deepEqual(level(pixel(bark, sky, 0.25, true)), [151, 99, 67]);
+  for (const cover of [0.25, 0.5, 0.75])
+    for (const [farther, isSky] of [
+      [sky, true],
+      [ground, false],
+    ]) {
+      const film = show(bark).map((v, i) => mix(isSky ? farther[i] : show(farther)[i], v, cover));
+      pixel(bark, farther, cover, isSky).forEach((v, i) =>
+        assert.ok(Math.abs(v - film[i]) < 1.5 / 255, `${cover} over ${isSky ? "sky" : "ground"}`),
+      );
+    }
   pipeline.dispose();
 });
 
@@ -545,7 +850,7 @@ test("film grading survives quality changes and restores the current profile wit
 
 test("film keeps continuous cloud shade while preserving the classic grade's layer exclusions", () => {
   const pipeline = createPipeline({ postprocessGrading: true });
-  const shader = pipeline.passes.grading.material.fragmentShader,
+  const shader = plainGrade(pipeline.passes.grading.material.fragmentShader),
     g = pipeline.passes.grading.uniforms;
   assert.equal(g.uLayerRelief.value, 0, "outside film the grade is unchanged");
   pipeline.setFilmTreatment(true);
@@ -571,7 +876,7 @@ test("film keeps continuous cloud shade while preserving the classic grade's lay
   // star stay as shown, and the curve's toe is their deep shade.
   assert.match(
     shader,
-    /float scene = uLayerRelief \* uTone\.w \* smoothstep\(0\.17, 0\.25, texel\.a\);\s*vec3 color = mix\(texel\.rgb, filmTone\(texel\.rgb\), scene\);/,
+    /float scene = uLayerRelief \* uTone\.w \* smoothstep\(0\.17, 0\.25, texel\.a\);\s*vec3 color = texel\.rgb;\s*\/\/[^\n]*\n\s*if \(scene > 0\.0\) color = mix\(color, filmTone\(color\), scene\);/,
   );
   assert.equal(g.uTone, FILM_TONE_UNIFORM, "the shared tone uniform");
   assert.doesNotMatch(shader, /uShadowToe/);
@@ -791,7 +1096,7 @@ function createRecordedPipeline(profile, camera = {}, { bloom } = {}) {
     return draws.slice();
   };
   const capture = () => {
-    pipeline.setTransition({ capture: true, cut: false, progress: 1, zoom: 0.01 });
+    pipeline.setTransition({ capture: true, cut: false, progress: 1 });
     return frame();
   };
   return { capture, draws, frame, pipeline };
@@ -841,23 +1146,21 @@ test("a tour capture keeps grading's output with no added draw, and the cut mixe
   assert.equal(kept.texture.type, UnsignedByteType);
   assert.equal(kept.depthBuffer, false);
   assert.deepEqual([kept.width, kept.height], [readBuffer.width, readBuffer.height]);
-  assert.deepEqual(final.uPrevOrigin.value.toArray(), [0.6, 0.45], "the off-axis centre, in UV");
   assert.equal(pipeline.composer.readBuffer, readBuffer, "the ping-pong is untouched");
   assert.equal(pipeline.composer.writeBuffer, writeBuffer);
 
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.5, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.5 });
   assert.deepEqual(frame(), normal, "the cut draws as an ordinary frame");
   assert.equal(final.tDiffuse.value, writeBuffer.texture);
   assert.equal(final.tPrev.value, kept.texture);
   assert.equal(final.uProgress.value, 0.5);
-  assert.equal(final.uPrevScale.value, 1 / 1.005, "the kept frame keeps pushing in");
-  pipeline.setTransition({ progress: 0.25, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.25 });
   assert.equal(final.uProgress.value, 0.25, "linear: the final pass eases it");
 
   pipeline.setQualityProfile(GRADING_ONLY);
   assert.equal(pipeline.passes.vignetteGrain.enabled, true, "a quality step keeps the blend");
   pipeline.composer.setPixelRatio(1.5);
-  pipeline.setTransition({ progress: 0.5, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.5 });
   assert.equal(final.uProgress.value, 0.5, "so does a pixel-ratio change");
   pipeline.setTransition({ capture: false, cut: false, progress: 1, zoom: 0 });
   assert.equal(final.uProgress.value, 1);
@@ -882,9 +1185,41 @@ test("the lens reads non-mipmapped frame targets at level zero before its per-pi
   const shader = material.fragmentShader;
   const sample = shader.slice(shader.indexOf("vec4 lensSample("), shader.indexOf("vec4 lensBlur("));
   const edge = shader.slice(shader.indexOf("vec4 phoneEdge("), shader.indexOf("vec4 lensBlur("));
-  assert.equal((edge.match(/lensSample\(/g) || []).length, 4);
-  assert.match(edge, /#ifdef LENS_LOD0\s+if \(max\(uCssTexel.x, uCssTexel.y\) > 1.0 \/ 510.0/);
+  // Four taps across an edge, and four along it where an upright phone has one.
+  assert.equal((edge.match(/lensSample\(/g) || []).length, 8);
+  assert.match(
+    edge,
+    /if \(!upright \|\| soft < 0\.1\) centre\.rgb = mix\(centre\.rgb, mean, 0\.70\*soft\);\s+#if __VERSION__ >= 300\s+else \{/,
+  );
+  assert.match(edge, /#ifdef LENS_LOD0\s[^#]*?if \(max\(uCssTexel.x, uCssTexel.y\) > 1.0 \/ 510.0/);
   assert.match(edge, /centre\.rgb = mix/);
+  // Sharper on the phones the shots call upright, and on no other window: run as the shader's own rule.
+  const single = Math.fround,
+    rule = edge.match(/bool upright = (5\.0\*uCssTexel[^;{]*?);/)?.[1];
+  assert.ok(rule, "one rule before the sharpening");
+  assert.match(edge, /if \(upright\)\s+centre\.rgb \+=/);
+  const sharper = new Function("uCssTexel", `return ${rule};`),
+    texel = (w, h) => ({ x: single(1 / w), y: single(1 / h) });
+  for (const [w, h] of [
+    [390, 844],
+    [390, 664],
+    [430, 932],
+    [360, 740],
+    [375, 667],
+    [412, 915],
+  ])
+    assert.equal(sharper(texel(w, h)), true, `${w}x${h}`);
+  for (const [w, h] of [
+    [500, 650],
+    [480, 600],
+    [500, 500],
+    [844, 390],
+  ])
+    assert.equal(sharper(texel(w, h)), false, `${w}x${h}`);
+  // (Wider than 510 px the outer test has already gone past.)
+  for (let w = 280; w < 510; w++)
+    for (let h = w; h <= 1000; h++)
+      if (sharper(texel(w, h)) !== isUprightPhone(w, h)) assert.fail(`${w}x${h}`);
   assert.doesNotMatch(edge, /centre\.a\s*=/);
   const blur = shader.slice(shader.indexOf("vec4 lensBlur("), shader.indexOf("float hash("));
   assert.match(sample, /#ifdef LENS_LOD0\s+return texture2DLodEXT\(map, uv, 0\.0\);/);
@@ -911,6 +1246,29 @@ test("the lens reads non-mipmapped frame targets at level zero before its per-pi
   pipeline.dispose();
 });
 
+test("the lens carries the edges' code from the first small page on, and a larger page's links without it", () => {
+  const renderer = createRendererMock();
+  renderer.getSize = (target) => target.set(300, 150);
+  const pipeline = createPostprocessPipeline(renderer, {}, {}, GRADING_ONLY, {
+      matchMedia: createMatchMedia(),
+    }),
+    { material } = pipeline.passes.vignetteGrain;
+  assert.equal(material.defines.SMALL_PAGE, undefined, "nor from the canvas's own first size");
+  pipeline.resize(1440, 900);
+  const { version } = material;
+  assert.equal(material.defines.SMALL_PAGE, undefined);
+  pipeline.resize(1440, 510);
+  assert.equal(material.version, version);
+  pipeline.resize(844, 390);
+  assert.equal(material.defines.SMALL_PAGE, 1);
+  assert.equal(material.version, version + 1);
+  pipeline.resize(1440, 900);
+  pipeline.resize(402, 874);
+  assert.equal(material.version, version + 1, "once");
+  assert.match(material.fragmentShader, /#ifdef SMALL_PAGE\s+#ifdef LENS_LOD0/);
+  pipeline.dispose();
+});
+
 test("explicit lens LOD is selected only with core or extension support", () => {
   for (const [webgl2, extension, expected] of [
     [true, false, 1],
@@ -934,12 +1292,12 @@ test("grading alone adds the final pass only for a crossfade; a capture that nev
   assert.equal(pass.enabled, false);
   assert.deepEqual(frame().at(-1), ["BabelGradingShader", null], "grading draws to the canvas");
 
-  pipeline.setTransition({ capture: true, cut: false, progress: 1, zoom: 0.01 });
+  pipeline.setTransition({ capture: true, cut: false, progress: 1 });
   assert.equal(pass.enabled, true, "grading draws off-screen for the capture");
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.1, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.1 });
   assert.equal(pass.uniforms.uProgress.value, 1, "nothing was kept, so the cut is hard");
   assert.equal(pass.enabled, false);
-  pipeline.setTransition({ progress: 0.2, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.2 });
   assert.equal(pass.uniforms.uProgress.value, 1);
 
   const captured = capture();
@@ -952,8 +1310,7 @@ test("grading alone adds the final pass only for a crossfade; a capture that nev
     ],
   );
   const kept = captured[1][1];
-  assert.deepEqual(pass.uniforms.uPrevOrigin.value.toArray(), [0.5, 0.5], "no projection: centre");
-  pipeline.setTransition({ progress: 0.25, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.25 });
   assert.equal(pass.uniforms.uProgress.value, 0.25);
   const blending = capture();
   assert.notEqual(blending[1][1], kept, "a capture mid-blend is ignored");
@@ -965,7 +1322,7 @@ test("a CSS resize or a lost context ends a crossfade; the same size keeps it", 
   const pass = pipeline.passes.vignetteGrain;
   const startBlend = () => {
     capture();
-    pipeline.setTransition({ capture: false, cut: true, progress: 0.25, zoom: 0.01 });
+    pipeline.setTransition({ capture: false, cut: true, progress: 0.25 });
     assert.equal(pass.uniforms.uProgress.value, 0.25);
   };
 
@@ -975,7 +1332,7 @@ test("a CSS resize or a lost context ends a crossfade; the same size keeps it", 
   pipeline.resize(800, 520);
   assert.equal(pass.uniforms.uProgress.value, 1, "the kept frame no longer matches the canvas");
   assert.equal(pass.enabled, false);
-  pipeline.setTransition({ progress: 0.5, zoom: 0.01 });
+  pipeline.setTransition({ progress: 0.5 });
   assert.equal(pass.uniforms.uProgress.value, 1, "an ended blend is not resumed");
 
   startBlend();
@@ -1024,7 +1381,7 @@ test("the phone text band follows each pixel's dissolve instead of switching at 
   pipeline.setTextProtection(true, 0.3);
   assert.equal(v.uTextProtection.value, 1);
   capture();
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.25, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.25 });
   pipeline.setTextProtection(false, 0.3);
   // The final pass mixes the kept frame's band into the live one by each pixel's weight.
   assert.equal(v.uTextProtectionFrom.value, 1);
@@ -1036,6 +1393,12 @@ test("the phone text band follows each pixel's dissolve instead of switching at 
   assert.equal(pipeline.passes.vignetteGrain.enabled, true, "film keeps the final pass");
   pipeline.setTextProtection(true, 0.3);
   assert.equal(v.uTextProtection.value, 1, "outside a crossfade the band switches at once");
+  // An upright phone asks for a share of it and the long knee; the next caller's own come back.
+  assert.equal(v.uTextLong.value, 0);
+  pipeline.setTextProtection(0.5, 0.3, 1);
+  assert.deepEqual([v.uTextProtection.value, v.uTextLong.value], [0.5, 1]);
+  pipeline.setTextProtection(true, 0.3);
+  assert.deepEqual([v.uTextProtection.value, v.uTextLong.value], [1, 0]);
   pipeline.setFilmTreatment(false);
   assert.equal(v.uTextProtection.value, 0);
   assert.equal(v.uTextProtectionFrom.value, 0);
@@ -1053,7 +1416,9 @@ test("compile awaits all compositor programs once for their real targets; dispos
   assert.equal(pipeline.compile(), pending, "concurrent warm-ups share readiness");
   assert.equal(calls.length, 0, "compositor compilation yields out of scene setup");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(calls.length, 1, "the first target must link before changing a material's key");
+  // The driver links them side by side. The canvas's own pair once waited for the first batch to be
+  // seen ready, which came late whenever the opening's work held the main thread, and the opening with it.
+  assert.equal(calls.length, 2, "both targets' programs are handed over in one task");
   const { render, bloom, grading, vignetteGrain } = pipeline.passes;
   assert.deepEqual(
     calls[0].objects.children.map((object) => object.material),
@@ -1068,17 +1433,17 @@ test("compile awaits all compositor programs once for their real targets; dispos
   );
   assert.equal(calls[0].target, pipeline.composer.readBuffer);
   assert.equal(renderer.getRenderTarget(), previous, "restore the target while shaders link");
-  for (const object of calls[0].objects.children)
-    current.set(object.material, { isReady: () => true });
+  // Each target waits for the programs it captured, whatever its materials hold later, and the
+  // whole for both.
+  for (const { objects } of calls)
+    for (const object of objects.children) current.set(object.material, { isReady: () => true });
+  let settled = false;
+  void pending.then(() => (settled = true));
   await linkPoll();
-  assert.equal(
-    calls.length,
-    1,
-    "later material keys cannot settle this target's captured programs",
-  );
-  settle.shift()();
+  assert.equal(settled, false, "later material keys cannot settle the captured programs");
+  settle.pop()();
   await linkPoll();
-  assert.equal(calls.length, 2);
+  assert.equal(settled, false, "the canvas's programs alone do not open the scene");
   assert.deepEqual(
     calls[1].objects.children.map((object) => object.material),
     [grading.material, vignetteGrain.material],
@@ -1151,7 +1516,28 @@ test("compositor preparation restores targets and settles false after compile or
     assert.equal(await pipeline.compile(), false);
     assert.equal(renderer.getRenderTarget(), previous);
     assert.equal(await pipeline.compile(), false);
-    assert.equal(calls, 1, "a failed attempt stays coalesced until context recovery");
+    assert.equal(calls, 2, "a failed attempt stays coalesced until context recovery");
+    pipeline.dispose();
+  }
+});
+
+test("one target's programs linked are not enough: a failed link on either keeps the opening waiting", async () => {
+  // Which batch fails to link: none, the off-screen target's, the canvas's.
+  for (const failed of [-1, 0, 1]) {
+    const { pipeline } = createRecordedPipeline(GRADING_ONLY),
+      { renderer } = pipeline.composer;
+    let batch = -1;
+    const programs = new Map();
+    renderer.properties = { get: (material) => ({ currentProgram: programs.get(material) }) };
+    renderer.compile = (objects) => {
+      batch++;
+      const program = { isReady: () => true, diagnostics: { runnable: batch !== failed } },
+        materials = new Set(objects.children.map(({ material }) => material));
+      for (const material of materials) programs.set(material, program);
+      return materials;
+    };
+    assert.equal(await pipeline.compile(), failed < 0, `batch ${failed}`);
+    assert.equal(batch, 1, "both were handed over");
     pipeline.dispose();
   }
 });
@@ -1168,13 +1554,11 @@ test("a lost context cancels remaining preparation from an earlier generation", 
   assert.equal(await old, false);
   // Cancellation can settle before the fresh task gets its turn. Await the
   // observable compile boundary, rather than assuming a timer ordering.
-  for (let n = 0; calls.length < 2 && n < 100; n++)
+  for (let n = 0; calls.length < 4 && n < 100; n++)
     await new Promise((resolve) => setTimeout(resolve, 1));
-  assert.equal(calls.length, 2, "the invalidated work adds no canvas preparation");
-  settle[1]();
-  await linkPoll();
-  assert.equal(calls.length, 3, "the fresh work proceeds to its canvas target");
+  assert.equal(calls.length, 4, "the fresh work prepares both its targets");
   settle[2]();
+  settle[3]();
   assert.equal(await fresh, true);
   pipeline.dispose();
 });
@@ -1195,19 +1579,19 @@ test("pending compositor polls stop before disposed or physically lost programs 
     });
     const pending = pipeline.compile();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(reads, 1);
+    assert.equal(reads, 2);
     if (interruption === "dispose") pipeline.dispose();
     else lost = true;
     freed = true;
     renderer.properties.get = () => assert.fail("no material-property lookup after capture");
     assert.equal(await pending, false, interruption);
     await linkPoll();
-    assert.equal(reads, 1, "no old polling survives the lifecycle interruption");
-    assert.equal(calls.length, 1, "no canvas target is prepared after interruption");
+    assert.equal(reads, 2, "no old polling survives the lifecycle interruption");
+    assert.equal(calls.length, 2, "nothing more is prepared after interruption");
     if (interruption !== "dispose") pipeline.dispose();
     pipeline.invalidatePrograms();
     assert.equal(await pipeline.compile(), false, "disposal stays terminal after invalidation");
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
   }
 });
 
@@ -1247,7 +1631,7 @@ test("film always draws the final pass, staggered and opaque; outside film it is
   pipeline.setQualityProfile({ ...GRADING_ONLY });
   assert.equal(pass.enabled, true);
   capture();
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.5, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.5 });
   pipeline.setTransition({ progress: 1 });
   assert.equal(pass.enabled, true, "and after a dissolve");
   pipeline.setFilmTreatment(false);
@@ -1482,7 +1866,7 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   assert.doesNotMatch(shader, /, own \* |closing/, "no subject held whole against the sky");
   assert.match(
     shader,
-    /float nearPrev = layerCode\(tPrev, prevUv\), nearNow = layerCode\(tDiffuse, vUv\);\s*float codePrev = min\(softCode\(tPrev, prevUv, nearPrev, subPrev\), nearPrev\), codeNow = softCode\(tDiffuse, vUv, nearNow, subNow\);\s*start = 3\.0 \* uStagger\.x \* clamp\(max\(codePrev, codeNow\), 0\.0, 1\.0\);\s*span = uStagger\.y;/,
+    /float nearPrev = layerCode\(tPrev, vUv\), nearNow = layerCode\(tDiffuse, vUv\);\s*float codePrev = min\(softCode\(tPrev, vUv, nearPrev, subPrev\), nearPrev\), codeNow = softCode\(tDiffuse, vUv, nearNow, subNow\);\s*start = 3\.0 \* uStagger\.x \* clamp\(max\(codePrev, codeNow\), 0\.0, 1\.0\);\s*span = uStagger\.y;/,
   );
   // The incoming subject washes in on one long weight, its gaps with it (`wash`): never a
   // stencil of the outgoing frame.
@@ -1512,7 +1896,7 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   assert.match(sky, /return weight > 1e-4 \? sum \/ weight : own;/);
   assert.match(
     shader,
-    /turnPrev = smoothstep\([0-9.]+, [0-9.]+, uProgress\);\s*if \(foot > 0\.0\) \{\s*prevTexel\.rgb = mix\(prevTexel\.rgb, starSky\(prevUv, uStarPrev\.xy, uStarPrev\.z, aspect, prevTexel\.rgb\), foot \* turnPrev\);/,
+    /turnPrev = smoothstep\([0-9.]+, [0-9.]+, uProgress\);\s*if \(foot > 0\.0\) \{\s*prevTexel\.rgb = mix\(prevTexel\.rgb, starSky\(vUv, uStarPrev\.xy, uStarPrev\.z, aspect, prevTexel\.rgb\), foot \* turnPrev\);/,
   );
   assert.match(shader, /w = mix\(w, min\(w, turnPrev\), foot\);/);
   // The incoming star turns as one when the outgoing frame's nearest layer over its disc turns.
@@ -1528,25 +1912,23 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   // Only the disc runs ahead: its glow comes with the sky about it, never as a ring on the old sky.
   assert.ok(DISSOLVE_SOFT.disc[0] >= 1 && DISSOLVE_SOFT.disc[1] < DISSOLVE_SOFT.foot[1]);
   assert.ok(
-    shader.includes(
-      `smoothstep(${DISSOLVE_SOFT.disc[0]}, ${DISSOLVE_SOFT.disc[1]}, length((vUv - uStar.xy) * aspect) / uStar.z)`,
-    ),
+    shader.includes(`smoothstep(${DISSOLVE_SOFT.disc[0]}, ${DISSOLVE_SOFT.disc[1]}, away))`),
   );
   assert.match(
     shader,
-    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uPrevOrigin \+ \(uStar\.xy - uPrevOrigin\) \* uPrevScale, uStar\.z \* uPrevScale, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
+    /turnNow = smoothstep\(0\.0, 0\.6, starTurn\(tPrev, uStar\.xy, uStar\.z, aspect\)\);\s*w = mix\(w, turnNow, foot\);/,
   );
-  assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tPrev, prevUv\)\.a\)\)/);
+  assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tPrev, vUv\)\.a\)\)/);
   assert.match(shader, /\(1\.0 - smoothstep\(0\.25, 0\.3, lensSample\(tDiffuse, vUv\)\.a\)\)/);
   // In film the kept frame dissolves through the outgoing shot's lens: its focus,
-  // and its heat, fringes and kept rect (LENS_FX).
+  // and its fringes and kept rect (LENS_FX).
   assert.match(
     shader,
-    /w = smoothstep\(start, start \+ span, uProgress\);\s*vec4 prevTexel = uLayered > 0\.5 \? lensView\(tPrev, prevUv, prevUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uFlamePrev, uKeepPrev, guard\) : lensSample\(tPrev, prevUv\);[\s\S]*?texel = mix\(prevTexel, texel, w\);\s*protection = mix\(uTextProtectionFrom, uTextProtection, w\);/,
+    /w = smoothstep\(start, start \+ span, uProgress\);\s*vec4 prevTexel = uLayered > 0\.5 \? lensView\(tPrev, vUv, vUv, uBlurPrev, uBlurNearPrev, uGroundPrev, uStarPrev, uKeepPrev, guard\) : lensSample\(tPrev, vUv\);[\s\S]*?texel = mix\(prevTexel, texel, w\);\s*protection = mix\(uTextProtectionFrom, uTextProtection, w\);/,
   );
   assert.match(
     shader,
-    /vec4 texel = uLayered > 0\.5 \? lensView\(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uFlame, uKeep, guard\) : lensSample\(tDiffuse, vUv\);/,
+    /vec4 texel = uLayered > 0\.5 \? lensView\(tDiffuse, vUv, vUv, uBlur, uBlurNear, uGround, uStar, uKeep, guard\) : lensSample\(tDiffuse, vUv\);/,
   );
   assert.match(
     shader,
@@ -1563,7 +1945,7 @@ test("the final pass decodes each frame's layer from a 5-tap cross and mixes by 
   pipeline.dispose();
 });
 
-test("the lens's heat, fringes and flare live in the final pass, in film, off the text; the heat and fringes off the kept banks", () => {
+test("the lens's fringes and flare live in the final pass, in film, off the text; the fringes off the kept banks", () => {
   const { capture, frame, pipeline } = createRecordedPipeline(
     {
       tier: "high",
@@ -1575,30 +1957,20 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   const final = pipeline.passes.vignetteGrain.uniforms;
   // No new pass: the scene, bloom, grading and the final pass.
   assert.equal(pipeline.composer.passes.length, 4);
-  assert.ok(Object.isFrozen(LENS_FX) && Object.isFrozen(LENS_FX.heat));
-  for (const part of ["heat", "aberration", "flare"]) assert.ok("on" in LENS_FX[part], part);
-  // The star has no heat of its own (a clipped disc shows none); the lantern's flame keeps
-  // its plume.
-  assert.deepEqual(Object.keys(LENS_FX.heat).sort(), ["flame", "flameShots", "octaves", "on"]);
-  // Outside film it is off; in film each part follows its switch, and the heat's
-  // octaves follow the tier.
-  assert.deepEqual(final.uLens.value.toArray().slice(0, 3), [0, 0, 0]);
+  assert.ok(Object.isFrozen(LENS_FX));
+  for (const part of ["aberration", "flare"]) assert.ok("on" in LENS_FX[part], part);
+  // Outside film it is off; in film each part follows its switch.
+  assert.deepEqual(final.uLens.value.toArray(), [0, 0]);
   pipeline.setFilmTreatment(true);
   assert.deepEqual(final.uLens.value.toArray(), [
-    LENS_FX.heat.on ? 1 : 0,
     LENS_FX.aberration.on ? 1 : 0,
     LENS_FX.flare.on ? 1 : 0,
-    LENS_FX.heat.octaves.high,
   ]);
-  pipeline.setQualityProfile({ tier: "balanced", postprocessGrading: true });
-  assert.equal(final.uLens.value.w, LENS_FX.heat.octaves.balanced);
-  assert.ok(LENS_FX.heat.octaves.balanced < LENS_FX.heat.octaves.high, "phones pay less");
 
   // Sources: [x, y, size, on] or none; the kept rect turns from the frame's
   // top-left shares to UV with y up, and none is an empty box.
-  pipeline.setLensSources({ star: [0.8, 0.7, 0.04, 1], flame: null, keep: [0, 0, 0.6875, 0.4889] });
+  pipeline.setLensSources({ star: [0.8, 0.7, 0.04, 1], keep: [0, 0, 0.6875, 0.4889] });
   assert.deepEqual(final.uStar.value.toArray(), [0.8, 0.7, 0.04, 1]);
-  assert.deepEqual(final.uFlame.value.toArray(), [0, 0, 0, 0]);
   const keep = final.uKeep.value.toArray();
   assert.deepEqual([keep[0], keep[2], keep[3]], [0, 0.6875, 1]);
   assert.ok(Math.abs(keep[1] - (1 - 0.4889)) < 1e-9);
@@ -1606,20 +1978,12 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   capture();
   assert.deepEqual(final.uStarPrev.value.toArray(), [0.8, 0.7, 0.04, 1]);
   assert.deepEqual(final.uKeepPrev.value.toArray(), keep);
-  pipeline.setLensSources({ flame: [0.6, 0.3, 0.1, 1] });
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.4, zoom: 0.01 });
+  pipeline.setLensSources();
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.4 });
   frame();
   assert.deepEqual(final.uStar.value.toArray(), [0, 0, 0, 0]);
   assert.deepEqual(final.uKeep.value.toArray(), [2, 2, -1, -1]);
   assert.deepEqual(final.uStarPrev.value.toArray(), [0.8, 0.7, 0.04, 1], "the dissolve keeps it");
-  assert.deepEqual(final.uFlame.value.toArray(), [0.6, 0.3, 0.1, 1]);
-  assert.deepEqual(final.uFlamePrev.value.toArray(), [0, 0, 0, 0]);
-
-  // The heat flows on the film's clock, which holds with the scene.
-  pipeline.setFilmTime(12.5);
-  assert.equal(final.uLensTime.value, 12.5);
-  pipeline.setFilmTime(3600 + 2);
-  assert.equal(final.uLensTime.value, 2);
 
   // The text boxes are the ground's own objects, lent once.
   const contacts = {
@@ -1632,16 +1996,9 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
     assert.equal(final[name], contacts[name], name);
 
   const shader = pipeline.passes.vignetteGrain.material.fragmentShader;
-  // Behind the text and inside the kept rect the lens is open 0: no drift, no fringe.
+  // Behind the text and inside the kept rect the lens is open 0: no fringe.
   assert.match(shader, /float open = \(1\.0 - guard\) \* \(1\.0 - lensKeep\(keep, v, 0\.0\)\);/);
-  assert.match(
-    shader,
-    /if \(uLens\.x > 0\.0 && open > 0\.0\) q \+= lensHeat\(v, flame\) \* \(uLens\.x \* open\);/,
-  );
-  assert.match(shader, /vec2 s = lensFringe\(v, star\) \* \(uLens\.y \* open\);/);
-  // The heat is the flame's alone.
-  const heat = shader.slice(shader.indexOf("vec2 lensHeat("), shader.indexOf("vec2 lensFringe("));
-  assert.doesNotMatch(heat, /vec4 star|\bstar\.[xyzw]/);
+  assert.match(shader, /vec2 s = lensFringe\(v, star\) \* \(uLens\.x \* open\);/);
   // The flare keeps off the text but crosses the kept banks (the owner's call of 2026-10-25,
   // "Ghosts on desktops too").
   assert.match(shader, /color = 1\.0 - \(1\.0 - color\) \* exp\(-flare \* \(1\.0 - guard\)\);/);
@@ -1659,6 +2016,13 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   // the frame passes unchanged.
   assert.ok(shader.includes(`lensBehind(slateText, vUv, ${TEXT_KNEE.reach})`));
   assert.ok(TEXT_KNEE.reach >= 0.25, "it eases out over a long reach, with no patch's edge");
+  // Upright phones alone ask for the longer one (index.js); every other screen's is the reach above.
+  assert.ok(
+    shader.includes(
+      `float behind = uTextLong > 0.5 ? lensBehind(slateText, vUv, ${TEXT_KNEE.long}) : lensBehind(slateText, vUv, ${TEXT_KNEE.reach});`,
+    ),
+  );
+  assert.ok(TEXT_KNEE.long > TEXT_KNEE.reach);
   assert.ok(TEXT_KNEE.knee < TEXT_KNEE.cap);
   const srgb = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4),
     luma = (c, f) => 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
@@ -1684,8 +2048,68 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   // The star stays the whitest thing in the frame: a white disc standing .2 to .28 of the
   // smaller side from the text box keeps at least 250 of 255 (the shade's reach alone took it
   // under 240), while the shade is whole again a few radii out.
-  assert.ok(shader.includes(`lensBehind(slateText, vUv, ${TEXT_KNEE.near})`));
-  assert.match(shader, /behind = max\(behind \* off, lensBehind\(slateText, vUv, 0\.14\)\);/);
+  assert.ok(
+    shader.includes(
+      `lensBehind(slateText, vUv, mix(${TEXT_KNEE.near}, ${TEXT_KNEE.water}, uTextNear))`,
+    ),
+  );
+  // Beside the film's own white water the long shade may go; the near reach, which keeps the words, never does.
+  assert.match(
+    shader,
+    /behind = max\(behind \* off \* \(1\.0 - uTextNear\), lensBehind\(slateText, vUv, mix\(0\.14, 0\.07, uTextNear\)\)\);/,
+  );
+  assert.ok(TEXT_KNEE.water > 0 && TEXT_KNEE.water <= TEXT_KNEE.near);
+  assert.ok(TEXT_KNEE.cap < TEXT_KNEE.waterCap && TEXT_KNEE.waterCap <= 0.25);
+  // A shot's own shade, set whole on its cut: what it leaves out is every shot's.
+  assert.match(
+    shader,
+    /vec4 shade = mix\(uTextShadePrev, uTextShade, uProgress\);\s*float k = shade\.y, span = mix\(shade\.z, shade\.w, uTextNear\) - k, G = L \* shade\.x;/,
+  );
+  const now = pipeline.passes.vignetteGrain.uniforms.uTextShade.value,
+    { gain, knee, cap, waterCap } = TEXT_KNEE;
+  assert.deepEqual(now.toArray(), [gain, knee, cap, waterCap]);
+  // Over the fault has sunlit stone behind the intro line, not froth: by the film's water alone it is held lower.
+  const fault = COAST_SHOTS.find(({ name }) => name === "Over the fault");
+  pipeline.setTextShade(fault.shade);
+  assert.deepEqual(now.toArray(), [gain, fault.shade.knee, cap, fault.shade.waterCap]);
+  assert.ok(fault.shade.waterCap > cap && fault.shade.waterCap <= 0.16 && fault.shade.knee < knee);
+  // The broken coast's glints behind the words, each at 5.5:1 or more by itself.
+  const coast = COAST_SHOTS.find(({ name }) => name === "The broken coast"),
+    light = 0.886 + 0.05;
+  for (const roof of [coast.shade.cap, coast.shade.waterCap])
+    assert.ok(coast.shade.knee < roof && light / (roof + 0.002 + 0.05) >= 5.5);
+  // Its white water runs under Contact on upright phones, dimmed there alone and evenly.
+  const contact = pipeline.passes.vignetteGrain.uniforms.uAboutShade.value;
+  assert.deepEqual(contact.toArray(), [fault.shade.about, 1]);
+  assert.ok(fault.shade.about >= 0.85 && fault.shade.about < 1);
+  assert.match(shader, /if \(about < 1\.0 && uTextLong > 0\.5\) color \*= mix\(1\.0, pow\(about/);
+  pipeline.setTextShade({ gain: 0.62, knee: 0.085, cap: 0.118 });
+  assert.deepEqual(now.toArray(), [0.62, 0.085, 0.118, waterCap]);
+  pipeline.setTextShade(null);
+  assert.deepEqual(now.toArray(), [gain, knee, cap, waterCap]);
+  assert.equal(contact.x, 1);
+  // Only a shot that asks for it ends the long shade under the words (The falls), and only on an upright phone.
+  const under = pipeline.passes.vignetteGrain.uniforms.uTextUnder.value;
+  assert.deepEqual(under.toArray(), [0, 0]);
+  pipeline.setTextShade({ under: 0.16 });
+  assert.deepEqual(under.toArray(), [0, 0.16]);
+  pipeline.setTextShade(null);
+  assert.deepEqual(under.toArray(), [0, 0]);
+  assert.ok(COAST_SHOTS.every(({ shade }) => !shade?.under));
+  // So too the knee behind its Contact, which with the page's own shade keeps white water there past 5.5:1.
+  const froth = pipeline.passes.vignetteGrain.uniforms.uTextFroth.value;
+  pipeline.setTextShade({ froth: true });
+  assert.deepEqual(froth.toArray(), [0, 1]);
+  pipeline.setTextShade(null);
+  assert.deepEqual(froth.toArray(), [0, 0]);
+  assert.ok(COAST_SHOTS.every(({ shade }) => !shade?.froth));
+  // Contact takes one shade, never both: Over the fault's gain (`about`), or this.
+  assert.ok([...COAST_SHOTS, FALLS_SHOT].every(({ shade }) => !(shade?.about && shade?.froth)));
+  assert.deepEqual(TEXT_KNEE.froth, [0.12, 0.28, 0.2]);
+  assert.match(shader, /if \(uTextLong > 0\.5 && uTextFroth\.x \+ uTextFroth\.y > 0\.0\)/);
+  assert.match(shader, /if \(uTextLong > 0\.5 && uTextUnder\.x \+ uTextUnder\.y > 0\.0\)/);
+  // ShaderPass copies its uniforms: the water's switch must be the shared one, or it never acts.
+  assert.equal(pipeline.passes.vignetteGrain.uniforms.uTextNear, TEXT_NEAR);
   assert.match(
     shader,
     /off = mix\(1\.0, off, turnNow\) \* mix\(offPrev, 1\.0, turnPrev\);/,
@@ -1709,18 +2133,15 @@ test("the lens's heat, fringes and flare live in the final pass, in film, off th
   pipeline.dispose();
 });
 
-test("the star through the lens: the aureole past the star's own and soft ghosts, no rays, easing in with the star", () => {
+test("the sun through the lens: the aureole past the sun's own, no ghosts, no rays; none for the moon", () => {
   const { flare } = LENS_FX;
   const num = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
-  assert.ok(Object.isFrozen(flare) && Object.isFrozen(flare.ghosts));
+  assert.ok(Object.isFrozen(flare));
   // No rays or lines out of the star: "just a tight ball of brightness" (the owner's ask of
   // 2026-10-25).
   assert.equal("burst" in flare || "streak" in flare, false);
-  // A few soft ghosts, spread along the line through the frame's centre so they never bunch.
-  assert.ok(flare.ghosts.length >= 2 && flare.ghosts.length <= 5);
-  const along = flare.ghosts.map(([t]) => t).sort((a, b) => a - b);
-  along.slice(1).forEach((t, i) => assert.ok(t - along[i] >= 0.3, `ghosts at ${along[i]}, ${t}`));
-  for (const [, size, , , , strength] of flare.ghosts) assert.ok(size <= 0.1 && strength <= 0.15);
+  // No ghosts: the sky they stood in is the moon's, which causes none (2026-12-27).
+  assert.equal("ghosts" in flare, false);
   const { pipeline } = createRecordedPipeline({ tier: "high", postprocessGrading: true });
   const shader = pipeline.passes.vignetteGrain.material.fragmentShader;
   const at = shader.indexOf("vec3 lensFlare("),
@@ -1739,50 +2160,11 @@ test("the star through the lens: the aureole past the star's own and soft ghosts
   assert.ok(shader.indexOf("vec3 solarAureole(") < at);
   // Nothing in it runs by angle about the star: no spikes or streak.
   assert.doesNotMatch(body, /atan\(|spike/);
-  // Each ghost stands on the line from the star through the frame's centre.
-  for (const [t] of flare.ghosts)
-    assert.ok(body.includes(`g = star.xy + (0.5 - star.xy) * ${num(t)};`), `ghost at ${t}`);
   // Each frame's flare goes with its own star's turn in the dissolve.
   assert.match(
     shader,
-    /if \(uProgress < 1\.0\) flare = lensFlare\(prevUv, uStarPrev\) \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
+    /if \(uProgress < 1\.0\) flare = lensFlare\(vUv, uStarPrev\) \* \(1\.0 - turnPrev\) \+ flare \* turnNow;/,
   );
-  pipeline.dispose();
-});
-
-test("the kept frame's lens stays on its own star and flame as the frame pushes in", () => {
-  // An off-axis outgoing shot: the kept frame pushes in about its principal point.
-  const elements = new Array(16).fill(0);
-  elements[8] = -0.2;
-  elements[9] = 0.1;
-  const { capture, pipeline } = createRecordedPipeline(GRADING_ONLY, {
-    projectionMatrix: { elements },
-  });
-  const final = pipeline.passes.vignetteGrain.uniforms;
-  pipeline.setFilmTreatment(true);
-  pipeline.resize(1600, 900);
-  const star = [0.83, 0.79, 0.04, 1];
-  pipeline.setLensSources({ star, keep: [0, 0, 0.6875, 0.4889] });
-  capture();
-  pipeline.setLensSources({});
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.8, zoom: 0.02 });
-  const shader = pipeline.passes.vignetteGrain.material.fragmentShader;
-  // The pixel at vUv shows the kept frame's own pixel prevUv; its heat, fringes and
-  // kept rect are all evaluated there, with the outgoing sources.
-  assert.match(shader, /vec2 prevUv = uPrevOrigin \+ \(vUv - uPrevOrigin\) \* uPrevScale;/);
-  assert.ok(shader.indexOf("vec2 prevUv =") < shader.indexOf("lensView(tPrev, prevUv, prevUv,"));
-  assert.doesNotMatch(shader, /lensView\(tPrev, prevUv, vUv,/);
-  // So where the kept star shows on screen (pushed out from the origin by
-  // 1 / uPrevScale), its lens is centred on it exactly.
-  const origin = final.uPrevOrigin.value.toArray(),
-    scale = final.uPrevScale.value,
-    shown = [0, 1].map((i) => origin[i] + (star[i] - origin[i]) / scale),
-    prevUv = shown.map((v, i) => origin[i] + (v - origin[i]) * scale);
-  assert.ok(scale < 1, "the kept frame is pushing in");
-  assert.ok(Math.hypot(prevUv[0] - star[0], prevUv[1] - star[1]) < 1e-12);
-  // Read in the screen's UV instead, the lens would sit several pixels off it.
-  const off = Math.hypot((shown[0] - star[0]) * 1600, (shown[1] - star[1]) * 900);
-  assert.ok(off > 5, `${off.toFixed(1)} px`);
   pipeline.dispose();
 });
 
@@ -1892,7 +2274,7 @@ test("the shot's lens blurs only in film, the bars cut the frame and the grain s
   assert.equal(final.uBlurNearPrev.value, 0.5, "and its near softening");
   assert.deepEqual(final.uGroundPrev.value, kept, "and its focus");
   pipeline.setLens({ blur: 10 });
-  pipeline.setTransition({ capture: false, cut: true, progress: 0.4, zoom: 0.01 });
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.4 });
   assert.equal(final.uBlur.value, 10);
   assert.equal(final.uBlurPrev.value, 5, "the dissolve keeps the outgoing focus");
 
@@ -1949,6 +2331,202 @@ test("the shot's lens blurs only in film, the bars cut the frame and the grain s
   pipeline.dispose();
 });
 
+test("the rows between the bars never lose one a bar leaves, at any size", () => {
+  assert.deepEqual(keepRows(900, 0), [0, 900]);
+  assert.deepEqual(keepRows(900, 0.1), [90, 720]);
+  for (const height of [501, 768, 900, 1026.25, 1080, 1473, 2160])
+    for (const share of [0.02, 0.0731, 0.1281, 0.1653, 0.27, 0.49]) {
+      const [first, count] = keepRows(height, share);
+      assert.ok(first <= share * height && first > share * height - 1, `${height} ${share}`);
+      assert.ok(first + count >= height - share * height, `${height} ${share}`);
+    }
+});
+
+test("no pass draws behind the bars: the rows they hide, past the lens's reach, are only cleared", () => {
+  const draws = [];
+  const scissor = { test: false, box: null };
+  const clearColor = new Color(0, 0, 0);
+  let target = null,
+    clearAlpha = 0;
+  // The rows a draw or clear can touch: the target's scissor, or the canvas's.
+  const rows = () => {
+    if (target) return target.scissorTest ? [target.scissor.y, target.scissor.w] : "whole";
+    return scissor.test ? [scissor.box[1], scissor.box[3]] : "whole";
+  };
+  const renderer = {
+    ...createWebGL2Renderer(),
+    autoClear: true,
+    getSize: (size) => size.set(1440, 900),
+    getClearAlpha: () => clearAlpha,
+    getClearColor: (color) => color.copy(clearColor),
+    setClearColor(color, alpha) {
+      clearColor.set(color);
+      clearAlpha = alpha;
+    },
+    clear: (color, depth) =>
+      draws.push(["clear", target, rows(), depth, [...clearColor.toArray(), clearAlpha]]),
+    setRenderTarget: (next) => (target = next),
+    setScissor: (...box) => (scissor.box = box),
+    setScissorTest: (on) => (scissor.test = on),
+    render: (object) =>
+      draws.push([object.isMesh ? object.material.name || "bloom" : "scene", target, rows()]),
+  };
+  const profile = {
+    tier: "high",
+    postprocessGrading: true,
+    postprocessBloom: false,
+    postprocessVignette: true,
+    postprocessGrain: true,
+  };
+  const pipeline = createPostprocessPipeline(renderer, { isScene: true }, {}, profile, {
+    bloom: true,
+    matchMedia: createMatchMedia(),
+  });
+  pipeline.setFilmTreatment(true);
+  const { readBuffer, writeBuffer } = pipeline.composer;
+  const frame = () => {
+    draws.length = 0;
+    pipeline.composer.render(0);
+    assert.equal(scissor.test, false, "the canvas's scissor never outlives its pass");
+    assert.deepEqual([...clearColor.toArray(), clearAlpha], [0, 0, 0, 0], "nor the bars' colour");
+    return draws.slice();
+  };
+  // The scene's first drawn row: 0 when it draws the whole frame.
+  const firstRow = () => {
+    const at = frame().find(([name]) => name === "scene")[2];
+    return at === "whole" ? 0 : at[0];
+  };
+
+  // Without bars every pass draws the whole frame, as it always did.
+  const whole = frame();
+  assert.deepEqual(
+    whole.map(([name, to, at]) => [name, to, at]),
+    [
+      ["clear", readBuffer, "whole"],
+      ["scene", readBuffer, "whole"],
+      ["BabelGradingShader", writeBuffer, "whole"],
+      ["BabelVignetteGrainShader", null, "whole"],
+    ],
+  );
+
+  // 1440x900 hides 148.7 rows at each edge. The scene and the grade keep a few of them for the
+  // final pass's own reads; the final pass draws the picture and the two rows at its edge over
+  // bars already cleared in their colour.
+  const share = (900 - 1440 / 2.39) / 1800;
+  pipeline.setBars(share);
+  const barred = frame();
+  assert.deepEqual(
+    barred.map(([name, to]) => [name, to]),
+    [
+      ["clear", readBuffer],
+      ["scene", readBuffer],
+      ["BabelGradingShader", writeBuffer],
+      ["clear", null],
+      ["BabelVignetteGrainShader", null],
+    ],
+    "no pass is added",
+  );
+  const [clear, scene, grade, bars, final] = barred;
+  assert.deepEqual([clear[2], clear[3]], ["whole", true], "hidden rows hold no past frame");
+  const [first, count] = scene[2];
+  assert.ok(first >= 140 && first <= 145 && count === 900 - 2 * first, `${first} ${count}`);
+  assert.deepEqual(grade[2], scene[2]);
+  assert.deepEqual([bars[2], bars[3], bars[4]], ["whole", false, [0.012, 0.014, 0.022, 1]]);
+  assert.deepEqual(final[2], [146, 608]);
+  assert.match(
+    pipeline.passes.vignetteGrain.material.fragmentShader,
+    /vec3\(\.012, \.014, \.022\), step\(/,
+    "the cleared bars and the shader's rows are one colour",
+  );
+
+  // The focus's disc (and its near softening) reads further.
+  pipeline.setLens({ blur: 8, near: 2 });
+  assert.equal(firstRow(), first - 16);
+  pipeline.setLens(null);
+  assert.equal(firstRow(), first);
+
+  // The kept frame is whole (the incoming star is looked up in it, bar or not); the dissolve
+  // then reads a softened mask's radius past the picture, and the settled shot no more.
+  pipeline.setTransition({ capture: true, cut: false, progress: 1 });
+  const kept = frame();
+  assert.deepEqual([kept[0][2], kept[0][0]], ["whole", "clear"]);
+  assert.equal(kept.find(([name]) => name === "BabelGradingShader")[2], "whole");
+  assert.deepEqual(kept.at(-1)[2], [146, 608], "the canvas shows only the picture of it");
+  pipeline.setTransition({ capture: false, cut: true, progress: 0.4 });
+  assert.equal(firstRow(), Math.floor((first / 900 - DISSOLVE_SOFT.radius) * 900 + 0.9));
+  pipeline.setTransition({ capture: false, cut: false, progress: 1, zoom: 0 });
+  assert.equal(firstRow(), first);
+
+  // The bars ease in and out with the walk, row by row.
+  for (const eased of [0.75, 0.4, 0.1, 0.02]) {
+    pipeline.setBars(share * eased);
+    const at = firstRow();
+    assert.ok(at < share * eased * 900 && at > share * eased * 900 - 8, `${eased}: ${at}`);
+  }
+  pipeline.setBars(0);
+  assert.deepEqual(frame(), whole);
+
+  // Bloom carries a star behind a bar into the picture, so the rows reach past its glow; a star
+  // in the picture or off the screen costs none. A flash of lightning draws the frame whole.
+  pipeline.setBars(share);
+  pipeline.setLensSources({ star: [0.7, 0.95, 0.02, 1] });
+  assert.equal(firstRow(), first, "without bloom nothing of it shows");
+  pipeline.setQualityProfile({ ...profile, postprocessBloom: true });
+  assert.equal(firstRow(), 0, "its glow passes the screen's edge");
+  const glow = 0.02 * (SOLAR_LOOK.plane / 2);
+  for (const [y, reach] of [
+    [0.9, Math.floor((0.1 - glow) * 900)],
+    [0.12, Math.floor((0.12 - glow) * 900)],
+    [0.5, first],
+    [1.2, first],
+    [-0.2, first],
+  ]) {
+    pipeline.setLensSources({ star: [0.7, y, 0.02, 1] });
+    assert.ok(Math.abs(firstRow() - reach) <= 1, `star at ${y}`);
+  }
+  pipeline.setLensSources({ star: [0, 0, 0, 0] });
+  assert.equal(firstRow(), first, "a star behind the lens draws nothing");
+  pipeline.setLensSources();
+  assert.equal(firstRow(), first, "nor does a shot without one");
+  pipeline.setLensSources({ star: [0.7, 0.5, 0.02, 1] });
+  FLASH_UNIFORMS.babelFlashLight.value.w = 0.4;
+  assert.equal(firstRow(), 0);
+  FLASH_UNIFORMS.babelFlashLight.value.w = 0;
+
+  // A multisampled scene: its own target and the read buffer bloom takes its light from are
+  // both cleared whole, so nothing stale behind a bar can glow.
+  pipeline.setQualityProfile({ ...profile, postprocessBloom: true, postprocessSamples: 4 });
+  const { sampledTarget } = pipeline.passes.render;
+  const sampled = frame().filter(([name]) => !name.startsWith("bloom"));
+  assert.deepEqual(
+    sampled.slice(0, 4).map(([name, to, at]) => [name, to, at]),
+    [
+      ["clear", sampledTarget, "whole"],
+      ["scene", sampledTarget, [first, count]],
+      ["clear", readBuffer, "whole"],
+      ["BabelSceneCopy", readBuffer, [first, count]],
+    ],
+  );
+  pipeline.dispose();
+
+  // From a startup tier that multisamples, the grade reads an edge's neighbours too.
+  const edges = createPostprocessPipeline(
+    renderer,
+    { isScene: true },
+    {},
+    { ...profile, postprocessSamples: 4 },
+    { matchMedia: createMatchMedia() },
+  );
+  edges.setFilmTreatment(true);
+  edges.setBars(share);
+  draws.length = 0;
+  edges.composer.render(0);
+  const [low, rowsLeft] = draws.find(([name]) => name === "scene")[2];
+  assert.equal(low, first - CLEAN_EDGES.reach);
+  assert.equal(rowsLeft, count + 2 * CLEAN_EDGES.reach);
+  edges.dispose();
+});
+
 test("the film look: halation where bloom draws, a print toe, midtone grain, and a gate weave, no canvas over the sky", () => {
   const profile = {
     postprocessGrading: true,
@@ -1964,7 +2542,7 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   pipeline.setQualityProfile({ ...profile, postprocessBloom: false });
   assert.deepEqual(g.uHalation.value.toArray(), [0, 0, 0], "none where the bloom is off");
   assert.ok(FILM_LOOK.halation.color[0] > FILM_LOOK.halation.color[1], "a warm, red-leaning glow");
-  const grading = pipeline.passes.grading.material.fragmentShader;
+  const grading = plainGrade(pipeline.passes.grading.material.fragmentShader);
   // Both land before the soft shoulder, which stays the last step.
   const shoulder = grading.indexOf("vec3 over = max(color - 0.75, 0.0);");
   assert.ok(grading.indexOf("clamp(halo * uHalation * warm, 0.0, 1.0)") < shoulder);
@@ -2034,17 +2612,14 @@ test("the film look: halation where bloom draws, a print toe, midtone grain, and
   assert.doesNotMatch(shader, /uWeave|vUv \+ uWeave/);
   assert.equal(final.uWeave, undefined);
   // The scene adds it to the shot's lens shift (cinematic.js rewrites that on every applied
-  // frame), before the lens reads its sources, and only while a shot is applied in film or
-  // the walk drives (walk.js resets its projection on every frame too).
+  // frame), before the lens reads its sources, and only while a shot is applied in film.
   // Never a view offset: it rebuilds the projection and drops the shot's shift.
   const index = flat(source("src/scene/index.js"));
   const weaveAt = index.indexOf(
-    "const weave = filmActive && (cinematicApplied || walking) ? post.weaveOffset?.() : null;",
+    "const weave = filmActive && cinematicApplied ? post.weaveOffset?.() : null;",
   );
   assert.ok(index.includes("const { width, height } = viewport;"), "one size snapshot per frame");
-  assert.ok(weaveAt > index.indexOf("const cinematicApplied = !walking && cinematic.apply("));
-  const walkAt = index.indexOf("walk.update(deltaSeconds, width, height);");
-  assert.ok(walkAt >= 0 && weaveAt > walkAt, "after the walk updates the same frame's camera");
+  assert.ok(weaveAt > index.indexOf("const cinematicApplied = cinematic.apply("));
   assert.ok(
     index.includes("shift[8] += (2 * weave[0]) / width; shift[9] += (2 * weave[1]) / height;"),
   );

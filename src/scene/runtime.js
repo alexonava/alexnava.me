@@ -95,6 +95,9 @@ export function createRefreshEstimator() {
  * adopted it caps at baseRate like targetFrameRate. A late vsync re-phases the
  * cadence instead of drawing twice in a row, and the governor's sample reads a
  * met cadence as one base-rate frame.
+ *
+ * While readyToDraw() is false a frame waits, and the next vsync asks again: the wait reads as
+ * one long frame, to the scene and to the governor.
  */
 export function createSceneFrameScheduler({
   cancelFrame = globalThis.cancelAnimationFrame?.bind(globalThis),
@@ -104,6 +107,7 @@ export function createSceneFrameScheduler({
   maxDeltaSeconds = 0.1,
   now = () => globalThis.performance?.now?.() ?? 0,
   onUpdate,
+  readyToDraw = () => true,
   reducedMotion = false,
   requestFrame = globalThis.requestAnimationFrame?.bind(globalThis),
   targetFrameRate = 0,
@@ -176,6 +180,7 @@ export function createSceneFrameScheduler({
       resetTiming();
       return;
     }
+    if (!readyToDraw()) return schedule();
 
     const safeTimestamp = Number.isFinite(timestamp) ? timestamp : now();
     const sampleDeltaSeconds =
@@ -308,6 +313,48 @@ export function createSceneFrameScheduler({
       schedule();
     },
     update,
+  };
+}
+
+// Whether one-time work went into the frame before this one: a program, a picture or a mesh new to the card
+// or let go since. Asked once a frame. Its length tells nothing of the card's pace, so the governor, the
+// shot levels and the phone's ladder leave it out, at most `most` of them a visit (fresh() at a cut), so
+// that a scene that never comes to rest is still measured.
+export function createWorkWatch(info, most = 30) {
+  let last = null,
+    left = most;
+  return {
+    fresh() {
+      left = most;
+    },
+    frame() {
+      const count = `${info?.programs?.length} ${info?.memory?.textures} ${info?.memory?.geometries}`,
+        worked = last !== null && count !== last;
+      last = count;
+      if (!worked || left <= 0) return false;
+      left -= 1;
+      return true;
+    },
+  };
+}
+
+// Marks the end of what the card has been given so far. The answer, asked as often as wanted and
+// never waited for, says whether the card has come that far; after `limit` ms it is always yes.
+export function cardMark(gl, limit) {
+  const from = performance.now();
+  let mark = gl?.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (mark) gl.flush();
+  return () => {
+    if (
+      mark &&
+      !gl.isContextLost() &&
+      gl.getSyncParameter(mark, gl.SYNC_STATUS) !== gl.SIGNALED &&
+      performance.now() - from < limit
+    )
+      return false;
+    if (mark) gl.deleteSync(mark);
+    mark = null;
+    return true;
   };
 }
 

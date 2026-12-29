@@ -278,6 +278,7 @@ test("static headers separate immutable fingerprints from revalidated stable ass
     "/css/styles.*.css",
     "/scripts/app.*.js",
     "/scripts/webgl-probe.*.js",
+    "/scripts/picture-worker.*.js",
     "/scripts/scene.*.js",
   ]) {
     assert.match(
@@ -291,12 +292,15 @@ test("static headers separate immutable fingerprints from revalidated stable ass
   // these rules detach that rule's Cache-Control.
   for (const fingerprintedPath of [
     "/fonts/:name.:hash.woff2",
-    "/images/architecture/:name.:hash.glb",
-    "/images/materials/slate-:map.:hash.webp",
     "/images/materials/coast-detail-256.:hash.webp",
     "/images/materials/coast-albedo-512.:hash.webp",
-    "/images/materials/stack-light-512.:hash.webp",
+    "/images/materials/coast-rock-:part.:hash.webp",
+    "/images/materials/coast-rock-:tier.:hash.bin",
+    "/images/materials/coast-water-:part.:hash.webp",
+    "/images/materials/coast-water-:shape.:hash.bin",
     "/images/materials/cloud-:plate.:hash.webp",
+    "/images/film/:name.:hash.bin",
+    "/images/film/:name.:hash.webp",
   ]) {
     assert.match(
       headers,
@@ -360,9 +364,10 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
     `/css/styles.${hash}.css`,
     `/scripts/app.${hash}.js`,
     `/scripts/webgl-probe.${hash}.js`,
+    `/scripts/picture-worker.${hash}.js`,
     `/scripts/scene.${hash}.js`,
     `/scripts/scene.shared.${hash}.js`,
-    `/scripts/scene.rock-build.${hash}.js`,
+    `/scripts/scene.plain-ground.${hash}.js`,
     `/scripts/doors.${hash}.js`,
   ]) {
     assert.equal(cacheControl(pathname), immutable, pathname);
@@ -391,9 +396,10 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
     assert.equal(headersFor(pathname).get("content-type"), "text/plain; charset=utf-8", pathname);
   }
 
-  // The build publishes the architecture models, the film slate's maps, the sky's
-  // plates and the opening's paper only as name.HASH.ext (isFingerprintedSource),
-  // which are immutable; any other image would keep a revalidated plain URL.
+  // The build publishes the wet plain's and the coast's maps, the sky's
+  // plates, the ranges' strips, the film's files and the opening's paper only as name.HASH.ext (isFingerprintedSource),
+  // which are immutable; any other image would keep a revalidated plain URL. The old slate's maps it
+  // publishes under no name at all, so no rule is kept for them.
   let fingerprintable = 0;
   const images = path.join(projectRoot, "images");
   for (const entry of await readdir(images, { recursive: true, withFileTypes: true })) {
@@ -407,13 +413,16 @@ test("Pages header rules resolve one cache policy for stable and fingerprinted p
     const hashedByBuild = isFingerprintedSource(`images/${relative}`);
     fingerprintable += hashedByBuild;
     assert.equal(cacheControl(stable), revalidated, stable);
-    assert.equal(cacheControl(hashed), hashedByBuild ? immutable : revalidated, hashed);
+    const published = hashedByBuild && !relative.startsWith("materials/slate-");
+    assert.equal(cacheControl(hashed), published ? immutable : revalidated, hashed);
     assert.equal(headersFor(hashed).get("x-content-type-options"), "nosniff", hashed);
   }
+  // The film's own files change with its parts (film-rock test).
+  const film = (await readdir(path.join(images, "film"))).length;
   assert.equal(
-    fingerprintable,
-    37,
-    "14 models, 7 slate maps, optional soil roughness, 3 optional coast maps, 10 sky plates and 2 paper maps",
+    fingerprintable - film,
+    62,
+    "7 slate maps, optional soil roughness, the plain's 10 pictures and its lift, 2 optional coast maps, 10 files of the coast's stone, 15 of its water, 12 sky plate files, 2 range strips and 2 paper maps beside the film's files",
   );
 });
 

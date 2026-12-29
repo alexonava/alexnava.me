@@ -1,85 +1,37 @@
 {
   "source": "046ba230f9cdc273a76210a1272eb8e8417d2296",
   "observations": {
-    "projection:high:The falls:false": {
-      "count": 2162709,
-      "sha256": "b92aaccdbcda0d5197123e4ec30bf7e4f9c669a7a240fe3fd29cbc0321191653"
-    },
     "projection:high:Over the fault:false": {
-      "count": 1441724,
-      "sha256": "36c1909c1805d72b898b6f224ab1d03c752d508c915f2cfcba36a0a247b8416d"
-    },
-    "projection:high:The falls:true": {
-      "count": 2162709,
-      "sha256": "ff0f3aad57d114cee3e1ec55fd494de186e5bb6693b2cf69bae635dcb3bc086d"
+      "count": 25368,
+      "sha256": "e07680622665ebdc5e5acc22e6052e4785cf3292cd0c75dcdd06c8b96a9607f6"
     },
     "projection:high:Over the fault:true": {
-      "count": 1441724,
-      "sha256": "6687ae630eeb2bec3ab8a327a950178b82cf3f3fd7af45d9670bebcbbf7f9f43"
-    },
-    "projection:balanced:The falls:false": {
-      "count": 2162709,
-      "sha256": "b92aaccdbcda0d5197123e4ec30bf7e4f9c669a7a240fe3fd29cbc0321191653"
+      "count": 25368,
+      "sha256": "3ca4f7da256e463b652d0b77df437296bc91f24b24d2902be3282a6d9a9a3738"
     },
     "projection:balanced:Over the fault:false": {
-      "count": 1441724,
-      "sha256": "36c1909c1805d72b898b6f224ab1d03c752d508c915f2cfcba36a0a247b8416d"
-    },
-    "projection:balanced:The falls:true": {
-      "count": 2162709,
-      "sha256": "ff0f3aad57d114cee3e1ec55fd494de186e5bb6693b2cf69bae635dcb3bc086d"
+      "count": 25368,
+      "sha256": "e07680622665ebdc5e5acc22e6052e4785cf3292cd0c75dcdd06c8b96a9607f6"
     },
     "projection:balanced:Over the fault:true": {
-      "count": 1441724,
-      "sha256": "6687ae630eeb2bec3ab8a327a950178b82cf3f3fd7af45d9670bebcbbf7f9f43"
+      "count": 25368,
+      "sha256": "3ca4f7da256e463b652d0b77df437296bc91f24b24d2902be3282a6d9a9a3738"
     },
-    "occlusion:high:390x844:The falls:false": {
-      "count": 427385,
-      "sha256": "e82d2faed6f06bb2a4c1ff765eb20c49126bb41909a3107ecaa1d5f03c2a7676"
+    "sight:high:390x844:Over the fault:false": {
+      "count": 4,
+      "sha256": "0fae8dc0e8a47c39f3be85b90cdd435e18b6177052ea889681926b2647fb608b"
     },
-    "occlusion:high:820x1180:The falls:false": {
-      "count": 427385,
-      "sha256": "e4dc79479bc99af141dc50ea982724e115cb68a29a5b9a0d3b0de41c12df156c"
+    "sight:balanced:390x844:Over the fault:false": {
+      "count": 4,
+      "sha256": "0fae8dc0e8a47c39f3be85b90cdd435e18b6177052ea889681926b2647fb608b"
     },
-    "occlusion:high:1080x1920:The falls:false": {
-      "count": 427385,
-      "sha256": "6f14070b52afe58584a0eb94aaea68e399a74af2469c8f1e8ec4508cdf55ffb3"
+    "sight:high:390x844:Over the fault:false:phone": {
+      "count": 4,
+      "sha256": "3308839a658d9968243a8c5d75efb42b8e460fd232d2eaf26bd4e9ebc8d3b2ff"
     },
-    "occlusion:high:820x1180:The falls:true": {
-      "count": 383885,
-      "sha256": "31e879ec74df32555d5ae2a81de92a87761c2635506ea8a67304ea433c51834d"
-    },
-    "occlusion:high:1080x1920:The falls:true": {
-      "count": 383885,
-      "sha256": "1ac34fc555b5e7a2f02938f5ed9dc4eabcaa090dffeaa4cc5c4466a847f88ca9"
-    },
-    "occlusion:high:390x844:Over the fault:false": {
-      "count": 555795,
-      "sha256": "bf28402201328349f88568239db4645466e986dbd5b948529110e2b9b757a909"
-    },
-    "occlusion:balanced:390x844:The falls:false": {
-      "count": 427385,
-      "sha256": "e82d2faed6f06bb2a4c1ff765eb20c49126bb41909a3107ecaa1d5f03c2a7676"
-    },
-    "occlusion:balanced:820x1180:The falls:false": {
-      "count": 427385,
-      "sha256": "e4dc79479bc99af141dc50ea982724e115cb68a29a5b9a0d3b0de41c12df156c"
-    },
-    "occlusion:balanced:1080x1920:The falls:false": {
-      "count": 427385,
-      "sha256": "6f14070b52afe58584a0eb94aaea68e399a74af2469c8f1e8ec4508cdf55ffb3"
-    },
-    "occlusion:balanced:820x1180:The falls:true": {
-      "count": 383885,
-      "sha256": "31e879ec74df32555d5ae2a81de92a87761c2635506ea8a67304ea433c51834d"
-    },
-    "occlusion:balanced:1080x1920:The falls:true": {
-      "count": 383885,
-      "sha256": "1ac34fc555b5e7a2f02938f5ed9dc4eabcaa090dffeaa4cc5c4466a847f88ca9"
-    },
-    "occlusion:balanced:390x844:Over the fault:false": {
-      "count": 555795,
-      "sha256": "5ae749fe7ce5c9ce36ba7048538b6e8a838a57d45b038feaaf2b982652c9ed37"
+    "sight:balanced:390x844:Over the fault:false:phone": {
+      "count": 4,
+      "sha256": "3308839a658d9968243a8c5d75efb42b8e460fd232d2eaf26bd4e9ebc8d3b2ff"
     }
   }
 }

@@ -12,7 +12,6 @@ import {
   COAST_DETAIL,
   COAST_MATERIAL_URL,
   createCoastDetail,
-  createStackLight,
   loadCoastImage,
 } from "../src/scene/coast-detail.js";
 
@@ -253,6 +252,36 @@ test("a cancelled generation closes a late bitmap and reactivation starts just o
   assert.equal(next.closed, 1);
 });
 
+test("a card that refuses the detail ahead of its cut breaks nothing: the cut still takes it", async () => {
+  const bitmap = image(),
+    uncaught = [],
+    note = (error) => uncaught.push(error.message);
+  let asked = 0;
+  const r = rig({
+    loadImage: async () => bitmap,
+    renderer: {
+      initTexture() {
+        asked++;
+        throw new Error("out of memory");
+      },
+    },
+  });
+  process.on("unhandledRejection", note);
+  try {
+    r.controller.setActive(true);
+    r.controller.setRevealed();
+    for (let i = 0; i < 100 && !asked; i++) await new Promise((next) => setTimeout(next, 2));
+    await tick();
+    assert.equal(asked, 1);
+    assert.deepEqual(uncaught, []);
+    assert.equal(r.controller.take({ running: true, cut: true }), true);
+    assert.equal(r.applications[0]?.image, bitmap);
+  } finally {
+    process.off("unhandledRejection", note);
+    r.controller.dispose();
+  }
+});
+
 test("disposing pending or staged detail cancels and frees resources without a commit", async () => {
   for (const phase of ["pending", "staged"]) {
     let finish, signal;
@@ -376,39 +405,4 @@ test("a low startup tier never fetches the optional data map", async () => {
   await tick();
   assert.equal(loads, 0);
   r.controller.dispose();
-});
-
-test("the rock light field loads after reveal, binds on a cut and releases exactly once", async () => {
-  let calls = 0,
-    reset = 0,
-    texture;
-  const owner = createStackLight({
-    tier: "balanced",
-    loadImage: async (url, { maxBytes }) => {
-      calls++;
-      assert.equal(url, "/images/materials/stack-light-512.webp");
-      assert.equal(maxBytes, 48 * 1024);
-      return image(512, 512);
-    },
-    apply(value) {
-      texture = value;
-    },
-    reset() {
-      reset++;
-    },
-  });
-  owner.setActive(true);
-  owner.take({ revealed: false });
-  await tick();
-  assert.equal(calls, 0);
-  owner.take({ revealed: true });
-  await tick();
-  assert.equal(calls, 1);
-  assert.equal(owner.take({ running: true }), false);
-  assert.equal(texture, undefined);
-  assert.equal(owner.take({ cut: true }), true);
-  assert.equal(texture.colorSpace, NoColorSpace);
-  owner.dispose();
-  owner.dispose();
-  assert.equal(reset, 1);
 });

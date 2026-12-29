@@ -42,7 +42,7 @@ Outside `docs/`:
 - The diff holds no `dist/` output, no new dependency and no workflow or secret change without the owner's authorization (AGENTS.md rule 6).
 - Every changed test value is a deliberate lock change with its reason ([Testing](TESTING.md#locked-values)).
 - Docs that state a changed behaviour, value or command are updated in the same pull request.
-- Visual changes come with captures reviewed by the [visual review](TESTING.md#visual-review) protocol, on desktop and portrait.
+- Visual changes come with captures reviewed by the [visual review](TESTING.md#visual-review) protocol, on desktop and phone.
 - The discovery files stay accurate and non-sensitive.
 
 ## Contributing

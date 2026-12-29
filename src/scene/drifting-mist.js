@@ -116,7 +116,7 @@ const WIND_AXIS = `vec2(${g(Math.cos(windHeading))},${g(Math.sin(windHeading))})
 // mistDrift: the drift's offset (x, z, units), its boil (y of the noise) and the
 // shot's density share (w; 0 draws nothing). mistFrame: the plain's datum (world y),
 // the march's steps and octaves. mistMoon: the moon key's direction (xyz). mistStar:
-// the star's world position (xyz). mistText, mistAbout, mistAspect: the ground's text
+// the star's world position (xyz) and whether its light is a sun's (w; the moon lends none). mistText, mistAbout, mistAspect: the ground's text
 // boxes and the canvas's aspect (lendMistText()). mistFlash: a lightning flash's light
 // scattered in the banks (rgb, lightning.js; w its level, 0 between flashes), none of
 // it behind the text (over `textReach`).
@@ -147,7 +147,8 @@ export function setMistLights(moon, star) {
   m.x = moon[0] / length;
   m.y = moon[1] / length;
   m.z = moon[2] / length;
-  [s.x, s.y, s.z] = star;
+  s.w = star ? 1 : 0;
+  if (star) [s.x, s.y, s.z] = star;
 }
 
 // The march per tier: high and balanced. Phones and laptops (the lite
@@ -248,7 +249,7 @@ a=mix(a,min(a,max(mistD-tau,0.)),mistF*mistR);
 vec3 s=normalize(p-mistStar.xyz);float sd=length(p-mistStar.xyz)/${g(M.star[2])};
 float starPhase=${g(1 - M.star[1] ** 2)}/pow(1.+${g(M.star[1] ** 2)}+${g(2 * M.star[1])}*dot(s,dir),1.5);
 vec3 lit=${vec3(M.color)}*mix(1.,${g(M.top)},h)*side+${vec3([0.62, 0.74, 1])}*${g(M.moon[0])}*moonPhase*(.35+.65*h)
-+${vec3([1, 0.62, 0.34])}*${g(M.star[0])}*starPhase/(1.+sd*sd);
++${vec3([1, 0.62, 0.34])}*${g(M.star[0])}*mistStar.w*starPhase/(1.+sd*sd);
 glow+=keep*(1.-exp(-a))*lit;flash+=keep*(1.-exp(-a))*(.55+.45*h);keep*=exp(-a);tau+=a;}
 if(tau<=0.)return c;
 if(mistFlash.w>0.){vec4 fc=projectionMatrix*viewMatrix*vec4(world,1.);vec2 fu=fc.xy/fc.w*.5+.5;
@@ -265,12 +266,21 @@ ${MIST_GROUND}
 `
   : "";
 
-// The share of a light at `world` that comes through the mist to the lens (the far
-// fires, far-fires.js): what mistOver keeps of any colour there, read off mistOver
-// itself, so it marches the same banks through the same density. After MIST_PARS.
-export const MIST_KEEP = mistOn
-  ? "float mistKeep(vec3 world){return mistOver(vec3(1.),world).g-mistOver(vec3(0.),world).g;}"
-  : "float mistKeep(vec3 world){return 1.;}";
+// What the mist does to any light at `world` on its way to the lens (the far fires,
+// far-fires.js): what it adds (rgb) and the share it keeps (a), so that mistOver(c, world) is
+// c * a + rgb. It is mistMarch()'s own text, marched once: a vertex shader that held the march
+// three times over held a first visit's frame while the driver built it. After MIST_PARS.
+const MARCH = "vec3 mistMarch(vec3 c,vec3 world,float soft){",
+  MARCHED = `return mix(c,c*keep+glow,${g(M.veil)});}`;
+export const MIST_AIR = mistOn
+  ? `vec4 mistAir(vec3 world){float soft=${MIST_SOFT};${MIST_PARS.slice(
+      MIST_PARS.indexOf(MARCH) + MARCH.length,
+      MIST_PARS.indexOf(MARCHED),
+    ).replaceAll(
+      "return c;",
+      "return vec4(0.,0.,0.,1.);",
+    )}return vec4(glow,keep-1.)*${g(M.veil)}+vec4(0.,0.,0.,1.);}`
+  : "vec4 mistAir(vec3 world){return vec4(0.,0.,0.,1.);}";
 
 // The ranges ride on the camera (hill-silhouette.js): their mist is gathered along
 // their view ray `dir` out to MIST_DRIFT.ranges, or to the plain where it meets it,

@@ -8,9 +8,15 @@ import {
   SrcAlphaFactor,
   ZeroFactor,
 } from "three";
-import { cloudDrift, PLATE_WINDOWS, plateWarp } from "./clouds.js";
+import { CLOUD_NEARER, cloudDrift, cloudGrowth, PLATE_WINDOWS, plateWarp } from "./clouds.js";
 
-export function createSceneAtmosphere({ parent, profile, assetTier = profile?.tier ?? "high" }) {
+export function createSceneAtmosphere({
+  parent,
+  profile,
+  assetTier = profile?.tier ?? "high",
+  sendPlate = null,
+  phone = false,
+}) {
   const root = new Group();
   parent.add(root);
 
@@ -18,8 +24,14 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
   let disposed = false;
   let film = false;
   // The clouds' clock (seconds of scene time; it holds under reduced motion).
-  let clock = 0;
-  let cloudOwner = null,
+  let clock = 0,
+    // When the shot on screen was cut to, from which its clouds drift, and whether they hold still.
+    cutAt = 0,
+    // When what they grow into was there, if that was after the cut.
+    growsAt = null,
+    still = false;
+  let wanted = null,
+    cloudOwner = null,
     cloudPending = null;
 
   function prepareClouds() {
@@ -34,7 +46,12 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
     cloudPending = import("./cloud-plate.js")
       .then((module) => {
         if (disposed) return;
-        cloudOwner = module.createCloudPlate({ uniforms: skyMaterial.uniforms, tier: assetTier });
+        cloudOwner = module.createCloudPlate({
+          uniforms: skyMaterial.uniforms,
+          tier: assetTier,
+          send: sendPlate,
+          phone,
+        });
         cloudOwner.setEnabled(film);
         return cloudOwner.prepare();
       })
@@ -56,12 +73,18 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
       shown = cloudOwner?.shown;
     if (shown) {
       const u = skyMaterial.uniforms,
-        { turn, rise, top } = plateWarp(shown);
+        { turn, rise, top } = plateWarp(shown, key === "watch");
       u.uPlateAz.value.set(...turn);
       u.uPlateAlt.value.set(...rise);
       u.uPlateTop.value.set(...top);
       u.uHorizonFill.value = PLATE_WINDOWS[shown].fill ?? 0;
+      u.uCloudReach.value = PLATE_WINDOWS[shown].flow ?? 0;
+      u.uCloudFar.value = PLATE_WINDOWS[shown].far ?? 0;
     }
+    if (changed) growsAt = null;
+    wanted = key;
+    if (shown && shown !== key)
+      void cloudOwner.turnTo(key).then((here) => here && wanted === key && commitPlate(key));
     return changed;
   }
 
@@ -104,28 +127,37 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
       await cloudOwner?.want(plate);
       return commitPlate(plate);
     },
+    // On a cut the shot's clouds start their drift.
+    startShot() {
+      cutAt = clock;
+    },
     setRevealed() {
+      cutAt = clock;
       cloudOwner?.startBackground();
     },
     // Each frame, and on a cut: the clouds drift, and a plate that shows its sun turns with the
     // star, both as far off as each other. `eye` and `star`: their world positions.
-    followSun(eye, star) {
+    followSun(eye, star, shown = false) {
       const u = skyMaterial?.uniforms;
       if (!u) return;
-      const sun = PLATE_WINDOWS[cloudOwner?.shown]?.sun,
-        drift = cloudDrift(clock);
-      if (sun === undefined) {
-        u.uPlateTurn.value = drift;
-        u.uPlateSun.value.w = 0;
-        return;
-      }
+      const { sun, bare } = PLATE_WINDOWS[cloudOwner?.shown] ?? {},
+        drift = still ? 0 : cloudDrift(clock - cutAt);
+      u.uPlateTurn.value = drift;
+      u.uCloudDrift.value = CLOUD_NEARER.share * drift;
+      u.uCloudTime.value = clock;
+      if (!cloudOwner?.grows) growsAt = null;
+      else growsAt ??= clock;
+      u.uCloudGrow.value =
+        still || growsAt === null ? 0 : cloudGrowth(clock - Math.max(cutAt, growsAt));
+      u.uPlateSun.value.w = 0;
+      if (sun === undefined && !shown) return;
       const x = star.x - eye.x,
         y = star.y - eye.y,
         z = star.z - eye.z,
         reach = Math.hypot(x, y, z),
         turn = Math.atan2(z, x) - (sun * Math.PI) / 180 + drift;
-      u.uPlateSun.value.set(x / reach, y / reach, z / reach, 1);
-      u.uPlateTurn.value = Math.atan2(Math.sin(turn), Math.cos(turn));
+      u.uPlateSun.value.set(x / reach, y / reach, z / reach, bare && !shown ? 0 : 1);
+      if (sun !== undefined) u.uPlateTurn.value = Math.atan2(Math.sin(turn), Math.cos(turn));
     },
     dispose() {
       if (disposed) return false;
@@ -151,7 +183,8 @@ export function createSceneAtmosphere({ parent, profile, assetTier = profile?.ti
     },
     update({ elapsedSeconds = 0, reducedMotion = false } = {}) {
       if (disposed) return false;
-      if (!reducedMotion) clock = elapsedSeconds;
+      still = reducedMotion;
+      if (!still) clock = elapsedSeconds;
       return true;
     },
   };

@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera } from "three";
+import {
+  BoxGeometry,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  RedFormat,
+  Texture,
+} from "three";
 import { createCinematicCamera } from "../src/scene/cinematic.js";
+import { createCoastRock } from "../src/scene/coast-rock.js";
+import { createCoastWater, layPlanes, loadCoastWater } from "../src/scene/coast-water.js";
 import * as tourModule from "../src/scene/camera-tour.js";
 import { DIRECTED_SHOTS, shotAnchor } from "../src/scene/directed-shots.js";
-import { COAST_SHOTS, coastShot } from "../src/scene/ocean.js";
+import { COAST_SHOTS, coastShot, FALLS_SHOT } from "../src/scene/ocean.js";
+import { createPictureDecoder } from "../src/scene/pictures.js";
 import { createPostprocessPipeline } from "../src/scene/postprocess.js";
 
 const {
@@ -20,18 +32,25 @@ const {
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
-function setup(interval = 5, { prepare } = {}) {
+// The tour's four views on a bare page: the lookout as a box, the coast's three joined at once unless
+// `coast` is false. `join` and `leave` bring them and take them, as terrain-build.js landShots() does.
+const [BROKEN, FAULT] = COAST_SHOTS,
+  TOURED = [BROKEN, FALLS_SHOT, FAULT];
+function setup(interval = 5, { prepare, coast = true } = {}) {
   const camera = new PerspectiveCamera(),
     watch = new Group(),
-    tree = new Group();
-  const material = new MeshBasicMaterial(),
-    geometries = [new BoxGeometry(10, 20, 10), new BoxGeometry(3, 20, 3)];
-  for (const root of [watch, tree]) {
-    const mesh = new Mesh(geometries[root === watch ? 0 : 1], material);
-    mesh.position.y = 10;
-    root.add(mesh);
-  }
-  tree.position.set(55.1, 0, 36.1);
+    estate = new Group(),
+    material = new MeshBasicMaterial(),
+    geometry = new BoxGeometry(10, 20, 10),
+    box = new Mesh(geometry, material);
+  box.position.y = 10;
+  watch.add(box);
+  estate.updateMatrixWorld(true);
+  const shots = TOURED.map((shot) => coastShot(shot, estate)),
+    leave = () => void DIRECTED_SHOTS.coast.splice(0),
+    join = () => void DIRECTED_SHOTS.coast.splice(0, Infinity, ...shots);
+  if (coast) join();
+  else leave();
   const controller = createCinematicCamera({
     camera,
     selected: "watch",
@@ -40,7 +59,7 @@ function setup(interval = 5, { prepare } = {}) {
   });
   for (const [kind, root] of [
     ["watch", watch],
-    ["tree", tree],
+    ["coast", estate],
   ]) {
     controller.setSubject(kind, root);
     controller.setStatus({ kind, status: "ready" });
@@ -50,6 +69,8 @@ function setup(interval = 5, { prepare } = {}) {
     camera,
     controller,
     tour,
+    join,
+    leave,
     render(time, flags = {}) {
       const phase = tour.update({ elapsedSeconds: time, ...flags });
       controller.apply({
@@ -76,8 +97,9 @@ function setup(interval = 5, { prepare } = {}) {
     },
     dispose() {
       tour.dispose();
+      leave();
       controller.dispose();
-      geometries.forEach((geometry) => geometry.dispose());
+      geometry.dispose();
       material.dispose();
     },
   };
@@ -85,28 +107,12 @@ function setup(interval = 5, { prepare } = {}) {
 
 const idle = (f) => assert.deepEqual(f.transition, { ...TOUR_IDLE });
 
-// The tour before the sea lands: the fault's shots (ocean.js COAST_SHOTS) join it then.
-const allShots = Object.values(DIRECTED_SHOTS).flat();
-const coastNames = COAST_SHOTS.map((shot) => shot.name);
-const coastalTourOrder = TOUR_ORDER.flatMap((name) => [
-  name,
-  ...COAST_SHOTS.filter((shot) => shot.after === name).map((shot) => shot.name),
-]);
-// These timing fixtures explicitly start on The watch, while ordinary visitors
-// start at the rotated tour's Lantern study anchor.
-const watchAt = TOUR_ORDER.indexOf("The watch");
-const fixtureOrder = [...TOUR_ORDER.slice(watchAt), ...TOUR_ORDER.slice(0, watchAt)];
-const tourShots = fixtureOrder
-  .filter((name) => !coastNames.includes(name))
-  .map((name) => allShots.find((shot) => shot.name === name));
-
-const tourHolds = tourShots.map((shot) => shot.hold),
-  tourNames = tourShots.map((shot) => shot.name);
+const HOLDS = [DIRECTED_SHOTS.watch[0], ...TOURED].map((shot) => shot.hold);
 
 test("tour defaults to per-shot holds even when a link chooses its opening composition", () => {
   assert.equal(TOUR_PER_SHOT, "shot");
   assert.equal(DEFAULT_TOUR_INTERVAL, TOUR_PER_SHOT);
-  for (const query of ["", "?quality=high", "?view=watch", "?angle=1", "?view=tree&angle=4"])
+  for (const query of ["", "?quality=high", "?view=watch", "?angle=1", "?view=coast&angle=2"])
     assert.equal(readTourInterval(query), "shot");
   for (const query of ["?tour=0", "?tour=1", "?tour=nan", "?tour=100"])
     assert.equal(readTourInterval(query), 0);
@@ -117,7 +123,7 @@ test("tour defaults to per-shot holds even when a link chooses its opening compo
   const f = setup();
   const tour = createCameraTour({ camera: f.controller });
   assert.equal(tour.state.interval, "shot");
-  assert.equal(tour.state.dwell, 6);
+  assert.equal(tour.state.dwell, HOLDS[0]);
   assert.equal(createCameraTour({ camera: f.controller, interval: 7 }).state.interval, "shot");
   assert.ok(Object.isFrozen(TOUR_IDLE) && Object.isFrozen(TOUR_TRANSITION));
   assert.equal(tour.transition, tour.transition, "one reused transition object");
@@ -126,77 +132,70 @@ test("tour defaults to per-shot holds even when a link chooses its opening compo
 
 test("opening preparation holds the native dwell and reset grants a full visible hold", () => {
   const f = setup(TOUR_PER_SHOT);
-  f.controller.setPreviewShot("tree", 1);
-  assert.equal(f.tour.nextShot.name, "Close-up");
-  assert.equal(f.tour.nextShot.subject, "tree");
+  f.controller.setPreviewShot("coast", 1);
+  assert.equal(f.tour.nextShot.name, "Over the fault");
+  assert.equal(f.tour.nextShot.subject, "coast");
   assert.equal(f.tour.nextShot.angle, 2);
-  assert.equal(f.tour.nextShot.shot, DIRECTED_SHOTS.tree[2]);
+  assert.equal(f.tour.nextShot.shot, DIRECTED_SHOTS.coast[2]);
   assert.equal(f.render(0, { ready: false }), 0);
   assert.equal(f.render(90, { ready: false }), 0);
   assert.equal(f.tour.running, false);
   f.tour.reset();
   assert.equal(f.render(100), 0, "hidden preparation time is not a camera phase");
   assert.equal(f.tour.running, true);
-  const hold = DIRECTED_SHOTS.tree[1].hold;
+  const hold = HOLDS[2];
   close(f.render(100 + hold / 2), 0.5);
   assert.equal(f.render(100 + hold), 1);
   assert.equal(f.transition.capture, true);
   f.tour.reset();
   assert.equal(f.render(200), 0);
   idle(f);
-  assert.equal(f.name, "Lantern study", "reset does not select another shot");
+  assert.equal(f.name, "The falls", "reset does not select another shot");
   f.tour.dispose();
   assert.equal(f.tour.nextShot, null);
   f.dispose();
 });
 
-test("the five tour views wrap with small drift and cached repeat framing", () => {
+test("the tour is the four views in the owner's order, and every directed shot is one of them", () => {
+  assert.ok(Object.isFrozen(TOUR_ORDER));
+  assert.deepEqual(TOUR_ORDER, ["The watch", "The broken coast", "The falls", "Over the fault"]);
+  assert.deepEqual(
+    [...DIRECTED_SHOTS.watch, ...TOURED].map((shot) => shot.name),
+    TOUR_ORDER,
+  );
+  assert.deepEqual(Object.keys(DIRECTED_SHOTS), ["watch", "coast"]);
+  assert.deepEqual(DIRECTED_SHOTS.coast, [], "the coast's three join when they can be drawn");
+});
+
+test("the four views wrap, and their framing is fitted once", () => {
   for (const interval of [3, 5]) {
     const f = setup(interval);
     f.render(0);
     idle(f);
     const firstFit = f.controller.frame,
-      firstPosition = f.camera.position.clone();
-    f.render(interval * 0.5);
-    assert.ok(f.camera.position.distanceTo(firstPosition) > 0.1);
-    assert.equal(f.camera.position.y, firstPosition.y);
-    const names = [f.name];
-    assert.equal(f.tour.state.total, 5);
-    assert.equal(f.tour.state.index, watchAt + 1);
+      names = [f.name];
+    assert.equal(f.tour.state.total, 4);
+    assert.equal(f.tour.state.index, 1);
     let captured = null;
-    f.run(interval * 0.5, interval * 5 + 0.5, () => {
+    f.run(0, interval * 5 + 0.5, () => {
       const { capture, cut } = f.transition;
       if (cut) {
         assert.ok(captured, "a capture frame precedes every cut");
         assert.notEqual(f.name, captured, "the cut changes the shot");
         names.push(f.name);
-        assert.equal(f.tour.state.index, ((watchAt + names.length - 1) % 5) + 1);
+        assert.equal(f.tour.state.index, ((names.length - 1) % 4) + 1);
+        if (names.length === 5) assert.equal(f.controller.frame, firstFit);
       }
       captured = capture ? f.name : null;
     });
-    assert.deepEqual(names, [
-      "The watch",
-      "Portrait",
-      "Lantern study",
-      "Close-up",
-      "Root and lantern",
-      "The watch",
-    ]);
-    assert.equal(f.controller.frame, firstFit);
+    assert.deepEqual(names, [...TOUR_ORDER, ...TOUR_ORDER.slice(0, 2)]);
     f.dispose();
   }
 });
 
-test("each tour shot holds for its own time, capture to capture, with no wildcard", () => {
-  assert.deepEqual(tourHolds, [6, 9, 6, 6, 6]);
-  assert.equal(
-    tourHolds.reduce((sum, hold) => sum + hold, 0),
-    33,
-  );
+test("each view holds for its own time, capture to capture, with no wildcard", () => {
   assert.equal(TOUR_HOLD_FALLBACK, 7);
   assert.equal(TOUR_TRANSITION.dissolve, 1);
-  assert.equal(tourModule.TOUR_DWELL, undefined);
-  assert.equal(tourModule.TOUR_FADE, undefined);
   const f = setup(TOUR_PER_SHOT);
   const random = Math.random;
   Math.random = () => {
@@ -205,21 +204,21 @@ test("each tour shot holds for its own time, capture to capture, with no wildcar
   try {
     f.render(0);
     const captures = [],
-      dwells = [];
-    const count = tourHolds.length;
-    f.run(0, 33 * 2 + 1, (time) => {
+      dwells = [],
+      loop = HOLDS.reduce((sum, hold) => sum + hold, 0);
+    f.run(0, loop * 2 + 1, (time) => {
       if (f.transition.capture) captures.push([time, f.name]);
       if (f.transition.cut) dwells.push(f.tour.state.dwell);
     });
-    assert.equal(captures.length, 2 * count);
+    assert.equal(captures.length, 8);
     let previous = 0;
     captures.forEach(([time, name], i) => {
-      const hold = tourHolds[i % count];
-      assert.equal(name, tourNames[i % count]);
+      const hold = HOLDS[i % 4];
+      assert.equal(name, TOUR_ORDER[i % 4]);
       assert.ok(Math.abs(time - previous - hold) <= 0.06, `${name} held ${time - previous}s`);
       previous = time;
     });
-    assert.deepEqual(dwells.slice(0, count), [...tourHolds.slice(1), tourHolds[0]]);
+    assert.deepEqual(dwells.slice(0, 4), [...HOLDS.slice(1), HOLDS[0]]);
   } finally {
     Math.random = random;
     f.dispose();
@@ -227,49 +226,43 @@ test("each tour shot holds for its own time, capture to capture, with no wildcar
 });
 
 test("a capture frame keeps the outgoing shot, then the cut dissolves in from the capture time", () => {
-  const f = setup(TOUR_PER_SHOT);
+  const f = setup(TOUR_PER_SHOT),
+    [watch, coast] = HOLDS;
   f.render(0);
   idle(f);
   assert.equal(f.tour.running, true);
-  close(f.render(5.9), 5.9 / 6);
+  close(f.render(watch - 0.1), (watch - 0.1) / watch);
   idle(f);
-  assert.equal(f.render(6), 1, "the outgoing shot sits at its final pose");
+  assert.equal(f.render(watch), 1, "the outgoing shot sits at its final pose");
   assert.equal(f.name, "The watch");
-  const { zoom, ...capture } = f.transition;
-  assert.deepEqual(capture, { capture: true, cut: false, progress: 1 });
-  // The watch's dolly-zoom keeps its subject's size at the cut, so the kept
-  // frame takes only the minimum push.
-  close(zoom, TOUR_TRANSITION.minZoom);
-  close(f.render(6.016), 0.016 / 9, 1e-6);
-  assert.equal(f.name, "Portrait");
+  assert.deepEqual({ ...f.transition }, { capture: true, cut: false, progress: 1 });
+  close(f.render(watch + 0.016), 0.016 / coast, 1e-6);
+  assert.equal(f.name, "The broken coast");
   const cut = f.transition;
   assert.equal(cut.cut, true);
   assert.equal(cut.capture, false);
   close(cut.progress, 0.016, 1e-6);
-  close(cut.zoom, TOUR_TRANSITION.minZoom);
-  f.render(6.5);
+  f.render(watch + 0.5);
   close(f.transition.progress, 0.5, 1e-6);
   assert.equal(f.transition.cut, false);
-  f.render(6.95);
+  f.render(watch + 0.95);
   assert.ok(f.transition.progress > 0.9 && f.transition.progress < 1);
-  f.render(7.05);
+  f.render(watch + 1.05);
   idle(f);
-  f.render(14.99);
+  f.render(watch + coast - 0.01);
   idle(f);
-  f.render(15.01);
-  assert.equal(f.transition.capture, true, "Portrait holds 9 seconds from its capture");
-  assert.equal(f.name, "Portrait");
+  f.render(watch + coast + 0.01);
+  assert.equal(f.transition.capture, true, "it holds its own time from its capture");
+  assert.equal(f.name, "The broken coast");
   f.dispose();
 
-  // tour=3 dissolves over 30% of its hold; The watch's dolly-zoom still keeps
-  // its subject's size, so its kept frame takes the minimum push.
+  // tour=3 dissolves over 30% of its hold.
   const quick = setup(3);
   quick.render(0);
   quick.render(3);
   assert.equal(quick.transition.capture, true);
-  close(quick.transition.zoom, TOUR_TRANSITION.minZoom);
   quick.render(3.45);
-  assert.equal(quick.name, "Portrait");
+  assert.equal(quick.name, "The broken coast");
   close(quick.transition.progress, 0.5, 1e-6);
   quick.render(3.95);
   idle(quick);
@@ -292,7 +285,7 @@ test("pause, a hold and reduced motion hold the tour without catch-up cuts", () 
     assert.equal(f.transition.capture, true);
     assert.equal(f.name, "The watch", "the capture frame still shows the outgoing shot");
     f.render(54.05);
-    assert.equal(f.name, "Portrait");
+    assert.equal(f.name, "The broken coast");
     f.dispose();
   }
   // A hold that lands mid-dissolve shows the incoming shot clear, and the
@@ -303,7 +296,7 @@ test("pause, a hold and reduced motion hold the tour without catch-up cuts", () 
     f.render(5);
     assert.equal(f.transition.capture, true);
     f.render(5.1);
-    assert.equal(f.name, "Portrait");
+    assert.equal(f.name, "The broken coast");
     assert.equal(f.transition.cut, true);
     f.render(5.5);
     close(f.transition.progress, 0.5, 1e-6);
@@ -315,7 +308,7 @@ test("pause, a hold and reduced motion hold the tour without catch-up cuts", () 
     idle(f);
     f.render(41.5);
     idle(f);
-    assert.equal(f.name, "Portrait");
+    assert.equal(f.name, "The broken coast");
     f.render(45.3);
     idle(f);
     f.render(45.5);
@@ -332,14 +325,14 @@ test("pause, a hold and reduced motion hold the tour without catch-up cuts", () 
   assert.deepEqual(f.camera.position.toArray(), held.toArray());
   f.tour.next();
   f.render(31);
-  assert.equal(f.name, "Portrait");
+  assert.equal(f.name, "The broken coast");
   idle(f);
   f.tour.toggle();
   f.render(32);
   f.render(37);
   assert.equal(f.transition.capture, true);
   f.render(37.05);
-  assert.equal(f.name, "Lantern study");
+  assert.equal(f.name, "The falls");
   f.dispose();
 });
 
@@ -363,7 +356,7 @@ test("setPaused drops an interrupted dissolve, and a pause on the capture frame 
   assert.equal(f.transition.capture, true, "the first resumed frame captures again");
   assert.equal(f.name, "The watch", "the paused time is not counted");
   f.render(91.05);
-  assert.equal(f.name, "Portrait", "the cut then completes");
+  assert.equal(f.name, "The broken coast", "the cut then completes");
   assert.equal(f.transition.cut, true);
   f.render(91.5);
   close(f.transition.progress, 0.5, 1e-6);
@@ -379,12 +372,12 @@ test("setPaused drops an interrupted dissolve, and a pause on the capture frame 
   f.render(121.1);
   idle(f);
   f.render(125.3);
-  assert.equal(f.name, "Portrait");
+  assert.equal(f.name, "The broken coast");
   idle(f);
   f.render(125.55);
   assert.equal(f.transition.capture, true);
   f.render(125.6);
-  assert.equal(f.name, "Lantern study");
+  assert.equal(f.name, "The falls");
   f.tour.dispose();
   f.tour.setPaused(true);
   assert.equal(f.tour.state.paused, false, "disposal blocks later pauses");
@@ -402,7 +395,7 @@ test("setInterval switches between fixed cadences and per-shot holds as a hard r
   assert.equal(f.transition.cut, true);
   f.tour.setInterval(TOUR_PER_SHOT);
   assert.equal(f.tour.state.interval, "shot");
-  assert.equal(f.tour.state.dwell, 9, "Portrait's own hold");
+  assert.equal(f.tour.state.dwell, HOLDS[1], "The broken coast's own hold");
   idle(f);
   f.render(5.2);
   idle(f);
@@ -414,78 +407,78 @@ test("setInterval switches between fixed cadences and per-shot holds as a hard r
   assert.equal(f.tour.state.dwell, 5);
   f.tour.next();
   f.tour.setInterval(TOUR_PER_SHOT);
-  assert.equal(f.tour.state.dwell, 6, "Lantern study's own hold");
+  assert.equal(f.tour.state.dwell, HOLDS[2], "The falls' own hold");
   f.tour.next();
-  assert.equal(f.tour.state.dwell, 6, "Close-up's own hold");
-  f.tour.next();
+  assert.equal(f.tour.state.dwell, HOLDS[3], "Over the fault's own hold");
   f.tour.next();
   assert.equal(f.tour.state.name, "The watch");
-  assert.equal(f.tour.state.dwell, 6, "The watch's own hold, the tour wrapped");
+  assert.equal(f.tour.state.dwell, HOLDS[0], "The watch's own hold, the tour wrapped");
   f.dispose();
 });
 
 test("the upcoming shot is prepared once per shot, after its dissolve and never while paused", () => {
   const calls = [];
-  const f = setup(TOUR_PER_SHOT, { prepare: (...view) => calls.push(view) });
+  const f = setup(TOUR_PER_SHOT, { prepare: (...view) => calls.push(view) }),
+    [watch, coast, falls] = HOLDS;
   let seen = 0,
     first = null;
   f.render(0);
-  const watch = (time) => {
+  const look = (time) => {
     if (calls.length === seen) return;
     assert.equal(calls.length, seen + 1, "one call per frame at most");
     idle(f);
     first ??= time;
     seen = calls.length;
   };
-  f.run(0, 6.1, watch);
-  assert.deepEqual(calls, [["tree", 0]]);
+  f.run(0, watch + 0.1, look);
+  assert.deepEqual(calls, [["coast", 0]]);
   assert.ok(first >= 2 && first <= 2.06, `prepared at ${first}`);
-  assert.equal(f.name, "Portrait");
-  f.run(6.1, 7.9, watch);
+  assert.equal(f.name, "The broken coast");
+  f.run(watch + 0.1, watch + 1.9, look);
   assert.equal(calls.length, 1, "nothing is prepared during a dissolve");
-  f.run(7.9, 8.15, watch);
-  assert.deepEqual(calls[1], ["tree", 1], "Lantern study follows Portrait");
+  f.run(watch + 1.9, watch + 2.15, look);
+  assert.deepEqual(calls[1], ["coast", 1], "The falls follow");
   f.tour.prepareNext();
-  assert.deepEqual(calls[2], ["tree", 1], "prepareNext re-issues the upcoming shot");
+  assert.deepEqual(calls[2], ["coast", 1], "prepareNext re-issues the upcoming shot");
   seen = calls.length;
 
   // A resize mid-dissolve is re-issued once, after the dissolve.
-  f.run(8.15, 15.15, watch);
-  assert.equal(f.name, "Lantern study");
+  const second = watch + coast;
+  f.run(watch + 2.15, second + 0.15, look);
+  assert.equal(f.name, "The falls");
   assert.ok(f.transition.progress < 1);
   f.tour.prepareNext();
   assert.equal(calls.length, 3);
-  f.run(15.15, 18, watch);
-  assert.deepEqual(calls.slice(3), [["tree", 2]], "Close-up follows Lantern study");
+  f.run(second + 0.15, second + 3, look);
+  assert.deepEqual(calls.slice(3), [["coast", 2]], "Over the fault follows");
 
   // A paused tour prepares nothing; resuming prepares when due.
-  f.run(18, 21.2, watch);
-  assert.equal(f.name, "Close-up");
-  f.run(21.2, 22, watch);
+  const third = second + falls;
+  f.run(second + 3, third + 0.2, look);
+  assert.equal(f.name, "Over the fault");
+  f.run(third + 0.2, third + 1, look);
   f.tour.setPaused(true);
   f.tour.prepareNext();
-  f.run(22, 46, watch);
+  f.run(third + 1, third + 25, look);
   assert.equal(calls.length, 4);
   f.tour.setPaused(false);
-  f.run(46, 48, watch);
-  assert.deepEqual(calls.slice(4), [["tree", 3]]);
+  f.run(third + 25, third + 27, look);
+  assert.deepEqual(calls.slice(4), [["watch", 0]]);
   f.dispose();
 
-  // Without the tree, The watch is followed by itself, the tour's one available shot.
-  const fallback = [];
-  const g = setup(TOUR_PER_SHOT, { prepare: (...view) => fallback.push(view) });
-  g.controller.setSubject("tree", null);
-  g.controller.setStatus({ kind: "tree", status: "fallback" });
+  // Before the coast has joined there is no next shot to prepare.
+  const none = [],
+    g = setup(TOUR_PER_SHOT, { coast: false, prepare: (...view) => none.push(view) });
   g.render(0);
-  g.run(0, 3);
-  assert.deepEqual(fallback, [["watch", 0]]);
+  g.run(0, 12);
+  assert.deepEqual(none, []);
   g.dispose();
 });
 
 test("unavailable subjects are skipped, loading holds, and disposal blocks later changes", () => {
   const f = setup();
-  f.controller.setSubject("tree", null);
-  f.controller.setStatus({ kind: "tree", status: "fallback" });
+  f.controller.setSubject("coast", null);
+  f.controller.setStatus({ kind: "coast", status: "fallback" });
   for (const t of [0, 5, 5.05, 10.05, 10.1]) f.render(t);
   assert.equal(f.name, "The watch");
   f.controller.setStatus({ kind: "watch", status: "loading" });
@@ -503,7 +496,7 @@ test("unavailable subjects are skipped, loading holds, and disposal blocks later
   f.dispose();
 });
 
-test("a URL's shot outside the tour holds the fallback, then is followed by Lantern study", () => {
+test("a URL's shot outside the tour holds the fallback, then is followed by the tour's first", () => {
   // Every directed shot is a tour shot now; one appended to the watch's list without a hold
   // (a URL's angle) stands in for a shot outside it.
   const probe = { ...DIRECTED_SHOTS.watch[0], name: "Off-tour probe", hold: undefined };
@@ -521,18 +514,18 @@ test("a URL's shot outside the tour holds the fallback, then is followed by Lant
     f.render(7);
     assert.equal(f.transition.capture, true);
     f.render(7.05);
-    assert.equal(f.name, "Lantern study");
-    assert.equal(f.controller.angle, 1);
+    assert.equal(f.name, "The watch");
+    assert.equal(f.controller.angle, 0);
     assert.equal(f.tour.state.index, 1);
     f.dispose();
-    // Skipped on, it too is followed by Lantern study.
+    // Skipped on, it too is followed by the tour's first.
     const g = setup(TOUR_PER_SHOT);
     assert.equal(g.controller.setPreviewShot("watch", angle), true);
     g.render(0);
     assert.equal(g.name, "Off-tour probe");
     g.tour.next();
     g.render(1);
-    assert.equal(g.name, "Lantern study");
+    assert.equal(g.name, "The watch");
     assert.equal(g.tour.state.index, 1);
     idle(g);
     g.dispose();
@@ -541,89 +534,7 @@ test("a URL's shot outside the tour holds the fallback, then is followed by Lant
   }
 });
 
-test("the tour rotates to Lantern study while preserving every shot and circular adjacency", () => {
-  assert.ok(Object.isFrozen(TOUR_ORDER));
-  assert.equal(TOUR_ORDER[0], "Lantern study");
-  assert.equal(new Set(TOUR_ORDER).size, TOUR_ORDER.length);
-  const subjects = new Map(
-    Object.entries(DIRECTED_SHOTS).flatMap(([subject, shots]) =>
-      shots.map((shot) => [shot.name, { subject, shot }]),
-    ),
-  );
-  for (const name of TOUR_ORDER) {
-    if (coastNames.includes(name)) continue;
-    assert.ok(subjects.has(name), `${name} is a directed shot`);
-    assert.notEqual(subjects.get(name).shot.tour, false, `${name} is a tour shot`);
-  }
-  for (const [name, { shot }] of subjects)
-    assert.equal(TOUR_ORDER.includes(name), shot.tour !== false, `${name} membership`);
-  // Every one of the fault's shots is in the tour, none beside another, none first.
-  assert.deepEqual(coastalTourOrder, [
-    "Lantern study",
-    "The falls",
-    "Close-up",
-    "Root and lantern",
-    "Over the fault",
-    "The watch",
-    "Portrait",
-    "The broken coast",
-  ]);
-  coastalTourOrder.forEach((name, i) => {
-    const next = coastalTourOrder[(i + 1) % coastalTourOrder.length];
-    assert.ok(!(coastNames.includes(name) && coastNames.includes(next)), `${name} then ${next}`);
-  });
-  // The five land anchors retain their subjects and circular adjacency.
-  const land = TOUR_ORDER.filter((name) => !coastNames.includes(name));
-  assert.deepEqual(
-    land.map((name) => subjects.get(name).subject),
-    ["tree", "tree", "tree", "watch", "tree"],
-  );
-  const pairs = land.map((name, i) => [name, land[(i + 1) % land.length]]);
-  for (const [a, b] of pairs)
-    assert.notDeepEqual([a, b].sort(), ["Lantern study", "Root and lantern"]);
-});
-
 const closeTo = (a, b, eps = 1e-3) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
-
-function tourSetup(interval = 5) {
-  const camera = new PerspectiveCamera(),
-    watch = new Group(),
-    tree = new Group();
-  const material = new MeshBasicMaterial(),
-    geometry = new BoxGeometry(10, 20, 10);
-  for (const root of [watch, tree]) {
-    const mesh = new Mesh(geometry, material);
-    mesh.position.y = 10;
-    root.add(mesh);
-  }
-  tree.position.set(55.1, 0, 36.1);
-  const controller = createCinematicCamera({
-    camera,
-    selected: "watch",
-    angle: 0,
-    getSafeArea: () => ({ left: 450, top: 32, width: 940, height: 720 }),
-  });
-  for (const [kind, root] of [
-    ["watch", watch],
-    ["tree", tree],
-  ]) {
-    controller.setSubject(kind, root);
-    controller.setStatus({ kind, status: "ready" });
-  }
-  const tour = createCameraTour({ camera: controller, interval });
-  const render = (time, flags = {}) => {
-    const phase = tour.update({ elapsedSeconds: time, ...flags });
-    controller.apply({
-      width: 1440,
-      height: 900,
-      elapsedSeconds: time,
-      tourPhase: phase,
-      ...flags,
-    });
-    return phase;
-  };
-  return { camera, controller, tour, render };
-}
 
 // Grading alone, so the final pass draws only for a crossfade.
 const GRADING_ONLY = {
@@ -650,7 +561,7 @@ const rendererMock = () => ({
 });
 
 test("tour shots open without black and dissolve the kept outgoing frame into each cut", () => {
-  const f = tourSetup(5);
+  const f = setup(5);
   const pipeline = createPostprocessPipeline(
     rendererMock(),
     { isScene: true },
@@ -688,22 +599,16 @@ test("tour shots open without black and dissolve the kept outgoing frame into ea
   assert.equal(pass.enabled, true, "grading alone adds the final pass for the crossfade");
   assert.equal(pass.uniforms.uProgress.value, 1);
   assert.ok(pass.uniforms.tPrev.value, "grading's output is kept");
-  // The kept frame pushes in about the shot's aim (its anchor in the safe area), in UV from
-  // the bottom.
-  const [across, down] = shotAnchor(f.controller.shot);
-  closeTo(pass.uniforms.uPrevOrigin.value.x, (450 + 940 * across) / 1440, 1e-6);
-  closeTo(pass.uniforms.uPrevOrigin.value.y, 1 - (32 + 720 * down) / 900, 1e-6);
   pipeline.setQualityProfile(GRADING_ONLY);
   assert.equal(pass.enabled, true, "a quality step keeps the crossfade");
 
   frame(5.05);
-  const { cut, progress, zoom } = f.tour.transition;
-  assert.equal(f.controller.shot.name, "Portrait");
+  const { cut, progress } = f.tour.transition;
+  assert.equal(f.controller.shot.name, "The broken coast");
   assert.equal(cut, true);
   closeTo(progress, 0.05, 1e-6);
   // Linear here; the final pass eases it, per depth layer in film.
   closeTo(pass.uniforms.uProgress.value, progress, 1e-9);
-  closeTo(pass.uniforms.uPrevScale.value, 1 / (1 + zoom * progress), 1e-9);
   assert.equal(pass.uniforms.uLayered.value, 0);
   frame(5.5);
   closeTo(pass.uniforms.uProgress.value, 0.5, 1e-6);
@@ -716,7 +621,7 @@ test("tour shots open without black and dissolve the kept outgoing frame into ea
   frame(10);
   assert.equal(f.tour.transition.capture, true);
   frame(10.3);
-  assert.equal(f.controller.shot.name, "Lantern study");
+  assert.equal(f.controller.shot.name, "The falls");
   assert.ok(pass.uniforms.uProgress.value < 1);
   f.tour.toggle();
   frame(10.4);
@@ -731,87 +636,333 @@ test("tour shots open without black and dissolve the kept outgoing frame into ea
   f.tour.dispose();
   assert.deepEqual({ ...f.tour.transition }, { ...TOUR_IDLE });
   pipeline.dispose();
-  f.controller.dispose();
+  f.dispose();
 });
 
-test("the fault's shots join the tour when the sea lands, frame themselves from the estate's frame, and leave with it", () => {
+test("the coast's shots frame themselves from the estate's frame, wherever it stands", () => {
   const f = setup(TOUR_PER_SHOT),
     estate = new Group();
   estate.position.y = -2;
   estate.updateMatrixWorld(true);
   const coast = COAST_SHOTS.map((shot) => coastShot(shot, estate));
-  try {
-    f.render(0);
-    const names = () => {
-      const seen = [];
-      for (let k = 0, n = f.tour.state.total; k < n; k++) {
-        seen.push(f.tour.state.name);
-        f.tour.next();
-        f.render(0);
-      }
-      return seen;
-    };
-    assert.deepEqual(names(), tourNames);
-    DIRECTED_SHOTS.tree.push(...coast);
-    assert.equal(f.tour.state.total, coastalTourOrder.length);
-    const start = coastalTourOrder.indexOf("The watch");
-    assert.deepEqual(names(), [
-      ...coastalTourOrder.slice(start),
-      ...coastalTourOrder.slice(0, start),
-    ]);
-    // A coast shot looks at its aim from its reach and rise, its shadow on the land.
-    for (const shot of coast) {
-      assert.ok(f.controller.setPreviewShot("tree", DIRECTED_SHOTS.tree.indexOf(shot)));
-      f.render(0, { reducedMotion: true });
-      const { camera, controller } = f,
-        yaw = (shot.azimuth * Math.PI) / 180,
-        scale = shot.move.dolly ? (shot.move.dolly[0] + shot.move.dolly[1]) / 2 : 1;
-      assert.equal(controller.shot.name, shot.name);
-      close(controller.target.x, shot.aim[0]);
-      close(controller.target.y, shot.aim[1] - 2);
-      close(controller.target.z, shot.aim[2]);
-      close(camera.position.x - shot.aim[0], Math.cos(yaw) * shot.reach * scale, 0.05 * shot.reach);
-      close(camera.position.z - shot.aim[2], Math.sin(yaw) * shot.reach * scale, 0.05 * shot.reach);
-      assert.ok(camera.position.y >= shot.rise - 2 - 1e-9);
-      assert.deepEqual(controller.frame.shadow.toArray(), [
-        shot.shadow[0],
-        1.25 - 2,
-        shot.shadow[1],
-      ]);
-      // Every camera stays well inside the sky's shell (radius 130 about the watch).
-      assert.ok(Math.hypot(camera.position.x, camera.position.z) < 122, shot.name);
-    }
-  } finally {
-    for (const shot of coast) DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
-  }
-  assert.equal(f.tour.state.total, tourNames.length, "they leave with the sea");
+  DIRECTED_SHOTS.coast.splice(0, Infinity, ...coast);
+  coast.forEach((shot, angle) => {
+    assert.ok(f.controller.setPreviewShot("coast", angle));
+    f.render(0, { reducedMotion: true });
+    const { camera, controller } = f,
+      yaw = (shot.azimuth * Math.PI) / 180,
+      dolly = shot.move?.dolly,
+      scale = dolly ? (dolly[0] + dolly[1]) / 2 : 1;
+    assert.equal(controller.shot.name, shot.name);
+    close(controller.target.x, shot.aim[0]);
+    close(controller.target.y, shot.aim[1] - 2);
+    close(controller.target.z, shot.aim[2]);
+    close(camera.position.x - shot.aim[0], Math.cos(yaw) * shot.reach * scale, 0.05 * shot.reach);
+    close(camera.position.z - shot.aim[2], Math.sin(yaw) * shot.reach * scale, 0.05 * shot.reach);
+    assert.ok(camera.position.y >= shot.rise - 2 - 1e-9);
+    assert.deepEqual(controller.frame.shadow.toArray(), [shot.shadow[0], 1.25 - 2, shot.shadow[1]]);
+    // Every camera stays well inside the sky's shell (radius 130 about the watch).
+    assert.ok(Math.hypot(camera.position.x, camera.position.z) < 122, shot.name);
+  });
   f.dispose();
 });
 
-test("a cut the next shot cannot take yet waits on the outgoing shot's last frame, counted, then cuts", () => {
-  const f = setup(TOUR_PER_SHOT);
-  try {
-    f.render(0, { cutReady: false });
-    let cutEarly = false;
-    for (let k = 1; k <= 14 * 20; k++) {
-      const phase = f.render(k / 20, { cutReady: false });
-      if (f.transition.capture || f.transition.cut) cutEarly = true;
-      if (k / 20 > 6.1) {
-        assert.equal(phase, 1, "its last frame");
-        assert.equal(f.tour.waiting, true);
-      }
-    }
-    assert.equal(cutEarly, false, "no capture or cut while the next shot cannot show");
-    assert.equal(f.name, "The watch");
-    close(f.tour.waited, 8, 0.06);
-    f.render(14.05);
-    assert.equal(f.transition.capture, true, "ready: the capture frame comes at once");
-    f.render(14.1);
-    assert.equal(f.transition.cut, true);
-    assert.equal(f.name, "Portrait");
-    assert.equal(f.tour.waiting, false);
-    assert.equal(f.tour.waited, 0, "the next shot starts its own count");
-  } finally {
+// Runs the tour a frame at a time, `joins` at their seconds, and gives each shot's name as it is cut to.
+const cutsOf = (f, { from = 0, to, joins = {} }) => {
+  const names = [];
+  f.run(from, to, (time) => {
+    joins[time]?.();
+    if (f.transition.cut) names.push(f.name);
+  });
+  return names;
+};
+const LOOP = [...TOUR_ORDER.slice(1), TOUR_ORDER[0]],
+  LOOP_SECONDS = HOLDS.reduce((sum, hold) => sum + hold, 0);
+
+test("The watch holds on, moving, until the coast has joined, and cuts to The broken coast at once", () => {
+  for (const at of [0.5, HOLDS[0] - 1, HOLDS[0] + 3, HOLDS[0] + 40]) {
+    const f = setup(TOUR_PER_SHOT, { coast: false }),
+      waits = at > HOLDS[0];
+    f.render(0);
+    f.run(0, at, (time) => {
+      assert.equal(f.name, "The watch");
+      idle(f);
+      assert.equal(f.tour.waiting, time >= HOLDS[0] - 1e-9, `${time} s`);
+    });
+    assert.equal(f.tour.nextShot, null);
+    f.join();
+    f.tour.prepareNext();
+    assert.equal(f.tour.nextShot.name, "The broken coast");
+    const names = cutsOf(f, { from: at, to: Math.max(at, HOLDS[0]) + LOOP_SECONDS + 0.3 });
+    assert.deepEqual(names, [...LOOP, LOOP[0]], `joined at ${at} s`);
+    if (waits) assert.equal(f.tour.waiting, false);
     f.dispose();
+  }
+});
+
+test("a cut whose shot cannot be drawn yet waits at the outgoing shot's last pose, then cuts", () => {
+  const f = setup(TOUR_PER_SHOT),
+    [hold] = HOLDS;
+  f.render(0, { cutReady: false });
+  for (let k = 1; k <= (hold + 8) * 20; k++) {
+    const phase = f.render(k / 20, { cutReady: false });
+    idle(f);
+    if (k / 20 > hold + 0.1) {
+      assert.equal(phase, 1, "its last pose");
+      assert.equal(f.tour.waiting, true);
+    }
+  }
+  assert.equal(f.name, "The watch");
+  f.render(hold + 8.05);
+  assert.equal(f.transition.capture, true, "ready: the capture frame comes at once");
+  assert.equal(f.tour.waiting, false);
+  f.render(hold + 8.1);
+  assert.equal(f.transition.cut, true);
+  assert.equal(f.name, "The broken coast");
+  f.dispose();
+});
+
+test("a coast that leaves takes its shots out of the tour until it is back", () => {
+  const f = setup(TOUR_PER_SHOT);
+  f.render(0);
+  const [watch, coast] = HOLDS,
+    gone = watch + coast + 2,
+    names = cutsOf(f, {
+      to: gone + 1,
+      joins: {
+        [gone]: () => {
+          f.leave();
+          // The page puts The watch back on screen as they go (index.js coastReady()).
+          f.controller.setPreviewShot("watch", 0);
+          assert.equal(f.tour.nextShot, null);
+          assert.equal(f.tour.state.total, 1);
+        },
+      },
+    });
+  assert.deepEqual(names, ["The broken coast", "The falls"]);
+  assert.deepEqual(cutsOf(f, { from: gone + 1, to: gone + 40 }), []);
+  assert.equal(f.name, "The watch");
+  f.join();
+  assert.deepEqual(cutsOf(f, { from: gone + 40, to: gone + 41 }), ["The broken coast"]);
+  f.dispose();
+});
+
+test("the falls stand last in the coast's list, and third in the tour (tall-falls-stage.js)", () => {
+  // Their fast water is drawn whole each frame, never woven of two halves (postprocess.js WEAVE).
+  assert.deepEqual([FALLS_SHOT.hold, FALLS_SHOT.whole], [14, true]);
+  assert.ok(COAST_SHOTS.every(({ whole }) => !whole));
+  const f = setup(TOUR_PER_SHOT),
+    [broken, falls, fault] = DIRECTED_SHOTS.coast;
+  DIRECTED_SHOTS.coast.splice(0, 3, broken, fault);
+  f.controller.setPreviewShot("coast", 1);
+  f.render(0);
+  assert.equal(f.name, "Over the fault");
+  DIRECTED_SHOTS.coast.push(falls);
+  f.render(0.1);
+  assert.equal(f.name, "Over the fault", "their joining leaves the shot on screen");
+  f.controller.setPreviewShot("coast", 0);
+  assert.equal(f.tour.nextShot.name, "The falls");
+  f.controller.setPreviewShot("coast", 2);
+  assert.equal(f.tour.nextShot.name, "Over the fault");
+  f.dispose();
+});
+
+test("a shot chosen by hand leads on to its own neighbour", () => {
+  const f = setup(TOUR_PER_SHOT);
+  f.render(0);
+  f.controller.setPreviewShot("coast", 2);
+  assert.equal(f.tour.nextShot.name, "The watch");
+  f.controller.setPreviewShot("coast", 0);
+  assert.equal(f.tour.nextShot.name, "The falls");
+  f.dispose();
+});
+
+// A page whose time runs only as the test says: its timers, once a second at most while it is hidden,
+// its frames, none then, and its network. No idle moments are told, as on WebKit.
+function clockPage() {
+  const saved = {},
+    jobs = new Map(),
+    turn = () => new Promise((resolve) => setImmediate(resolve));
+  let now = 0,
+    ids = 0,
+    frames = [];
+  const page = {
+    hidden: false,
+    get now() {
+      return now;
+    },
+    async advance(ms) {
+      now += ms;
+      if (!page.hidden) for (const run of frames.splice(0)) run(now);
+      for (const [id, { at, run }] of [...jobs])
+        if (at <= now && (!page.hidden || now % 1000 === 0)) {
+          jobs.delete(id);
+          run();
+        }
+      for (let i = 0; i < 12; i++) await turn();
+    },
+    after: (ms, signal) =>
+      new Promise((resolve, reject) => {
+        jobs.set(++ids, { at: now + ms, run: resolve });
+        signal?.addEventListener("abort", () => reject(new Error("stopped")));
+      }),
+    restore() {
+      for (const [key, value] of Object.entries(saved))
+        if (value === undefined) delete globalThis[key];
+        else globalThis[key] = value;
+      performance.now = clock;
+    },
+  };
+  const clock = performance.now;
+  performance.now = () => now;
+  for (const [key, value] of Object.entries({
+    setTimeout: (run, ms = 0) => (jobs.set(++ids, { at: now + ms, run }), ids),
+    clearTimeout: (id) => jobs.delete(id),
+    requestAnimationFrame: (run) => frames.push(run),
+    requestIdleCallback: undefined,
+    BabelSite: { scene: {} },
+  })) {
+    saved[key] = globalThis[key];
+    globalThis[key] = value;
+  }
+  return page;
+}
+
+test("once the coast's pictures are in, a loop shows all four views: in strips, over a slow network and through a hidden tab", async () => {
+  const beach = readFileSync(new URL("../images/materials/coast-water-beach.bin", import.meta.url));
+  const visit = async ({ strips = false, reply = 0.1, hidden = [0, 0], to }) => {
+    const page = clockPage(),
+      f = setup(TOUR_PER_SHOT, { coast: false }),
+      sent = [],
+      known = new Map(),
+      names = [];
+    const of = (thing) => known.get(thing) ?? known.set(thing, {}).get(thing),
+      gl = new Proxy(
+        {
+          isContextLost: () => false,
+          texSubImage2D: (...args) => sent.push(["strip", args[6].height, page.hidden]),
+        },
+        { get: (own, key) => own[key] ?? (/^[A-Z_0-9]+$/.test(key) ? key : () => {}) },
+      ),
+      renderer = {
+        getContext: () => gl,
+        properties: { get: of },
+        state: { bindTexture() {}, unbindTexture() {} },
+        initTexture(texture) {
+          if (!texture.isFramebufferTexture) sent.push(["whole"]);
+          of(texture).__version = texture.version;
+        },
+      },
+      bitmap = (height) => ({ width: 1024, height, close() {} });
+    class Worker {
+      postMessage({ id }) {
+        queueMicrotask(() =>
+          this.onmessage({
+            data: {
+              id,
+              bitmap: bitmap(2400),
+              strips: strips ? [600, 600, 600, 600].map(bitmap) : [],
+            },
+          }),
+        );
+      }
+      terminate() {}
+    }
+    const pictures = createPictureDecoder({
+        page: { ...globalThis, Worker, navigator: { vendor: "Apple Computer, Inc." } },
+        scene: globalThis.BabelSite.scene,
+        url: "/w.js",
+      }),
+      fetcher = async (url, { signal }) => {
+        await page.after(1000 * reply, signal);
+        return url.endsWith(".bin")
+          ? new Response(beach)
+          : new Response(new Uint8Array(64), { headers: { "content-type": "image/webp" } });
+      },
+      plane = () => ({ texture: { dispose() {} }, dispose() {} }),
+      press = {
+        linked: Promise.resolve(),
+        tile: (name, images) =>
+          Object.assign(new Texture(images[name === "riverRun" ? "river" : name]), {
+            format: RedFormat,
+            flipY: false,
+          }),
+        lay: plane,
+        dispose() {},
+      };
+    let waters = 0;
+    const water = createCoastWater({
+        renderer,
+        apply() {},
+        load: (tier, { signal }) => {
+          waters++;
+          return loadCoastWater(tier, {
+            signal,
+            fetcher,
+            renderer,
+            raise: (done) => void done({ size: 1, data: new Uint8Array(4) }),
+            lay: (_renderer, images, _press, stop) => layPlanes(renderer, images, press, stop),
+          });
+        },
+      }),
+      stone = createCoastRock({
+        renderer,
+        apply() {},
+        load: async (_tier, { signal }) => {
+          await page.after(2000 * reply, signal);
+          const image = await globalThis.BabelSite.scene.decodePicture("stone"),
+            map = Object.assign(new Texture(image), { flipY: false });
+          return { geometry: plane(), maps: { map } };
+        },
+      }),
+      parts = [water, stone];
+    let joined = null,
+      seconds = 0;
+    try {
+      pictures.start();
+      parts.forEach((part) => part.setActive(true));
+      f.render(0);
+      while (seconds < to) {
+        page.hidden = page.now >= 1000 * hidden[0] && page.now < 1000 * hidden[1];
+        await page.advance(50);
+        if (page.hidden) continue;
+        seconds += 0.05;
+        f.render(seconds);
+        // As a draw of the ground has it (terrain-build.js beforeRender(), landShots()).
+        const cut = f.transition.cut;
+        for (const part of parts) part.take({ revealed: true, running: true, cut });
+        if (cut) names.push(f.name);
+        if (joined === null && parts.every((part) => part.ready)) {
+          joined = names.length;
+          f.join();
+          f.tour.prepareNext();
+        }
+      }
+      return { names, joined, sent, waters };
+    } finally {
+      parts.forEach((part) => part.dispose());
+      pictures.dispose();
+      f.dispose();
+      page.restore();
+    }
+  };
+  const stripsOf = ({ sent }) => sent.filter(([kind]) => kind === "strip");
+  for (const strips of [false, true]) {
+    // Quick: here before the first cut, so the first loop is whole.
+    const quick = await visit({ strips, to: LOOP_SECONDS + 0.5 });
+    assert.equal(quick.joined, 0);
+    assert.deepEqual(quick.names, LOOP);
+    assert.equal(stripsOf(quick).length > 0, strips);
+    // Slow: each part 8 s on its way. The watch holds on, and the loop is whole all the same.
+    const slow = await visit({ strips, reply: 8, to: LOOP_SECONDS + 60 });
+    assert.equal(slow.joined, 0);
+    assert.deepEqual(slow.names.slice(0, 4), LOOP);
+    // Another tab in front as its pictures come, for a moment and past the load's own time limit.
+    for (const until of [4, 60]) {
+      const away = await visit({ strips, reply: 1, hidden: [1.2, until], to: LOOP_SECONDS + 40 });
+      assert.deepEqual(away.names.slice(0, 4), LOOP);
+      assert.ok(away.waters <= 2);
+      assert.equal(away.joined, 0);
+    }
   }
 });

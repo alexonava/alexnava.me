@@ -1,5 +1,5 @@
 import { BackSide, Color, ShaderMaterial, Vector2, Vector4 } from "three";
-import { DEPTH_LAYER } from "./depth-layers.js";
+import { SKY_CODE } from "./depth-layers.js";
 import { CLOUD_GLSL, cloudsMain } from "./clouds.js";
 
 // Golden hour (the owner's pick of 2026-10-27, "golden hour between" night and a bright day):
@@ -14,7 +14,7 @@ export const GOLDEN_SKY = Object.freeze({
   shell: 0.52,
 });
 const goldenVec = (v) => `vec3(${v.map((c) => (c / GOLDEN_SKY.shell).toFixed(4)).join(",")})`;
-// The film gradient by shell altitude, shared with the mountains, which haze toward the sky
+// The film gradient by shell altitude, shared with the mountains, whose haze follows the sky
 // behind them (hill-silhouette.js). At golden hour the glow is the sky's own: no horizon band
 // or glow cap lifts it.
 export const FILM_SKY_GLSL = `
@@ -38,7 +38,7 @@ const noText = () => ({ x: 2, y: 2, z: -1, w: -1 });
 // shell keeps its baseline branch. The film's sky is the golden gradient (FILM_SKY_GLSL) under
 // the shot's cloud plate (clouds.js); until a plate lands (uCloudMix 0) the gradient stands
 // alone. atmosphere.js sets the plate's uniforms. The opaque film shell writes the sky's depth
-// layer (0) into alpha for the tour's staggered dissolve.
+// layer (0) into alpha for the tour's staggered dissolve, or its mark on high (SKY_CODE).
 // textGuard: the ground's createSlateContacts() uniforms, whose slateText and slateAspect
 // objects the clouds' text guard borrows; without it nothing is behind the text.
 export function createEstateSkyMaterial(config, textGuard = null) {
@@ -55,14 +55,24 @@ export function createEstateSkyMaterial(config, textGuard = null) {
       uFilm: { value: 0 },
       uCloudMap: { value: null },
       uCloudMix: { value: 0 },
+      // The same clouds later, the way there, how far along they are and how far that way reaches.
+      uCloudNext: { value: null },
+      uCloudFlow: { value: null },
+      uCloudGrow: { value: 0 },
+      uCloudReach: { value: 0 },
+      uCloudFar: { value: 0 },
       // The plate's window and turn, and the shown sun's direction from the lens (clouds.js).
       uPlateTurn: { value: 0 },
+      // How far the nearer, higher clouds have passed ahead, and the clock they billow by.
+      uCloudDrift: { value: 0 },
+      uCloudTime: { value: 0 },
       uPlateAz: { value: new Vector4(0, 0.5, 1, 1) },
       uPlateAlt: { value: new Vector4(0, 0.5, 0, 1) },
       uPlateTop: { value: new Vector2(0, 1) },
       uPlateSun: { value: new Vector4(0, 1, 0, 0) },
       // The environment's capture alone reads it (night-environment.js).
       uHorizonFill: { value: 0 },
+      uSkyCode: SKY_CODE,
       slateText: textGuard?.slateText ?? { value: noText() },
       slateAspect: textGuard?.slateAspect ?? { value: 1 },
     },
@@ -80,7 +90,7 @@ gl_Position.z = gl_Position.w;
 }`,
     fragmentShader: `
 uniform vec3 topColor, bottomColor, glowColor, sunDirection, sunColor;
-uniform float uFilm, slateAspect;
+uniform float uFilm, uSkyCode, slateAspect;
 uniform vec4 slateText;
 varying vec3 vWorldPosition;
 varying vec4 vCloudClip;
@@ -98,7 +108,7 @@ col+=sunColor*(pow(sunDot,8.0)*.225+pow(sunDot,32.0)*.152);
 if (uFilm>.5) {
 col=filmSky(direction.y);
 ${cloudsMain(config.shellOpacity)}}
-gl_FragColor=uFilm>.5?vec4(col*${config.shellOpacity},${DEPTH_LAYER.sky}):vec4(col,${config.shellOpacity});
+gl_FragColor=uFilm>.5?vec4(col*${config.shellOpacity},uSkyCode):vec4(col,${config.shellOpacity});
 }`,
   });
 }

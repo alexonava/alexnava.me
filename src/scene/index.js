@@ -1,58 +1,44 @@
 import "./quality.js";
 import { createSolarBody, SOLAR_RADIUS } from "./solar-body.js";
 import { LENS_FX, lensKeepRect, lensSource } from "./postprocess.js";
-import { openingStar, watchMeasure } from "./opening-star.js";
-import {
-  DIRECTED_SHOTS,
-  resolveDirectedShot,
-  measureShot,
-  measureShotSteps,
-  shotStar,
-} from "./directed-shots.js";
-import { readTourInterval, createCameraTour, TOUR_IDLE, TOUR_TRANSITION } from "./camera-tour.js";
+import { watchMeasure } from "./opening-watch.js";
+import { measureShot, measureShotSteps, shotStar } from "./directed-shots.js";
+import { readTourInterval, createCameraTour, TOUR_IDLE } from "./camera-tour.js";
 import { createFilmScene } from "./film-scene.js";
 import { resolveSceneOpening } from "./scene-modes.js";
 import {
-  cinematicSafeArea,
+  phonePageArea,
   letterboxShare,
   createCinematicCamera,
   isStackedLayout,
+  isUprightPhone,
   layoutRect,
   loadPreparationTasks,
   SHOT_AIR,
 } from "./cinematic.js";
 import {
   COAST_MOOD,
-  GLINT_MOOD,
-  GRASS_MOOD,
-  GROWTH_SHOT,
   FLASH_GROUND,
   FLASH_UNIFORMS,
-  LANTERN_MOOD,
-  STONE_MOOD,
   STORM_MONTHS,
   lendFlashText,
   shotLight,
   shotLook,
   applyShotTone,
 } from "./film-light.js";
+import { filmFits, phoneTrial, uprightPhone } from "./film-switch.js";
 import {
   configureGroundShading,
   createSlateContacts,
   filmGroundSurface,
   slateCalmFor,
 } from "./mud-ground.js";
-import { ESTATE, estateLantern } from "./estate-layout.js";
-import { isWalkKey, walkAllowed } from "./walk-key.js";
-import { createRockScatter, estateContacts } from "./rock-scatter.js";
+import { plainUniforms, setPlainShot, setPlainMaps } from "./plain-ground.js";
+import { ESTATE } from "./estate-layout.js";
 import { createHillSilhouette } from "./hill-silhouette.js";
 import { createFarFires } from "./far-fires.js";
 import { markScene, measureScene, sceneNow } from "./perf-marks.js";
-import { createPropScale, LANTERN_SCALE } from "./prop-scale.js";
 import {
-  BufferAttribute,
-  BufferGeometry,
-  PerspectiveCamera,
   CanvasTexture,
   CircleGeometry,
   ColorManagement,
@@ -65,14 +51,6 @@ import {
   SRGBColorSpace,
   Vector3,
 } from "three";
-import { createArchitectureAssetController, loadArchitectureAsset } from "./architecture-assets.js";
-import { createLanternMount } from "./lantern.js";
-import {
-  advanceTreeBreeze,
-  createTreeArchitecture,
-  prepareArchitecture,
-  setTreeBreezeTier,
-} from "./architecture.js";
 import { createSceneAtmosphere } from "./atmosphere.js";
 import { createSceneEnvironment } from "./environment.js";
 import {
@@ -85,19 +63,27 @@ import {
   setMistTier,
 } from "./drifting-mist.js";
 import { CLOUD_TEXT_REACH, createEstateSkyMaterial } from "./estate-sky.js";
-import { STAR_LAYER } from "./depth-layers.js";
+import { SKY_CODE, STAR_LAYER } from "./depth-layers.js";
 import { createPerfReadout } from "./perf-readout.js";
+import { createPhoneSharpness } from "./phone-sharpness.js";
+import { createPictureDecoder } from "./pictures.js";
 import { createSceneRendering } from "./rendering.js";
 import { createShotLevels } from "./shot-levels.js";
 import {
+  cardMark,
   createDeferredQualityStep,
   createPixelRatioWatcher,
   createSceneFrameScheduler,
   createSceneResizeController,
   createShaderWarmup,
   createVisitorHold,
+  createWorkWatch,
 } from "./runtime.js";
 import { createSceneSubsystemRegistry, runSceneInitialization } from "./subsystem.js";
+
+// Upright phones' one shade behind the words: the band's share there on every shot (postprocess.js
+// finishFrame(), elsewhere whole and on the arc-2 shots alone).
+const PHONE_BAND = 0.5;
 // Narrow compatibility injection for the procedural ground textures. Scene
 // domains import their Three.js dependencies directly.
 const THREE = {
@@ -120,18 +106,16 @@ ColorManagement.enabled = false;
 // angle and its speed in radians per second, before a 0.95 easing.
 const ORBIT_START_ANGLE = 0.12 * Math.PI;
 const ORBIT_SPEED = 0.06;
-// The lantern's light as the loading line and the opening's doors show it: its radius about the
-// flame in world units, about the half-width of the lantern's glass.
-const LANTERN_GLOW = 0.35;
 // The hidden opening steps down before it shows when even its fastest frame interval is
 // slower than this (25 fps; opening-presentation.js frameMs).
 const OPENING_FRAME_MS = 40;
-// A cut to one of the tree's shots waits, on the outgoing shot's last frame, until the film's
-// own ground has landed (film-scene.js landed), at most this long: after a Watch opening a
-// slower phone or laptop would otherwise cut to Portrait over the placeholder ground. 6 s (20
-// before): a slow browser stayed on The watch's clouds far too long (the owner's note of
-// 2026-11-02, his pick of a 6 s cap).
-const GROUND_WAIT_S = 6;
+// How long the frame after a cut waits for the card before it takes the canvas's new size.
+const CUT_WAIT_MS = 60;
+// How long The watch holds past its time for what the first cut shows to link and be drawn ahead.
+const FIRST_CUT_MS = 12000;
+// The sky's other plates go to the card this long after the reveal, one every so often.
+const PLATES_AFTER_S = 2.5,
+  PLATE_EVERY_S = 0.25;
 
 (() => {
   const site = (window.BabelSite = window.BabelSite || {});
@@ -151,11 +135,11 @@ const GROUND_WAIT_S = 6;
     let frameScheduler = null;
     let runtimeDisposed = false;
     let sceneReadyMarked = false;
-    // A failed authored model leaves the static title card and stops rendering.
+    // A failed opening leaves the static title card and stops rendering.
     let sceneFailed = false;
     // A visitor pause (scene.setVisitorPaused) holds rendering once revealed.
     let visitorHold = null;
-    // Behind a visitor pause, content changes (models, maps, shaders, fonts)
+    // Behind a visitor pause, content changes (maps, shaders, fonts)
     // still draw one still frame; scroll and tour cuts do not.
     function invalidateContent() {
       visitorHold?.redraw();
@@ -165,7 +149,8 @@ const GROUND_WAIT_S = 6;
       filmScene = null;
     const groundRepeats = new WeakMap();
     let webglContextAvailable = true,
-      retireOpening = () => {};
+      retireOpening = () => {},
+      linkAgain = () => {};
     const reducedMotionMQ = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reducedMotion = Boolean(reducedMotionMQ.matches);
     // The fixed geometry (sky and ground segments) and the renderer's first
@@ -183,16 +168,20 @@ const GROUND_WAIT_S = 6;
     // before the scene bundle loads; this covers an unknown probe there.
     if (qualityState.initialTier === "low") return false;
     const qualityControls = qualityState.controls;
+    // ?stats: what the page draws and what held its frames (stats-readout.js), from the object below.
+    const statsWanted = new URLSearchParams(window.location?.search).has("stats");
+    let statsReadout = null;
     // ?sceneDebug=1: a plain status object for captures and checks
     // (docs/SCENE-MODES.md). It has no controls of its own.
-    const qualityDebug = qualityControls.debug ? (window.BabelSite.sceneDebug = {}) : null;
+    const qualityDebug =
+      qualityControls.debug || statsWanted ? (window.BabelSite.sceneDebug = {}) : null;
     // ?perf=1: the frame rate, shot, resolution and governor level in the window's corner.
     const perfReadout = /^(1|true)$/.test(new URLSearchParams(window.location?.search).get("perf"))
       ? createPerfReadout(document.body)
       : null;
     // Each shot's own level (shot-levels.js), entered on each cut.
     const shotLevels = createShotLevels(qualityState);
-    // Downloaded models and terrain maps keep the startup tier. Adaptive steps
+    // Downloaded pictures and terrain maps keep the startup tier. Adaptive steps
     // change only per-frame cost (DPR, shadows, post).
     const assetTier = qualityState.initialTier;
     // The lite ground and lens (phones and laptops): fixed by the startup tier, so a desktop
@@ -279,6 +268,8 @@ const GROUND_WAIT_S = 6;
       // The lean path is the device's, not the high profile's the renderer is built with.
       lean: qualityState.getProfile(qualityState.initialTier).lean === true,
       lighting: lightingConfig,
+      // Nor are its samples: only a startup that multisamples compiles the clean edges.
+      samples: qualityState.getProfile(qualityState.initialTier).postprocessSamples,
       onInvalidate() {
         invalidateContent();
       },
@@ -292,6 +283,7 @@ const GROUND_WAIT_S = 6;
         webglContextAvailable = true;
         sceneReadyMarked = false;
         qualityState.holdSampling();
+        linkAgain();
         // The restored canvas is blank; a paused scene draws it once.
         visitorHold?.redraw();
         frameScheduler?.resume();
@@ -309,21 +301,26 @@ const GROUND_WAIT_S = 6;
       });
       scene.cinematicSelection = opening.view;
       scene.cinematicAngle = opening.angle;
-      rendering.openingPreparing = opening.view === "tree";
       let cinematicArea;
       // The hero uses layout geometry so scroll and its reveal/fade transforms do
       // not reframe the camera; the fixed bottom bar keeps its viewport rect.
       const cinematicGroundY = (x, z) =>
         groundHeight(x, z) + groundSurface.getWorldPosition(new Vector3()).y;
+      // The page the words are laid out in, whatever the browser's bars do: the body's least height
+      // (styles.css, `100svh`).
+      const pageHeight = () =>
+        Math.round(parseFloat(getComputedStyle(document.body).minHeight)) || 0;
       const measureCinematicArea = (width, height) =>
-        cinematicSafeArea(
+        phonePageArea(
           width,
           height,
+          pageHeight(),
           layoutRect(document.getElementById("hero-minimal")),
           document.querySelector(".bottom-bar")?.getBoundingClientRect(),
+          window.innerHeight - pageHeight(),
         );
       // The watch's marker (below) is measured by the lookout's stored outline for the
-      // startup tier (opening-star.js watchMeasure()); the tree as it stands.
+      // startup tier (opening-watch.js watchMeasure()).
       const measureWatch = watchMeasure(assetTier);
       let watchRoot = null;
       const cinematic = createCinematicCamera({
@@ -346,7 +343,7 @@ const GROUND_WAIT_S = 6;
             queueTourShot(cinematic, subject, angle, () =>
               runtimeDisposed
                 ? null
-                : [viewport.width, viewport.height, cameraTour?.transition ?? TOUR_IDLE],
+                : [viewport.width, viewport.height, cameraTour?.transition ?? TOUR_IDLE, tourCutIn],
             ),
           )
           .catch(() => {});
@@ -359,28 +356,30 @@ const GROUND_WAIT_S = 6;
             prepare: prepareTourShot,
           })
         : null;
-      // The walk (walk.js, a lazy chunk fetched on the first ` or ~): the visitor's
-      // first-person camera on the ground. While it holds the tour, its own cuts
-      // are the tour's for everything that lands only unseen (terrain, banks,
-      // mountains, rocks, the lantern, governor steps), and no shot is on screen.
-      let walk = null,
-        walkLoad = null,
-        walkGround = null;
       const liveView = {
         get running() {
-          return walk?.holdsTour === true || cameraTour?.running === true;
+          return cameraTour?.running === true;
         },
         get transition() {
-          return walk?.transition ?? cameraTour?.transition ?? TOUR_IDLE;
+          return cameraTour?.transition ?? TOUR_IDLE;
         },
-        // The tour stays on a shot's last frame until the next can show; the film's ground
-        // may land meanwhile (terrain-build.js unseen()). The shot it waits on in practice is
-        // The watch, which shows no ground.
-        get waiting() {
-          return walk?.holdsTour !== true && cameraTour?.waiting === true;
+        // The watch shows the sky alone: whatever stands on the ground may land unseen.
+        get hidden() {
+          return canvasShown && !environmentRoot.visible;
+        },
+        // The coast's shots have joined the list, or left it (terrain-build.js landShots()).
+        coastReady(ready) {
+          cinematic.setSubject("coast", ready ? environmentRoot : null);
+          cinematic.setStatus({ kind: "coast", status: ready ? "ready" : "fallback" });
+          cameraTour?.prepareNext();
+          // An address that asked for one of them has it from its own start.
+          if (ready && !cameraTour && canvasShown) revealTime = frameTime;
+          rendering.invalidateShadows();
+          qualityState.holdSampling();
+          invalidateContent();
+          if (qualityDebug) qualityDebug.coastReady = ready;
         },
       };
-      const shotOnScreen = () => (walk?.drives ? null : cinematic.shot);
       // Seconds until the tour's next capture (Infinity without a running tour), set
       // each frame; the lightning dims a flash to nothing by then (LIGHTNING.cutFade).
       let tourCutIn = Infinity;
@@ -390,12 +389,35 @@ const GROUND_WAIT_S = 6;
         const cap = Math.min(maximum, state.profile.anisotropy.max);
         return Math.max(1, Math.min(renderer.capabilities.getMaxAnisotropy(), cap));
       }
-      function applyActiveQualityProfile(profile, reason = "runtime") {
+      // A new canvas size holds the page until the browser has handed on all it was given, 20 to
+      // 90 ms on a slow laptop, whose card is frames behind. So on a `cut`, which also lands the
+      // ground and draws the new shot, the canvas keeps its size, and the next frame, under the kept
+      // one still, takes the new one: once the card has caught up, or CUT_WAIT_MS later (cutDrawn),
+      // when little is left to wait for. The page is free meanwhile, and what the card is behind
+      // with still shows.
+      let ratioDue = 0,
+        cutDrawn = () => true;
+      // A phone's own pixels, a shot at a time, where its last visit left the room (phone-sharpness.js).
+      const sharpness = createPhoneSharpness({
+          view: () => (uprightPhone() ? viewport : null),
+          settled: () => toursCuts > 1 && !programsWait(),
+          gl: renderer.getContext?.(),
+        }),
+        workWatch = createWorkWatch(renderer.info),
+        dueRatio = () =>
+          Math.min(
+            window.devicePixelRatio || 1,
+            sharpness.ratio(qualityState.resolveDprCap(state.profile)),
+          );
+      let toursCuts = 0,
+        programsWait = () => false;
+      function applyActiveQualityProfile(profile, reason = "runtime", cut = false) {
         state.profile = profile;
-        const pixelRatio = Math.min(
-          window.devicePixelRatio || 1,
-          qualityState.resolveDprCap(state.profile),
-        );
+        const due = dueRatio(),
+          pixelRatio = cut ? renderer.getPixelRatio() : due;
+        ratioDue = pixelRatio === due ? 0 : due;
+        // A size taken at once (a window resize) clears the canvas: its frame waits for nothing.
+        if (!cut) cutDrawn = () => true;
         // Built and loaded content follows the pinned asset tier (context).
         subsystemRegistry.applyQuality(state.profile, { pixelRatio, assetTier });
         if (reason === "adaptive" && !canvasShown) retireOpening();
@@ -409,20 +431,37 @@ const GROUND_WAIT_S = 6;
       }
       const sceneRoot = new Group();
       homeScene.add(sceneRoot);
+      // The sky's other plates go to the card between two frames, before the cuts that first show them:
+      // one at a time, once the reveal's own work has passed and nothing links, which a picture waits for.
+      const platesDue = [];
+      let plateAt = 0;
+      function sendPlates(seconds) {
+        if (!platesDue.length || !canvasShown || shaderWarmup.pending) return;
+        if (seconds < Math.max(revealTime + PLATES_AFTER_S, plateAt + PLATE_EVERY_S)) return;
+        plateAt = seconds;
+        const { texture, live, there } = platesDue.shift();
+        setTimeout(() => {
+          if (runtimeDisposed || !webglContextAvailable || !live()) return;
+          renderer.initTexture(texture);
+          there();
+        });
+      }
       const atmosphereSystem = createSceneAtmosphere({
         parent: homeScene,
         profile: state.profile,
         assetTier,
+        sendPlate: (texture, live, there) => void platesDue.push({ texture, live, there }),
+        // (As main.js reads it for the early request.)
+        phone: isUprightPhone(window.innerWidth, window.innerHeight),
       });
       subsystemRegistry.register(atmosphereSystem);
       applyActiveQualityProfile(qualityState.getProfile(), "initial");
       // Spooky October's lightning comes by the visitor's own calendar month when the scene
       // starts (film-light.js STORM_MONTHS).
       const sceneDate = new Date();
-      // The slate's contact darkening (tree roots, lantern, rocks) and detail map
-      // slot: uniforms, so rocks arriving or shadows switching never recompile.
-      // Its text boxes also guard the sky's clouds.
-      const groundContacts = createSlateContacts(estateContacts());
+      // The slate's text boxes and detail map slot: uniforms, so shadows switching never
+      // recompile. The boxes also guard the sky's clouds.
+      const groundContacts = createSlateContacts();
       // The lite ground reads its value noise from a baked map (noise-map.js, a lazy chunk),
       // which lands during The watch, the opening of every lite startup.
       if (liteGround)
@@ -438,7 +477,7 @@ const GROUND_WAIT_S = 6;
         new SphereGeometry(WORLD.SKY_DOME_RADIUS, skyWidthSegments, skyHeightSegments),
         createEstateSkyMaterial(skyConfig, groundContacts),
       );
-      // Last of the opaque layer, at the far plane (estate-sky.js): the ground, tree and
+      // Last of the opaque layer, at the far plane (estate-sky.js): the ground, stone and
       // water cover most of the frame, so the clouds shade only the open sky.
       skyShell.renderOrder = 1000;
       skyShell.material.depthWrite = false;
@@ -446,7 +485,7 @@ const GROUND_WAIT_S = 6;
       atmosphereSystem.setSkyMaterial(skyShell.material);
       // The film's environment is captured from this shell's film sky.
       rendering.setEnvironmentSky(skyShell.material, skyConfig.shellOpacity);
-      // The lens keeps its heat, fringes and flare off the same text boxes.
+      // The lens keeps its fringes and flare off the same text boxes.
       rendering.postprocessPipeline.setTextGuard?.(groundContacts);
       const solarBody = createSolarBody({
         parent: atmosphereSystem.root,
@@ -460,21 +499,37 @@ const GROUND_WAIT_S = 6;
       // from the camera as the shot opens (`bar`: the letterbox bar's share); the key turns to
       // come from it and warms (rendering.js setShotSun()); the sky takes its plate
       // (cloud-plate.js); the mist's lights follow, and the mirrors' environment is drawn again
-      // with all of it. null restores the moon and the star's own place (world.js SUN_POSITION).
-      // The watch has a plate too, lit by the star where it stands, and the others share one.
+      // with all of it. Without one the shared key is restored and no body is drawn: The watch
+      // shows its clouds alone, lit in their plate from WORLD.SUN_POSITION. (Whatever may later
+      // take the empty part of its sky hangs in atmosphereSystem.root and shows with that shot, below.)
+      // The others share one plate.
+      // The shot's tone is set with it: the environment is drawn at that tone, once a cut.
       const shotPlate = (sun) =>
-        sun?.plate ?? (cinematic.shot?.name === "The watch" ? "watch" : "moon");
+        sun?.plate ??
+        (cinematic.shot?.name !== "The watch"
+          ? "moon"
+          : isUprightPhone(viewport.width, viewport.height)
+            ? "watch-phone"
+            : "watch");
       const plateEye = new Vector3();
       const followSun = () =>
-        atmosphereSystem.followSun(camera.getWorldPosition(plateEye), solarBody.root.position);
-      let growthRoot = null;
+        atmosphereSystem.followSun(
+          camera.getWorldPosition(plateEye),
+          solarBody.root.position,
+          Boolean(starShot),
+        );
+      // The plain's own form, water and light (plain-ground.js).
+      const plainGround = plainUniforms();
       const sunEye = new Vector3(),
         sunAt = new Vector3();
       let starShot = null,
+        skyAlone = false,
         environmentDirty = false;
-      function commitShotSky(sun, bar) {
-        let changed = rendering.setShotSun(sun);
-        if (sun?.at) {
+      function commitShotSky(sun, bar, look, name) {
+        const toned = applyShotTone(look);
+        let changed = rendering.setShotSun(sun) || toned;
+        setPlainShot(plainGround, look);
+        if (sun?.at || sun?.star) {
           const { at, reach } = shotStar(sun, bar);
           camera.updateMatrixWorld();
           solarBody.root.position
@@ -485,8 +540,16 @@ const GROUND_WAIT_S = 6;
           solarBody.root.position.set(...WORLD.SUN_POSITION);
           starShot = null;
         }
-        if (changed || sun?.at)
-          setMistLights(sun?.at ?? WORLD.SUN_DIRECTION, solarBody.root.position.toArray());
+        // A sun may be drawn (`star`) without lighting the shot (`at`).
+        const sky = !starShot && name === "The watch";
+        solarBody.show(Boolean(starShot));
+        // The mist's warm light stands where the shot's sun does, and nowhere in The watch.
+        if (changed || starShot || sky !== skyAlone)
+          setMistLights(
+            sun?.at ?? WORLD.SUN_DIRECTION,
+            sky ? null : solarBody.root.position.toArray(),
+          );
+        skyAlone = sky;
         if (atmosphereSystem.commitSky(shotPlate(sun))) changed = true;
         followSun();
         if (changed) {
@@ -509,6 +572,7 @@ const GROUND_WAIT_S = 6;
             const lightning = createLightning({
               lib: {
                 STAR_LAYER,
+                SKY_CODE,
                 CLOUD_TEXT_REACH,
                 MIST_UNIFORMS,
                 FLASH_GROUND,
@@ -519,7 +583,7 @@ const GROUND_WAIT_S = 6;
               rendering,
               textGuard: groundContacts,
               film: () => filmActive,
-              shot: () => shotOnScreen()?.name ?? null,
+              shot: () => cinematic.shot?.name ?? null,
               cutIn: () => tourCutIn,
               profile: state.profile,
               skyRadius: WORLD.SKY_DOME_RADIUS,
@@ -539,27 +603,37 @@ const GROUND_WAIT_S = 6;
       // share follow the frame (below).
       lendMistText(groundContacts);
       setMistLights(WORLD.SUN_DIRECTION, WORLD.SUN_POSITION);
+      solarBody.show(false);
+      const pictures = createPictureDecoder();
+      subsystemRegistry.register(pictures);
+      if (statsWanted)
+        void import("./stats-readout.js").then(({ createStatsReadout }) => {
+          if (runtimeDisposed) return;
+          statsReadout = createStatsReadout({
+            renderer,
+            read: () => ({
+              ratio: renderer.getPixelRatio(),
+              page: pageHeight() || viewport.height,
+              tier: state.profile.tier,
+              step: qualityState.governor.getLevel().resolutionLevel ?? 0,
+              sharp: uprightPhone() ? `${sharpness.step} of ${sharpness.ceiling}` : "no",
+              pictures: scene.decodePicture ? "in a worker" : "by the browser",
+            }),
+            done: () => sharpness.done,
+          });
+          subsystemRegistry.register(statsReadout);
+        }, console.warn);
       subsystemRegistry.register({
         applyQuality(profile) {
           setMistTier(liteGround ? "lean" : profile?.tier);
-          setTreeBreezeTier(profile?.lean ? "lean" : profile?.tier);
         },
-        update(frame) {
-          advanceMist(frame);
-          advanceTreeBreeze(frame);
-        },
+        update: advanceMist,
       });
       setMistTier(liteGround ? "lean" : state.profile?.tier);
-      setTreeBreezeTier(state.profile?.lean ? "lean" : state.profile?.tier);
-      const environmentSystem = createSceneEnvironment({
-        groundHeight,
-        parent: sceneRoot,
-        profile: state.profile,
-      });
+      const environmentSystem = createSceneEnvironment({ parent: sceneRoot });
       subsystemRegistry.register(environmentSystem);
-      const filmDetailReady = environmentSystem.prepareFilmDetail().catch(() => null);
       const environmentRoot = environmentSystem.root;
-      environmentRoot.visible = opening.view !== "watch";
+      environmentRoot.visible = false;
       const circleGeometry = new CircleGeometry(
           WORLD.GROUND_RADIUS,
           circleSegments,
@@ -579,14 +653,16 @@ const GROUND_WAIT_S = 6;
       // Set once the shader warm-up exists: a ground program that changes before
       // the reveal links through compileAsync instead of blocking the first draw.
       let warmGround = null;
+      let groundMapsReady = false;
+      let drawingAhead = Promise.resolve(), // drawGroundAhead()'s turns
+        aheadDue = 0, // and those not done
+        heldSince = null; // when the first cut was due
       // The name and intro, and the footer (Contact and, while it shows them,
       // the email and LinkedIn), on the canvas, in its UV (y up), where
-      // the ground's water eases off (mud-ground.js SLATE_WATER.text), and
-      // beside the footer the bark's lantern highlights pass the same knee (the
-      // tree takes these uniforms); the sky's clouds ease their tone behind the
-      // name and intro too (estate-sky.js); measured on resize, on font loads,
-      // every 30th frame and when the links show or hide. While the walk hides
-      // the page there is no text to guard.
+      // the ground's water eases off (mud-ground.js SLATE_WATER.text); the sky's
+      // clouds ease their tone behind the name and intro too (estate-sky.js);
+      // measured on resize, on font loads, every 30th frame and when the links
+      // show or hide.
       function measureGroundText() {
         const canvas = renderer.domElement?.getBoundingClientRect?.();
         const box = (text, selectors) => {
@@ -594,7 +670,7 @@ const GROUND_WAIT_S = 6;
             y0 = Infinity,
             x1 = -Infinity,
             y1 = -Infinity;
-          for (const selector of walk?.textHidden ? [] : selectors)
+          for (const selector of selectors)
             for (const element of document.querySelectorAll(selector)) {
               const r = element.getBoundingClientRect?.();
               if (!r?.width || !r.height) continue;
@@ -614,7 +690,11 @@ const GROUND_WAIT_S = 6;
         };
         if (canvas?.width && canvas.height)
           groundContacts.slateAspect.value = canvas.width / canvas.height;
-        box(groundContacts.slateText.value, [".hero h1", ".hero-intro"]);
+        const words = box(groundContacts.slateText.value, [".hero h1", ".hero-intro"]);
+        // On upright phones the words lie across the top of the frame: their box takes its whole
+        // width up to the top edge, so what eases behind them falls once down it, with no sides.
+        if (words.x <= words.z && isUprightPhone(canvas?.width, canvas?.height))
+          Object.assign(words, { x: 0, z: 1, w: 1 });
         box(groundContacts.slateAbout.value, [".site-footer .site-footer__label"]);
       }
       subsystemRegistry.register({
@@ -631,18 +711,13 @@ const GROUND_WAIT_S = 6;
             invalidateContent();
           },
           onDetailStatus(status) {
-            if (status.status === "ready") qualityState.holdSampling();
+            if (status.status === "ready") {
+              qualityState.holdSampling();
+              groundMapsReady = true;
+              void drawingAhead.then(linkGroundAhead);
+            }
             if (qualityDebug) qualityDebug.ground = status;
           },
-          // Only the close soil samples the soil roughness, and the lite ground has none, so
-          // phones and laptops never request it and their opening does not wait on it.
-          onSoilRoughnessChange: liteGround
-            ? undefined
-            : (texture) => {
-                groundContacts.slateSoilRoughness.value = texture;
-                groundContacts.slateSoilRoughnessOn.value = texture ? 1 : 0;
-                invalidateContent();
-              },
           onDetailChange({
             colorMap,
             normalMap,
@@ -653,6 +728,7 @@ const GROUND_WAIT_S = 6;
             gritMap = null,
             reliefMap = null,
             filmTiled = false,
+            plainMaps = null,
           }) {
             const material = groundSurface?.material;
             if (!material) return;
@@ -671,7 +747,9 @@ const GROUND_WAIT_S = 6;
               relief: liteGround ? null : reliefMap,
               contacts: groundContacts,
               lite: liteGround,
+              plain: plainGround,
             });
+            setPlainMaps(plainGround, plainMaps);
             warmGround?.();
             for (const texture of [colorMap, normalMap, roughnessMap, bumpMap].filter(Boolean)) {
               if (!groundRepeats.has(texture)) groundRepeats.set(texture, texture.repeat.clone());
@@ -707,45 +785,21 @@ const GROUND_WAIT_S = 6;
       environmentRoot.add(groundMesh);
       groundSurface = groundMesh;
       subsystemRegistry.register(groundTextures);
-      // The film ranges are a lazy chunk (mountain-build.js), requested once the film is
-      // on at high or balanced with the massifs' GLBs at the startup tier; they
-      // build in slices and land only while unseen (before the reveal, under its fade,
-      // on a cut).
+      // The film's mountains: one picture strip for the startup tier, requested after the
+      // reveal; it lands on a cut or fades in.
       const hillSilhouette = createHillSilhouette({
         groundHeight,
         skyRadius: WORLD.SKY_DOME_RADIUS,
-        shellOpacity: skyConfig.shellOpacity,
-        sunPosition: WORLD.SUN_POSITION,
-        rendering,
-        tour: liveView,
         tier: assetTier,
         invalidate: invalidateContent,
+        // Its program draws the plain's air from the film's first frame, so the strip that
+        // arrives later needs no warm-up of its own.
         onStatus: (status) => {
           if (qualityDebug) qualityDebug.mountains = status;
-          // Models can arrive after every earlier warm-up has finished.
-          if (!runtimeDisposed && (status === "ready" || status === "fallback"))
-            warmShaders("mountains", hillSilhouette.mesh);
         },
       });
       environmentRoot.add(hillSilhouette.mesh);
       subsystemRegistry.register(hillSilhouette);
-      // The film's scattered rocks: loaded once the film is on and the tree has
-      // settled (high and balanced only), seated on the film terrain's root
-      // supports, committed on a tour cut below.
-      const rockScatter = createRockScatter({
-        parent: environmentRoot,
-        groundHeight,
-        terrain: () => filmScene.ready,
-        tier: assetTier,
-        anisotropy: chooseAnisotropy(6),
-        compile: (objects) => rendering.compileShaders(2000, objects, objects),
-        contacts: groundContacts.slateContacts.value,
-        textGuard: groundContacts,
-        onStatus: (status) => {
-          if (qualityDebug) qualityDebug.rocks = status;
-        },
-      });
-      subsystemRegistry.register(rockScatter);
       // The watch's marker: nothing is drawn on the terrace; The watch frames the outline
       // measured from the feet of the lookout's posts, which stood 0.22 into it.
       watchRoot = new Object3D();
@@ -758,7 +812,6 @@ const GROUND_WAIT_S = 6;
       // Authored casters and the sun hold still within a shot, so the shadow map
       // redraws only on reported changes.
       rendering.setStaticShadows(true);
-      let treeArchitecture = null;
       // The film's grounded lighting, on while the watch is committed.
       let groundedLighting = false;
       function setGroundedLighting(active) {
@@ -767,21 +820,14 @@ const GROUND_WAIT_S = 6;
         rendering.setGroundedLighting(active);
       }
       subsystemRegistry.register({ dispose: () => setGroundedLighting(false) });
-      const propScale = createPropScale({ groundRoot: environmentRoot, groundHeight });
-      subsystemRegistry.register(propScale);
-      // The film's distant firelights on the far plain (far-fires.js): out
-      // behind the text and about the tree's silhouette.
+      // The film's distant firelights on the far plain (far-fires.js): out behind the text.
       const farFires = createFarFires({
         parent: environmentRoot,
-        camera,
-        subjects: () => [treeArchitecture?.root],
-        shot: shotOnScreen,
+        shot: () => cinematic.shot,
         textGuard: groundContacts,
         profile: state.profile,
       });
       subsystemRegistry.register(farFires);
-      // The orbital sun stays in the directed scene: it is the one warm celestial
-      // anchor in an otherwise cool night, and reads as distance rather than clutter.
       filmScene = createFilmScene({
         ground: groundSurface,
         groundHeight,
@@ -790,19 +836,11 @@ const GROUND_WAIT_S = 6;
         skyMaterial: skyShell.material,
         invalidate: invalidateContent,
         tour: liveView,
-        groundDetail: () => environmentSystem.hurryFilmDetail(),
         onGroundChange(active) {
-          environmentSystem.setFilmTreatment(active);
           hillSilhouette.setFilmTreatment(active);
           filmActive = active;
           groundTextures.setFilmActive(active);
-          rockScatter.setFilmActive(active);
           farFires.setFilmActive(active);
-          // Retain the film sampler; its shore gates walk entry until it lands.
-          if (active)
-            filmScene.ready?.then((height) => {
-              walkGround = typeof height === "function" ? height : null;
-            });
         },
       });
       subsystemRegistry.register(filmScene);
@@ -817,9 +855,8 @@ const GROUND_WAIT_S = 6;
         if (qualityDebug)
           qualityDebug.failure = { stage, message: String(error?.message || error) };
       }
-      // A watch whose stage fails or a tree that cannot load shows the title card:
-      // the scene stops at once and its runtime is disposed on a later tick,
-      // outside the asset controller's callback.
+      // An opening whose stage fails shows the title card: the scene stops at once and
+      // its runtime is disposed on a later tick.
       function failToTitle(stage, error) {
         if (sceneFailed) return;
         stopFailedScene(stage, error);
@@ -834,7 +871,6 @@ const GROUND_WAIT_S = 6;
       // blocking first draw. Until the canvas is first shown nothing draws while
       // one is pending; afterwards a committed model that replaces nothing
       // visible stays hidden until its programs are ready.
-      let openingFlame = null;
       let canvasShown = false;
       let openingPrepared = false,
         openingPresentation = null,
@@ -842,26 +878,11 @@ const GROUND_WAIT_S = 6;
         openingGeneration = 0,
         openingShaderStarted = false,
         openingTimer = null,
-        lanternDeadline = null,
-        revealTime = 0;
-      const architectureStatus = {};
+        revealTime = 0,
+        frameTime = 0;
       const openingGate = createOpeningPreparation({
         totalMs: scene.takeOpeningBudget?.() ?? 30000,
-        stages:
-          opening.view === "tree"
-            ? [
-                "subjects",
-                "lantern",
-                "terrain",
-                "materials",
-                "details",
-                "foreground",
-                "rocks",
-                "sky",
-                "shaders",
-                "presentation",
-              ]
-            : ["subjects", "sky", "shaders", "presentation"],
+        stages: ["subjects", "sky", "shaders", "presentation"],
         report(snapshot) {
           site.sceneLoader?.preparation?.(snapshot);
           if (qualityDebug) qualityDebug.opening = snapshot;
@@ -871,25 +892,11 @@ const GROUND_WAIT_S = 6;
         },
       });
       void loadPreparationTasks()
-        .then(({ createOpeningPresentation, createOpeningFlame, retireShaderMaterial }) => {
+        .then(({ createOpeningPresentation, retireShaderMaterial }) => {
           if (runtimeDisposed || sceneFailed) return;
           if (retireShaderMaterial)
             rendering.retireMaterial = (material) => retireShaderMaterial(renderer, material);
           openingPresentation = createOpeningPresentation(renderer.getContext?.());
-          openingFlame = createOpeningFlame({
-            BufferAttribute,
-            BufferGeometry,
-            Mesh,
-            Object3D,
-            PerspectiveCamera,
-            Vector3,
-            createCinematicCamera,
-            DIRECTED_SHOTS,
-            resolveDirectedShot,
-            lensSource,
-            LANTERN_SCALE,
-          });
-          predictLoaderStar();
           invalidateContent();
         })
         .catch((error) => {
@@ -904,15 +911,13 @@ const GROUND_WAIT_S = 6;
         openingFit = null;
         openingPrepared = openingShaderStarted = false;
         openingPresentation?.reset();
-        openingGate.reopen("foreground", "shaders", "presentation");
+        openingGate.reopen("shaders", "presentation");
       };
       function stopOpeningPreparation() {
         clearTimeout(openingTimer);
-        clearTimeout(lanternDeadline);
-        openingTimer = lanternDeadline = null;
+        openingTimer = null;
         openingGate.dispose();
         openingPresentation?.dispose();
-        rendering.openingPreparing = false;
       }
       let openingStarted = false;
       function tickOpening() {
@@ -929,40 +934,37 @@ const GROUND_WAIT_S = 6;
       function observeOpening() {
         if (runtimeDisposed || sceneFailed || canvasShown) return;
         tickOpening();
-        const prepared = filmScene.openingState;
-        for (const stage of ["terrain", "details", "foreground"])
-          if (prepared?.[stage]) settleOpening(stage);
-        if (prepared?.failed) failToTitle("terrain", "unavailable");
         openingTimer = window.setTimeout(observeOpening, 200);
       }
       let openingBackgroundStarted = false;
       const deferredWarmups = new Map();
       const shaderWarmup = createShaderWarmup({
         compile() {
-          if (
-            !canvasShown &&
-            !openingBackgroundStarted &&
-            (!openingPrepared || opening.view === "watch")
-          )
+          if (!canvasShown && !openingBackgroundStarted)
             return rendering.compileShaders(2000, atmosphereSystem.root);
           // The opening's own warm-up covers all it draws. Once the scene shows, only what
           // stands on the ground is new: the sky and the star keep the programs they draw
           // with, which another set of lights would replace mid-shot. The lightning's bolt
           // hangs with them, so until it has struck it links here on its own, for the
           // lights of a sky shot and of a ground shot.
-          const revealed = canvasShown || openingBackgroundStarted;
-          const bolt = revealed ? (storm?.unstruck ?? null) : null;
+          const bolt = storm?.unstruck ?? null;
           const visible = environmentRoot.visible;
+          // The shadows' programs also for what still waits unseen for its cut.
+          const casters = { traverseVisible: (visit) => environmentRoot.traverse(visit) };
           const links = [];
           try {
             environmentRoot.visible = false;
-            if (bolt) links.push(rendering.compileShaders(2000, bolt));
+            if (bolt) links.push(rendering.compileShaders(2000, bolt, null, canvasShown));
             environmentRoot.visible = true;
-            if (bolt) links.push(rendering.compileShaders(2000, bolt));
+            if (bolt) links.push(rendering.compileShaders(2000, bolt, null, canvasShown));
+            // The first cut waits for these: on a page that shows, longer than an opening may.
             links.push(
-              revealed
-                ? rendering.compileShaders(2000, environmentRoot, environmentRoot)
-                : rendering.compileShaders(),
+              rendering.compileShaders(
+                canvasShown ? FIRST_CUT_MS : 2000,
+                environmentRoot,
+                casters,
+                canvasShown,
+              ),
             );
           } finally {
             environmentRoot.visible = visible;
@@ -985,155 +987,88 @@ const GROUND_WAIT_S = 6;
           shaderWarmup.warm(subject, (ready) => {
             measureScene(`shaders:${label}`, start);
             if (qualityDebug) (qualityDebug.shaders ||= {})[label] = ready ? "ready" : "unwarmed";
+            if (ready) drawGroundAhead(sceneNow() - start);
             rendering.invalidateShadows();
             invalidateContent();
             resolve(ready);
           }),
         );
       }
-      // Grass that joins after The watch's opening links before the cut that shows it.
-      if (opening.view !== "tree")
-        void filmDetailReady.then((detail) => detail && warmShaders("grass"));
-      const lanternMount = createLanternMount({
-        anisotropy: chooseAnisotropy(6),
-        camera,
-        onPrepared: invalidateContent,
-        onChange({ committed, tree }) {
-          if (runtimeDisposed) return;
-          // Re-measure both lantern shots from the replacement, even though the
-          // tree root's matrix is unchanged. Its normalized foot stays on the
-          // existing grounded tree-lantern transform.
-          cinematic.setSubject("tree", tree?.root ?? null);
-          cameraTour?.prepareNext();
-          rendering.invalidateShadows();
-          qualityState.holdSampling();
-          invalidateContent();
-          if (committed) warmShaders("lantern");
-          if (qualityDebug) qualityDebug.lanternCommitted = committed;
-        },
-      });
-      subsystemRegistry.register(lanternMount);
-      const architectureAssets = createArchitectureAssetController({
-        async loadAsset(url, options) {
-          const asset = await loadArchitectureAsset(url, options);
-          if (options.role === "tree") await prepareArchitecture(asset, options);
-          // Finish preparation in its own task before the atomic model commit.
-          await new Promise((resolve) => window.setTimeout(resolve, 0));
-          return asset;
-        },
-        onLanternReady: (asset) => lanternMount.stage(asset),
-        // The watch waits on the sky's own programs and capture (they link while the tree
-        // downloads), so its synchronous commit borrows a finished capture rather than
-        // blocking to introspect shaders in fromScene(). Its commit switches the film on and
-        // gives the camera the watch. A tree opening shows the ground, so it waits on the
-        // grass too; The watch shows none, and the first shot that does has it (below).
-        stage: () =>
-          Promise.all([rendering.environment.ready, opening.view === "tree" && filmDetailReady]),
-        onWatchReady() {
-          const assemblyStart = sceneNow();
-          setGroundedLighting(true);
-          propScale.setActive(true);
-          filmScene.setActive(true);
-          treeArchitecture?.setFilmTreatment(filmActive);
-          cinematic.setSubject("watch", watchRoot);
-          rendering.invalidateShadows();
-          invalidateContent();
-          measureScene("assembly:watch", assemblyStart);
-          warmShaders("watch");
-        },
-        onRestoreWatch() {
-          cinematic.setSubject("watch", null);
-          filmScene.setActive(false);
-          treeArchitecture?.setFilmTreatment(false);
-          propScale.setActive(false);
-          setGroundedLighting(false);
-          rendering.invalidateShadows();
-          invalidateContent();
-        },
-        onTreeReady(asset) {
-          const assemblyStart = sceneNow();
-          const replacement = createTreeArchitecture({
-            asset,
-            groundHeight,
-            anisotropy: chooseAnisotropy(6),
-            anchor: [ESTATE.tree.x, ESTATE.tree.z],
-            textGuard: groundContacts,
+      // The watch hides all that stands on the ground, and its cut shows it: each mesh is drawn
+      // once out of sight before then, as soon as its programs have linked.
+      let drawnAhead = new WeakSet();
+      function drawGroundAhead(linkMs) {
+        const hidden = () =>
+          canvasShown && !environmentRoot.visible && !runtimeDisposed && webglContextAvailable;
+        aheadDue++;
+        drawingAhead = drawingAhead
+          .then(() => {
+            const meshes = [],
+              add = (object) => {
+                if (!object.material || drawnAhead.has(object)) return;
+                drawnAhead.add(object);
+                meshes.push(object);
+              };
+            if (!hidden()) return;
+            for (const child of environmentRoot.children) child.traverseVisible(add);
+            // The star too: The watch hides it, and the first cut shows it.
+            solarBody.root.traverse(add);
+            return meshes.length && filmScene.drawAhead(meshes, { linkMs, valid: hidden });
+          })
+          .catch(() => {})
+          .then(() => {
+            aheadDue--;
+            linkGroundAhead();
           });
-          replacement.applyQuality(state.profile);
-          environmentRoot.add(replacement.root);
-          treeArchitecture = replacement;
-          lanternMount.setTree(replacement);
-          propScale.setTree(replacement);
-          replacement.setFilmTreatment(filmActive);
-          cinematic.setSubject("tree", replacement.root);
-          rendering.invalidateShadows();
-          invalidateContent();
-          measureScene("assembly:tree", assemblyStart);
-          warmShaders("tree", replacement.root);
-          return () => {
-            replacement.dispose();
-            treeArchitecture = null;
-          };
-        },
-        onRestoreTree() {
-          lanternMount.setTree(null);
-          cinematic.setSubject("tree", null);
-          treeArchitecture?.setFilmTreatment(false);
-          propScale.setTree(null);
-          rendering.invalidateShadows();
-          invalidateContent();
-        },
-        onStatus(status) {
-          if (status.status === "ready") qualityState.holdSampling();
-          architectureStatus[status.kind] = status.status;
-          // Only a tree opening waits on the lantern. A downloaded lantern commits on the
-          // next drawn frame, which a hidden tab postpones, so the deadline leaves it be.
-          if (
-            !canvasShown &&
-            opening.view === "tree" &&
-            status.kind === "lantern" &&
-            status.status === "loading" &&
-            !lanternDeadline
-          )
-            lanternDeadline = window.setTimeout(() => {
-              if (
-                !canvasShown &&
-                !lanternMount.committed &&
-                architectureStatus.lantern === "loading"
-              )
-                architectureAssets.cancelOptional("lantern");
-              invalidateContent();
-            }, 8000);
-          // Record the status first: the camera must not wait on a load that
-          // has already ended.
-          cinematic.setStatus(status);
-          // A model's arrival or loss clears the camera's fits and can change
-          // the tour's next shot.
-          cameraTour?.prepareNext();
-          // The rocks wait for the tree channel to settle either way.
-          if (status.kind === "tree") rockScatter.setTreeStatus(status.status);
-          if (qualityDebug) {
-            qualityDebug.architecture ||= {};
-            qualityDebug.architecture[status.kind] = status;
-          }
-          // Without the watch or its authored tree the scene has nothing to show:
-          // the static title card stays. A missing lantern keeps the scene.
-          if (
-            !runtimeDisposed &&
-            status.kind !== "lantern" &&
-            (status.status === "fallback" || (status.status === "procedural" && sceneReadyMarked))
-          ) {
-            failToTitle(`architecture:${status.kind}`, status.reason || status.status);
-          }
-          invalidateContent();
-        },
-      });
-      subsystemRegistry.register(architectureAssets);
-      subsystemRegistry.register({
-        applyQuality(profile) {
-          treeArchitecture?.applyQuality(profile);
-        },
-      });
+      }
+      // A lost context took every program and every first draw with it. The shot on screen gets its
+      // own back as it draws; the later shots' link here, not in the cuts that show them: the
+      // sky's under the lights it is drawn with now, then what stands on the ground.
+      linkAgain = () => {
+        drawnAhead = new WeakSet();
+        if (!canvasShown) return;
+        void rendering.compileShaders(2000, atmosphereSystem.root, null, true);
+        warmShaders("restored");
+      };
+      // Then the ground's own shaded program, the longest link, starts beside its terrain's build,
+      // once its maps are final.
+      function linkGroundAhead() {
+        if (groundMapsReady && canvasShown && !environmentRoot.visible && !runtimeDisposed)
+          filmScene.prelinkGround();
+      }
+      // A phone's card that gave up is not asked for its detail again (film-switch.js phoneTrial): the
+      // water at the phone's size comes back.
+      if (!filmFits(rendering)) {
+        const canvas = renderer.domElement,
+          giveUp = () => phoneTrial.fail();
+        canvas.addEventListener("webglcontextlost", giveUp);
+        subsystemRegistry.register({
+          dispose: () => canvas.removeEventListener("webglcontextlost", giveUp),
+        });
+      }
+      // The watch waits on the sky's own programs and capture, so its assembly borrows a finished
+      // capture rather than blocking to introspect shaders in fromScene(). It switches the film on
+      // and gives the camera the watch.
+      function assembleWatch() {
+        void rendering.environment.ready
+          .then(() => {
+            if (runtimeDisposed || sceneFailed) return;
+            const assemblyStart = sceneNow();
+            setGroundedLighting(true);
+            filmScene.setActive(true);
+            cinematic.setSubject("watch", watchRoot);
+            cinematic.setStatus({ kind: "watch", status: "ready" });
+            cameraTour?.prepareNext();
+            qualityState.holdSampling();
+            rendering.invalidateShadows();
+            invalidateContent();
+            measureScene("assembly:watch", assemblyStart);
+            warmShaders("watch");
+          })
+          .catch((error) => {
+            if (!runtimeDisposed && !sceneFailed) failToTitle("watch", error);
+          });
+      }
       const viewport = {
           scrollTarget: 0,
           scroll: 0,
@@ -1158,83 +1093,9 @@ const GROUND_WAIT_S = 6;
           compositionReason: reason,
         });
       }
-      // The loading line's star (ui/scene-loader.js) waits where the opening shot will show
-      // this one, in CSS px from the canvas's top-left: first where the opening fit to the
-      // watch's stored outline puts it (opening-star.js), from the scene's start and again on
-      // a resize or once the fonts load; then, once the scene's camera has fitted that shot
-      // itself, where it does.
-      // A shot that looks at the lantern gives the line the lantern's flame instead (`kind`
-      // "lantern"), its light LANTERN_GLOW world units about the flame: Lantern study, when an
-      // address or a script opens the film there, first where the opening fit to the supplied
-      // lantern's stored outline puts it (opening-flame.js createOpeningFlame(), once the lazy
-      // preparation chunk lands), then the camera's.
-      let openingCameraStar = false;
-      const openingSun = new Vector3(),
-        openingWatch = new Vector3(),
-        openingFoot = new Vector3(),
-        openingSource = [0, 0, 0, 0],
-        openingFlameSource = [0, 0, 0, 0];
-      function reportLoaderStar(star, kind) {
-        const rect = renderer.domElement?.getBoundingClientRect?.();
-        site.sceneLoader?.star?.(
-          star && rect?.width && rect.height
-            ? {
-                x: star[0] * rect.width,
-                y: (1 - star[1]) * rect.height,
-                radius: star[2] * rect.height,
-                width: rect.width,
-                height: rect.height,
-                ...(kind ? { kind } : {}),
-              }
-            : null,
-        );
-      }
-      function predictLoaderStar() {
-        if (openingCameraStar || canvasShown || !site.sceneLoader?.star) return;
-        // A tree opening: the lantern on the ground at its place on the estate, under the
-        // composition's height, as prop-scale.js seats it.
-        if (scene.cinematicSelection === "tree") {
-          if (!openingFlame) return;
-          const { x, z } = estateLantern();
-          environmentRoot.updateWorldMatrix(true, false);
-          reportLoaderStar(
-            openingFlame({
-              width: viewport.width,
-              height: viewport.height,
-              getSafeArea: (width, height) => cinematicArea || measureCinematicArea(width, height),
-              getGroundY: cinematicGroundY,
-              foot: environmentRoot.localToWorld(openingFoot.set(x, groundHeight(x, z), z)),
-              glow: LANTERN_GLOW,
-              tourPhase: cameraTour ? 0 : null,
-              selected: scene.cinematicSelection,
-              angle: scene.cinematicAngle,
-              out: openingFlameSource,
-            }),
-            "lantern",
-          );
-          return;
-        }
-        // The watch's marker under the scene's composition height (environmentRoot),
-        // which only lifts or lowers it.
-        watchRoot.getWorldPosition(openingWatch);
-        reportLoaderStar(
-          openingStar({
-            width: viewport.width,
-            height: viewport.height,
-            getSafeArea: (width, height) => cinematicArea || measureCinematicArea(width, height),
-            getGroundY: cinematicGroundY,
-            sun: solarBody.root.getWorldPosition(openingSun),
-            watchY: openingWatch.y,
-            tier: assetTier,
-            tourPhase: cameraTour ? 0 : null,
-            selected: scene.cinematicSelection,
-            angle: scene.cinematicAngle,
-            out: openingSource,
-          }),
-        );
-      }
       function applySceneSize({ width, height }) {
         qualityState.holdSampling();
+        sharpness.hold();
         cinematicArea = measureCinematicArea(width, height);
         measureGroundText();
         viewport.width = width;
@@ -1247,8 +1108,6 @@ const GROUND_WAIT_S = 6;
           height,
           width,
         });
-        // After the composition has set the scene's height.
-        predictLoaderStar();
         // Resizing clears the canvas; draw one frame behind a visitor pause.
         visitorHold?.redraw();
         frameScheduler?.invalidate();
@@ -1289,7 +1148,6 @@ const GROUND_WAIT_S = 6;
         cameraTour?.prepareNext();
         measureGroundText();
         invalidateContent();
-        predictLoaderStar();
       };
       document.fonts?.addEventListener?.("loadingdone", onFontsLoaded);
       const onWindowScroll = () => {
@@ -1328,7 +1186,6 @@ const GROUND_WAIT_S = 6;
       // (lensKeepRect()), reused each frame.
       const lensPoint = new Vector3(),
         lensStar = [0, 0, 0, 0],
-        lensFlame = [0, 0, 0, 0],
         lensKeep = [0, 0, 0, 0];
       function updateSceneFrame({
         deltaSeconds,
@@ -1336,7 +1193,11 @@ const GROUND_WAIT_S = 6;
         sampleDeltaSeconds,
         timestamp,
       }) {
-        const frameStart = firstFrameDrawn ? 0 : sceneNow();
+        const frameStart = firstFrameDrawn ? 0 : sceneNow(),
+          frameBegan = performance.now();
+        frameTime = elapsedTime;
+        statsReadout?.frame(canvasShown);
+        sendPlates(elapsedTime);
         // Resize observers update the viewport between frames, never during one.
         const { width, height } = viewport;
         if (++groundTextFrames % 30 === 1 || groundTextStale) {
@@ -1348,6 +1209,11 @@ const GROUND_WAIT_S = 6;
         // not while a step waits for its cut.
         const revealed = canvasShown && cinematic.ready;
         const nowMs = 1000 * elapsedTime;
+        const heldLevel = qualityState.governor.getLevel(),
+          // One-time work, or the page's own while the ground is built (phone-sharpness.js excused()).
+          landed = toursCuts > 0 || !cameraTour?.running || cameraTour.state.total > 1,
+          excused = sharpness.excused(revealed && !landed),
+          worked = workWatch.frame() || excused;
         const sampledProfile =
           revealed && !reducedMotion && !shaderWarmup.pending && !adaptiveSteps.pending
             ? qualityState.sampleRevealed?.({
@@ -1355,43 +1221,51 @@ const GROUND_WAIT_S = 6;
                 nowMs,
                 timestamp,
                 profile: state.profile,
+                worked,
               })
             : null;
-        if (sampledProfile) adaptiveSteps.queue(sampledProfile, nowMs);
+        // A phone drawn above its tier's ratio gives that up first (phone-sharpness.js).
+        const softer = () => {
+          ratioDue = dueRatio();
+          qualityState.governor.setLevel(heldLevel, nowMs);
+          qualityState.holdSampling();
+        };
+        if (sampledProfile) statsReadout?.note("frames over 20 ms on average");
+        if (sampledProfile && sharpness.drop()) softer();
+        else if (sampledProfile) adaptiveSteps.queue(sampledProfile, nowMs);
         // The shot's own visit: whether it kept up (shot-levels.js).
-        if (revealed && !reducedMotion && !shaderWarmup.pending)
-          shotLevels.sample(1000 * sampleDeltaSeconds);
-        // The walk holds the tour: its shot and hold stay put. A cut to a tree shot waits for
-        // the film's own ground (GROUND_WAIT_S).
-        const groundPending =
-          filmActive &&
-          filmScene?.active === true &&
-          !filmScene.landed &&
-          !filmScene.failed &&
-          cameraTour?.nextShot?.subject === "tree";
+        if (revealed && !reducedMotion && !shaderWarmup.pending) {
+          shotLevels.sample(1000 * sampleDeltaSeconds, worked);
+          if (sharpness.frame(1000 * sampleDeltaSeconds, worked)) {
+            statsReadout?.note("a run of long frames, sharper no more");
+            softer();
+          }
+        }
+        // The first cut waits for the coast's views, for programs still linking and for what it
+        // shows first to be drawn ahead; The watch holds on, FIRST_CUT_MS at the most.
+        heldSince = cameraTour?.waiting ? (heldSince ?? timestamp) : null;
         const tourPhase =
           cameraTour?.update({
             elapsedSeconds: elapsedTime,
             ready: canvasShown && !site.sceneDoors?.closed,
             reducedMotion,
-            held: walk?.holdsTour === true,
-            cutReady: !groundPending || cameraTour.waited >= GROUND_WAIT_S,
+            cutReady:
+              toursCuts > 0 ||
+              (!shaderWarmup.pending && aheadDue === 0) ||
+              (heldSince !== null && timestamp - heldSince > FIRST_CUT_MS),
           }) ?? null;
-        const tourTransition = cameraTour?.transition ?? TOUR_IDLE;
-        const transition = walk ? walk.step(elapsedTime, tourTransition) : tourTransition;
-        const walking = walk?.drives === true;
+        const transition = cameraTour?.transition ?? TOUR_IDLE;
         // Seconds until the tour's next capture, for the lightning (cutFade).
         tourCutIn =
           cameraTour?.running && tourPhase !== null
             ? Math.max(0, (1 - tourPhase) * cameraTour.state.dwell)
             : Infinity;
         // Each step changes the tier or, below balanced, only the pixel ratio. A
-        // shown tour, even paused, or walk takes it on a cut, where the crossfade's
+        // shown tour, even paused, takes it on a cut, where the crossfade's
         // kept frame hides its one-off work; without either (tour=0) it lands at once.
         const queuedProfile = adaptiveSteps.take({
           cut: transition.cut,
-          running:
-            canvasShown && !site.sceneDoors?.closed && (cameraTour !== null || liveView.running),
+          running: canvasShown && !site.sceneDoors?.closed && cameraTour !== null,
           nowMs,
         });
         // Each shot keeps its own level (shot-levels.js): at a cut the incoming shot
@@ -1400,29 +1274,36 @@ const GROUND_WAIT_S = 6;
         const shotKey = `${cinematic.current}:${cinematic.angle}`;
         let shotProfile = null;
         if (canvasShown && shotKey !== enteredShot && (transition.cut || enteredShot === null)) {
+          if (enteredShot === null) sharpness.opens(shotKey);
           enteredShot = shotKey;
-          shotProfile = shotLevels.enter(shotKey, { nowMs, profile: state.profile });
+          atmosphereSystem.startShot();
+          shotProfile = shotLevels.enter(shotKey, {
+            nowMs,
+            profile: state.profile,
+            room: sharpness.room(),
+          });
         }
         const adaptiveProfile = shotProfile ?? queuedProfile;
-        if (adaptiveProfile) applyActiveQualityProfile(adaptiveProfile, "adaptive");
-        // The lantern hangs on a cut, or while the watch hides everything that stands on the
-        // ground: its programs then link, and the next shot fits it, well before that shot's
-        // cut, which would otherwise do both on its own frame.
-        lanternMount.take({
-          revealed: canvasShown,
-          running: liveView.running,
-          cut: transition.cut || !environmentRoot.visible,
-        });
-        // The rocks appear on a cut too, with their ground contacts.
-        if (rockScatter.take({ cut: transition.cut, running: liveView.running, nowMs })) {
-          groundContacts.slateRockContact.value = 1;
-          rendering.invalidateShadows();
-          qualityState.holdSampling();
-          invalidateContent();
+        if (transition.cut && canvasShown) {
+          toursCuts++;
+          programsWait = () => shaderWarmup.pending;
+          workWatch.fresh();
+          sharpness.cut(qualityState.resolveDprCap(adaptiveProfile ?? state.profile), shotKey);
+          if (!queuedProfile) statsReadout?.note("this view's own");
+        }
+        if (adaptiveProfile) applyActiveQualityProfile(adaptiveProfile, "adaptive", transition.cut);
+        else if (transition.cut && dueRatio() !== renderer.getPixelRatio()) {
+          // As above: the cut keeps the canvas's size, and the frame after it takes the new one.
+          ratioDue = dueRatio();
+        } else if (ratioDue) {
+          subsystemRegistry.setPixelRatio(ratioDue);
+          updateSceneDebug({ pixelRatio: ratioDue });
+          ratioDue = 0;
         }
         // The capture, cut and first dissolve frames carry one-off work, not load.
         // A frame samples the interval before it, so this frame's sample (above)
-        // predates the capture; the next three cover capture, cut and dissolve.
+        // predates the capture; the next three cover capture, cut and dissolve, with the
+        // canvas's new size (applyActiveQualityProfile()).
         if (transition.capture) qualityState.skipSamples?.(3);
         rendering.postprocessPipeline.setTransition?.(transition);
         const cameraProfile = compositionState.profile.camera;
@@ -1444,33 +1325,25 @@ const GROUND_WAIT_S = 6;
           lookAtHeight =
             cameraProfile.lookAtBase + cameraProfile.lookAtScrollDelta * viewport.scroll,
           orbitDistance = cameraProfile.orbitScale * (scrolledOrbitBase - cameraProfile.orbitTrim);
-        // The walk drives the camera from its cut in to its cut back; the shot's
-        // lens, bars, light mood, mist and ground calm then rest at no shot's.
-        const cinematicApplied =
-          !walking &&
-          cinematic.apply({
-            width,
-            height,
-            elapsedSeconds:
-              canvasShown && !site.sceneDoors?.closed ? Math.max(0, elapsedTime - revealTime) : 0,
-            reducedMotion,
-            tourPhase: canvasShown ? tourPhase : 0,
-            fallbackFov: cameraProfile.fov,
-            prepare:
-              !canvasShown &&
-              (() => {
-                retireOpening();
-                invalidateContent();
-              }),
-          });
+        const cinematicApplied = cinematic.apply({
+          width,
+          height,
+          tourPhase: canvasShown ? tourPhase : 0,
+          fallbackFov: cameraProfile.fov,
+          prepare:
+            !canvasShown &&
+            (() => {
+              retireOpening();
+              invalidateContent();
+            }),
+        });
         // The film's clearer air over the shot's fitted fog (cinematic.js SHOT_AIR); apply()
         // fits the fog afresh on every frame it applies.
         if (cinematicApplied && filmActive && homeScene.fog) {
           homeScene.fog.near *= SHOT_AIR[0];
           homeScene.fog.far *= SHOT_AIR[1];
         }
-        if (walking) walk.update(deltaSeconds, width, height);
-        else if (!cinematicApplied) {
+        if (!cinematicApplied) {
           camera.position.set(
             Math.cos(orbitAngle) * orbitDistance,
             orbitHeight,
@@ -1479,77 +1352,70 @@ const GROUND_WAIT_S = 6;
           camera.lookAt(0, lookAtHeight, 0);
         }
         if (cinematicApplied) lookTarget.copy(cinematic.target);
-        else if (walking) lookTarget.copy(walk.focus);
         else lookTarget.set(0, lookAtHeight, 0);
         // The watch looks wholly into the sky on every layout. Its physical
-        // set returns on the incoming cut (or when entering the walk).
-        const showEnvironment = walking || !filmActive || cinematic.current !== "watch";
+        // set returns on the incoming cut.
+        const showEnvironment = !filmActive || cinematic.current !== "watch";
         if (environmentRoot.visible !== showEnvironment) {
           environmentRoot.visible = showEnvironment;
           rendering.invalidateShadows();
         }
-        // The shot on screen's own sun (directed-shots.js `sun`), or the moon: changed only
+        // The shot on screen's own sun (directed-shots.js `sun`), or none: changed only
         // here, where it cannot show (hidden preparation and cuts), by commitShotSky().
-        const shotSun = cinematicApplied ? (cinematic.shot?.sun ?? null) : null;
-        if (!canvasShown) commitShotSky(shotSun, letterboxShare(width, height));
+        const shotSun = cinematicApplied ? (cinematic.shot?.sun ?? null) : null,
+          look = shotLook(filmActive && cinematicApplied ? cinematic.shot : null, height > width);
+        if (!canvasShown)
+          commitShotSky(
+            shotSun,
+            letterboxShare(width, height),
+            look,
+            cinematicApplied ? cinematic.shot?.name : null,
+          );
         if (cinematicApplied && cinematic.shot !== shownShot) {
-          commitShotSky(shotSun, letterboxShare(width, height));
-          // Every shot but The watch shows the ground: its grass is whole by now, since the
-          // film's ground lands on it, unless this cut stopped waiting for that ground
-          // (GROUND_WAIT_S) or a script stepped here.
-          if (cinematic.current !== "watch") environmentSystem.finishFilmDetail();
-          // The plain's grass stands only in a shot that asks for it (directed-shots.js
-          // `growth`: Lantern study), as in the owner's Artistic set (2026-10-27).
-          growthRoot ??= homeScene.getObjectByName("estate-ground-growth") ?? null;
-          const growthShown = !filmActive || Boolean(cinematic.shot?.growth);
-          if (growthRoot) growthRoot.visible = growthShown;
-          GROWTH_SHOT.value = growthShown ? 1 : 0;
+          commitShotSky(
+            shotSun,
+            letterboxShare(width, height),
+            look,
+            cinematicApplied ? cinematic.shot?.name : null,
+          );
           shownShot = cinematic.shot;
         }
         // The shot's light mood.
         {
-          const mood = shotLight(filmActive && cinematicApplied ? cinematic.shot : null),
-            look = shotLook(filmActive && cinematicApplied ? cinematic.shot : null);
+          const mood = shotLight(filmActive && cinematicApplied ? cinematic.shot : null);
           rendering.setShotLight?.(mood, look);
           rendering.setShotFill?.(
             filmActive && cinematicApplied ? (cinematic.shot?.fill ?? null) : null,
           );
-          applyShotTone(look);
-          if (LANTERN_MOOD.value !== mood.lantern) {
-            LANTERN_MOOD.value = mood.lantern;
-            treeArchitecture?.refreshLantern?.();
+          // Off a cut (the film turned off) the tone may change here instead.
+          if (applyShotTone(look)) {
+            if (canvasShown) rendering.refreshEnvironment();
+            else environmentDirty = true;
           }
           COAST_MOOD.value = filmActive ? mood.coastStudy : 0;
-          GLINT_MOOD.value = filmActive ? mood.glintText : 0;
-          GRASS_MOOD.value = filmActive ? mood.grassInside : 0;
-          STONE_MOOD.value = filmActive ? mood.stoneText : 0;
-          groundContacts.slatePoolAbout.value = filmActive ? mood.poolAbout : 0;
         }
         // The lens below reads this frame's camera.
         camera.updateMatrixWorld();
-        // The shot's lens and the film's bars and grain follow the shot on screen;
-        // the bars ease out under the dissolve into the walk and back in after it.
+        // The shot's lens and the film's bars and grain follow the shot on screen.
         const post = rendering.postprocessPipeline;
         // Phones and laptops keep every shot sharp: no lens blur (the owner's pick of 2026-10-28,
         // "Grain only"; the lean path's since 2026-10-27).
+        post.setTextShade?.(filmActive && cinematicApplied ? cinematic.shot?.shade : null);
+        post.setWhole?.(cinematicApplied && cinematic.shot?.whole === true);
         post.setLens?.(
           cinematicApplied && !liteGround ? cinematic.shot?.lens : null,
           camera,
           lookTarget,
           cinematicGroundY(lookTarget.x, lookTarget.z),
         );
-        post.setBars?.(
-          filmActive && (cinematicApplied || walking)
-            ? letterboxShare(width, height) * (walk?.bars ?? 1)
-            : 0,
-        );
+        post.setBars?.(filmActive && cinematicApplied ? letterboxShare(width, height) : 0);
         if (!reducedMotion && !visitorHold?.paused) post.setFilmTime?.(elapsedTime);
         // The gate weave (FILM_LOOK.weave) moves the lens, not the finished frame: the
         // shot's lens shift (cinematic.js, rewritten on every applied frame) takes a
         // fraction of a CSS px more, so fine detail never softens and sharpens with the
         // wander, and the lens's sources below follow it.
         {
-          const weave = filmActive && (cinematicApplied || walking) ? post.weaveOffset?.() : null;
+          const weave = filmActive && cinematicApplied ? post.weaveOffset?.() : null;
           if (weave && (weave[0] || weave[1])) {
             const shift = camera.projectionMatrix.elements;
             shift[8] += (2 * weave[0]) / width;
@@ -1557,12 +1423,10 @@ const GROUND_WAIT_S = 6;
             camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
           }
         }
-        // The lens follows its sources on screen (LENS_FX): the star, the lantern's
-        // flame in the shots that look at it, and the rect it keeps whole (The
-        // watch's upper-left sky on desktop landscape frames). They change with the shot.
+        // The lens follows its sources on screen (LENS_FX): the star, and the rect it keeps
+        // whole (The watch's upper-left sky on desktop landscape frames). They change with the shot.
         {
           const shot = filmActive && cinematicApplied ? cinematic.shot : null,
-            flame = shot && treeArchitecture?.light && LENS_FX.heat.flameShots.includes(shot.name),
             star = shot
               ? lensSource(
                   camera,
@@ -1571,27 +1435,8 @@ const GROUND_WAIT_S = 6;
                   lensStar,
                 )
               : null;
-          // Until the reveal the loading line's light waits where this shot shows its own: the
-          // lantern's flame in a shot that looks at it, else the star.
-          if (shot && !canvasShown) {
-            openingCameraStar = true;
-            if (flame)
-              reportLoaderStar(
-                lensSource(
-                  camera,
-                  treeArchitecture.light.getWorldPosition(lensPoint),
-                  LANTERN_GLOW,
-                  openingFlameSource,
-                ),
-                "lantern",
-              );
-            else reportLoaderStar(star);
-          }
           post.setLensSources?.({
-            star,
-            flame: flame
-              ? lensSource(camera, treeArchitecture.light.getWorldPosition(lensPoint), 1, lensFlame)
-              : null,
+            star: solarBody.root.visible ? star : null,
             keep:
               shot && width >= 1000 && width > 1.2 * height
                 ? lensKeepRect(LENS_FX.keep[shot.name], star, width / height, lensKeep)
@@ -1628,14 +1473,16 @@ const GROUND_WAIT_S = 6;
         });
         // The phone band shades the frame's top behind a name stacked above
         // the subject; beside it (landscape phones) it would dim the subject.
-        // The walk's shadow follows its own snapped focus (walk.js WALK.shadow).
         if (filmActive)
           filmScene.finishFrame(
             camera,
             lookTarget,
-            walking ? walk.frame : cinematic.frame,
-            !walking && width < 900 && isStackedLayout(width, height) && cinematic.shot?.arc === 2,
+            cinematic.frame,
+            isUprightPhone(width, height)
+              ? PHONE_BAND
+              : Number(width < 900 && isStackedLayout(width, height) && cinematic.shot?.arc === 2),
             (cinematicArea?.top || 200) / height,
+            Number(isUprightPhone(width, height)),
           );
         followSun();
         if (qualityDebug)
@@ -1647,28 +1494,16 @@ const GROUND_WAIT_S = 6;
             angle: cinematic.angle + 1,
             current: cinematic.current,
           };
-        if (qualityDebug) qualityDebug.walk = walk?.state ?? null;
-        if (
-          !canvasShown &&
-          cinematicApplied &&
-          cinematic.frame &&
-          cinematic.current === opening.view &&
-          !sceneFailed
-        ) {
+        if (!canvasShown && cinematicApplied && cinematic.frame && !sceneFailed) {
           settleOpening("subjects");
-          const lanternSettled =
-            opening.view !== "tree" ||
-            lanternMount.committed ||
-            architectureStatus.lantern === "fallback";
-          if (lanternSettled) settleOpening("lantern");
           const refit = openingFit && openingFit !== cinematic.frame;
-          if (lanternSettled && openingPresentation && (!openingFit || refit)) {
+          if (openingPresentation && (!openingFit || refit)) {
             openingFit = cinematic.frame;
             const generation = ++openingGeneration;
             openingPrepared = openingShaderStarted = false;
             if (refit) {
               openingPresentation?.reset();
-              openingGate.reopen("foreground", "shaders", "presentation");
+              openingGate.reopen("shaders", "presentation");
             }
             const frame = {
               camera,
@@ -1676,7 +1511,6 @@ const GROUND_WAIT_S = 6;
               shot: cinematic.shot?.name,
               profile: state.profile,
               nextShot: cameraTour?.nextShot?.name,
-              tree: opening.view === "tree",
               plate: shotPlate(cinematic.shot?.sun),
             };
             openingPresentation
@@ -1685,10 +1519,6 @@ const GROUND_WAIT_S = 6;
                 {
                   atmosphere: atmosphereSystem,
                   rendering: { refreshEnvironment: () => (environmentDirty = true) },
-                  filmScene,
-                  groundTextures,
-                  rockScatter,
-                  groundContacts,
                 },
                 settleOpening,
               )
@@ -1700,8 +1530,7 @@ const GROUND_WAIT_S = 6;
                   !webglContextAvailable
                 )
                   return;
-                if (!ready) return failToTitle("terrain", "unavailable");
-                for (const stage of ["terrain", "details", "foreground"]) settleOpening(stage);
+                if (!ready) return failToTitle("sky", "unavailable");
                 openingPrepared = true;
                 invalidateContent();
               })
@@ -1757,9 +1586,6 @@ const GROUND_WAIT_S = 6;
           openingGate.state.stage === "presentation" &&
           openingPresentation;
         if (canvasShown || (presentingOpening && !shaderWarmup.pending)) {
-          // Slate may still be loading at the reveal; keep the first visible
-          // procedural surface detailed without painting an unused fallback.
-          if (!canvasShown && cinematic.ready) groundTextures.ensureProcedural();
           const renderStart = sceneNow();
           const drawn = rendering.update();
           if (!canvasShown && drawn !== false) {
@@ -1789,6 +1615,9 @@ const GROUND_WAIT_S = 6;
           }
         }
         visitorHold?.frameRendered();
+        if (canvasShown) sharpness.drawn(frameBegan);
+        statsReadout?.drawn(cinematic.shot?.name);
+        if (ratioDue) cutDrawn = cardMark(renderer.getContext(), CUT_WAIT_MS);
         if (perfReadout) {
           const level = qualityState.governor.getLevel();
           perfReadout.frame(timestamp, {
@@ -1815,8 +1644,7 @@ const GROUND_WAIT_S = 6;
         }
         if (!sceneReadyMarked) {
           sceneReadyMarked = true;
-
-          architectureAssets.setQuality(state.profile, true, { assetTier });
+          assembleWatch();
         }
         const sceneShown =
           !sceneFailed &&
@@ -1827,9 +1655,8 @@ const GROUND_WAIT_S = 6;
           revealTime = elapsedTime;
           cameraTour?.reset();
           stopOpeningPreparation();
-          // Close openings already settled their rocks and material maps. Other
-          // openings retain the deferred path; later data publishes at cuts.
-          rockScatter.setRevealed();
+          hillSilhouette.setRevealed();
+          pictures.start();
           atmosphereSystem.setRevealed();
           // A visitor already holding the scene may receive no following frame.
           // Start optional data here; its decode requests one refinement frame.
@@ -1840,10 +1667,12 @@ const GROUND_WAIT_S = 6;
         }
         canvasShown = sceneShown;
         if (canvasShown && site.sceneDoors?.closed) revealTime = elapsedTime;
-        container?.classList.toggle("is-ready", sceneShown);
+        container?.classList.toggle("is-ready", sceneShown && !rendering.refilling);
         // Until the reveal, the transparent canvas redraws only when invalidated
-        // (status, model commit, resize) instead of animating through downloads.
+        // (status, resize) instead of animating through downloads.
         frameScheduler?.setStill(!sceneShown && !presentingOpening);
+        // Under reduced motion a frame draws only when asked for: the opening asks for its next.
+        if (reducedMotion && presentingOpening && !sceneShown) frameScheduler?.invalidate();
         // A paused visitor keeps the first revealed frame.
         if (sceneShown) visitorHold?.reveal();
       }
@@ -1855,18 +1684,20 @@ const GROUND_WAIT_S = 6;
           return !document.hidden && sceneVisible && webglContextAvailable && !sceneFailed;
         },
         onUpdate: updateSceneFrame,
+        readyToDraw: () => cutDrawn(),
         reducedMotion,
         targetFrameRate: 60,
       });
       const onReducedMotionChange = (event) => {
         reducedMotion = Boolean(event?.matches);
-        if (reducedMotion) walk?.exit({ immediate: true });
         frameScheduler.setReducedMotion(reducedMotion);
       };
       reducedMotionMQ.addEventListener("change", onReducedMotionChange);
       const onDocumentVisibilityChange = () => {
         if (!canvasShown) tickOpening();
         if (!canvasShown) openingPresentation?.reset();
+        sharpness.away(document.hidden);
+        statsReadout?.hold();
         if (document.hidden) return;
         qualityState.holdSampling();
         frameScheduler.resume();
@@ -1882,76 +1713,11 @@ const GROUND_WAIT_S = 6;
       scene.setVisitorPaused = (paused) => {
         const next = Boolean(paused);
         scene.visitorPausedPreference = next;
-        if (next) walk?.exit({ immediate: true });
         cameraTour?.setPaused(next);
         return visitorHold.set(next);
       };
       scene.isVisitorPaused = () => visitorHold.paused;
       scene.setVisitorPaused(scene.visitorPausedPreference === true);
-      // ` or ~ starts the walk over the revealed scene on a desktop and ends it
-      // (walk-key.js). The first press captures the mouse inside its own gesture
-      // and fetches walk.js; a refused capture leaves the drag look.
-      const finePointer = window.matchMedia?.("(pointer: fine)"),
-        forcedColors = window.matchMedia?.("(forced-colors: active)");
-      const walkReady = () =>
-        walkAllowed({
-          shown: canvasShown && cinematic.ready && !runtimeDisposed && webglContextAvailable,
-          failed: sceneFailed,
-          ground: filmActive && walkGround?.shore?.(0, 0) < Infinity,
-          reducedMotion,
-          paused: visitorHold.paused,
-          finePointer: !qualityState.touchPrimary && finePointer?.matches !== false,
-          forcedColors: forcedColors?.matches === true,
-        });
-      function createSceneWalk({ createWalk }) {
-        if (walk || runtimeDisposed || subsystemRegistry.disposed) return;
-        walk = createWalk({
-          camera,
-          canvas: renderer.domElement,
-          page: document.body,
-          win: window,
-          doc: document,
-          ground: (x, z) => walkGround(x, z) + environmentRoot.position.y,
-          shore: (x, z) => walkGround.shore?.(x, z),
-          anchors: {
-            trunk: {
-              x: ESTATE.tree.x + ESTATE.tree.trunk[0],
-              z: ESTATE.tree.z + ESTATE.tree.trunk[1],
-            },
-            lantern: estateLantern(),
-          },
-          rocks: () => rockScatter.footprints,
-          view: () => ({ position: camera.position, target: cinematic.target }),
-          fog: homeScene.fog,
-          fogRange: () => [state.profile.lighting.fogNear, state.profile.lighting.fogFar],
-          dissolve: TOUR_TRANSITION.dissolve,
-          onText: measureGroundText,
-        });
-        subsystemRegistry.register({ dispose: () => walk.dispose() });
-      }
-      const onWalkKey = (event) => {
-        if (!isWalkKey(event)) return;
-        if (walk?.active) {
-          event.preventDefault();
-          walk.exit();
-          return;
-        }
-        if (!walkReady()) return;
-        event.preventDefault();
-        try {
-          renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
-        } catch {
-          // Refused: the walk looks by dragging instead.
-        }
-        walkLoad ||= import("./walk.js").then(createSceneWalk, () => {
-          walkLoad = null;
-        });
-        walkLoad.then(() => {
-          if (walk && walkReady()) walk.enter();
-          else if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
-        });
-      };
-      window.addEventListener("keydown", onWalkKey);
       scene.disposeHomeSceneRuntime = function disposeHomeSceneRuntime() {
         if (runtimeDisposed) return false;
         runtimeDisposed = true;
@@ -1963,7 +1729,6 @@ const GROUND_WAIT_S = 6;
         document.fonts?.removeEventListener?.("loadingdone", onFontsLoaded);
         window.removeEventListener("resize", onWindowResize);
         window.removeEventListener("scroll", onWindowScroll);
-        window.removeEventListener("keydown", onWalkKey);
         document.removeEventListener("visibilitychange", onDocumentVisibilityChange);
         reducedMotionMQ.removeEventListener("change", onReducedMotionChange);
         sceneIntersectionObserver?.disconnect();
@@ -1982,11 +1747,6 @@ const GROUND_WAIT_S = 6;
         scene.disposeHomeSceneRuntime = () => false;
         return disposedResources;
       };
-      // A tree opening needs the physical ground. Begin its detached, sliced
-      // work alongside the initial sky capture, rather than waiting for the
-      // sky-only Watch assembly to release it. Admission still waits for all
-      // opening owners and final scene draws.
-      if (opening.view === "tree") filmScene.setActive(true);
       warmShaders("scene");
       observeOpening();
       frameScheduler.start();

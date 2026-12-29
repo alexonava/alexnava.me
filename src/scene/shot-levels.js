@@ -1,9 +1,11 @@
 // Each shot keeps its own quality level (the owner's plan of 2026-10-28, "perform well
-// everywhere"): a governor step taken on a heavy shot (Lantern study) lowers that shot's
+// everywhere"): a governor step taken on a heavy shot (Over the fault) lowers that shot's
 // resolution for its later visits, and a light shot that keeps up climbs back one step per
-// visit, so one heavy shot no longer sets the whole tour's resolution. index.js calls enter()
-// on each cut, and at the reveal, with the shot's key (subject and angle), and sample() with
-// each frame the governor samples. A shot not yet seen starts at the level the tour holds.
+// visit, or all of them at once where the card's own word says it has the room, so one heavy
+// shot no longer sets the whole tour's resolution. index.js calls enter() on each cut, and at
+// the reveal, with the shot's key (subject and angle), and sample() with each frame the governor
+// samples; frames that carried one-time work say nothing. A shot not yet seen starts at the level
+// the tour holds.
 // Only balanced and its resolution steps are kept per shot, so a change between shots is only
 // the pixel ratio; a desktop's step from high to balanced holds for every shot, and a pinned
 // ?quality= keeps one level.
@@ -14,13 +16,14 @@ export const SHOT_LEVELS = Object.freeze({
   slow: 20,
   frames: 60,
 });
+const FULL = Object.freeze({ tier: "balanced", resolutionLevel: 0 });
 const same = (a, b) => a.tier === b.tier && a.resolutionLevel === b.resolutionLevel;
 // One step back up: a resolution step toward balanced at full resolution.
 const raised = ({ tier, resolutionLevel }) =>
   tier === "low"
     ? resolutionLevel > 1
       ? { tier, resolutionLevel: resolutionLevel - 1 }
-      : { tier: "balanced", resolutionLevel: 0 }
+      : FULL
     : { tier, resolutionLevel };
 
 export function createShotLevels(qualityState) {
@@ -33,13 +36,16 @@ export function createShotLevels(qualityState) {
     late = 0;
   return {
     // Each frame the governor samples (its display interval in ms).
-    sample(frameMs) {
+    sample(frameMs, worked = false) {
+      if (worked) return;
       frames += 1;
       if (frameMs > SHOT_LEVELS.slow) late += 1;
     },
     // At a cut to shot `key`: keeps the outgoing shot's level (a step up after a visit that
-    // kept up) and takes the incoming shot's. The profile to apply at this cut, or null.
-    enter(key, { nowMs = 0, profile } = {}) {
+    // kept up) and takes the incoming shot's. `room` is the card's word on the outgoing one at full
+    // resolution (phone-sharpness.js room()): true climbs all the way, false not at all, null a step.
+    // The profile to apply at this cut, or null.
+    enter(key, { nowMs = 0, profile, room = null } = {}) {
       const governor = qualityState?.governor;
       if (!governor?.getLevel || governor.isFixed() || key == null) return null;
       const level = governor.getLevel();
@@ -48,8 +54,12 @@ export function createShotLevels(qualityState) {
           stepped = !same(level, entered),
           held = kept.held || (stepped && kept.climbed),
           keptUp =
-            !stepped && !held && frames >= SHOT_LEVELS.frames && late <= SHOT_LEVELS.late * frames;
-        const next = keptUp ? raised(level) : level;
+            !stepped &&
+            !held &&
+            room !== false &&
+            frames >= SHOT_LEVELS.frames &&
+            late <= SHOT_LEVELS.late * frames;
+        const next = !keptUp ? level : room && level.tier === "low" ? FULL : raised(level);
         shots.set(current, { level: next, climbed: !same(next, level), held });
       }
       current = key;

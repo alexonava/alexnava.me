@@ -12,7 +12,7 @@ import {
   Vector3,
   WebGLRenderTarget,
 } from "three";
-import { FILM_UNTONE_GLSL } from "./film-light.js";
+import { FILM_TONE_UNIFORM, FILM_UNTONE_SHOT_GLSL } from "./film-light.js";
 import { HORIZON_FILL } from "./clouds.js";
 
 // The film's night sky as an environment map: the sky shell's own film sky and
@@ -24,7 +24,7 @@ import { HORIZON_FILL } from "./clouds.js";
 // itself stays out of every shot), the ranges' dark broken crest along the
 // horizon and the dark ground below it. Materials take it as scene.environment
 // (Three's standard IBL): each role weighs its diffuse sky light and its
-// reflections (architecture.js ENVIRONMENT_ROLES); the ground does its own
+// reflections; the ground does its own
 // (mud-ground.js).
 export const NIGHT_SKY = Object.freeze({
   // The moon's glow, [gain, falloff exponent] pairs about the key's direction.
@@ -62,7 +62,7 @@ float envAz=atan(direction.z,direction.x);
 float envCrest=${glsl(ranges.crest[0])}+${glsl(ranges.crest[1])}*(noise(vec2(envAz*5.0,1.7))*.62+noise(vec2(envAz*17.0,4.3))*.38-.5);
 col=mix(col,${vec3(ranges.tone)}/${glsl(shell)},1.0-smoothstep(envCrest-.006,envCrest+.006,direction.y));
 col=mix(col,${vec3(ground)}/${glsl(shell)},smoothstep(-.004,-.06,direction.y));
-col=filmUntone(col*${glsl(shell)})/${glsl(shell)};
+col=filmUntoneShot(col*${glsl(shell)})/${glsl(shell)};
 }
 `;
 };
@@ -71,6 +71,11 @@ col=filmUntone(col*${glsl(shell)})/${glsl(shell)};
 const SHARED_SKY = [
   "uCloudMap",
   "uCloudMix",
+  "uCloudNext",
+  "uCloudFlow",
+  "uCloudGrow",
+  "uCloudReach",
+  "uCloudFar",
   "uPlateTurn",
   "uPlateAz",
   "uPlateAlt",
@@ -88,6 +93,10 @@ function insertBefore(source, anchor, text) {
   const match = pattern.exec(source);
   return match && source.slice(0, match.index) + text + source.slice(match.index);
 }
+
+// As the pinned generator makes it for each cube's background.
+const clearMaterial = () =>
+  new MeshBasicMaterial({ side: BackSide, depthWrite: false, depthTest: false });
 
 // The environment, captured from the live sky material's own shader. setSky()
 // links the capture's sky program in the background where programs compile in
@@ -109,6 +118,8 @@ export function createNightEnvironment(
     shell = shellOpacity,
     capture = null,
     target = null,
+    filter = null,
+    clear = null,
     status = "none",
     ms = 0,
     linking = null,
@@ -203,7 +214,7 @@ export function createNightEnvironment(
     }
     material.fragmentShader = fragment.replace(
       "void main()",
-      `uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n${NOISE_GLSL}\n${FILM_UNTONE_GLSL}\nvoid main()`,
+      `uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n${NOISE_GLSL}\n${FILM_UNTONE_SHOT_GLSL}\nvoid main()`,
     );
     // The cube's faces have no name or intro behind them: the clouds' text guard
     // reads an empty box, not the live one the clone shares. The capture keeps the
@@ -213,6 +224,8 @@ export function createNightEnvironment(
     Object.assign(material.uniforms, {
       envKeyDirection: { value: key },
       slateText: { value: { x: 2, y: 2, z: -1, w: -1 } },
+      // The shot's own tone: what the sky lends is the light that tone shows as the sky.
+      uTone: FILM_TONE_UNIFORM,
     });
     for (const name of SHARED_SKY) material.uniforms[name] = sky.uniforms[name];
     material.uniforms.uFilm.value = 1;
@@ -287,7 +300,7 @@ export function createNightEnvironment(
       prefilter = createGenerator();
       prefilter._setSize(256);
       probe = prefilter._allocateTargets();
-      background = new MeshBasicMaterial({ side: BackSide, depthWrite: false, depthTest: false });
+      background = clearMaterial();
       const programs = new Group();
       programs.add(new Mesh(prefilter._lodPlanes[0], prefilter._blurMaterial));
       programs.add(new Mesh(prefilter._lodPlanes[0], background));
@@ -303,11 +316,15 @@ export function createNightEnvironment(
       await nextTask();
       if (!current(ticket)) return null;
       consumed = true;
+      // Held from here on: each capture makes and frees a material of its own for the cube's
+      // background, and without another holding its program it would link inside every cut.
+      dropClear();
+      clear = background;
       return attempt(prefilter);
     } finally {
       const free = () => {
         probe?.dispose();
-        background?.dispose();
+        if (background !== clear) background?.dispose();
         if (!consumed) prefilter?.dispose();
       };
       // A compileAsync-only adapter can still be polling these materials.
@@ -319,16 +336,50 @@ export function createNightEnvironment(
   function draw(prepared = null) {
     const start = globalThis.performance?.now?.() ?? 0;
     const { scene } = captureScene(),
-      prefilter = prepared ?? createGenerator();
+      prefilter = prepared ?? filter ?? createGenerator();
+    if (prefilter !== filter) dropFilter();
     try {
+      // The sky is always drawn at one size, so a cut draws over the last one: nothing that is drawn
+      // reads it meanwhile, and the card is asked for no new targets (16 MB) under the cut.
+      const again = target && prefilter === filter;
+      if (again) prefilter._allocateTargets = () => target;
       const next = prefilter.fromScene(scene, 0, 0.1, 100);
-      target?.dispose();
+      if (next !== target) target?.dispose();
       target = next;
+      // The generator stays for the next cut's draw, with its working target (6 MB): its blur program
+      // would otherwise link again inside each one, which a first visit's driver takes over 20 ms for.
+      if (prefilter._pingPongRenderTarget) {
+        filter = prefilter;
+        if (!clear) holdClear();
+      }
     } finally {
-      prefilter.dispose();
+      delete prefilter._allocateTargets;
+      if (prefilter !== filter) prefilter.dispose();
     }
     status = "ready";
     ms = (globalThis.performance?.now?.() ?? 0) - start;
+  }
+  // Without the preparation's own (prepareCapture()), as after a lost context, the background's
+  // program is held from here, linked behind the frame.
+  function holdClear() {
+    const previous = renderer.getRenderTarget?.() ?? null;
+    clear = clearMaterial();
+    try {
+      renderer.setRenderTarget(target);
+      renderer.compile(new Mesh(filter._lodPlanes[0], clear), new PerspectiveCamera());
+    } catch {
+      // The next capture links it in its own draw instead.
+    } finally {
+      renderer.setRenderTarget?.(previous);
+    }
+  }
+  function dropFilter() {
+    filter?.dispose();
+    filter = null;
+  }
+  function dropClear() {
+    clear?.dispose();
+    clear = null;
   }
   function attempt(prepared = null) {
     if (disposed || contextLost()) {
@@ -339,6 +390,7 @@ export function createNightEnvironment(
       draw(prepared);
     } catch {
       status = "failed";
+      dropFilter();
       target?.dispose();
       target = null;
     }
@@ -385,8 +437,8 @@ export function createNightEnvironment(
     setKeyDirection(direction) {
       key.set(direction.x, direction.y, direction.z).normalize();
     },
-    // Draws the sky again where a change cannot show (a tour cut): the plate or the
-    // key turned. Returns the new texture, or null while none is captured yet.
+    // Draws the sky again where a change cannot show (a tour cut): the plate, the
+    // key or the tone changed. Returns the new texture, or null while none is captured yet.
     refresh() {
       if (!target || !sky || status === "failed") return null;
       return attempt();
@@ -398,6 +450,8 @@ export function createNightEnvironment(
       generation += 1;
       cancelPreparation();
       preparing = null;
+      dropFilter();
+      dropClear();
       target?.dispose();
       target = null;
       release();
@@ -407,12 +461,15 @@ export function createNightEnvironment(
     restore() {
       generation += 1;
       cancelPreparation();
-      return target || (sky && status !== "failed") ? attempt() : null;
+      if (!target && (!sky || status === "failed")) return null;
+      return attempt();
     },
     dispose() {
       disposed = true;
       generation += 1;
       cancelPreparation();
+      dropFilter();
+      dropClear();
       target?.dispose();
       target = null;
       release();

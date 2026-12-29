@@ -301,6 +301,9 @@
   // Frames after a resize, resume, context restore, pause release or asset
   // commit carry uploads and shader compiles, so they are not sampled.
   const SAMPLE_HOLD_MS = 750;
+  // The most one frame counts for: over the slow line many times over, so a run of long frames
+  // reads as before, while a single one (a file parsed, a program linked) cannot fill a window.
+  const SAMPLE_MOST_MS = 50;
 
   function createSceneQualityGovernor({
     initialTier = "high",
@@ -398,8 +401,9 @@
       sample(frameTimeMs, nowMs = 0) {
         if (!Number.isFinite(frameTimeMs) || frameTimeMs < 0) return null;
 
-        samples.push(frameTimeMs);
-        sampleSum += frameTimeMs;
+        const counted = Math.min(frameTimeMs, SAMPLE_MOST_MS);
+        samples.push(counted);
+        sampleSum += counted;
         sampleCount += 1;
         if (samples.length > downsampleFrames) {
           sampleSum -= samples.shift();
@@ -538,14 +542,16 @@
       // Samples the revealed scene. timestamp is the rAF clock the hold runs
       // on; nowMs is the scene clock the governor's delays run on. Returns the
       // profile to publish on a cut, with its requested cap carried on the
-      // profile itself, else null.
-      sampleRevealed({ frameMs, nowMs, timestamp, profile }) {
+      // profile itself, else null. `worked` frames carried one-time work (runtime.js createWorkWatch())
+      // and are left out.
+      sampleRevealed({ frameMs, nowMs, timestamp, profile, worked = false }) {
         sampleResumeAt ??= timestamp + SAMPLE_HOLD_MS;
         if (timestamp < sampleResumeAt) return null;
         if (skippedSamples > 0) {
           skippedSamples -= 1;
           return null;
         }
+        if (worked) return null;
         const nextTier = governor.sample(frameMs, nowMs);
         if (!nextTier) return null;
         // The requested cap travels with the queued profile. Until its cut,

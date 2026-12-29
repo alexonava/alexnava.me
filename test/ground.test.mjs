@@ -4,31 +4,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, ShaderLib } from "three";
+import { MeshStandardMaterial, ShaderLib } from "three";
 import { HORIZON_AIR_UNIFORM } from "../src/scene/film-light.js";
-import {
-  ESTATE,
-  estateLantern,
-  estatePathDistance,
-  estatePoint,
-} from "../src/scene/estate-layout.js";
-import { streamRadius } from "../src/scene/terrain-build.js";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
-import {
-  createRockScatter,
-  estateContacts,
-  PEBBLE_UNDER,
-  ROCK_CLUSTERS,
-  ROCK_LIB,
-  rockKeepouts,
-} from "../src/scene/rock-scatter.js";
-import {
-  createRocks,
-  createRockLayout,
-  rockClear,
-  rockFootprints,
-  writeRockContacts,
-} from "../src/scene/rock-build.js";
+import { COAST_SHOTS } from "../src/scene/ocean.js";
 import {
   configureGroundShading,
   createSlateContacts,
@@ -42,8 +21,6 @@ import {
 import {
   createHillSilhouette,
   HORIZON_AIR,
-  HORIZON_HAZE,
-  HORIZON_SKIRT,
   RANGE_MIST,
   TERRAIN_EDGE,
   TERRAIN_HORIZON,
@@ -65,275 +42,6 @@ import { flat as flatCode, source } from "./support/code.mjs";
 import { createStoneDetailController } from "../src/scene/stone-detail.js";
 
 const flat = () => 0;
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-test("rock placement is seeded, clear of the estate and every directed shot, and adds one pebble per tall rock", () => {
-  const a = rockFootprints(ROCK_LIB),
-    b = rockFootprints(ROCK_LIB);
-  assert.deepEqual(a, b);
-  const tall = ROCK_CLUSTERS.filter(([, , , , , height]) => height >= PEBBLE_UNDER).length;
-  const pebbles = a.filter((rock) => rock.pebble),
-    stones = a.filter((rock) => rock.stream);
-  assert.equal(a.length - pebbles.length - stones.length, ROCK_CLUSTERS.length);
-  // The stream's stones, as authored, last (they draw nothing, so the rest keep their places).
-  assert.equal(stones.length, ROCK_LIB.STREAM_STONES.list.length);
-  assert.deepEqual(a.slice(-stones.length), stones);
-  assert.ok(pebbles.length >= tall - 1 && pebbles.length <= tall, `${pebbles.length} pebbles`);
-  for (const rock of a) {
-    // Generated pebbles pass every keep-out; the authored clusters clear the
-    // watch's terrace and the tree (the lantern stones are placed at the lantern's foot).
-    if (rock.pebble) assert.ok(rockClear(ROCK_LIB, rock.x, rock.z, rock.radius), rock.id);
-    else if (rock.stream) {
-      // In the stream's water, clear of the lantern's footing.
-      assert.ok(streamRadius(rock.x, rock.z) < 1, `${rock.id} out of the water`);
-      assert.ok(
-        Math.hypot(rock.x - estateLantern().x, rock.z - estateLantern().z) > 1.8,
-        `${rock.id} at the lantern`,
-      );
-      assert.ok(rock.height < 0.3, `${rock.id} takes a contact slot`);
-    } else if (!rock.lanternStone) {
-      assert.ok(
-        Math.hypot(rock.x - ESTATE.watch.x, rock.z - ESTATE.watch.z) >
-          ESTATE.watch.clear + rock.radius,
-        rock.id,
-      );
-      assert.ok(
-        Math.hypot(rock.x - ESTATE.tree.x, rock.z - ESTATE.tree.z) >
-          ESTATE.tree.clear + rock.radius,
-        rock.id,
-      );
-      assert.ok(estatePathDistance(rock.x, rock.z) > ESTATE.path.clear + rock.radius, rock.id);
-    }
-    for (const other of a) {
-      if (other !== rock)
-        assert.ok(
-          Math.hypot(rock.x - other.x, rock.z - other.z) > 0.5 * (rock.radius + other.radius),
-          `${rock.id}/${other.id}`,
-        );
-    }
-  }
-  // The growth keep-outs cover every rock and pebble the placement makes.
-  const keepouts = rockKeepouts();
-  for (const rock of a)
-    assert.ok(
-      keepouts.some(
-        (zone) =>
-          Math.hypot(rock.x - zone.x, rock.z - zone.z) + (rock.pebble ? 0 : rock.radius) <=
-          zone.radius + 1e-9,
-      ),
-      rock.id,
-    );
-  // A point between a directed shot's camera and its subject is refused.
-  const portrait = ROCK_LIB.DIRECTED_SHOTS.tree.find((shot) => shot.name === "Portrait");
-  const inWedge = estatePoint("tree", portrait.azimuth, 30);
-  assert.equal(rockClear(ROCK_LIB, inWedge.x, inWedge.z, 0.5), false);
-});
-
-test("rocks sit on the terrain and fill the ground's contact slots after the tree and lantern", () => {
-  const slope = (x, z) => 0.1 * x - 0.05 * z;
-  const layout = createRockLayout(ROCK_LIB, { groundHeight: slope });
-  assert.equal(layout.length, rockFootprints(ROCK_LIB).length);
-  for (const rock of layout) {
-    assert.ok(rock.y <= slope(rock.x, rock.z), `${rock.id} is buried at its base`);
-    assert.ok(rock.y > slope(rock.x, rock.z) - rock.height, `${rock.id} is not swallowed`);
-    assert.ok(rock.matrix.elements.every(Number.isFinite));
-  }
-  const contacts = estateContacts();
-  assert.equal(contacts.length, SLATE_CONTACTS * 4);
-  assert.deepEqual(
-    [...contacts.slice(0, 2)],
-    [Math.fround(ESTATE.tree.x), Math.fround(ESTATE.tree.z)],
-  );
-  assert.ok(
-    contacts.slice(8).every((value) => value === 0),
-    "rock slots stay empty until the rocks load",
-  );
-  writeRockContacts(contacts, layout);
-  const filled = layout.filter((rock) => rock.height >= 0.3).length;
-  // Every rock 0.3 or taller has a slot of its own after the tree and lantern.
-  assert.ok(filled <= SLATE_CONTACTS - 2, `${filled} rocks for ${SLATE_CONTACTS - 2} slots`);
-  assert.ok(contacts[8 + 4 * (filled - 1) + 3] > 0);
-  assert.equal(contacts[3], Math.fround(0.22), "the tree contact is kept");
-});
-
-function fakeAsset() {
-  const scene = new Group();
-  scene.add(new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial()));
-  return scene;
-}
-
-test("the rock scatter waits for the reveal, film, tree and tier, loads its chunk once and commits on a cut", async () => {
-  const statuses = [];
-  let loads = 0;
-  const load = async () => {
-    loads++;
-    return { createRocks };
-  };
-  const parent = new Group();
-  const loadAsset = async () => ({ scene: fakeAsset() });
-  // The low tier (the static title card) never fetches the chunk.
-  for (const options of [{ tier: "low" }]) {
-    const idle = createRockScatter({ ...options, parent, groundHeight: flat, load, loadAsset });
-    idle.setFilmActive(true);
-    idle.setTreeStatus("ready");
-    idle.setRevealed();
-    await tick();
-    assert.equal(loads, 0);
-    idle.dispose();
-  }
-  const contacts = estateContacts(),
-    textGuard = createSlateContacts();
-  const rocks = createRockScatter({
-    tier: "balanced",
-    parent,
-    groundHeight: flat,
-    load,
-    loadAsset,
-    contacts,
-    textGuard,
-    compile: () => true,
-    onStatus: (status) => statuses.push(status.status),
-  });
-  rocks.setFilmActive(true);
-  await tick();
-  assert.equal(loads, 0, "the tree channel has not settled");
-  rocks.setTreeStatus("loading");
-  rocks.setTreeStatus("fallback");
-  rocks.setTreeStatus("ready");
-  await tick();
-  assert.equal(loads, 0, "nothing loads before the reveal");
-  rocks.setRevealed();
-  for (let i = 0; i < 4; i++) await tick();
-  assert.equal(loads, 1);
-  const root = parent.getObjectByName("film-rocks");
-  assert.equal(root.children.length, 2, "one instanced mesh per stone");
-  assert.ok(root.children.every((mesh) => mesh.count === 0));
-  // Balanced draws the moon's shadow map too: its rocks cast into it and take the tree's.
-  assert.ok(root.children.every((mesh) => mesh.castShadow && mesh.receiveShadow));
-  assert.equal(root.visible, false);
-  assert.ok(contacts[8 + 3] > 0, "rock contacts are written before they show");
-  // The stones read the ground's text boxes: the shot's lamplight knee behind
-  // the name and intro (architecture.js ROCK_TEXT_LIGHTS).
-  for (const mesh of root.children) {
-    const shader = {
-      uniforms: {},
-      vertexShader: ShaderLib.physical.vertexShader,
-      fragmentShader: ShaderLib.physical.fragmentShader,
-    };
-    mesh.material.onBeforeCompile(shader);
-    assert.equal(shader.uniforms.slateText, textGuard.slateText);
-    assert.ok(
-      shader.fragmentShader.includes("float babelStoneBehind = babelStone*slateBehind(slateText,"),
-    );
-  }
-  // The link is queued, then the instances land on a tour cut.
-  assert.equal(
-    rocks.take({ cut: false, running: true, nowMs: 0 }),
-    false,
-    "queued, not yet linked",
-  );
-  await tick();
-  assert.equal(
-    rocks.take({ cut: false, running: true, nowMs: 16 }),
-    false,
-    "linked, waiting for a cut",
-  );
-  assert.equal(root.visible, false);
-  assert.deepEqual(rocks.footprints, [], "no solids for the walk until they show");
-  assert.equal(rocks.take({ cut: true, running: true, nowMs: 32 }), true);
-  assert.equal(rocks.committed, true);
-  assert.equal(root.visible, true);
-  assert.ok(
-    root.children.every((mesh) => mesh.count === mesh.instanceMatrix.count && mesh.count > 0),
-  );
-  // The walk's solids (walk.js): every placed rock, the same list each frame.
-  const placed = rocks.footprints;
-  assert.equal(
-    placed.length,
-    root.children.reduce((sum, mesh) => sum + mesh.count, 0),
-  );
-  assert.equal(rocks.footprints, placed);
-  assert.ok(placed.every(({ x, z, half, height }) => [x, z, half, height].every(Number.isFinite)));
-  assert.deepEqual(statuses, ["loading", "ready"]);
-  rocks.setFilmActive(false);
-  assert.equal(root.visible, false);
-  assert.equal(rocks.dispose(), true);
-  assert.equal(rocks.dispose(), false);
-  assert.equal(root.parent, null);
-});
-
-test("rock downloads overlap queued film terrain while placement takes its root-aware height", async () => {
-  for (const [terrainHeight, expected] of [
-    [(x, z) => x + z, "terrain"],
-    [undefined, "analytic"],
-  ]) {
-    let downloads = 0,
-      release;
-    const parent = new Group();
-    const rocks = createRockScatter({
-      tier: "high",
-      parent,
-      groundHeight: flat,
-      load: async () => ({ createRocks }),
-      loadAsset: async () => {
-        downloads++;
-        return { scene: fakeAsset() };
-      },
-      terrain: () =>
-        new Promise((resolve) => {
-          release = resolve;
-        }),
-    });
-    rocks.setFilmActive(true);
-    rocks.setTreeStatus("ready");
-    rocks.setRevealed();
-    for (let i = 0; i < 4; i++) await tick();
-    assert.equal(downloads, 2, "both assets load while terrain is still queued");
-    const root = parent.getObjectByName("film-rocks");
-    assert.equal(root.children.length, 0, "no layout before terrain settles");
-    assert.deepEqual(rocks.footprints, [], "no solids for the walk yet");
-    // The earth comparison's film has no root supports: the analytic ground.
-    release(terrainHeight);
-    for (let i = 0; i < 4; i++) await tick();
-    const layout = createRockLayout(ROCK_LIB, {
-      groundHeight: expected === "terrain" ? terrainHeight : flat,
-    });
-    assert.equal(root.children.length, 2);
-    for (const mesh of root.children) {
-      const type = mesh.name.slice("film-rocks-".length),
-        placed = layout.filter((rock) => rock.type === type);
-      placed.forEach((rock, i) =>
-        assert.deepEqual(
-          Array.from(mesh.instanceMatrix.array.slice(i * 16, (i + 1) * 16)),
-          Array.from(new Float32Array(rock.matrix.elements)),
-        ),
-      );
-    }
-    rocks.dispose();
-  }
-});
-
-test("a failed stone leaves no rocks and reports a fallback", async () => {
-  const statuses = [];
-  const parent = new Group();
-  const rocks = createRocks(ROCK_LIB, {
-    parent,
-    groundHeight: flat,
-    tier: "high",
-    loadAsset: async (url, { role }) => {
-      if (role === "weathered-stone") throw new Error("404");
-      return { scene: fakeAsset() };
-    },
-    urls: { high: { "lichen-rock": "/a.glb", "weathered-stone": "/b.glb" } },
-    onStatus: (status) => statuses.push(status.status),
-  });
-  for (let i = 0; i < 4; i++) await tick();
-  assert.deepEqual(statuses, ["fallback"]);
-  assert.equal(parent.getObjectByName("film-rocks").children.length, 0);
-  assert.equal(rocks.take({ cut: true }), false);
-  rocks.dispose();
-});
 
 const FILM_CHUNKS = [
   "#include <lights_physical_pars_fragment>",
@@ -563,15 +271,16 @@ test("the river's water lies only below its shore, as the terrain carves it, and
     SLATE_CLOSE.featureTexels >= 4,
     "filter the relief's resolved grains rather than individual source texels",
   );
-  // Near the lens the soil's brightest channel eases past SLATE_CLOSE.ceiling with the
-  // colour scaled whole, so a lantern-lit crest keeps its warmth instead of clipping
-  // channel by channel into a chalky grey patch.
-  assert.ok(SLATE_CLOSE.ceiling > 0.5 && SLATE_CLOSE.ceiling <= 1);
-  assert.ok(
-    soil.fragment.includes(
-      `slateCE = max(slateCM-${SLATE_CLOSE.ceiling}, 0.); gl_FragColor.rgb *= mix(1., (slateCM-slateCE+slateCE/(1.+slateCE/${SLATE_CLOSE.ceiling}))/max(slateCM, 1e-5), 1.-smoothstep(${SLATE_CLOSE.near.map((v) => v.toFixed(1)).join(",")}, length(vViewPosition)));`,
-    ),
+  // The shot's one highlight limit takes the ground with the colour scaled whole, so a
+  // lantern-lit crest keeps its warmth instead of clipping channel by channel into a chalky
+  // grey patch; the flame's own image in the water, a light's, stays white-hot.
+  assert.equal(
+    soil.fragment.split(
+      "gl_FragColor.rgb = filmLimit(gl_FragColor.rgb, mix(babelLimit.x, 1.4*babelLimit.y, ",
+    ).length,
+    2,
   );
+  assert.ok(!("ceiling" in SLATE_CLOSE), "no limiter of its own under it");
   assert.ok(
     soil.fragment.includes(
       `slateCDH -= slateKG/(1.+length(slateKG)*${SLATE_CLOSE.relief / SLATE_CLOSE.crumb.steep});`,
@@ -692,14 +401,12 @@ test("each ground shading has its own program cache key; the slate's shading nee
     /roughnessFactor = mix\(roughnessFactor, max\(roughnessFactor, 0\.8\), slateMatte\);/,
   );
   assert.match(fragment, /\*\(1\.0-0\.7\*slateMatte\);/);
-  assert.match(
-    fragment,
-    /reflectedLight\.directSpecular \/= 1\.0 \+ 2\.5\*dot\(reflectedLight\.directSpecular,vec3\(\.2126,\.7152,\.0722\)\)\*slateLanternPuddle;/,
-  );
-  // The sun's glint on wet ground rolls off below the sun; the redder lamp's keeps its light.
+  // Still water mirrors the sky and takes no highlight of the sun's besides; the redder
+  // lamp's keeps its light.
+  assert.doesNotMatch(fragment, /reflectedLight\.directSpecular \/=/);
   assert.ok(
     fragment.includes(
-      `*slateWet*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4))/(mix(${SLATE_WET.glint},${SLATE_LOOK.soft.glint},slateSoft)*mix(1.0, max(slateSeen, 1e-3), slateSoft));`,
+      "reflectedLight.directSpecular *= 1.0 - max(slatePuddle, slateSoft*smoothstep(0.0, .35, slateWet))*smoothstep(.3, .45, reflectedLight.directSpecular.b/max(reflectedLight.directSpecular.r, 1e-4));",
     ),
   );
   // The zone's explicit support (the river and the stream, whose glint between
@@ -841,6 +548,13 @@ test("each ground shading has its own program cache key; the slate's shading nee
   assert.match(
     fragment,
     /slateLampSpec \*= [\d.]+\*slateShow;\s*slateMoonSpec \*= [\d.]+\*slateShow;/,
+  );
+  // The sun's glint on the film meets its knee as it falls before the shadow, where the shot asks
+  // for soft ground, so a shadow's edge across it is no line; the lamp's own keeps its knee.
+  assert.ok(
+    fragment.includes(
+      `+slateMoonSpec/(1.0+dot(slateMoonSpec, vec3(.2126,.7152,.0722))/(${SLATE_WATER.moon.knee}*mix(1.0, max(slateSeen, 1e-3), slateSoft)));`,
+    ),
   );
   // The night's light on the film ground: the key dominates, the unshadowed
   // fill and the flat ambient keep a share, the sky lights it; only with the
@@ -1046,18 +760,20 @@ test("the far plain keeps its own structure: swathes and the slate's far tile af
   material.dispose();
 });
 
-test("the far plain reads as dark air: the slate lifted toward the terrain's edge, above the ground's cel step", () => {
+test("the far plain runs from the horizon's own air to a duller share of it at the terrain's edge, and slate stays above the ground's cel step", () => {
   const slate = TERRAIN_HORIZON.match(/[\d.]+/g)
     .slice(1)
     .map(Number);
   const luma = (gain) => (0.2126 * slate[0] + 0.7152 * slate[1] + 0.0722 * slate[2]) * gain;
-  const { horizon, edge, ground } = HORIZON_AIR;
-  // Past the terrain the bare slate (about 11/255 on screen) would lie darker
-  // than the mountain feet and the lit ground. The air lifts it 1.5 to 2
-  // times, lighter toward the terrain's edge and the lit ground, and stays a
-  // dark slate, far below the night sky at the horizon (luma about .2).
-  assert.ok(1.5 <= horizon && horizon < edge && edge <= 2, JSON.stringify(HORIZON_AIR));
-  assert.ok(luma(edge) < 0.13, `edge air luma ${luma(edge)}`);
+  const { edge, mist, warmth, ground } = HORIZON_AIR;
+  // The wet plain mirrors the evening, so where the terrain ends the far plain is the same air,
+  // duller and greyer, never a slate darker than the sand before it. Bare slate is lifted up to 2 times.
+  assert.ok(0.4 <= edge && edge < 0.8 && 0.3 < warmth && warmth < 1, JSON.stringify(HORIZON_AIR));
+  assert.ok(
+    edge < mist && mist < 1,
+    "the low mist there is a paler share of it, below the horizon's own",
+  );
+  assert.ok(1.5 <= ground && ground <= 2, JSON.stringify(HORIZON_AIR));
   // The slate's far edge only darkens toward its air, which the grade keeps
   // above the cel step: a plain lit above the step never drops through it.
   const graded = (luma(ground) - 0.5) * FILM_CONTRAST + 0.5;
@@ -1066,52 +782,17 @@ test("the far plain reads as dark air: the slate lifted toward the terrain's edg
 
   const hill = createHillSilhouette({ groundHeight: flat });
   hill.setFilmTreatment(true);
-  const shader = hill.mesh.material.fragmentShader;
+  const { fragmentShader: shader, uniforms } = hill.mesh.material;
   hill.dispose();
-  // The air runs from eye level (0) to where the view meets the terrain's
-  // square edge at the datum (1); the body below eye level eases into it through
-  // a rocky skirt (HORIZON_SKIRT), and the feet haze to it as before.
+  // From eye level (0), in the air the land's feet stand in, to where the view meets the
+  // terrain's square edge at the datum (1).
+  assert.equal(uniforms.uAir, HORIZON_AIR_UNIFORM);
   assert.ok(
     shader.includes(
       `vec2 hz=vL.xz/r, ah=max(abs(hz),1e-4), eq=(${TERRAIN_EDGE}.0-hz/ah*o.xz)/ah;\n` +
-        `vec3 pa=${TERRAIN_HORIZON}*mix(${horizon},${edge},clamp(vL.y/r*min(eq.x,eq.y)/(vL.y-vH),0.,1.));`,
+        `vec3 c=mix(uAir,mix(vec3(dot(uAir,vec3(.2126,.7152,.0722))),uAir,${warmth})*${edge},smoothstep(0.,1.,-slope*min(eq.x,eq.y)/max(vH,.01)));`,
     ),
   );
-  const g = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v)),
-    { waves, lift, tone, fade } = HORIZON_SKIRT,
-    skirtWaves = waves
-      .map(
-        ([frequency, weight, phase, bend, depth]) =>
-          `${g(weight)}*sin(skA*${g(frequency)}${bend ? `+${g(depth)}*sin(skA*${g(bend)})` : ""}${phase ? `+${g(phase)}` : ""})`,
-      )
-      .join("+");
-  assert.ok(
-    shader.includes(
-      `float fh=max(smoothstep(fogNear,fogFar,vD),smoothstep(${HORIZON_HAZE.near}.,${HORIZON_HAZE.far}.,vD));\n` +
-        `{float skE=vL.y/r,skA=atan(vL.z,vL.x),skN=.5+${skirtWaves};c=mix(c,pa*(${g(tone[0])}+${g(tone[1])}*skN),fh*(1.-smoothstep(${g(fade[0])},${g(fade[1])},skE-${g(lift)}*(skN-.5))));}\n` +
-        "c=mix(c,pa,fh*(1.-smoothstep(0.,3.0,vH)*smoothstep(-.05,-.008,vL.y/r)));",
-    ),
-  );
-  // The skirt's waves keep its share within 0..1 along the ring; it rises at
-  // most about a degree and a half above eye level, and well below it the air is whole;
-  // its waves are whole about the ring, so it has no seam.
-  assert.ok(Math.abs(waves.reduce((sum, [, weight]) => sum + weight, 0) - 0.5) < 1e-9);
-  assert.ok(
-    waves.every(
-      ([frequency, , , bend = 0]) => Number.isInteger(frequency) && Number.isInteger(bend),
-    ),
-  );
-  assert.ok(
-    lift / 2 + fade[1] < 0.03,
-    "the skirt stays within about a degree and a half above eye level",
-  );
-  for (const share of [0, 0.5, 1]) {
-    const line = (slope) => 1 - smooth(fade[0], fade[1], slope - lift * (share - 0.5));
-    assert.equal(line(lift / 2 + fade[1] + 0.001), 0);
-    assert.equal(line(fade[0] - lift / 2 - 0.001), 1);
-  }
-  // Its tone stays a dark slate, under the edge air's luma limit at its lightest.
-  assert.ok(luma(edge) * (tone[0] + tone[1]) < 0.17 && tone[0] > 0.5);
 
   // The shader's reach, restated: for cameras about the estate and every
   // azimuth, the slope where it reads 1 is the one that meets the square's
@@ -1124,7 +805,7 @@ test("the far plain reads as dark air: the slate lifted toward the terrain's edg
       az = Math.max(Math.abs(hz), 1e-4);
     const ex = (TERRAIN_EDGE - (hx / ax) * ox) / ax,
       ez = (TERRAIN_EDGE - (hz / az) * oz) / az;
-    // vL.y - vH is minus the camera's height above the datum (oy here).
+    // vH is the camera's height above the datum (oy here).
     return Math.min(1, Math.max(0, ((y / r) * Math.min(ex, ez)) / -oy));
   };
   for (const camera of [
@@ -1448,114 +1129,39 @@ test("no shot burns or flattens the plain; the subject's place is written in pla
   }
 });
 
-test("Portrait takes the whole look on its plain (a moonlit clearing, low mist, the gloss of rain, a softer crown shadow); the wide shots the rain's mist and gloss", (t) => {
+test("The watch takes the rain's light mist, gloss and pools on its plain, and a cut away leaves none", (t) => {
   const contacts = createSlateContacts(),
     target = { x: 55.1, y: 9, z: 36.1 },
-    clear = contacts.slateClear.value,
-    light = contacts.slateClearLight.value,
-    shade = contacts.slateClearShade.value,
-    mist = contacts.slateMist.value,
-    gloss = contacts.slateGloss.value,
-    shadow = contacts.slateShadowFade.value;
+    { slateMist, slateGloss, slatePools, slateClearShade, slateShadowFade } = contacts;
   // The ranges read the same mist: their feet meet the plain's. It is one
   // object for the module, so it goes off again however this test ends.
-  assert.equal(contacts.slateMist, RANGE_MIST);
+  assert.equal(slateMist, RANGE_MIST);
   t.after(() => slateCalmFor(contacts, null, 60, target));
   const off = () => {
-    assert.equal(shade.w, 0, "no clearing");
-    assert.equal(mist.w, 0, "no mist");
-    assert.equal(gloss.z, 0, "no gloss");
-    assert.deepEqual({ ...shadow }, { x: 0, y: 0 }, "the moon's shadow whole");
-    assert.equal(contacts.slatePools.value, 0, "no rain pools");
+    assert.equal(slateMist.value.w, 0, "no mist");
+    assert.equal(slateGloss.value.z, 0, "no gloss");
+    assert.equal(slateClearShade.value.w, 0, "no clearing");
+    assert.equal(slatePools.value, 0, "no rain pools");
+    assert.deepEqual({ ...slateShadowFade.value }, { x: 0, y: 0 }, "the shadow whole");
   };
   off();
-  const shots = Object.values(DIRECTED_SHOTS).flat(),
-    names = (test) => shots.filter(({ ground }) => test(ground ?? {})).map(({ name }) => name);
-  assert.deepEqual(
-    names((g) => g.clearing || g.shadow),
-    ["Portrait"],
-  );
-  // Water stands after the rain on Portrait's plain (the owner's pick of 2026-10-23) and,
-  // since the look leaned toward the Graphics concepts (2026-10-27), wherever the rain's gloss lies.
-  assert.deepEqual(
-    names((g) => g.pools),
-    ["The watch", "Portrait", "Lantern study", "Root and lantern"],
-  );
-  // After the rain every wide shot takes the gloss and a light mist; the close
-  // shot (Close-up) keeps the plain as it is.
-  const rainy = ["The watch", "Portrait", "Lantern study", "Root and lantern"];
-  assert.deepEqual(
-    names((g) => g.mist),
-    rainy,
-  );
-  assert.deepEqual(
-    names((g) => g.gloss),
-    rainy,
-  );
-  const portrait = DIRECTED_SHOTS.tree.find((shot) => shot.name === "Portrait"),
-    look = portrait.ground;
-  for (const shot of shots) {
-    slateCalmFor(contacts, portrait, 60, target);
+  const [watch] = DIRECTED_SHOTS.watch,
+    { mist, gloss, pools } = watch.ground;
+  slateCalmFor(contacts, watch, 60, target);
+  const on = slateMist.value;
+  assert.deepEqual([on.x, on.y, on.z, on.w], [...mist.color, mist.amount]);
+  assert.ok(on.w > 0 && on.w < 1);
+  assert.deepEqual({ ...slateGloss.value }, { x: gloss.film, y: gloss.gain, z: 1, w: 0 });
+  assert.equal(slatePools.value, pools);
+  // The coast's own shots lay none of it, and without a frame the look goes with the calm.
+  for (const shot of COAST_SHOTS) {
+    slateCalmFor(contacts, watch, 60, target);
     slateCalmFor(contacts, shot, 60, target);
-    if (shot === portrait) continue;
-    assert.equal(shade.w, 0, shot.name + ": no clearing");
-    assert.deepEqual({ ...shadow }, { x: 0, y: 0 }, shot.name + ": the moon's shadow whole");
-    assert.equal(
-      contacts.slatePools.value,
-      shot.ground?.pools ?? 0,
-      shot.name + ": its own rain pools",
-    );
-    const rain = shot.ground;
-    if (!rain) {
-      off();
-      continue;
-    }
-    // A lighter mist than Portrait's, warm grey where its is moonlit blue; Portrait's
-    // gloss, untinted, so the plain keeps its warmth.
-    assert.deepEqual([mist.x, mist.y, mist.z], rain.mist.color);
-    assert.ok(
-      mist.x / mist.z > look.mist.color[0] / look.mist.color[2],
-      shot.name + " mist warmer",
-    );
-    assert.ok(mist.w > 0 && mist.w < look.mist.amount, shot.name + " mist " + mist.w);
-    assert.deepEqual(
-      [gloss.x, gloss.y, gloss.z, gloss.w],
-      [look.gloss.film, look.gloss.gain, 1, 0],
-    );
-    assert.equal(rain.clearing, undefined);
+    assert.equal(slateMist.value.w, shot.ground?.mist?.amount ?? 0, shot.name);
+    assert.equal(slatePools.value, shot.ground?.pools ?? 0, shot.name);
   }
-  slateCalmFor(contacts, portrait, 60, target);
-  // The clearing stands toward the lens, on the shot's bearing.
-  const yaw = (portrait.azimuth * Math.PI) / 180;
-  assert.ok(Math.abs(clear.x - (target.x + Math.cos(yaw) * look.clearing.toward)) < 1e-9);
-  assert.ok(Math.abs(clear.y - (target.z + Math.sin(yaw) * look.clearing.toward)) < 1e-9);
-  assert.deepEqual([clear.z, clear.w], look.clearing.radius);
-  assert.deepEqual(
-    [light.x, light.y, light.z, light.w],
-    [...look.clearing.light, look.clearing.rest],
-  );
-  assert.deepEqual([shade.x, shade.y, shade.z, shade.w], [...look.clearing.shade, 1]);
-  // The clearing is the moon's own light (no colour, no lift); beyond it the
-  // cloud's shadow takes the moon and leaves the sky's light; no shade near the lens.
-  assert.deepEqual(look.clearing.light, [1, 1, 1]);
-  assert.ok(look.clearing.rest > 0.3 && look.clearing.rest < 1, "the cloud's shadow");
-  assert.equal(look.clearing.shade[0], 0);
-  assert.deepEqual([mist.x, mist.y, mist.z, mist.w], [...look.mist.color, look.mist.amount]);
-  assert.ok(look.mist.color[2] > look.mist.color[0], "the mist is moonlit, cool");
-  // Portrait's gloss mirrors the sky as it is: no gain, no tint.
-  assert.deepEqual([gloss.x, gloss.y, gloss.z, gloss.w], [look.gloss.film, 1, 1, 0]);
-  assert.deepEqual([shadow.x, shadow.y], look.shadow);
-  // Its rain pools fill the slate's low texels (its level about the detail map's 0.5 mean,
-  // never a sheet over all of it), far enough out to reach the plain behind the tree.
-  assert.equal(contacts.slatePools.value, look.pools);
-  assert.ok(look.pools > 0.5 && look.pools < 1);
-  assert.equal(contacts.slateSoft.value, 1);
-  assert.ok(SLATE_LOOK.pools.far[0] >= 60 && SLATE_LOOK.pools.far[1] > SLATE_LOOK.pools.far[0]);
-  // Without a frame the look goes with the calm.
-  slateCalmFor(contacts, portrait, 0, target);
-  off();
-  slateCalmFor(contacts, portrait, 60, target);
-  slateCalmFor(contacts, null, 60, target);
+  slateCalmFor(contacts, watch, 60, target);
+  slateCalmFor(contacts, watch, 0, target);
   off();
 });
 
@@ -1597,7 +1203,7 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   assert.ok(fragment.includes("slateDamp=slateSoft*smoothstep(-0.6,0.0,level);"));
   // Such a shore is never thinner than `footprint` pixels either way, and what the ground mirrors
   // there stays under the horizon's light and colour, film and pools alike; elsewhere untouched.
-  const { footprint, shore, sky, glint, darken } = SLATE_LOOK.soft;
+  const { footprint, shore, sky, darken } = SLATE_LOOK.soft;
   assert.ok(
     fragment.includes(
       `level/=max(1.,slateSoft*${+((2 * footprint) / (shore[1] - shore[0])).toFixed(3)}*fwidth(level));`,
@@ -1611,13 +1217,13 @@ test("the look's shading changes nothing until a shot asks for it", () => {
     ),
   );
   assert.ok(sky.every((share) => share > 0.6 && share < 1));
-  assert.ok(glint > 0 && glint < 1 && darken < 0.3);
+  assert.ok(darken < 0.3);
   assert.deepEqual(
     Object.values(DIRECTED_SHOTS)
       .flat()
       .filter(({ ground }) => ground?.soft)
       .map(({ name }) => name),
-    ["Portrait", "Root and lantern"],
+    [],
   );
   assert.equal(shader.uniforms.slateMist, RANGE_MIST);
   // The moon's shadow fades from the subject only under a look (slateShadowFade.y > 0). On the
@@ -1635,10 +1241,11 @@ test("the look's shading changes nothing until a shot asks for it", () => {
       "#else float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){float s=getShadow(map,size,bias,radius,coord);if(slateShadowWater>0.){vec3 c=coord.xyz/coord.w;c.z+=bias;if(c.z<=1.){",
     ),
   );
-  // The lite ground (phones and laptops) reads the key's shadow in one tap.
+  // The lite ground (phones and laptops) reads the key's shadow in five taps, and in nine
+  // at an edge alone, under three's own sixteen; none where the shot keeps no shadow.
   assert.ok(
     fragment.includes(
-      "float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){vec3 c=coord.xyz/coord.w;c.z+=bias;float s=c.x<0.||c.x>1.||c.y<0.||c.y>1.||c.z>1.?1.:texture2DCompare(map,c.xy,c.z);s=mix(s,1.,slateShadowRock);return",
+      "float slateShadow(sampler2D map,vec2 size,float bias,float radius,vec4 coord){float held=1.-slateShadowRock;if(slateShadowFade.y>0.)held*=1.-smoothstep(slateShadowFade.x,slateShadowFade.y,length(vMudWorld.xz-slateCalmAt.xy));if(held<=0.)return slateSeen=1.;vec3 c=coord.xyz/coord.w;c.z+=bias;float s=1.;if(c.x>0.&&c.x<1.&&c.y>0.&&c.y<1.&&c.z<=1.){vec2 d=1./size,t=c.xy*size,f=fract(t),e=1.-f,b=(floor(t)+.5)*d;vec4 k=vec4(texture2DCompare(map,b+vec2(-1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(1.,-1.)*d,c.z),texture2DCompare(map,b+vec2(-1.,1.)*d,c.z),texture2DCompare(map,b+vec2(1.,1.)*d,c.z));float m=texture2DCompare(map,b,c.z),a=dot(k,vec4(1.))+m;s=a*.2;if(a>.5&&a<4.5)s=.25*(dot(k,vec4(e.x*e.y,f.x*e.y,e.x*f.y,f.x*f.y))+m+e.y*texture2DCompare(map,b+vec2(0.,-1.)*d,c.z)+f.y*texture2DCompare(map,b+vec2(0.,1.)*d,c.z)+e.x*texture2DCompare(map,b+vec2(-1.,0.)*d,c.z)+f.x*texture2DCompare(map,b+vec2(1.,0.)*d,c.z));}return slateSeen=mix(1.,s,held);}",
     ),
   );
   assert.ok(fragment.includes(`for(int i=0;i<${taps};i++){`));
@@ -1682,11 +1289,13 @@ test("the look's shading changes nothing until a shot asks for it", () => {
   const edge = "smoothstep(155.0, 190.0, max(abs(vMudWorld.x),abs(vMudWorld.z)))";
   assert.ok(fragment.includes(`float earthHorizon = max(${edge},`));
   assert.match(fragment, /if \(slateClearShade\.w > 0\.\) \{/);
-  assert.ok(fragment.includes(`mix(vec3(mix(slateClearRest, 1., ${edge})), slateClearLight.rgb,`));
+  assert.ok(
+    fragment.includes(`*slateClearHue*mix(mix(slateClearRest, 1., ${edge}), 1., 1.-smoothstep(`),
+  );
   // ...the look's own rest, but beside the coast's shelf (terrain-build.js SLATE_ROCK_LIT).
   assert.match(
     fragment,
-    /float slateClearRest = slateClearLight\.w; #ifdef SLATE_MUD_FLAT [^#]*#endif gl_FragColor/,
+    /float slateClearRest = slateClearLight\.w; vec3 slateClearHue = slateClearLight\.rgb; #ifdef SLATE_MUD_FLAT [^#]*#endif gl_FragColor/,
   );
   assert.match(fragment, /if \(slateMist\.w > 0\.\) \{/);
   assert.ok(fragment.includes(`*slateMN, 1., ${edge}), 0., 1.)*slateMist.w);`));
@@ -1798,18 +1407,8 @@ test("the drifting mist lies below its ceiling on every film material, after its
     assert.equal(shader.uniforms[name], MIST_UNIFORMS[name]);
   assert.match(material.customProgramCacheKey(), /\|mist$/);
   assert.equal(mistHook(material), material, "hooked once");
-  // Every film material that stands in it: the tree and the rocks
-  // (materialFor), the lantern, the growth and litter, the ground and the ranges.
-  const architecture = flatCode(source("src/scene/architecture.js"));
-  assert.ok(architecture.includes("return mistHook(material);"));
-  assert.ok(architecture.includes("mistHook(new MeshStandardMaterial({ color: 0x45413d"));
-  assert.ok(
-    flatCode(source("src/scene/estate-ground-detail.js")).includes(
-      "stampDepthLayer(mistHook(material), DEPTH_LAYER.ground)",
-    ),
-  );
   const hills = source("src/scene/hill-silhouette.js");
-  assert.equal(hills.match(/\$\{MOUNTAIN_MIST\}\$\{RANGE_MIST_GLSL\}/g).length, 2);
+  assert.equal(hills.match(/\$\{MIST_RANGES\}if\(uMist/g).length, 1);
   // The drift runs on drawn, unpaused frames (at most 0.1 s a step), along a bounded
   // circle, so its offset stays small however long the page stays open.
   const held = advanceMist({ deltaSeconds: 5, reducedMotion: true }),
@@ -1855,5 +1454,5 @@ test("the drifting mist lies below its ceiling on every film material, after its
   assert.equal(MIST_UNIFORMS.mistDrift.value.w, 0);
   const index = flatCode(source("src/scene/index.js"));
   assert.ok(index.includes("setMistShot(cinematic.shot?.name, filmActive && cinematicApplied);"));
-  assert.ok(index.includes("update(frame) { advanceMist(frame); advanceTreeBreeze(frame); }"));
+  assert.match(index, /update: advanceMist\b/);
 });

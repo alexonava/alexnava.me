@@ -26,13 +26,12 @@ const tierSourcePath = path.join(projectRoot, "src", "shared", "quality-tier.js"
 
 const webglProbePath = path.join(projectRoot, "src", "shared", "webgl-probe.js");
 
-// A minimal manifest also exercises builds without an optional lantern entry.
-const ARCHITECTURE_URLS = Object.fromEntries(
-  ["high", "balanced"].map((tier) => [
-    tier,
-    { tree: `/images/architecture/tree-${tier}.0123abcd.glb` },
-  ]),
-);
+// Each tier's opening sky plate, which the build names in the UI bundle.
+const SKY_URLS = {
+  high: "/images/materials/sky.webp",
+  balanced: "/images/materials/sky-balanced.webp",
+  phone: "/images/materials/sky-phone.webp",
+};
 
 // The scene chunks the build names in the UI bundle: the entry's shared Three.js chunk and
 // a lazy one that every opening imports.
@@ -101,11 +100,9 @@ function createContext({
   // The build always names these; null stands for a bundle without the define.
   modulePreloads = [SHARED_CHUNK],
   openingPreloads = [OPENING_CHUNK],
-  skyUrls,
   prefetch = false,
-  prefetchLantern = false,
   selection,
-  // Model requests answer at once instead of staying in flight.
+  // Picture requests answer at once instead of staying in flight.
   respond = false,
   reducedMotion = false,
   // A touch screen: the page's "(pointer: coarse)" query matches.
@@ -355,21 +352,12 @@ function createContext({
   if (workerProbe) context.__BABEL_WEBGL_PROBE_URL__ = "/scripts/webgl-probe.0123abcd.js";
   // The build names the scene entry's statically imported chunks in the UI bundle.
   if (modulePreloads) context.__BABEL_SCENE_MODULE_PRELOADS__ = modulePreloads;
-  // The lazy chunks every opening imports, and each tier's opening sky plate.
+  // The lazy chunks every opening imports.
   if (openingPreloads) context.__BABEL_SCENE_OPENING_PRELOADS__ = openingPreloads;
-  if (skyUrls) context.__BABEL_SKY_PREFETCH_URLS__ = skyUrls;
-  // The build defines the hashed model manifest in the UI bundle; fetch is
-  // recorded and left pending, as a download in flight.
+  // Each tier's opening sky plate; fetch is recorded and left pending, as a download in flight.
   if (prefetch) {
     Object.assign(context, {
-      __BABEL_ARCHITECTURE_PREFETCH_URLS__: prefetchLantern
-        ? Object.fromEntries(
-            Object.entries(ARCHITECTURE_URLS).map(([tier, urls]) => [
-              tier,
-              { ...urls, lantern: `/images/architecture/lantern-${tier}.0123abcd.glb` },
-            ]),
-          )
-        : ARCHITECTURE_URLS,
+      __BABEL_SKY_PREFETCH_URLS__: SKY_URLS,
       AbortController,
       fetch(url, options) {
         events.push(`fetch:${url}`);
@@ -882,22 +870,18 @@ test("preferences interrupting a pending bundle rearm recovery and initialize th
       assert.equal(harness.getSceneInitCount(), 1);
       assert.equal(harness.getScriptAppendCount(), 1);
       assert.deepEqual(hrefs(harness), [SHARED_CHUNK, OPENING_CHUNK], "one link each");
-      assert.equal(harness.fetches.length, 1, "recovery makes no duplicate model requests");
+      assert.equal(harness.fetches.length, 1, "recovery makes no duplicate request");
       for (const request of harness.fetches) assert.equal(request.options.signal.aborted, false);
     }
 });
 
-test("visibility recovery does not prefetch models under a preference enabled during bundle loading", async () => {
+test("visibility recovery asks for nothing under a preference enabled during bundle loading", async () => {
   for (const preference of ["data", "motion", "colors"])
     for (const shownBeforeBundle of [false, true]) {
       const harness = createContext({ ...CAPABLE, hidden: true, scriptOutcomes: ["pending"] });
       await loadMainWithQuality(harness.context);
       const ready = harness.context.window.BabelSite.ensureSceneReady();
-      assert.equal(
-        harness.visibilityListenerCount,
-        2,
-        "prefetch and opening budget observe visibility",
-      );
+      assert.equal(harness.visibilityListenerCount, 1, "the opening budget observes visibility");
       const change = {
         data: (value) => harness.connection.setSaveData(value),
         motion: (value) => harness.motionQuery.setMatches(value),
@@ -1208,7 +1192,6 @@ test("scene loader preloads the entry's static chunks beside the module script, 
 
 const EARLY = {
   ...CAPABLE,
-  skyUrls: { high: "/images/materials/sky.webp", balanced: "/images/materials/sky-balanced.webp" },
   workerProbe: true,
 };
 const answerProbe = async (harness, capabilities = {}) => {
@@ -1234,11 +1217,7 @@ test("a live visit probes as the script runs, and downloads the scene from the p
   harness.dispatchDOMContentLoaded();
   await harness.flushIdleCallbacks();
   assert.equal(harness.workers.length, 1, "the gate takes the same probe");
-  assert.deepEqual(
-    harness.events.slice(4),
-    ["script", `fetch:${ARCHITECTURE_URLS.high.tree}`],
-    "and asks for nothing twice",
-  );
+  assert.deepEqual(harness.events.slice(4), ["script"], "and asks for nothing twice");
   const { prefetchedSky } = harness.context.window.BabelSite.scene;
   assert.equal(prefetchedSky.url, "/images/materials/sky.webp");
   assert.equal(harness.fetches[0].options.signal.aborted, false);
@@ -1313,7 +1292,11 @@ test("the opening's sky plate and chunks wait for the tier, and a failed scene r
   assert.ok(failed.fetches.every(({ options }) => options.signal.aborted));
   assert.equal(failed.context.window.BabelSite.scene.prefetchedSky, null);
   assert.equal(await failed.context.window.BabelSite.ensureSceneReady(), true);
-  assert.equal(failed.fetches.at(-1).url, "/images/materials/sky.webp", "a retry asks again");
+  assert.deepEqual(
+    failed.fetches.slice(-1).map(({ url }) => url),
+    ["/images/materials/sky.webp"],
+    "a retry asks again",
+  );
 });
 
 test("without a build-defined chunk list the scene loader adds no preload", async () => {
@@ -1356,59 +1339,35 @@ test("invalid quality override does not bypass the data-saver gate", async () =>
   assert.equal(getWebglProbeCount(), 0, "malformed override must not bypass data-saver");
 });
 
-test("the live scene prioritizes its startup tree after requesting the bundle", async () => {
+test("the live scene asks for its opening sky after requesting the bundle", async () => {
   for (const [options, tier] of [
     [{}, "high"],
     [{ hardwareConcurrency: 4 }, "balanced"],
     [{ search: "?quality=balanced" }, "balanced"],
     [{ reducedMotion: true, search: "?quality=high" }, "high"],
+    // An upright phone has a plate of its own on either tier; the same page on its side has not.
+    [{ width: 402, height: 660, search: "?quality=balanced" }, "phone"],
+    [{ width: 402, height: 660, search: "?quality=high" }, "phone"],
+    [{ width: 844, height: 390, search: "?quality=balanced" }, "balanced"],
   ]) {
     const harness = createContext({
       ...CAPABLE,
-      selection: { view: "tree", angle: 1 },
       ...options,
     });
     await loadMainWithQuality(harness.context);
 
     assert.equal(await harness.context.window.BabelSite.ensureSceneReady(), true);
 
-    const urls = [ARCHITECTURE_URLS[tier].tree];
-    assert.deepEqual(harness.events, [...SCENE_REQUEST, ...urls.map((url) => `fetch:${url}`)]);
-    for (const { options: init } of harness.fetches) {
-      assert.equal(init.priority, "high");
-      assert.equal(init.signal.aborted, false);
-    }
-    const prefetched = harness.context.window.BabelSite.scene.prefetched;
-    assert.deepEqual([...prefetched.keys()], urls);
-    assert.equal(typeof prefetched.get(urls[0]).abort, "function");
-    assert.equal(typeof prefetched.get(urls[0]).response.then, "function");
+    const url = SKY_URLS[tier];
+    assert.deepEqual(harness.events, [...SCENE_REQUEST, `fetch:${url}`]);
+    const { prefetchedSky } = harness.context.window.BabelSite.scene;
+    assert.equal(prefetchedSky.url, url);
+    assert.equal(harness.fetches[0].options.signal.aborted, false);
+    prefetchedSky.abort();
+    assert.equal(harness.fetches[0].options.signal.aborted, true);
 
     assert.equal(await harness.context.window.BabelSite.ensureSceneReady(), true);
     assert.equal(harness.fetches.length, 1, "an initialized scene requests nothing again");
-  }
-});
-
-test("selected tree openings prefetch tree then lantern, while explicit Watch keeps background priority", async () => {
-  for (const [options, roles, priority] of [
-    [{ search: "" }, ["tree"], "low"],
-    [{ search: "?view=tree&angle=2" }, ["tree", "lantern"], "high"],
-    [{ search: "?view=watch" }, ["tree"], "low"],
-    [{ search: "?view=unknown" }, ["tree"], "low"],
-    [{ search: "", selection: { view: "watch" } }, ["tree"], "low"],
-    [{ search: "?view=watch", selection: { view: "tree", angle: 1 } }, ["tree", "lantern"], "high"],
-  ]) {
-    const harness = createContext({ ...CAPABLE, prefetchLantern: true, ...options });
-    await loadMainWithQuality(harness.context);
-    await harness.context.window.BabelSite.ensureSceneReady();
-    assert.deepEqual(
-      harness.fetches.map(({ url }) => /\/(tree|lantern)-/.exec(url)[1]),
-      roles,
-    );
-    assert.ok(harness.fetches.every(({ options: init }) => init.priority === priority));
-    const entries = harness.context.window.BabelSite.scene.prefetched;
-    assert.equal(entries.size, roles.length);
-    entries.forEach((entry) => entry.abort());
-    assert.ok(harness.fetches.every(({ options: init }) => init.signal.aborted));
   }
 });
 
@@ -1429,7 +1388,7 @@ test("a laptop's integrated GPU always opens on The watch; an address still pins
     ...CAPABLE,
     sceneLoader: true,
     softwareRenderer: laptop,
-    search: "?view=tree&angle=2",
+    search: "?view=coast&angle=2",
   });
   await loadMainWithQuality(pinned.context);
   await pinned.context.window.BabelSite.ensureSceneReady();
@@ -1447,7 +1406,7 @@ test("a phone or tablet (a touch screen) always opens on The watch; an address s
     ...CAPABLE,
     sceneLoader: true,
     touch: true,
-    search: "?view=tree&angle=2",
+    search: "?view=coast&angle=2",
   });
   await loadMainWithQuality(pinned.context);
   await pinned.context.window.BabelSite.ensureSceneReady();
@@ -1456,27 +1415,22 @@ test("a phone or tablet (a touch screen) always opens on The watch; an address s
 });
 
 test("a visit naming no view or angle opens on The watch on every device, chosen before the loading line begins", async () => {
-  // A desktop (no touch, a discrete GPU) too: its tree comes early at background priority.
-  const harness = createContext({ ...CAPABLE, prefetchLantern: true, sceneLoader: true });
+  // A desktop (no touch, a discrete GPU) too.
+  const harness = createContext({ ...CAPABLE, sceneLoader: true });
   await loadMainWithQuality(harness.context);
   await harness.context.window.BabelSite.ensureSceneReady();
   await harness.context.window.BabelSite.ensureSceneReady();
   const begins = harness.loaderCalls.filter(({ method }) => method === "begin");
   assert.equal(begins.length, 1);
   assert.deepEqual(begins[0].opening, ["watch", 0]);
-  assert.deepEqual(
-    harness.fetches.map(({ url }) => /\/(tree|lantern)-/.exec(url)[1]),
-    ["tree"],
-  );
-  assert.ok(harness.fetches.every(({ options: init }) => init.priority === "low"));
   const { cinematicSelection, cinematicAngle } = harness.context.window.BabelSite.scene;
   assert.deepEqual([cinematicSelection, cinematicAngle], ["watch", 0], "the scene keeps it");
   // An address naming a view or an angle, or a script's selection, keeps its own.
   for (const options of [
-    { search: "?view=tree&angle=2" },
+    { search: "?view=coast&angle=2" },
     { search: "?view=watch" },
     { search: "?angle=1" },
-    { selection: { view: "tree", angle: 3 } },
+    { selection: { view: "coast", angle: 3 } },
   ]) {
     const harness = createContext({ ...CAPABLE, sceneLoader: true, ...options });
     await loadMainWithQuality(harness.context);
@@ -1484,7 +1438,7 @@ test("a visit naming no view or angle opens on The watch on every device, chosen
     const [begin] = harness.loaderCalls.filter(({ method }) => method === "begin");
     assert.deepEqual(
       begin.opening,
-      options.selection ? ["tree", 3] : [null, null],
+      options.selection ? ["coast", 3] : [null, null],
       JSON.stringify(options),
     );
   }
@@ -1515,7 +1469,7 @@ test("the low tier keeps the title card and never requests the scene bundle", as
     assert.equal(harness.host.hidden, true, "the static title card stays");
     assert.equal(harness.scripts.length, 0, "no scene script is requested");
     assert.equal(harness.links.length, 0, "nor preloaded");
-    assert.equal(harness.fetches.length, 0, "no model is requested");
+    assert.equal(harness.fetches.length, 0, "no picture is requested");
   }
   // Nor when the probe starts with the page's script and answers before the gate runs.
   for (const [capabilities, options] of [
@@ -1542,7 +1496,7 @@ test("the low tier keeps the title card and never requests the scene bundle", as
   assert.equal(unknown.host.hidden, true, "a declined initialization keeps the title card");
 });
 
-test("static title card paths and the low tier make no early model request", async () => {
+test("static title card paths and the low tier make no early request", async () => {
   for (const options of [
     { reducedMotion: true },
     { saveData: true },
@@ -1558,19 +1512,17 @@ test("static title card paths and the low tier make no early model request", asy
     await harness.context.window.BabelSite.ensureSceneReady();
 
     assert.equal(harness.fetches.length, 0, JSON.stringify(options));
-    assert.equal(harness.context.window.BabelSite.scene.prefetched, undefined);
+    assert.equal(harness.context.window.BabelSite.scene.prefetchedSky, undefined);
   }
 });
 
-test("a failed scene bundle or initialization releases both early opening models", async () => {
+test("a failed scene bundle or initialization releases the early sky", async () => {
   for (const options of [
     { logger: { warn() {} }, scriptOutcomes: ["error", "load"] },
     { initResult: false },
   ]) {
     const harness = createContext({
       ...CAPABLE,
-      prefetchLantern: true,
-      selection: { view: "tree", angle: 1 },
       ...options,
     });
     await loadMainWithQuality(harness.context);
@@ -1578,9 +1530,9 @@ test("a failed scene bundle or initialization releases both early opening models
     assert.equal(await harness.context.window.BabelSite.ensureSceneReady(), false);
 
     assert.equal(harness.host.hidden, true);
-    assert.equal(harness.fetches.length, 2);
+    assert.equal(harness.fetches.length, 1);
     assert.ok(harness.fetches.every(({ options: init }) => init.signal.aborted));
-    assert.equal(harness.context.window.BabelSite.scene.prefetched.size, 0);
+    assert.equal(harness.context.window.BabelSite.scene.prefetchedSky, null);
   }
 
   const retry = createContext({
@@ -1591,27 +1543,22 @@ test("a failed scene bundle or initialization releases both early opening models
   await loadMainWithQuality(retry.context);
   await retry.context.window.BabelSite.ensureSceneReady();
   assert.equal(await retry.context.window.BabelSite.ensureSceneReady(), true);
-  assert.equal(retry.fetches.length, 1, "a retried bundle leaves model requests to the scene");
+  assert.equal(retry.fetches.length, 2, "a retried bundle asks for its sky again");
 });
 
-test("a hidden page requests models only if it is shown while the bundle still loads", async () => {
-  const urls = [ARCHITECTURE_URLS.high.tree];
+test("a hidden page leaves the opening sky to the scene, shown while the bundle loads or not", async () => {
   const shown = createContext({ ...CAPABLE, hidden: true, scriptOutcomes: ["pending"] });
   await loadMainWithQuality(shown.context);
   const ready = shown.context.window.BabelSite.ensureSceneReady();
-  assert.equal(shown.fetches.length, 0, "a background tab downloads no models");
+  assert.equal(shown.fetches.length, 0, "a background tab downloads no picture");
   shown.setHidden(true);
   assert.equal(shown.fetches.length, 0);
   shown.setHidden(false);
-  assert.deepEqual(
-    shown.fetches.map(({ url }) => url),
-    urls,
-    "shown before the scene initializes, the page requests the startup tier's tree",
-  );
+  assert.equal(shown.fetches.length, 0);
   assert.equal(
     shown.visibilityListenerCount,
     1,
-    "only the pending opening budget still observes visibility",
+    "only the pending opening budget observes visibility",
   );
   shown.loadPendingScripts();
   assert.equal(await ready, true);
@@ -1620,7 +1567,6 @@ test("a hidden page requests models only if it is shown while the bundle still l
     0,
     "settling startup releases its remaining observer",
   );
-  assert.deepEqual([...shown.context.window.BabelSite.scene.prefetched.keys()], urls);
 
   for (const options of [{}, { logger: { warn() {} }, scriptOutcomes: ["error"] }]) {
     const settled = createContext({ ...CAPABLE, ...options, hidden: true });
@@ -1628,11 +1574,7 @@ test("a hidden page requests models only if it is shown while the bundle still l
     await settled.context.window.BabelSite.ensureSceneReady();
     assert.equal(settled.visibilityListenerCount, 0, JSON.stringify(options));
     settled.setHidden(false);
-    assert.equal(
-      settled.fetches.length,
-      0,
-      "an initialized scene requests its own models at its first frame; a failed one needs none",
-    );
+    assert.equal(settled.fetches.length, 0, "nor once it has settled");
   }
 });
 
@@ -1642,8 +1584,6 @@ test("stalled entry or shared-chunk downloads fail without a loader and cannot i
       const warnings = [],
         h = createContext({
           ...CAPABLE,
-          prefetchLantern: true,
-          selection: { view: "tree", angle: 1 },
           sceneLoader,
           modulePreloads,
           scriptOutcomes: ["pending"],
@@ -1664,9 +1604,9 @@ test("stalled entry or shared-chunk downloads fail without a loader and cannot i
       assert.equal(h.host.hidden, true);
       assert.equal(h.pendingTimers, 0);
       assert.equal(h.visibilityListenerCount, 0);
-      assert.equal(h.fetches.length, 2);
+      assert.equal(h.fetches.length, 1);
       assert.ok(h.fetches.every(({ options }) => options.signal.aborted));
-      assert.equal(h.context.window.BabelSite.scene.prefetched.size, 0);
+      assert.equal(h.context.window.BabelSite.scene.prefetchedSky, null);
       h.loadPendingScripts();
       assert.equal(await h.context.window.BabelSite.ensureSceneReady(), false);
       h.forcedColorsQuery.setMatches(true);
@@ -1812,15 +1752,14 @@ test("the live path begins the loading line before the bundle and reports the bu
     assert.equal(harness.loaderCalls[0].tier, tier, JSON.stringify(options));
     assert.equal(harness.host.hidden, false);
   }
-  // The early tree request starts after the bundle request, inside the run.
+  // The early sky request starts after the bundle request, inside the run.
   const prefetching = createContext({ ...CAPABLE, sceneLoader: true });
   await loadMainWithQuality(prefetching.context);
   await prefetching.context.window.BabelSite.ensureSceneReady();
-  const urls = [ARCHITECTURE_URLS.high.tree];
   assert.deepEqual(prefetching.events, [
     "loader:begin",
     ...SCENE_REQUEST,
-    ...urls.map((url) => `fetch:${url}`),
+    `fetch:${SKY_URLS.high}`,
     "loader:bundle",
     "loader:init",
   ]);
@@ -1848,29 +1787,6 @@ test("a failed bundle, a declined initialization or the scene's low-tier decline
     assert.deepEqual(harness.events, expected, JSON.stringify(options));
     assert.equal(harness.host.hidden, true, "the title card stays");
   }
-});
-
-test("an early model response resolves to the loading line's counted copy", async () => {
-  const harness = createContext({ ...CAPABLE, prefetch: true, respond: true, sceneLoader: true });
-  await loadMainWithQuality(harness.context);
-  assert.equal(await harness.context.window.BabelSite.ensureSceneReady(), true);
-  const prefetched = harness.context.window.BabelSite.scene.prefetched;
-  const url = ARCHITECTURE_URLS.high.tree;
-  assert.deepEqual([...prefetched.keys()], [url]);
-  const counted = await prefetched.get(url).response;
-  assert.equal(counted, harness.tracked.get(url), "the scene takes what track() returned");
-  assert.equal(counted.copyOf.url, url);
-  assert.deepEqual(
-    harness.loaderCalls.filter(({ method }) => method === "track").map((call) => call.url),
-    [url],
-  );
-  // Without the line the early response is the network's own.
-  const plain = createContext({ ...CAPABLE, prefetch: true, respond: true });
-  await loadMainWithQuality(plain.context);
-  await plain.context.window.BabelSite.ensureSceneReady();
-  const response = await plain.context.window.BabelSite.scene.prefetched.get(url).response;
-  assert.equal(response.url, url);
-  assert.equal(response.ok, true);
 });
 
 // Contact boots through main.js, which waits for the parsed document and

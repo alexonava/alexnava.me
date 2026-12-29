@@ -2,22 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   BoxGeometry,
+  BufferGeometry,
   Color,
   Group,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
-  RepeatWrapping,
+  PerspectiveCamera,
   Scene,
-  ShaderLib,
-  SRGBColorSpace,
   Texture,
   Vector2,
   Vector3,
+  WebGLRenderTarget,
 } from "three";
 import {
-  CLIFF,
-  CLIFF_STONE,
   COAST,
   COAST_SHADOW,
   COAST_SHOTS,
@@ -26,38 +24,39 @@ import {
   SEA_SHARED,
   SHORE,
   STACKS,
-  cliffGeometry,
   coastDistance,
   coastShot,
   coastGlsl,
   coastLand,
-  coastPlane,
   createCliff,
   createFalls,
   createSea,
-  fallsGeometry,
+  fallsFrame,
   faultAlong,
   landFactor,
   riverFalls,
+  seamSteps,
   slateShoreEdits,
-  stackGeometry,
+  STACK_FEET,
+  stackOutline,
+  stackOutlineGlsl,
   stacksMirrorGlsl,
   stacksSurfGlsl,
   stackWaterlineProfile,
 } from "../src/scene/ocean.js";
+import { BEACH } from "../src/scene/coast-beach.js";
 import { DEPTH_LAYER } from "../src/scene/depth-layers.js";
 import { DIRECTED_SHOTS, shotPose } from "../src/scene/directed-shots.js";
 import { TOUR_ORDER } from "../src/scene/camera-tour.js";
-import { MIST_PARS, MIST_UNIFORMS, mistOn } from "../src/scene/drifting-mist.js";
+import { MIST_PARS, MIST_UNIFORMS } from "../src/scene/drifting-mist.js";
 import { FLASH_GROUND } from "../src/scene/film-light.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
-import { RANGE_MIST, SEA_SINK } from "../src/scene/hill-silhouette.js";
+import { OPEN_SEA, RANGE_MIST, RANGES } from "../src/scene/hill-silhouette.js";
 import {
   configureGroundShading,
   createSlateContacts,
   MOON_LIGHTS,
   SLATE_TEXT_GUARD,
-  SLATE_TILING,
 } from "../src/scene/mud-ground.js";
 import {
   createEarthGeometry,
@@ -66,15 +65,17 @@ import {
   foothillHeight,
   FINE_WINDOW,
   LANTERN_FOOT,
+  LINK_WAIT_MS,
   RIVER_LINE,
+  prepareShore,
   settleRoots,
-  shadeSlateGround,
+  shoreSteps,
   TERRAIN_BASE,
   TREE_FOOTING,
 } from "../src/scene/terrain-build.js";
+import { drain } from "../src/scene/steps.js";
 import { compilePrograms } from "../src/scene/shader-programs.js";
-import { createRockScatter, ROCK_LIB } from "../src/scene/rock-scatter.js";
-import { createRocks, createRockLayout } from "../src/scene/rock-build.js";
+import { coastStone } from "./support/coast-stone.mjs";
 import { flat, source } from "./support/code.mjs";
 
 // What film-scene.js lends the sea (terrain-build.js settleRoots()'s `lib`).
@@ -84,7 +85,7 @@ const lib = {
   MIST_UNIFORMS,
   FLASH_GROUND,
   RANGE_MIST,
-  SEA_SINK,
+  OPEN_SEA,
 };
 const rendering = () => ({ homeScene: new Scene(), lights: {}, tier: "high" });
 
@@ -112,11 +113,6 @@ test("the fault's distance is one table, in JavaScript and GLSL, about a unit a 
         `${x},${z}`,
       );
     }
-  // The fault's mean line, for the ranges that sink past it.
-  const [nx, nz, offset] = coastPlane();
-  assert.ok(Math.abs(nx - Math.cos((COAST.bearing * Math.PI) / 180)) < 1e-12);
-  assert.ok(Math.abs(nz - Math.sin((COAST.bearing * Math.PI) / 180)) < 1e-12);
-  assert.equal(offset, COAST.offset);
   // Near the line it measures distance (the drop, the walk's edge and the sea's own edge read it
   // there); and nowhere near it does it jump, not even through a fracture's cusp.
   const slope = (x, z, e = 0.005) =>
@@ -185,35 +181,39 @@ test("the sea is one program: the film's environment its only texture, the groun
   assert.equal(material.uniforms.seaTime, clock.uniform, "on the sea's own clock");
   // Shared, not copied: the lightning, the shot's mist, and the text boxes.
   assert.equal(material.uniforms.babelFlash, FLASH_GROUND.babelFlash);
-  assert.equal(material.uniforms.uMist, RANGE_MIST);
   assert.equal(material.uniforms.slateText, MIST_UNIFORMS.mistText);
   assert.equal(material.uniforms.slateAbout, MIST_UNIFORMS.mistAbout);
   assert.ok(fragment.includes(SLATE_TEXT_GUARD));
   assert.ok(fragment.includes("slateBehindText()") && fragment.includes("slateTextKnee("));
-  assert.equal(fragment.includes("mistOver("), mistOn);
-  if (mistOn) assert.ok(fragment.includes(MIST_PARS));
+  // The drifting mist lies on the land; the sea stands in the coast's own air (SEA.air).
+  assert.ok(!fragment.includes("mistOver(") && fragment.includes("c=coastAir("));
   // The ground's depth layer, as the entry's (depth-layers.js).
   assert.equal(SEA_SHARED.layer, DEPTH_LAYER.ground);
   assert.ok(fragment.includes(`gl_FragColor=vec4(c,${DEPTH_LAYER.ground});`));
-  // No texture but the environment's (through three's CubeUV chunks) and the moon's
-  // shadow map, which it reads itself (it casts none, and takes none from three).
-  assert.deepEqual(fragment.match(/uniform sampler\w+ \w+/g), ["uniform sampler2D seaShadowMap"]);
+  // No texture but its waves and its foam (coast-water.js), the environment's (through three's
+  // CubeUV chunks) and the moon's shadow map, which it reads itself (it casts none, and takes none from three).
+  assert.deepEqual(fragment.match(/uniform sampler\w+ \w+/g), [
+    "uniform sampler2D waterWaves",
+    "uniform sampler2D seaShadowMap",
+    "uniform sampler2D waterFoam",
+  ]);
   assert.ok(fragment.includes("#include <cube_uv_reflection_fragment>"));
   assert.equal(mesh.castShadow, false);
   assert.equal(mesh.receiveShadow, false);
   // Near the rock the cliffs' and the stacks' shadows lie on it.
-  assert.ok(fragment.includes("if(z<70.)seaSun=seaShadow(P,vec3(0.,1.,0.));"));
+  assert.ok(fragment.includes("if(z<70.)seaSun=seaShadow(P+vec3(g.x,0.,g.y)*4.0,vec3(0.,1.,0.));"));
   assert.equal(mesh.frustumCulled, false, "it rides on the lens");
   assert.equal(mesh.renderOrder, 0.5);
-  // Under the high key its light stays quiet: the mirror's and the glitter's knees. A low
-  // sun's road is brighter (the ground's layer gives no bloom), and the high key never takes it.
-  assert.ok(SEA.knee + SEA.glitter.knee < 0.85);
-  assert.ok(SEA.glitter.sun.knee > SEA.glitter.knee);
+  // Under the high key its light stays quiet: its road is broken glints on facets as sharp as the
+  // water's own (alpha), at a fraction of a low sun's gain (the ground's layer gives no bloom).
+  assert.ok(SEA.glitter.gain < SEA.glitter.sun.gain / 3 && SEA.glitter.alpha <= 0.06);
+  // Its glints keep unequal brightness, and the waves' dark backs cut through the road (facet).
+  assert.ok(SEA.glitter.knee > SEA.glitter.sun.knee && SEA.glitter.facet > 1);
   const [lowest, highest] = SEA.glitter.sun.height;
   assert.ok(lowest < highest && highest < new Vector3(...MOON_LIGHTS.key).normalize().y);
   assert.ok(fragment.includes("if(low>0.)glit="));
   // White water reflects at most foam's own share of the light it takes.
-  assert.ok(SEA.surf.albedo <= 0.8 && FALLS.albedo <= 0.8);
+  assert.ok(Math.max(...BEACH.foam) <= 0.8 && FALLS.albedo <= 0.8);
   // The white water about the stacks and where the falls land.
   assert.ok(fragment.includes(stacksSurfGlsl()));
   assert.equal(material.uniforms.seaFalls.value.w, 0);
@@ -243,7 +243,12 @@ test("the sea reads raw light intensities and applies its subdued custom 1/pi no
     hemisphere: { color: new Color(0xffffff), groundColor: new Color(0x000000), intensity: 0.6 },
   };
   view.homeScene.environment = { isTexture: true };
+  // A link before the first draw is for the sky as it is then, not as the part was built with (a
+  // lost context has none).
+  assert.ok(material.envMap === view.homeScene.environment);
+  const { version } = material;
   mesh.onBeforeRender();
+  assert.ok(material.version > version, "its uniforms take the new sky");
   const u = material.uniforms;
   assert.deepEqual(u.seaKey.value.toArray(), [0, 1, 0]);
   assert.deepEqual(u.seaKeyColor.value.toArray(), [2, 2, 2]);
@@ -254,210 +259,177 @@ test("the sea reads raw light intensities and applies its subdued custom 1/pi no
   assert.deepEqual(u.seaHemiGround.value.toArray(), [0, 0, 0]);
   assert.equal(material.envMap, view.homeScene.environment);
   assert.equal(u.envMap.value, view.homeScene.environment);
-  // The balanced tier draws no lace in the foam, and only the coarser fine ripples.
+  // The balanced tier draws only the coarser waves.
   assert.equal(u.seaFine.value, 1);
   view.tier = "balanced";
   mesh.onBeforeRender();
-  assert.equal(u.seaLace.value, 0);
   assert.equal(u.seaFine.value, 0);
   material.dispose();
 });
 
-test("the cliffs cover the terrain's drop with their shelf, fall below the sea, and carry the stacks", () => {
-  const height = () => 1.25,
-    geometry = cliffGeometry(height),
-    p = geometry.attributes.position,
-    a = geometry.attributes.aCliff;
-  assert.equal(a.itemSize, 3);
-  let inner = Infinity,
-    foot = Infinity;
-  for (let i = 0; i < p.count; i++) {
-    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)],
-      [v, off] = [a.getY(i), a.getZ(i)];
-    assert.ok(Number.isFinite(x + y + z));
-    if (v === 0) inner = Math.min(inner, off);
-    foot = Math.min(foot, y);
-    // The shelf lies just over the plain; nothing stands far above it, the ribs
-    // and the rubble included.
-    assert.ok(y < 1.25 + CLIFF.lip[1] + 0.2, `${y} at ${x},${z}`);
-  }
-  assert.ok(inner <= -SHORE.shelf, "the shelf reaches over the whole drop");
-  assert.ok(foot <= SEA.level - 3, "the face goes on under the sea");
-  geometry.dispose();
-  // The stacks stand out at sea clear of the cliffs' surf, under the bloom's light.
-  const stacks = stackGeometry(),
-    q = stacks.attributes.position;
-  assert.equal(stacks.attributes.aCliff.itemSize, 3);
-  // Every stack carries the stacks' mark (2), so the cliffs' material darkens it with spray.
-  for (let i = 0; i < stacks.attributes.aCliff.count; i += 97)
-    assert.equal(stacks.attributes.aCliff.getY(i), 2);
-  assert.ok(STACKS.wet > 0 && STACKS.wet < 1);
-  for (const [s, out, height, half, stretch] of STACKS.list) {
-    assert.ok(out - half * stretch > SEA.surf.reach + 6, `a stack at ${s} crowds the cliffs`);
-    // A stack is a remnant of the plateau: its cap no higher than about the plain.
-    if (stretch <= 2)
-      assert.ok(height <= -SEA.level + 1.5, `a stack at ${s} stands over the plain`);
-  }
-  let top = -Infinity;
-  for (let i = 0; i < q.count; i++) {
-    top = Math.max(top, q.getY(i));
-    assert.ok(coastDistance(q.getX(i), q.getZ(i)) < -SEA.surf.reach, "every stack is out at sea");
-  }
-  assert.ok(top < SEA.level + 25);
-  assert.equal(q.count, STACKS.list.length * STACKS.sides * (STACKS.rings * 6 + 3));
-  const normal = stacks.attributes.normal,
-    va = new Vector3(),
-    vb = new Vector3(),
-    vc = new Vector3(),
-    face = new Vector3(),
-    shade = new Vector3(),
-    joins = new Map();
-  let smoothed = 0,
-    sharp = false;
-  for (let i = 0; i < q.count; i += 3) {
-    va.fromBufferAttribute(q, i);
-    vb.fromBufferAttribute(q, i + 1);
-    vc.fromBufferAttribute(q, i + 2);
-    face.subVectors(vb, va).cross(vc.sub(va)).normalize();
-    for (let j = 0; j < 3; j++) {
-      shade.fromBufferAttribute(normal, i + j);
-      assert.ok(Math.abs(shade.length() - 1) < 1e-6, "finite unit normals");
-      const dot = shade.dot(face),
-        key = [q.getX(i + j), q.getY(i + j), q.getZ(i + j)].join(",");
-      assert.ok(dot >= Math.cos(Math.PI / 6) - 1e-4, "shading stays within the 30-degree crease");
-      if (dot < 1 - 1e-5) smoothed++;
-      if (!joins.has(key)) joins.set(key, []);
-      for (const other of joins.get(key)) if (shade.dot(other) < 0.5) sharp = true;
-      joins.get(key).push(shade.clone());
+test("the delivered coast covers the terrain's drop, goes on under the sea, and stands its stacks where the water expects them", async () => {
+  for (const tier of ["high", "balanced"]) {
+    const geometry = await coastStone(tier),
+      p = geometry.attributes.position,
+      tops = STACKS.list.map(() => -Infinity),
+      waterline = STACKS.list.map(() => 0);
+    let inner = -Infinity,
+      foot = Infinity;
+    for (let i = 0; i < p.count; i++) {
+      const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)],
+        out = -coastDistance(x, z);
+      if (out < SEA.surf.reach + 2) {
+        inner = Math.max(inner, -out);
+        foot = Math.min(foot, y);
+        assert.ok(y < 1.25 + 1.6, `the shelf stays near the plain: ${y} at ${x},${z}`);
+        continue;
+      }
+      let nearest = 0,
+        distance = Infinity;
+      // The slab leans over the pillar beside it: each in its own breadths.
+      STACKS.list.forEach(([, , , half, stretch], k) => {
+        const [cx, cz] = stackWaterlineProfile(STACKS, k).center,
+          d = Math.hypot(cx - x, cz - z) / (half * stretch);
+        if (d < distance) [nearest, distance] = [k, d];
+      });
+      tops[nearest] = Math.max(tops[nearest], y - SEA.level);
+      if (Math.abs(y - SEA.level) < 0.6) waterline[nearest]++;
     }
-  }
-  assert.ok(smoothed > q.count / 4, "shallow joins do not show every triangle");
-  assert.ok(sharp, "the broken rim and real fractures keep sharp normals");
-  // More rings refine the same geology instead of moving whole ledges to
-  // different heights. Check matching sections on all five authored stacks.
-  const dense = stackGeometry({ ...STACKS, rings: STACKS.rings * 2 }),
-    section = (geometry, rings, k, r, j) => {
-      const i =
-          k * STACKS.sides * (rings * 6 + 3) +
-          (Math.min(r, rings - 1) * STACKS.sides + j) * 6 +
-          (r === rings ? 2 : 0),
-        p = geometry.attributes.position;
-      return [p.getX(i), p.getY(i), p.getZ(i)];
-    };
-  for (let k = 0; k < STACKS.list.length; k++)
-    for (let r = 0; r <= STACKS.rings; r++)
-      for (let j = 0; j < STACKS.sides; j++)
-        assert.deepEqual(
-          section(stacks, STACKS.rings, k, r, j),
-          section(dense, STACKS.rings * 2, k, r * 2, j),
-          "ledge positions follow height, not mesh density",
+    assert.ok(inner >= SHORE.shelf - 1, "the shelf reaches over the whole drop");
+    assert.ok(foot <= SEA.level - 1, "the face goes on under the sea");
+    // Slab and pillar (2 and 3) stand as one group, the slab leaning over the pillar.
+    tops[2] = Math.max(tops[2], tops[3]);
+    STACKS.list.forEach(([, , height], k) => {
+      if (k !== 3)
+        assert.ok(
+          Math.abs(tops[k] - height) < 1.6,
+          `stack ${k} stands ${tops[k]}, authored ${height}`,
         );
-  dense.dispose();
-  stacks.dispose();
-  // One material for both: the stacks ride on the cliff's mesh, and go with it.
-  const cliff = createCliff({
-      lib,
-      clock: dripClock({ value: 0 }),
-      rendering: rendering(),
-      height,
-    }),
-    [child] = cliff.mesh.children;
-  assert.equal(child.name, "estate-stacks");
-  assert.equal(child.material, cliff.material);
-  // The stacks: their own rock darker than the cliffs', a weedy band about their foot.
-  assert.ok(cliff.material.fragmentShader.includes(`float hs=vW.y-vSeaY+`));
-  // Their beds run by their own height, leaning as they do.
-  assert.ok(
-    cliff.material.fragmentShader.includes("stack=step(1.5,vC.y),up=mix(vRock.y,vC.z,stack);"),
-  );
-  // In the shade a stack's face stays darker than a cliff's, its lift for the coast's studies
-  // (a quarter) included.
-  const [cliffSky, stackSky] = CLIFF_STONE.sky;
-  assert.ok(STACKS.wet * 1.25 * (1 + stackSky) < 1 + cliffSky);
-  assert.ok(
-    cliff.material.fragmentShader.includes(
-      `alb*=mix(1.,${STACKS.wet},stack)*mix(vec3(1.),mix(vec3(`,
-    ),
-  );
-  assert.ok(STACKS.weed > 1 && STACKS.weedTone.every((v) => v > 0.3 && v < 1));
-  // A moon sheen: broad on dry rock, tighter where it is wet, held back behind the text.
-  assert.ok(
-    cliff.material.fragmentShader.includes(
-      "c+=seaGGX(n,E,mix(.6,.18,wet),.04)*mix(.2,1.,wet)*(1.-.8*b);",
-    ),
-  );
-  assert.equal(cliff.material.uniforms.cliffRiver.value.w, 0, "no falls without a drop");
-  let freed = 0;
-  cliff.mesh.geometry.addEventListener("dispose", () => freed++);
-  child.geometry.addEventListener("dispose", () => freed++);
-  cliff.dispose();
-  assert.equal(freed, 2);
+      assert.ok(waterline[k] > 3, `stack ${k} meets the water`);
+    });
+    geometry.dispose();
+  }
 });
 
-test("the cliff shelf is the cliff's own stone, keeps the ground's UV phase and neutral root attributes, and never owns the ground", () => {
-  const ground = new MeshStandardMaterial({ color: 0x5c5048 }),
-    view = rendering();
-  let groundFreed = 0;
+test("the stacks' white water lies against one outline, in JavaScript and GLSL, and it closes", () => {
+  const vec =
+      (length) =>
+      (...v) => ({ ...Object.fromEntries([..."xyzw"].map((c, i) => [c, v[i]])), length }),
+    dot = (a, b) => [..."xyzw"].slice(0, a.length).reduce((sum, c) => sum + a[c] * b[c], 0),
+    // vec4(two vec2) is the only constructor in it that takes vectors.
+    vec4 = (a, b) => vec(4)(a.x, a.y, b.x, b.y),
+    body = stackOutlineGlsl()
+      .replace(
+        "float stackOutline(vec2 c,float m,vec4 a,vec4 b,vec2 e)",
+        "function outline(c,m,a,b,e)",
+      )
+      .replace(/\bvec2 (?=d=)/, "const "),
+    shader = new Function("vec2", "vec4", "dot", `${body};return outline;`)(vec(2), vec4, dot);
+  STACKS.list.forEach((stack, k) => {
+    const profile = stackWaterlineProfile(STACKS, k),
+      [mean, ...turns] = STACK_FEET[k];
+    assert.ok(profile.v > 0 && profile.v < 1 && profile.taper > 0.9);
+    assert.ok(profile.center.every(Number.isFinite));
+    assert.ok(coastDistance(...profile.center) < -10);
+    let low = Infinity,
+      high = -Infinity;
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * Math.PI * 2,
+        value = stackOutline(k, a),
+        drawn = shader(
+          vec(2)(Math.cos(a), Math.sin(a)),
+          mean,
+          vec(4)(...turns.slice(0, 4)),
+          vec(4)(...turns.slice(4, 8)),
+          vec(2)(...turns.slice(8)),
+        );
+      assert.ok(Math.abs(drawn - value) < 1e-12);
+      assert.ok(Math.abs(stackOutline(k, a + Math.PI * 2) - value) < 1e-12);
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+    assert.ok(low > 0.6 && high < 1.3 && high - low > 0.15, "coarse rock shape is not an ellipse");
+  });
+});
+
+for (const tier of ["high", "balanced"])
+  test(`${tier}: that outline is the delivered stone's own, cut at the still sea`, async () => {
+    const stone = await coastStone(tier),
+      p = stone.attributes.position,
+      ids = stone.index.array,
+      numbers = (list) => list.split(",").map(Number),
+      // Each stack's middle and its two ways, as the sea's shader has them.
+      frames = [
+        ...stacksSurfGlsl().matchAll(
+          /\{vec2 q=P\.xz-vec2\(([^)]*)\),p=vec2\(dot\(q,vec2\(([^)]*)\)\)\/([\d.]+),dot\(q,vec2\(([^)]*)\)\)\/([\d.]+)\);/g,
+        ),
+      ].map(([, o, u, w, h, d]) => [numbers(o), numbers(u), +w, numbers(h), +d]),
+      reach = frames.map(() => new Float64Array(48));
+    assert.equal(frames.length, STACKS.list.length);
+    for (let i = 0; i < ids.length; i += 3) {
+      const cut = [];
+      for (let k = 0; k < 3; k++) {
+        const [a, b] = [ids[i + k], ids[i + ((k + 1) % 3)]],
+          [ya, yb] = [p.getY(a) - SEA.level, p.getY(b) - SEA.level];
+        if (ya < 0 === yb < 0) continue;
+        const t = ya / (ya - yb);
+        cut.push([
+          p.getX(a) + (p.getX(b) - p.getX(a)) * t,
+          p.getZ(a) + (p.getZ(b) - p.getZ(a)) * t,
+        ]);
+      }
+      if (cut.length !== 2) continue;
+      for (let j = 0; j <= 8; j++) {
+        const [x, z] = [0, 1].map((n) => cut[0][n] + ((cut[1][n] - cut[0][n]) * j) / 8),
+          // The stack it belongs to is the one it lies nearest in.
+          [k, a, b] = frames
+            .map(([o, u, w, h, d], n) => [
+              n,
+              ((x - o[0]) * u[0] + (z - o[1]) * u[1]) / w,
+              ((x - o[0]) * h[0] + (z - o[1]) * h[1]) / d,
+            ])
+            .reduce((m, v) => (Math.hypot(v[1], v[2]) < Math.hypot(m[1], m[2]) ? v : m)),
+          r = Math.hypot(a, b),
+          turn = Math.floor(((Math.atan2(b, a) / (2 * Math.PI) + 1) % 1) * 48);
+        if (r < 1.45) reach[k][turn] = Math.max(reach[k][turn], r);
+      }
+    }
+    reach.forEach((far, k) => {
+      const off = [...far]
+        .map((r, i) =>
+          r ? Math.abs(r - stackOutline(k, ((i + 0.5) / 24) * Math.PI)) * STACKS.list[k][3] : null,
+        )
+        .filter((v) => v !== null)
+        .sort((a, b) => a - b);
+      // Where the stone is open under the water no edge is found; most of each foot has one.
+      assert.ok(off.length >= 18, `stack ${k}: ${off.length} of 48 ways meet the stone`);
+      assert.ok(off[off.length >> 1] < 0.6, `stack ${k}: ${off[off.length >> 1]} feet off`);
+    });
+    stone.dispose();
+  });
+
+test("the shelf is the coast's own stone and never owns the ground", () => {
+  const ground = new MeshStandardMaterial({ color: 0x5c5048 });
+  let groundFreed = 0,
+    ownFreed = 0;
   ground.addEventListener("dispose", () => groundFreed++);
   configureGroundShading(ground, true, { contacts: createSlateContacts() });
   const cliff = createCliff({
-      lib,
-      clock: dripClock({ value: 0 }),
-      rendering: view,
-      height: () => 1.25,
-      groundMaterial: ground,
-      drop: riverFalls(RIVER_LINE),
-    }),
-    geometry = cliff.mesh.geometry,
-    { position, uv, aCliff, slateRoot, slateShade, slatePool, slateRiverSurface } =
-      geometry.attributes,
-    ownResources = [geometry, cliff.mesh.children[0].geometry, cliff.material],
-    ownFreed = new Map(ownResources.map((resource) => [resource, 0]));
-  for (const resource of ownResources)
-    resource.addEventListener("dispose", () => ownFreed.set(resource, ownFreed.get(resource) + 1));
-  let disposed = false;
-  try {
-    // The shelf is drawn in the cliff's stone (CLIFF_STONE): the borrowed ground, lit flat
-    // under the moon, read as snow along the rim (the owner's look of 2026-10-27).
-    assert.equal(cliff.mesh.material, cliff.material);
-    assert.equal(cliff.mesh.children[0].material, cliff.material);
-    assert.notEqual(cliff.material, ground);
-    assert.ok(
-      cliff.material.uniforms.cliffRiver.value.w > 0,
-      "the rock paints the river's last run",
-    );
-    assert.equal(slateRiverSurface.itemSize, 2);
-    assert.equal(slateRiverSurface.count, position.count);
-    assert.ok(slateRiverSurface.array.every((value) => value === 0));
-    const shelfCount = (geometry.userData.coastGeometry.columns - 1) * CLIFF.shelfRows * 6;
-    for (let i = 0; i < shelfCount; i += 3) {
-      const vertices = [0, 1, 2].map((j) => geometry.index.getX(i + j));
-      assert.ok(
-        vertices.every((v) => aCliff.getY(v) === 0),
-        "the shelf lies first, flat",
-      );
-    }
-    for (const attribute of [uv, slateRoot, slateShade, slatePool])
-      assert.equal(attribute.count, position.count);
-    for (let i = 0; i < position.count; i++) {
-      assert.ok(Math.abs(uv.getX(i) - (position.getX(i) / 384 + 0.5)) < 1e-7);
-      assert.ok(Math.abs(uv.getY(i) - (0.5 - position.getZ(i) / 384)) < 1e-7);
-      assert.deepEqual(
-        [slateRoot.getX(i), slateRoot.getY(i), slateRoot.getZ(i), slateRoot.getW(i)],
-        [0, 0, 0, 1],
-      );
-    }
-    cliff.dispose();
-    disposed = true;
-    assert.equal(groundFreed, 0, "the ground material remains owned by the ground");
-    assert.ok(
-      [...ownFreed.values()].every((count) => count === 1),
-      "only the derived geometry and cliff material are released, once each",
-    );
-  } finally {
-    if (!disposed) cliff.dispose();
-    ground.dispose();
-  }
+    lib,
+    clock: dripClock({ value: 0 }),
+    rendering: rendering(),
+    groundMaterial: ground,
+    drop: riverFalls(RIVER_LINE),
+  });
+  assert.equal(cliff.mesh.material, cliff.material);
+  assert.notEqual(cliff.material, ground);
+  assert.ok(cliff.material.uniforms.cliffRiver.value.w > 0, "the rock paints the river's last run");
+  for (const resource of [cliff.mesh.geometry, cliff.material])
+    resource.addEventListener("dispose", () => ownFreed++);
+  cliff.dispose();
+  assert.equal(ownFreed, 2);
+  assert.equal(groundFreed, 0, "the ground material remains owned by the ground");
+  ground.dispose();
 });
 
 test("the river pours off the cliffs where it meets the fault, into white water at their foot", () => {
@@ -472,38 +444,29 @@ test("the river pours off the cliffs where it meets the fault, into white water 
   );
   assert.ok(half > 2 && half < 6);
   const height = () => 1.25,
-    { geometry, plunge } = fallsGeometry(drop, height),
-    p = geometry.attributes.position,
-    f = geometry.attributes.aFall;
-  let low = Infinity,
-    high = -Infinity;
-  for (let i = 0; i < p.count; i++) {
-    low = Math.min(low, p.getY(i));
-    high = Math.max(high, p.getY(i));
-    assert.ok(f.getY(i) >= 0 && f.getY(i) <= 2);
-  }
-  assert.ok(low <= SEA.level, "the sheet reaches the sea");
-  // At most the shelf's last row over the land (cliffGeometry(): 0.04 + 0.1 of its relief).
-  assert.ok(high <= 1.25 + 0.14 + FALLS.lift + 1e-6, "and starts on the shelf");
+    { plunge, sheet, start } = fallsFrame(drop, height);
+  // At most a hand over the land.
+  for (const w of [-1, -0.5, 0, 0.5, 1])
+    assert.ok(start(w)[1] <= 1.25 + 0.14 + FALLS.lift + 1e-6, "it starts on the shelf");
   assert.ok(coastDistance(plunge[0], plunge[1]) < 0, "it lands out at sea");
   assert.ok(Math.hypot(plunge[0] - x, plunge[1] - z) < 8, "at the cliffs' foot");
   assert.equal(plunge[2], half * FALLS.plunge);
-  geometry.dispose();
   // The falls, and the cliffs' slot and shelf water for them.
   const clock = dripClock({ value: 0 }),
     falls = createFalls({ lib, clock, rendering: rendering(), drop, height }),
     cliff = createCliff({ lib, clock, rendering: rendering(), height, drop });
   assert.deepEqual(falls.plunge, plunge);
   // Its middle's brink and heading, which the sea's mirror hangs it from.
-  const brink = fallsGeometry(drop, height);
-  assert.deepEqual(falls.sheet, brink.sheet);
-  brink.geometry.dispose();
+  assert.deepEqual(falls.sheet, sheet);
   assert.ok(Math.abs(coastDistance(falls.sheet[0], falls.sheet[1])) < 0.2, "on the fault");
   assert.deepEqual(falls.sheet.slice(2), [...drop.heading]);
   const mirror = createSea({ lib, clock, rendering: rendering(), plunge, sheet: falls.sheet });
   assert.deepEqual(Object.values(mirror.material.uniforms.seaSheet.value), falls.sheet);
   mirror.dispose();
-  assert.equal(falls.material.side, 0, "the closed solid has outward-facing front, back and sides");
+  const { position } = falls.curtain.geometry.attributes;
+  let low = Infinity;
+  for (let i = 0; i < position.count; i++) low = Math.min(low, position.getY(i));
+  assert.ok(low <= SEA.level + 0.9, "the sheet reaches the pool");
   assert.equal(cliff.material.uniforms.cliffRiver.value.w, half);
   assert.ok(falls.material.fragmentShader.includes(`gl_FragColor=vec4(c,${DEPTH_LAYER.ground});`));
   falls.dispose();
@@ -540,10 +503,26 @@ test("the moon's shadow on the coast: the rock casts it, and the cliffs, the sta
   // ground's material, receives as the plain does; the water and the falls cast none.
   assert.equal(cliff.mesh.castShadow, true);
   assert.equal(cliff.mesh.receiveShadow, true);
-  assert.equal(cliff.mesh.children[0].castShadow, true);
   assert.equal(sea.mesh.castShadow, false);
   assert.equal(falls.mesh.castShadow, false);
-  for (const { mesh, material } of [sea, cliff, falls]) {
+  // The stone's own light and shadow are baked (coast-rock.js): only the water reads the map.
+  assert.ok(!cliff.material.fragmentShader.includes("seaSun=seaShadow("));
+  // Off the coast's own shots the low mist on its land is the horizon's light, never the mist's own blue.
+  assert.match(
+    cliff.material.fragmentShader,
+    /uMist\.rgb,coastStudy\),uMist\.w\*mix\(\.75,1\.,coastStudy\)/,
+  );
+  // Seen along the plain, from the tree's shots, its thinning edge is whole or gone: half there it drew black dashes.
+  assert.match(cliff.material.fragmentShader, /E\.y<\.18\)cover=step\(\.5,cover\);/);
+  // The broken coast keeps its broad white water in the bay (the owner's picture): Over the fault alone thins it.
+  const [broad, thin] = SEA.surf.strewn.slice(2);
+  assert.ok(broad >= 0.84 && thin < broad);
+  assert.ok(
+    flat(sea.material.fragmentShader).includes(
+      flat(`strewn=smoothstep(0.,.6,1.-near)*(coastClouds>.5?${thin}*`),
+    ),
+  );
+  for (const { mesh, material } of [sea, falls]) {
     const u = material.uniforms,
       fragment = material.fragmentShader;
     // Lent per draw: the map, its matrix and its size; off with the renderer's shadows.
@@ -560,14 +539,18 @@ test("the moon's shadow on the coast: the rock casts it, and the cliffs, the sta
     assert.ok(fragment.includes("seaKeyColor*max(dot(n,seaKey),0.)*seaSun"));
     assert.ok(fragment.includes("return seaKeyColor*seaSun*(a2/"));
     assert.ok(fragment.includes(`smoothstep(0.,${COAST_SHADOW.edge},min(e.x,e.y))`));
-    // The spray is lit in the open, never in the surface's shadow (and only where a ray meets it).
-    assert.ok(fragment.includes("seaSun=1.;{float sprayA=seaSpray("));
-    assert.ok(fragment.includes("if(sprayA>0.)c=mix(c,"));
   }
-  assert.ok(cliff.material.fragmentShader.includes("seaSun=seaShadow(vW,n);"));
-  assert.ok(falls.material.fragmentShader.includes("vec3 shadowPoint=vW,shadowNormal=n;"));
-  assert.ok(falls.material.fragmentShader.includes("seaSun=seaShadow(shadowPoint,shadowNormal);"));
-  assert.ok(falls.material.fragmentShader.includes("seaKeyColor*seaSun*(.25/SEA_PI+"));
+  // The run and the sheet take it at the pixel, the splash at its card's middle, the sand soft and broken.
+  for (const { material } of [falls.mesh, falls.curtain])
+    assert.match(material.fragmentShader, /seaSun=seaShadow\(vW,[nN]\);/);
+  assert.ok(falls.splash.material.vertexShader.includes("vSun=seaShadow(vW+vec3(0.,.4,0.)"));
+  assert.ok(falls.splash.material.fragmentShader.includes("seaSun=vSun;"));
+  // The sand's soft edge is the mean of three looks at the map, each at its full grain.
+  assert.match(
+    sea.beach.material.fragmentShader,
+    /seaSun=\((?:seaShadow\(sw\+vec3\([^)]+\),n\)\+?){3}\)\/3\.;/,
+  );
+  for (const mesh of [falls.curtain, falls.splash, sea.beach]) assert.equal(mesh.castShadow, false);
   sea.dispose();
   cliff.dispose();
   falls.dispose();
@@ -592,13 +575,15 @@ test("the sea mirrors the cliffs' lit, wet face, the stacks and the falls where 
   // All of it lit as it faces (its own moonlight, not the water's shadow) and its wet sheen, in one light.
   assert.ok(
     fragment.includes(
-      "float ss=seaSun;seaSun=1.;\nsky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);seaSun=ss;",
+      "rockHides=hw;float ss=seaSun;\nif(hw>0.){seaSun=1.;sky=mix(sky,ha*seaLight(hn,babelFlash.x*(1.-b))+seaGGX(hn,-Rt,mix(.6,.18,hwet),.04)*mix(.2,1.,hwet),hw);}",
     ),
   );
+  // A stack mirrored on the sun's side shades the water, its glitter and its foam.
+  assert.match(fragment, /seaSun=min\(ss,1\.-\(1\.-\.26\*seaKey\.y\)\*bs\*smoothstep\(\.94,\.985,/);
   assert.equal(
     fragment.split("seaLight(").length - 1,
-    5,
-    "no more lights than before (four, and its own)",
+    4,
+    "no more lights than its body, its foam, the rock it mirrors and the call's own",
   );
   sea.dispose();
 });
@@ -626,19 +611,18 @@ test("the sea, the cliffs and the falls land with the film terrain, sink the ran
   });
   film.setActive(true);
   const height = await film.ready;
-  assert.equal(height.shore(80, 80), coastDistance(80, 80), "the walk's edge");
+  assert.equal(
+    height.shore(80, 80),
+    coastDistance(80, 80) - SHORE.shelf,
+    "until its stone stands, the walk stops short of the coast's shelf",
+  );
   const names = root.children.map((child) => child.name);
   for (const name of ["estate-sea", "estate-cliff", "estate-falls"])
     assert.ok(names.includes(name), `${name} in ${names}`);
-  // The fault's shots join the tree's list with the sea, framed from the ground's parent.
-  const treeShots = () => DIRECTED_SHOTS.tree.map((shot) => shot.name),
-    coastNames = COAST_SHOTS.map((shot) => shot.name),
-    landNames = treeShots().filter((name) => !coastNames.includes(name));
-  assert.deepEqual(treeShots(), [...landNames, ...coastNames]);
-  assert.deepEqual(
-    [SEA_SINK.value.x, SEA_SINK.value.y, SEA_SINK.value.z, SEA_SINK.value.w],
-    [...coastPlane(), 1],
-  );
+  // The fault's shots stay out of the tour's list while the coast's stone is missing (no
+  // network here): a coast without its rock is never shown.
+  assert.deepEqual(DIRECTED_SHOTS.coast, []);
+  assert.equal(OPEN_SEA.value, 1, "the far plain gives way to the sea");
   const meshes = root.children.filter((child) => child.name.startsWith("estate-"));
   film.setActive(false);
   assert.equal(ground.geometry.type, "BoxGeometry", "restore the borrowed surface");
@@ -646,22 +630,21 @@ test("the sea, the cliffs and the falls land with the film terrain, sink the ran
     meshes.every((mesh) => !mesh.parent),
     "withdraw the entire shore",
   );
-  assert.equal(SEA_SINK.value.w, 0);
+  assert.equal(OPEN_SEA.value, 0);
   assert.equal(height(100, 40), 0, "the live sampler follows the borrowed ground");
   assert.equal(height.shore(80, 80), Infinity, "the inactive coast cannot constrain the walk");
-  assert.deepEqual(treeShots(), landNames, "the fault's shots leave with the sea");
   film.setActive(true);
-  assert.deepEqual(treeShots(), [...landNames, ...coastNames], "and join it again, once");
+  assert.deepEqual(DIRECTED_SHOTS.coast, []);
   assert.ok(
     meshes.every((mesh) => mesh.parent === root),
     "reuse the shore on reactivation",
   );
-  assert.equal(SEA_SINK.value.w, 1);
+  assert.equal(OPEN_SEA.value, 1);
   film.dispose();
   for (const name of ["estate-sea", "estate-cliff", "estate-falls"])
     assert.ok(!root.children.some((child) => child.name === name), `${name} stays`);
-  assert.equal(SEA_SINK.value.w, 0, "the ranges stand again");
-  assert.deepEqual(treeShots(), landNames);
+  assert.equal(OPEN_SEA.value, 0, "the plain runs all the way round again");
+  assert.deepEqual(DIRECTED_SHOTS.coast, []);
   ground.material.dispose();
 });
 
@@ -682,7 +665,7 @@ test("the fault's shots look over the broken coast from the land, inside the sky
   estate.position.y = -6.8;
   estate.updateMatrixWorld(true);
   for (const base of COAST_SHOTS) {
-    assert.ok(Object.isFrozen(base) && TOUR_ORDER.includes(base.after), base.name);
+    assert.ok(Object.isFrozen(base) && TOUR_ORDER.includes(base.name), base.name);
     assert.ok(base.landscape.move === null, "landscape phones hold it still");
     for (const shot of [
       base,
@@ -732,24 +715,83 @@ test("the fault's shots look over the broken coast from the land, inside the sky
   }
 });
 
-test("the ranges sink past the fault in both mountain programs, off until the sea lands", () => {
-  const silhouette = flat(source("src/scene/hill-silhouette.js"));
-  assert.equal(SEA_SINK.value.w, 0);
-  assert.ok(
-    silhouette.includes(
-      "w.y-=uSea.w*smoothstep(0.,60.,dot(w.xz,uSea.xy)-uSea.z)*(w.y-modelMatrix[3].y+40.);",
-    ),
-  );
-  assert.equal(silhouette.match(/uSea: SEA_SINK|uniforms\.uSea = SEA_SINK/g)?.length, 2);
-  assert.equal(silhouette.match(/\$\{SINK_GLSL\}/g)?.length, 2);
+test("the far plain gives way to the sea over the fault's own bearing, off until the sea lands", () => {
+  assert.equal(OPEN_SEA.value, 0);
+  // The arc the ranges leave open (hill-silhouette.js RANGES) looks out along the fault's bearing.
+  const [from, to] = RANGES.azimuth;
+  assert.ok(Math.abs((from + to) / 2 - 180 - COAST.bearing) < 2);
   // The sea's module is the terrain chunk's own (terrain-build.js imports it), and imports
-  // only its optional texture owner: nothing first-party enters from the
+  // only its optional texture and stone owners: nothing first-party enters from the
   // entry, and what it shares with that entry is restated or lent.
   const imports = (path) =>
     [...flat(source(path)).matchAll(/import [^;]*? from "([^"]+)";/g)].map((match) => match[1]);
   assert.ok(imports("src/scene/terrain-build.js").includes("./ocean.js"));
-  assert.deepEqual(imports("src/scene/ocean.js"), ["three", "./coast-detail.js"]);
-  assert.deepEqual(imports("src/scene/coast-detail.js"), ["three"]);
+  assert.deepEqual(imports("src/scene/ocean.js"), [
+    "three",
+    "./coast-detail.js",
+    "./coast-beach.js",
+    "./coast-rock.js",
+    "./coast-splash.js",
+    "./coast-river.js",
+    "./coast-water.js",
+    "./falls-lens.js",
+    "./falls-flow.js",
+    "./sea-waves.js",
+    "./steps.js",
+  ]);
+  for (const water of ["coast-beach", "coast-splash", "falls-flow", "sea-waves"])
+    assert.deepEqual(
+      imports(`src/scene/${water}.js`),
+      ["three"],
+      "its water draws on nothing else",
+    );
+  assert.deepEqual(imports("src/scene/coast-rock.js"), [
+    "three",
+    "./coast-detail.js",
+    "./coast-stand-in.js",
+    "./steps.js",
+  ]);
+  assert.deepEqual(imports("src/scene/film-switch.js"), []);
+  assert.deepEqual(imports("src/scene/film-rock.js"), ["three", "./film-pack.js"]);
+  assert.deepEqual(imports("src/scene/film-pack.js"), ["three"]);
+  assert.deepEqual(imports("src/scene/film-water.js"), [
+    "three",
+    "./film-bake.js",
+    "./film-fault.js",
+    "./film-river.js",
+    "./film-plain.js",
+    "./film-beach.js",
+    "./film-froth.js",
+    "./film-splash.js",
+    "./film-drops.js",
+    "./film-falls.js",
+  ]);
+  assert.deepEqual(imports("src/scene/film-bake.js"), ["three"]);
+  assert.deepEqual(imports("src/scene/film-drops.js"), ["three", "./film-plain.js"]);
+  assert.deepEqual(imports("src/scene/film-splash.js"), [
+    "three",
+    "./film-drops.js",
+    "./film-plain.js",
+    "./film-splash-sheet.js",
+  ]);
+  assert.deepEqual(imports("src/scene/film-splash-sheet.js"), []);
+  assert.deepEqual(imports("src/scene/film-froth.js"), ["./film-plain.js"]);
+  assert.deepEqual(imports("src/scene/film-river.js"), []);
+  assert.deepEqual(imports("src/scene/film-beach.js"), ["three", "./film-plain.js"]);
+  assert.deepEqual(imports("src/scene/film-falls.js"), [
+    "three",
+    "./film-falls-form.js",
+    "./film-plain.js",
+  ]);
+  assert.deepEqual(imports("src/scene/film-falls-form.js"), []);
+  assert.deepEqual(imports("src/scene/film-plain.js"), [
+    "three",
+    "./film-fault.js",
+    "./film-river.js",
+  ]);
+  assert.deepEqual(imports("src/scene/film-fault.js"), ["./film-river.js"]);
+  assert.deepEqual(imports("src/scene/coast-detail.js"), ["three", "./steps.js"]);
+  assert.deepEqual(imports("src/scene/steps.js"), []);
 });
 
 test("the sea, the cliffs and the falls link with the slate's root shading and land only with it, unseen", async () => {
@@ -820,13 +862,31 @@ test("the sea, the cliffs and the falls link with the slate's root shading and l
       tour,
       lib,
     );
-    // One batch: the slate's stand-in beside the sea, the cliffs (with their stacks) and the falls.
+    // The slate's stand-in at once; then the sea, the cliffs (with their stacks) and all the falls
+    // are made of, two at a time in idle moments: a dozen programs handed over in one task held a
+    // slow processor's frame.
     assert.equal(batches.length, 1);
-    for (const name of ["estate-sea", "estate-cliff", "estate-stacks", "estate-falls"])
-      assert.ok(batches[0].includes(name), `${name} in ${batches[0]}`);
-    await step(3);
+    assert.equal(batches[0].length, 1);
+    tour.transition.cut = true;
+    await step(1);
+    assert.deepEqual(landed(), [], "not on a cut before the whole of it has linked");
+    tour.transition.cut = false;
+    for (let i = 0; i < 100 && !batches.flat().includes("estate-river"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      await step();
+    }
+    await step(6);
+    for (const batch of batches.slice(1)) assert.ok(batch.length <= 2, `${batch} in one task`);
+    for (const name of [
+      "estate-sea",
+      "estate-cliff",
+      "estate-falls",
+      "estate-falls-sheet",
+      "estate-falls-splash",
+    ])
+      assert.equal(batches.flat().filter((other) => other === name).length, 1, name);
     assert.deepEqual(landed(), [], "linked, but nothing lands mid-shot");
-    assert.equal(SEA_SINK.value.w, 0, "the ranges stand");
+    assert.equal(OPEN_SEA.value, 0, "the ranges stand");
     assert.equal(material.userData.slateRoot, undefined);
     tour.transition.cut = true;
     await step(2);
@@ -836,10 +896,10 @@ test("the sea, the cliffs and the falls link with the slate's root shading and l
       "on the cut, with the slate",
     );
     assert.equal(typeof material.userData.slateRoot, "function");
-    assert.equal(SEA_SINK.value.w, 1);
+    assert.equal(OPEN_SEA.value, 1);
     terrain.dispose();
     assert.deepEqual(landed(), []);
-    assert.equal(SEA_SINK.value.w, 0);
+    assert.equal(OPEN_SEA.value, 0);
     material.dispose();
   } finally {
     if (previous) globalThis.requestAnimationFrame = previous;
@@ -847,11 +907,73 @@ test("the sea, the cliffs and the falls link with the slate's root shading and l
   }
 });
 
+test("the film's water is handed the page's falls with the coast, so the two never run together", async () => {
+  const starts = [],
+    scene = new Scene(),
+    root = new Group(),
+    terrain = createEarthGeometry(() => 0),
+    ground = new Mesh(terrain, new MeshStandardMaterial());
+  scene.add(root);
+  root.add(ground);
+  settleRoots(
+    terrain,
+    ground,
+    rendering(),
+    () => 0,
+    () => {},
+    null,
+    {
+      ...lib,
+      filmSwitch: {
+        filmPart: (part) => part === "water",
+        filmFits: () => true,
+        filmTurn: () => new Promise(() => {}),
+        afterOpening(start) {
+          starts.push(start);
+          return () => {};
+        },
+        openingOver: () => true,
+      },
+    },
+  ).setActive(true);
+  const at = (name) => root.getObjectByName(name),
+    // What the film's water shows and hides, it reads as each frame asks.
+    held = (object, key = "visible") =>
+      typeof Object.getOwnPropertyDescriptor(object, key)?.get === "function",
+    parts = () => [
+      at("estate-sea"),
+      at("estate-falls").material,
+      at("estate-falls-sheet"),
+      at("estate-falls-splash"),
+      at("estate-river"),
+    ];
+  assert.deepEqual(
+    parts().map((part) => held(part)),
+    [false, false, false, false, false],
+  );
+  assert.equal(starts.length, 1);
+  starts[0]();
+  for (let i = 0; i < 200 && !held(at("estate-sea")); i++)
+    await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    parts().map((part) => held(part)),
+    [true, true, true, true, true],
+  );
+  const { lipStones } = at("estate-river-banks").material.uniforms;
+  assert.ok(held(lipStones, "value"), "the lip's blocks too");
+  assert.equal(lipStones.value, 1, "which stand until it lands");
+  terrain.dispose();
+  ground.material.dispose();
+});
+
+// (Its geometries are compared by ===: a failed equal() would print a whole terrain, gigabytes of it.)
 // The real film/terrain owners, with only frame delivery and driver completion
 // controlled. The camera can reveal the borrowed ground while this tuple waits.
-function coastalFilmRig({ revealed = true, holdBuild = false } = {}) {
+function coastalFilmRig({ revealed = true, holdBuild = false, render = null } = {}) {
   const frames = [],
+    idles = [],
     previous = globalThis.requestAnimationFrame,
+    previousIdle = globalThis.requestIdleCallback,
     terrain = createEarthGeometry(() => 0),
     original = new BoxGeometry(),
     material = new MeshStandardMaterial(),
@@ -862,6 +984,7 @@ function coastalFilmRig({ revealed = true, holdBuild = false } = {}) {
     tour = { running: true, transition: { cut: false } },
     host = { revealed };
   globalThis.requestAnimationFrame = (task) => frames.push(task);
+  globalThis.requestIdleCallback = (task) => idles.push(task);
   root.add(ground);
   scene.add(root);
   let finishBuild, sampler;
@@ -869,12 +992,13 @@ function coastalFilmRig({ revealed = true, holdBuild = false } = {}) {
   const renderer = {
     domElement: { parentNode: { classList: { contains: () => host.revealed } } },
     extensions: { has: () => true },
-    compile() {},
+    compile: () => new Set(),
     properties: {},
     getContext: () => ({ isContextLost: () => false }),
     getRenderTarget: () => null,
     setRenderTarget() {},
     shadowMap: { enabled: false },
+    ...(render ? { render, info: {} } : {}),
   };
   const film = createFilmScene({
     ground,
@@ -883,7 +1007,8 @@ function coastalFilmRig({ revealed = true, holdBuild = false } = {}) {
       renderer,
       homeScene: scene,
       lights: {},
-      camera: {},
+      camera: new PerspectiveCamera(),
+      composer: render ? { readBuffer: new WebGLRenderTarget(8, 8) } : undefined,
       setFilmTreatment() {},
       compilePrograms(_renderer, objects, _camera, _scene, valid) {
         const meshes = [];
@@ -924,6 +1049,19 @@ function coastalFilmRig({ revealed = true, holdBuild = false } = {}) {
         await new Promise((resolve) => setImmediate(resolve));
       }
     },
+    // The idle moments that hand the driver the shore's programs, pair by pair.
+    async handOver() {
+      while (idles.length) {
+        for (const task of idles.splice(0)) task();
+        await this.step();
+      }
+    },
+    idles,
+    async link() {
+      await this.handOver();
+      batches.forEach((batch) => batch.finish(true));
+      await this.step(2);
+    },
     async dispose() {
       film.dispose();
       batches.forEach((batch) => batch.finish(false));
@@ -932,6 +1070,8 @@ function coastalFilmRig({ revealed = true, holdBuild = false } = {}) {
       material.dispose();
       if (previous) globalThis.requestAnimationFrame = previous;
       else delete globalThis.requestAnimationFrame;
+      if (previousIdle) globalThis.requestIdleCallback = previousIdle;
+      else delete globalThis.requestIdleCallback;
     },
   };
 }
@@ -944,7 +1084,7 @@ test("the reveal keeps borrowed terrain until coastal geometry, shore, sink and 
     r.film.ready.then((height) => (ready = height));
     await r.step(2);
     assert.equal(r.batches.length, 0);
-    assert.equal(r.ground.geometry, r.original);
+    assert.ok(r.ground.geometry === r.original);
     assert.equal(r.sampler(100, 40), 0, "no future height while the borrowed ground draws");
     assert.equal(r.sampler.shore(80, 80), Infinity);
     assert.equal(ready, r.sampler, "prepared readiness lets optional downloads start");
@@ -952,21 +1092,20 @@ test("the reveal keeps borrowed terrain until coastal geometry, shore, sink and 
     r.host.revealed = true;
     await r.step(2);
     assert.equal(r.batches.length, 1);
-    assert.equal(r.ground.geometry, r.original, "a pending driver cannot expose the cut seabed");
+    assert.ok(r.ground.geometry === r.original, "a pending driver cannot expose the cut seabed");
     assert.deepEqual(r.shore(), []);
-    assert.equal(SEA_SINK.value.w, 0);
-    r.batches[0].finish(true);
-    await r.step(2);
-    assert.equal(r.ground.geometry, r.original, "linked work still waits for its cut");
+    assert.equal(OPEN_SEA.value, 0);
+    await r.link();
+    assert.ok(r.ground.geometry === r.original, "linked work still waits for its cut");
     assert.equal(ready, r.sampler, "published height still follows the borrowed ground");
     r.tour.transition.cut = true;
     await r.step(2);
     assert.equal(await r.film.ready, r.sampler);
-    assert.equal(r.ground.geometry, r.terrain);
+    assert.ok(r.ground.geometry === r.terrain);
     assert.equal(r.shore().length, 3);
-    assert.equal(SEA_SINK.value.w, 1);
+    assert.equal(OPEN_SEA.value, 1);
     assert.ok(Math.abs(r.sampler(100, 40) - filmHeight(() => 0, true)(100, 40)) < 1e-10);
-    assert.equal(r.sampler.shore(80, 80), coastDistance(80, 80));
+    assert.equal(r.sampler.shore(80, 80), coastDistance(80, 80) - SHORE.shelf);
   } finally {
     await r.dispose();
   }
@@ -979,17 +1118,16 @@ test("film deactivation during a coastal build or link prevents late landing and
       r.film.setActive(true);
       await r.step(2);
       if (phase === "linked") {
-        r.batches[0].finish(true);
-        await r.step(2);
+        await r.link();
       }
       r.film.setActive(false);
       r.finishBuild();
       r.batches.forEach((batch) => batch.finish(true));
       r.tour.transition.cut = true;
       await r.step(3);
-      assert.equal(r.ground.geometry, r.original, phase);
+      assert.ok(r.ground.geometry === r.original, phase);
       assert.equal(r.shore().length, 0);
-      assert.equal(SEA_SINK.value.w, 0);
+      assert.equal(OPEN_SEA.value, 0);
       assert.equal(r.sampler(100, 40), 0);
       assert.equal(r.sampler.shore(80, 80), Infinity);
       assert.ok(
@@ -1001,211 +1139,22 @@ test("film deactivation during a coastal build or link prevents late landing and
       r.film.setActive(true);
       await r.step(2);
       assert.equal(r.batches.length, count + 1);
-      r.batches.at(-1).finish(true);
-      await r.step(2);
-      assert.equal(r.ground.geometry, r.original, "reactivation also waits for a cut");
+      await r.link();
+      assert.ok(r.ground.geometry === r.original, "reactivation also waits for a cut");
       r.tour.transition.cut = true;
       await r.step(2);
       assert.equal(await r.film.ready, r.sampler);
-      assert.equal(r.ground.geometry, r.terrain);
+      assert.ok(r.ground.geometry === r.terrain);
       const meshes = r.shore();
       assert.equal(meshes.length, 3);
       r.film.setActive(false);
-      assert.equal(r.ground.geometry, r.original);
+      assert.ok(r.ground.geometry === r.original);
       assert.ok(meshes.every((mesh) => !mesh.parent));
-      assert.equal(SEA_SINK.value.w, 0);
+      assert.equal(OPEN_SEA.value, 0);
       assert.equal(r.sampler(100, 40), 0, "the cached sampler follows withdrawal too");
     } finally {
       await r.dispose();
     }
-  }
-});
-
-test("rock GLBs start beside coastal linking but their layout waits for the coastal commit", async () => {
-  const r = coastalFilmRig(),
-    requests = [];
-  let rocks;
-  try {
-    r.film.setActive(true);
-    await r.step(2);
-    const height = await r.film.ready;
-    assert.equal(height, r.sampler);
-    assert.equal(height(100, 40), 0);
-    rocks = createRockScatter({
-      tier: "high",
-      parent: r.root,
-      terrain: () => r.film.ready,
-      load: async () => ({ createRocks }),
-      loadAsset: () => new Promise((resolve) => requests.push(resolve)),
-      compile: () => true,
-    });
-    rocks.setFilmActive(true);
-    rocks.setTreeStatus("ready");
-    rocks.setRevealed();
-    await r.step(2);
-    assert.equal(requests.length, 2, "both GLBs start before the pending coastal programs finish");
-    for (const resolve of requests) {
-      const scene = new Group();
-      scene.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
-      resolve({ scene });
-    }
-    await r.step(2);
-    const root = r.root.getObjectByName("film-rocks");
-    assert.equal(root.children.length, 0, "loaded assets cannot place rocks against future ground");
-    assert.equal(rocks.take({ cut: true, running: true }), false);
-    r.batches[0].finish(true);
-    await r.step(2);
-    assert.equal(root.children.length, 0, "linked coast still waits for a cut");
-    r.tour.transition.cut = true;
-    await r.step(2);
-    assert.equal(await height.ready, true);
-    assert.equal(r.ground.geometry, r.terrain);
-    assert.equal(root.children.length, 2);
-    assert.equal(root.visible, false, "rock programs and placement retain their own cut gate");
-    rocks.take({ cut: false, running: true, nowMs: 0 });
-    await r.step();
-    assert.equal(rocks.take({ cut: true, running: true, nowMs: 16 }), true);
-    assert.equal(root.visible, true);
-  } finally {
-    rocks?.dispose();
-    await r.dispose();
-  }
-});
-
-test("loaded rocks waiting for a coastal cut release on terrain failure or scatter disposal", async () => {
-  for (const owner of ["terrain", "rocks"]) {
-    const r = coastalFilmRig(),
-      owned = [],
-      statuses = [];
-    let rocks;
-    try {
-      r.film.setActive(true);
-      await r.step(2);
-      const height = await r.film.ready;
-      rocks = createRockScatter({
-        tier: "high",
-        parent: r.root,
-        terrain: () => r.film.ready,
-        load: async () => ({ createRocks }),
-        loadAsset: async () => {
-          const geometry = new BoxGeometry(),
-            material = new MeshStandardMaterial(),
-            scene = new Group();
-          for (const resource of [geometry, material]) {
-            const record = { freed: 0 };
-            owned.push(record);
-            resource.addEventListener("dispose", () => record.freed++);
-          }
-          scene.add(new Mesh(geometry, material));
-          return { scene };
-        },
-        onStatus: ({ status }) => statuses.push(status),
-      });
-      rocks.setFilmActive(true);
-      rocks.setTreeStatus("ready");
-      rocks.setRevealed();
-      await r.step(3);
-      assert.equal(owned.length, 4);
-      assert.ok(
-        owned.every(({ freed }) => freed === 0),
-        "the pending build owns its loaded assets",
-      );
-      const root = r.root.getObjectByName("film-rocks");
-      assert.equal(root.children.length, 0);
-      if (owner === "terrain") {
-        r.film.dispose();
-        assert.equal(await height.ready, false);
-        await r.step(2);
-        assert.deepEqual(statuses, ["loading", "fallback"]);
-      } else {
-        rocks.dispose();
-        assert.ok(
-          owned.every(({ freed }) => freed === 1),
-          "no coastal commit is needed to release",
-        );
-        r.batches[0].finish(true);
-        r.tour.transition.cut = true;
-        await r.step(3);
-        assert.equal(await height.ready, true);
-        assert.deepEqual(statuses, ["loading"], "late readiness cannot publish after disposal");
-      }
-      assert.ok(
-        owned.every(({ freed }) => freed === 1),
-        "each borrowed asset is freed once",
-      );
-      assert.equal(root.children.length, 0);
-      assert.equal(rocks.take({ cut: true, running: true }), false);
-    } finally {
-      rocks?.dispose();
-      await r.dispose();
-    }
-  }
-});
-
-test("rocks loading across film withdrawal retain the committed film height while walking follows visible ground", async () => {
-  const r = coastalFilmRig(),
-    requests = [];
-  let rocks;
-  try {
-    r.film.setActive(true);
-    await r.step(2);
-    r.batches[0].finish(true);
-    r.tour.transition.cut = true;
-    await r.step(2);
-    const height = await r.film.ready,
-      expected = createRockLayout(ROCK_LIB, { groundHeight: height });
-    rocks = createRockScatter({
-      tier: "high",
-      parent: r.root,
-      groundHeight: () => 0,
-      terrain: () => r.film.ready,
-      load: async () => ({ createRocks }),
-      loadAsset: () => new Promise((resolve) => requests.push(resolve)),
-      compile: () => true,
-    });
-    rocks.setFilmActive(true);
-    rocks.setTreeStatus("ready");
-    rocks.setRevealed();
-    await r.step(2);
-    assert.equal(requests.length, 2, "both real rock asset loads are pending");
-    r.film.setActive(false);
-    rocks.setFilmActive(false);
-    assert.equal(height(100, 40), 0, "walking follows the borrowed ground");
-    assert.equal(height.shore(80, 80), Infinity);
-    const withdrawn = createRockLayout(ROCK_LIB, { groundHeight: height });
-    assert.ok(
-      expected.some((rock, i) => rock.y !== withdrawn[i].y),
-      "the fixture would seat rocks differently through the visible-surface sampler",
-    );
-    for (const resolve of requests) {
-      const scene = new Group();
-      scene.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
-      resolve({ scene });
-    }
-    await r.step(2);
-    const root = r.root.getObjectByName("film-rocks");
-    assert.equal(root.children.length, 2);
-    for (const mesh of root.children) {
-      const type = mesh.name.slice("film-rocks-".length),
-        matrices = expected
-          .filter((rock) => rock.type === type)
-          .flatMap((rock) => rock.matrix.elements.map(Math.fround));
-      assert.deepEqual([...mesh.instanceMatrix.array], matrices, type);
-    }
-    r.film.setActive(true);
-    await r.step(2);
-    r.batches.at(-1).finish(true);
-    await r.step(2);
-    rocks.setFilmActive(true);
-    rocks.take({ cut: false, running: true, nowMs: 0 });
-    await r.step();
-    assert.equal(rocks.take({ cut: true, running: true, nowMs: 16 }), true);
-    assert.equal(root.visible, true);
-    assert.equal(r.ground.geometry, r.terrain);
-    assert.equal(height(100, 40), height.film(100, 40));
-  } finally {
-    rocks?.dispose();
-    await r.dispose();
   }
 });
 
@@ -1218,37 +1167,312 @@ test("disposing a film with pending coastal programs settles ready and releases 
   try {
     r.film.setActive(true);
     await r.step(2);
-    const batch = r.batches[0],
-      resources = new Set();
-    for (const mesh of batch.meshes) {
+    await r.handOver();
+    const resources = new Set();
+    for (const mesh of r.batches.flatMap((batch) => batch.meshes)) {
       if (!mesh.name.startsWith("estate-")) continue;
       resources.add(mesh.geometry);
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
         if (material !== r.ground.material) resources.add(material);
     }
-    assert.equal(resources.size, 7, "four shore geometries and three owned materials");
+    assert.equal(
+      resources.size,
+      21,
+      "the sea, the beach, the cliffs, the falls' three parts, the river before them, its banks and the shelf, each with its own material, and the two splashes on one card",
+    );
     const freed = new Map([...resources].map((resource) => [resource, 0]));
     for (const resource of resources)
       resource.addEventListener("dispose", () => freed.set(resource, freed.get(resource) + 1));
-    // The batch detaches its children after compile; the owner's root is still empty.
+    // No batch takes the meshes; the owner's root is still empty.
     assert.equal(r.shore().length, 0);
     r.film.dispose();
     assert.equal(await r.film.ready, r.sampler, "the prepared visible-surface sampler stays safe");
     assert.equal(await r.sampler.ready, false, "coastal readiness retires on disposal");
-    assert.equal(batch.valid(), false);
-    assert.equal(r.ground.geometry, r.original);
-    assert.equal(SEA_SINK.value.w, 0);
+    assert.ok(r.batches.every((batch) => !batch.valid()));
+    assert.ok(r.ground.geometry === r.original);
+    assert.equal(OPEN_SEA.value, 0);
     assert.equal(originalFreed, 0, "borrowed geometry survives");
     assert.equal(materialFreed, 0, "borrowed shelf material survives");
     assert.ok(
       [...freed.values()].every((count) => count === 1),
       "each derived resource is freed once",
     );
-    batch.finish(true);
-    await r.step(2);
+    await r.link();
     assert.equal(r.shore().length, 0, "a retired completion cannot land later");
     assert.ok([...freed.values()].every((count) => count === 1));
   } finally {
     await r.dispose();
   }
+});
+
+test("a page that shows builds the shore in idle steps before the ground settles, and drops it when let go", async () => {
+  const idles = [],
+    previous = globalThis.requestIdleCallback;
+  globalThis.requestIdleCallback = (task) => idles.push(task);
+  const terrain = createEarthGeometry(() => 0),
+    ground = new Mesh(new BoxGeometry(), new MeshStandardMaterial()),
+    turn = () => new Promise((resolve) => setImmediate(resolve));
+  new Group().add(ground);
+  const rendering = {
+      homeScene: new Scene(),
+      lights: {},
+      setFilmTreatment() {},
+      renderer: { domElement: { parentNode: { classList: { contains: () => true } } } },
+    },
+    film = (loadTerrain) =>
+      createFilmScene({
+        ground,
+        groundHeight: () => 0,
+        rendering,
+        atmosphere: { setFilmTreatment() {} },
+        skyMaterial: { uniforms: { sunColor: { value: new Color() } } },
+        loadTerrain,
+      });
+  try {
+    for (const dropped of [false, true]) {
+      let given = null,
+        slices = 0;
+      const owner = film(async () => ({
+        createEarthGeometry: () => terrain,
+        prepareShore,
+        settleRoots: (...args) => ((given = args[6]), null),
+      }));
+      owner.setActive(true);
+      for (let i = 0; i < 400 && !given; i++) {
+        await turn();
+        if (dropped && slices === 3) owner.dispose();
+        const task = idles.shift();
+        if (!task) continue;
+        slices++;
+        // No time left: one step a slice.
+        task({ didTimeout: false, timeRemaining: () => 0 });
+      }
+      if (dropped) {
+        // (Never equal() on these: a failed one would print a whole terrain.)
+        assert.ok(given === null, "a film let go settles nothing");
+        assert.ok(slices <= 4, `${slices} slices`);
+        continue;
+      }
+      assert.ok(slices > 5, `${slices} slices`);
+      assert.deepEqual(
+        given.shore.parts.map(({ mesh }) => mesh.name),
+        ["estate-sea", "estate-cliff", "estate-falls"],
+      );
+      assert.ok(given.shore.falls.river.userData.terrain === terrain, "laid on the ground to come");
+      // The ground settles with these very parts, never with a second set made in its own task.
+      const freed = [];
+      for (const part of given.shore.parts) {
+        const { dispose } = part;
+        part.dispose = () => (freed.push(part.mesh.name), dispose());
+      }
+      settleRoots(
+        terrain,
+        ground,
+        rendering,
+        () => 0,
+        () => {},
+        null,
+        given,
+      );
+      terrain.dispose();
+      assert.deepEqual(freed.sort(), ["estate-cliff", "estate-falls", "estate-sea"]);
+      owner.dispose();
+    }
+  } finally {
+    if (previous) globalThis.requestIdleCallback = previous;
+    else delete globalThis.requestIdleCallback;
+  }
+});
+
+test("what a cut will land is drawn once out of sight first, the ground before its shore, but never past the time the cut can wait", async () => {
+  const moment = async (r) => {
+    await r.step();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  };
+  for (const late of [false, true]) {
+    const drawn = [],
+      r = coastalFilmRig({
+        render(scene, lens) {
+          scene.traverseVisible((mesh) => {
+            if (mesh.isMesh && mesh.layers.test(lens.layers)) drawn.push(mesh);
+          });
+        },
+      }),
+      realNow = performance.now;
+    try {
+      r.film.setActive(true);
+      await r.step(2);
+      await r.handOver();
+      const [[stand], ...shore] = r.batches.map((batch) => batch.meshes),
+        made = [stand, ...shore.flat()];
+      assert.ok(made.length > 8, `${made.length} meshes`);
+      r.batches.forEach((batch) => batch.finish(true));
+      // The tour cuts all the while: nothing lands before all of it has drawn.
+      r.tour.transition.cut = true;
+      await r.step(2);
+      assert.equal(drawn.length, 0, "not in the task that links");
+      for (let i = 1; i <= made.length; i++) {
+        assert.ok(r.ground.geometry === r.original, `not after ${i - 1} draws`);
+        // Two frames after the last one's draw, then an idle moment.
+        for (let k = 0; k < 20 && !r.idles.length; k++) await moment(r);
+        assert.equal(r.idles.length, 1, "one a moment");
+        r.idles.shift()();
+        await r.step(2);
+        assert.equal(drawn.length, i);
+        if (late && i === 3) break;
+      }
+      if (late) {
+        // The first cut's wait runs out with most of it still to draw.
+        performance.now = () => realNow.call(performance) + LINK_WAIT_MS;
+        for (let k = 0; k < 20 && !r.idles.length; k++) await moment(r);
+        r.idles.shift()();
+      }
+      for (let k = 0; k < 20 && r.ground.geometry === r.original; k++) await moment(r);
+      const wanted = late ? made.slice(0, 3) : made;
+      assert.equal(drawn.length, wanted.length);
+      assert.ok(
+        wanted.every((mesh, i) => drawn[i] === mesh),
+        "each of them, in turn",
+      );
+      assert.ok(stand.geometry === r.terrain && stand.material !== r.ground.material);
+      assert.ok(r.ground.geometry === r.terrain, "then the cut lands it");
+      assert.equal(r.shore().length, 3);
+      assert.equal(r.idles.length, 0);
+    } finally {
+      performance.now = realNow;
+      await r.dispose();
+    }
+  }
+});
+
+test("a shore let go before the ground settles with it is freed, whole or part way", async () => {
+  const terrain = createEarthGeometry(() => 0),
+    ground = new Mesh(new BoxGeometry(), new MeshStandardMaterial()),
+    rendering = {
+      homeScene: new Scene(),
+      lights: {},
+      setFilmTreatment() {},
+      renderer: { domElement: { parentNode: { classList: { contains: () => true } } } },
+    },
+    freed = [];
+  new Group().add(ground);
+  // Whole: the film goes in the moment between the last part and the settling.
+  let settled = false,
+    given = null;
+  const owner = createFilmScene({
+    ground,
+    groundHeight: () => 0,
+    rendering,
+    atmosphere: { setFilmTreatment() {} },
+    skyMaterial: { uniforms: { sunColor: { value: new Color() } } },
+    loadTerrain: async () => ({
+      createEarthGeometry: () => terrain,
+      async prepareShore(...args) {
+        given = await prepareShore(...args);
+        for (const part of given.parts) {
+          const { dispose } = part;
+          part.dispose = () => (freed.push(part.mesh.name), dispose());
+        }
+        owner.dispose();
+        return given;
+      },
+      settleRoots: () => (settled = true),
+    }),
+  });
+  owner.setActive(true);
+  for (let i = 0; i < 400 && !freed.length; i++) await new Promise((next) => setTimeout(next, 5));
+  assert.ok(given && !settled);
+  assert.deepEqual(freed.sort(), ["estate-cliff", "estate-falls", "estate-sea"]);
+  // Part way: every whole part made by then, the falls first, then the sea and the cliff.
+  const other = createEarthGeometry(() => 0),
+    { dispose } = BufferGeometry.prototype;
+  let count = 0;
+  for (const _ of shoreSteps(other, ground, rendering, () => 0, lib)) count++;
+  const geometries = [2, 1, 0].map((left) => {
+    const steps = shoreSteps(other, ground, rendering, () => 0, lib);
+    for (let i = 0; i < count - left; i++) steps.next();
+    const gone = new Set();
+    BufferGeometry.prototype.dispose = function () {
+      gone.add(this);
+      dispose.call(this);
+    };
+    try {
+      steps.return();
+    } finally {
+      BufferGeometry.prototype.dispose = dispose;
+    }
+    return gone.size;
+  });
+  assert.ok(
+    0 < geometries[0] && geometries[0] < geometries[1] && geometries[1] < geometries[2],
+    `${geometries} geometries freed`,
+  );
+  other.dispose();
+});
+
+test("a hidden opening that waits on the ground takes its shore in one go, never in slices", () => {
+  const idles = [],
+    previous = globalThis.requestIdleCallback;
+  globalThis.requestIdleCallback = (task) => idles.push(task);
+  let shown = false;
+  const ground = new Mesh(new BoxGeometry(), new MeshStandardMaterial()),
+    rendering = {
+      openingPreparing: true,
+      homeScene: new Scene(),
+      lights: {},
+      renderer: { domElement: { parentNode: { classList: { contains: () => shown } } } },
+    },
+    terrain = createEarthGeometry(() => 0),
+    prepare = () =>
+      prepareShore(
+        terrain,
+        ground,
+        rendering,
+        () => 0,
+        lib,
+        () => true,
+      );
+  new Group().add(ground);
+  try {
+    assert.equal(prepare(), null, "settleRoots() builds it");
+    assert.equal(idles.length, 0);
+    // Its river is laid on the ground as both land, beside the programs' link and not before it.
+    for (shown of [false, true]) {
+      const { falls, parts } = drain(shoreSteps(terrain, ground, rendering, () => 0, lib)),
+        skin = falls.mesh.getObjectByName("estate-river"),
+        made = skin.geometry;
+      assert.ok(skin.userData.terrain === (shown ? terrain : null));
+      falls.layRiver(terrain);
+      assert.ok(skin.userData.terrain === terrain);
+      assert.equal(skin.geometry === made, shown, "a page that shows lays it once, ahead");
+      parts.forEach((part) => part.dispose());
+    }
+    assert.ok(prepare() instanceof Promise);
+  } finally {
+    terrain.dispose();
+    if (previous) globalThis.requestIdleCallback = previous;
+    else delete globalThis.requestIdleCallback;
+  }
+});
+
+test("the stone's seam, worked out in steps before its cut, is each point's own distance from the fault", async () => {
+  const geometry = await coastStone("balanced"),
+    { position } = geometry.attributes,
+    steps = seamSteps(geometry);
+  let count = 0;
+  while (!steps.next().done) {
+    count++;
+    assert.equal(geometry.attributes.seam, undefined, "whole or not at all");
+  }
+  assert.equal(count, Math.floor(position.count / 256));
+  const { array } = geometry.attributes.seam;
+  assert.ok(array.length === position.count);
+  assert.ok(
+    array.every((d, i) => d === Math.fround(coastDistance(position.getX(i), position.getZ(i)))),
+  );
+  geometry.dispose();
+  assert.match(
+    flat(source("src/scene/ocean.js")),
+    /prepare: \(stone\) => \(stone\.seam = seamSteps\(stone\.geometry\)\), apply\(\{ geometry, maps, seam \}\) \{ drain\(seam\);/,
+  );
 });

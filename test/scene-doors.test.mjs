@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { flat as flatCode } from "./support/code.mjs";
 import { flat, mediaBlock, rule, rules } from "./support/css.mjs";
-import { candle, EASE, OPENING, TEAR } from "../src/doors/paper-doors.js";
+import { EASE, OPENING, TEAR, layWander, wanderSize } from "../src/doors/paper-doors.js";
 
 // The opening's doors (src/ui/scene-doors.js) run in a fake DOM with controllable time,
 // timers, animation frames, visibility and the paper drawing's script.
@@ -380,82 +380,81 @@ test("light() places the stylesheet's glow and lights the seam while the doors a
   assert.equal(h.properties.get("--doors-light"), "0.7", "open doors take no light");
 });
 
-test("a lantern opening's light shows through the paper as the lantern glass's amber", async () => {
-  const h = createHarness();
-  const flame = { x: 700, y: 520, radius: 24, kind: "lantern" };
-  h.sceneDoors.light({ star: flame, warm: 0.4, progress: 0.5 });
-  assert.match(h.classes, /\bis-lantern\b/);
-  assert.equal(h.glows[0].style.opacity, "0.4");
-  assert.match(h.glows[0].style.transform, /^translate\(700px, 520px\) scale\([\d.]+\)$/);
-  // A light without a place changes nothing; the star's is the star's again.
-  h.sceneDoors.light({ star: null, warm: 0, progress: 0.55 });
-  assert.match(h.classes, /\bis-lantern\b/);
-  h.sceneDoors.light({ star: { x: 1188, y: 498, radius: 26.5 }, warm: 0.5, progress: 0.6 });
-  assert.doesNotMatch(h.classes, /\bis-lantern\b/);
-  // The stylesheet's glow and the drawing's light: the lantern glass's deeper amber, with its
-  // own strength (the owner's pick of 2026-10-26, "Lantern glass").
-  const amber = rule(styles, ".scene-doors.is-lantern .scene-doors__glow");
-  assert.match(amber, /rgba\(255, 178, 117, 0\.81\) 0%/);
-  assert.match(amber, /rgba\(150, 64, 32, 0\) 100%/);
-  assert.match(amber, /animation: scene-star-flicker 2\.3s linear infinite;/);
-  assert.match(
-    rule(styles, ".scene-doors__leaf--left .scene-doors__rim::after"),
-    /rgba\(255, 211, 165, 0\.42\)/,
-    "the sun keeps its warm-white seam",
-  );
-  assert.match(
-    rule(styles, ".scene-doors.is-lantern .scene-doors__leaf--left .scene-doors__rim::after"),
-    /rgba\(255, 190, 116, 0\.42\)/,
-    "the lantern keeps its amber seam",
-  );
-  const paper = flatCode(
-    await readFile(new URL("../src/doors/paper-doors.js", import.meta.url), "utf8"),
-  );
-  assert.match(paper, /lantern: \[1, 0\.5, 0\.2\], lanternGain: 4\.5,/);
-  assert.match(paper, /star: \[1, 0\.88, 0\.66\], starGain: 7,/);
-  assert.match(
-    paper,
-    /const lantern = star\.kind === "lantern", tint = lantern \? PAPER\.lantern : PAPER\.star, heat = warm \* warm \* \(lantern \? PAPER\.lanternGain \* flame : PAPER\.starGain\);/,
-  );
-});
-
-test("a lantern's light flickers through the paper as a candle does, gently and smoothly", async () => {
-  // About 1, within 1 ± 0.22, averaging 1 over a long while; smooth at the drawing's 15
-  // redraws a second, so it breathes rather than strobes.
-  let low = Infinity,
-    high = -Infinity,
-    sum = 0,
-    count = 0,
-    step = 0;
-  for (let t = 0, last = candle(0); t < 600; t += 1 / 15) {
-    const value = candle(t);
-    low = Math.min(low, value);
-    high = Math.max(high, value);
-    sum += value;
-    count += 1;
-    step = Math.max(step, Math.abs(value - last));
-    last = value;
+test("the fibres' wander is laid once a size, in maps of at most 4.5 MB that cover the sheet", async () => {
+  for (const size of [
+    [320, 480],
+    [390, 844],
+    [1440, 900],
+    [2560, 1440],
+    [3840, 2160],
+  ]) {
+    const [cols, rows, step] = wanderSize(size);
+    assert.ok(cols * rows * 16 <= 4.5 * 1024 * 1024, `${size}`);
+    assert.ok(step >= 4 && step < 7, `${size}: ${step} px a texel`);
+    // From 80px before the window to past the sheet's 72px margin.
+    assert.ok(cols * step - 80 >= size[0] + 72 && rows * step - 80 >= size[1] + 72, `${size}`);
   }
-  assert.ok(low >= 0.78 && high <= 1.22, `${low} to ${high}`);
-  assert.ok(high - low > 0.25, "it does flicker");
-  assert.ok(Math.abs(sum / count - 1) < 0.01, `mean ${sum / count}`);
-  assert.ok(step < 0.09, `largest step between redraws ${step}`);
-  // The drawing redraws for it only while a lantern's light is lit behind the closed doors,
-  // and the opening and disposal stop it.
   const paper = flatCode(
     await readFile(new URL("../src/doors/paper-doors.js", import.meta.url), "utf8"),
   );
-  assert.match(paper, /const FLICKER_FPS = 15;/);
+  // The page's own noise is the shader's fbm() to the letter: the same hash, lattice, turn
+  // and weights, about a half and within it.
+  // (Its last fract() takes a product near 20,000, so single precision shows in it.)
+  const f = Math.fround,
+    fract = (v) => f(v - Math.floor(v)),
+    hash = (x, y) => {
+      const q = [x, y, x].map((v) => fract(f(v * f(0.1031)))),
+        turned = [q[1], q[2], q[0]],
+        d = q.reduce((sum, v, i) => f(sum + f(v * f(turned[i] + f(33.33)))), 0);
+      return fract(f(f(f(q[0] + d) + f(q[1] + d)) * f(q[2] + d)));
+    },
+    noise = (x, y) => {
+      const [i, j] = [Math.floor(x), Math.floor(y)],
+        [s, t] = [x - i, y - j].map((k) => k * k * (3 - 2 * k)),
+        mix = (a, b, k) => a + (b - a) * k;
+      return mix(mix(hash(i, j), hash(i + 1, j), s), mix(hash(i, j + 1), hash(i + 1, j + 1), s), t);
+    },
+    fbm = (x, y) => {
+      let v = 0;
+      for (let i = 0, a = 0.5; i < 4; i++, a /= 2) {
+        v += a * noise(x, y);
+        [x, y] = [1.6 * x - 1.2 * y + 17, 1.2 * x + 1.6 * y + 17];
+      }
+      return v / 0.9375;
+    };
+  const size = wanderSize([390, 844]),
+    [cols, rows, step] = size,
+    maps = layWander(size);
+  let worst = 0;
+  for (let i = 0; i < cols * rows; i += 97) {
+    const p = [i % cols, Math.floor(i / cols)].map((n) => (n + 0.5) * step - 80);
+    for (let part = 0; part < 8; part++) {
+      const offset = (part >> 1) * (part % 2 ? 5.7 : 3.1),
+        want = fbm(p[0] / 340 + offset, p[1] / 340 + offset) - 0.5;
+      worst = Math.max(worst, Math.abs(maps[part >> 2][i * 4 + (part % 4)] - want));
+    }
+  }
+  assert.ok(worst < 2e-3, `off by ${worst}`);
   assert.match(
     paper,
-    /const flickers = \(\) => !opening && !lost && !disposed && star\?\.kind === "lantern" && warm > 0;/,
+    /p = mat2\(1\.6, 1\.2, -1\.2, 1\.6\) \* p \+ 17\.0; a \*= 0\.5; \} return v \/ 0\.9375;/,
   );
+  assert.match(paper, /vec2 pw = p \+ 70\.0 \* bent\[k\];/);
+  // It is worked out beside the program's link, and again only for a new size.
   assert.match(
     paper,
-    /if \(now - flickered >= 1000 \/ FLICKER_FPS - 1\) \{ flickered = now; draw\(\); \}/,
+    /const prog = program\(gl\), wander = wanderMaps\(gl\); (?:[^;]* )?wander\(size\); linked\(gl, prog\);/,
   );
-  assert.match(paper, /if \(flickering\) cancel\(flickering\); pending = flickering = 0;/);
-  assert.match(paper, /if \(flickering\) cancel\(flickering\); canvas\.removeEventListener/);
+  assert.match(paper, /if \(laid !== String\(size\)\) \{/);
+  // The first map holds the first two layers, on unit 2, the second the last two, on unit 3; and
+  // the shader reads them over the px they span, not over the window.
+  assert.match(paper, /gl\.activeTexture\(gl\.TEXTURE2 \+ i\);/);
+  assert.match(
+    paper,
+    /gl\.uniform1i\(uniforms\.uWanderA, 2\); gl\.uniform1i\(uniforms\.uWanderB, 3\);/,
+  );
+  assert.match(paper, /return \[cols \* step, rows \* step\]; \}; \}/);
+  assert.match(paper, /gl\.uniform2f\(uniforms\.uWanderSpan, \.\.\.wander\(view\)\);/);
 });
 
 test("the doors are washi: no parchment's ageing, and the stylesheet's paper matched to it", async () => {

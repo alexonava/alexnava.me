@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import {
   BoxGeometry,
-  BufferGeometry,
   CanvasTexture,
   Group,
   Mesh,
@@ -27,6 +26,7 @@ import { compilePrograms, linkedPrograms, shaderWaitBudget } from "../src/scene/
 import { createHillSilhouette } from "../src/scene/hill-silhouette.js";
 import { retireShaderMaterial } from "../src/scene/preparation-tasks.js";
 import { createOpeningPreparation } from "../src/scene/opening-preparation.js";
+import { PLAIN_FILES } from "../src/scene/plain-ground.js";
 import { flat } from "./support/code.mjs";
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -158,7 +158,7 @@ test("shader timeouts count visible preparation and never query a hidden program
 test("the actual terrain release transfers its timed-out probe to driver-safe retirement", async () => {
   const text = await source("scene/terrain-build.js"),
     start = text.indexOf("const release = () => {", text.indexOf("Releasing a probe invalidates")),
-    end = text.indexOf("// The sea,", start);
+    end = text.indexOf("// The coast's shots", start);
   assert.ok(start > 0 && end > start);
   let finishReadiness,
     ready = false,
@@ -497,7 +497,7 @@ test("shader warm-up compiles against the composer's scene target and always set
   assert.deepEqual(ready.calls[0], ["post"], "the crossfade's programs link in the same task");
   const compile = ready.calls.find(([kind]) => kind === "compile");
   assert.equal(compile[1], "scene-target", "program keys follow the scene pass's target");
-  assert.equal(compile[2], ready.rendering.homeScene);
+  assert.ok(compile[2] === ready.rendering.homeScene);
   assert.equal(compile[3], ready.rendering.camera);
   assert.equal(ready.getTarget(), "screen", "the previous target is restored");
 
@@ -586,17 +586,16 @@ test("an opening scope uploads only its maps and compiles against the scene ligh
   assert.equal(await rendering.compileShaders(2000, sky), true);
   assert.deepEqual(uploads, ["sky"], "unrelated physical maps wait for their cohort");
   assert.equal(compiles.length, 1, "unrelated shadow casters are not warmed for the sky");
-  assert.equal(compiles[0].objects, sky);
+  assert.ok(compiles[0].objects === sky);
   assert.equal(compiles[0].camera, rendering.camera);
-  assert.equal(
-    compiles[0].lightingScene,
-    rendering.homeScene,
+  assert.ok(
+    compiles[0].lightingScene === rendering.homeScene,
     "scoped materials retain real scene lighting",
   );
   assert.equal(rendering.renderer.shadowMap.enabled, true);
   assert.equal(await rendering.compileShaders(), true);
   assert.ok(uploads.includes("ground"), "the full preparation still uploads the physical set");
-  assert.equal(compiles[1].objects, rendering.homeScene);
+  assert.ok(compiles[1].objects === rendering.homeScene);
   rendering.dispose();
   geometry.dispose();
   skyMaterial.dispose();
@@ -605,36 +604,12 @@ test("an opening scope uploads only its maps and compiles against the scene ligh
   groundMap.dispose();
 });
 
-test("a tree opening begins its sliced physical preparation alongside the sky, while Watch leaves it deferred", async () => {
-  const index = await source("scene/index.js"),
-    start = index.indexOf('if (opening.view === "tree") filmScene.setActive(true);'),
-    end = index.indexOf("observeOpening();", start);
-  assert.ok(start > 0 && end > start);
-  const begin = new Function("opening", "filmScene", "warmShaders", index.slice(start, end));
-  for (const view of ["tree", "watch"]) {
-    const calls = [];
-    begin({ view }, { setActive: (active) => calls.push(["terrain", active]) }, (label) =>
-      calls.push(["shaders", label]),
-    );
-    assert.deepEqual(
-      calls,
-      view === "tree"
-        ? [
-            ["terrain", true],
-            ["shaders", "scene"],
-          ]
-        : [["shaders", "scene"]],
-    );
-  }
-});
-
-test("the sky-only Watch culls the physical set only until its next shot or the walk", async () => {
+test("the sky-only Watch culls the physical set only until its next shot", async () => {
   const index = await source("scene/index.js");
   const start = index.indexOf("const showEnvironment =");
   const end = index.indexOf("// The shot on screen's own sun", start);
   assert.ok(start > 0 && end > start);
   const update = new Function(
-    "walking",
     "filmActive",
     "cinematic",
     "environmentRoot",
@@ -644,20 +619,17 @@ test("the sky-only Watch culls the physical set only until its next shot or the 
   const environmentRoot = { visible: true };
   let invalidations = 0;
   const rendering = { invalidateShadows: () => invalidations++ };
-  const state = (walking, film, shot) =>
-    update(walking, film, { current: shot }, environmentRoot, rendering);
-  state(false, true, "watch");
+  const state = (film, shot) => update(film, { current: shot }, environmentRoot, rendering);
+  state(true, "watch");
   assert.equal(environmentRoot.visible, false);
-  state(false, true, "watch");
+  state(true, "watch");
   assert.equal(invalidations, 1, "a continuing shot never requests redundant shadows");
-  state(false, true, "portrait");
+  state(true, "coast");
   assert.equal(environmentRoot.visible, true);
   assert.equal(invalidations, 2, "the incoming physical shot restores its set and shadows");
-  state(false, true, "watch");
-  state(true, true, "watch");
-  assert.equal(environmentRoot.visible, true, "walking always restores the physical set");
-  state(false, true, "watch");
-  state(false, false, "watch");
+  state(true, "watch");
+  state(true, "watch");
+  state(false, "watch");
   assert.equal(environmentRoot.visible, true, "non-film views keep the complete environment");
 });
 
@@ -689,6 +661,92 @@ test("shader warm-up uploads visible, loaded, non-target maps, once each", async
   assert.equal(await rendering.compileShaders(), true);
   assert.deepEqual(uploaded, ["map", "uniform"], "visible, loaded, non-target maps, once each");
   rendering.dispose();
+});
+
+test("once the page shows, new maps go up one a frame, before the warm-up settles", async () => {
+  const uploaded = [],
+    queue = [],
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const step = async () => {
+    for (const task of queue.splice(0)) task(0);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const { rendering } = createRendering({
+    initTexture: (texture) => uploaded.push(texture.name),
+    compile: (scene) => materialsOf(scene),
+  });
+  const geometry = new BoxGeometry(),
+    maps = ["a", "b", "c"].map((name) => Object.assign(new Texture({}), { name })),
+    root = new Group();
+  for (const map of maps) root.add(new Mesh(geometry, new MeshBasicMaterial({ map })));
+  rendering.homeScene.add(root);
+  try {
+    let settled = false;
+    const warm = rendering.compileShaders(2000, root, null, true);
+    warm.then(() => (settled = true));
+    assert.deepEqual(uploaded, [], "nothing in the task that links");
+    await step();
+    assert.deepEqual(uploaded, ["a"]);
+    // A map let go meanwhile is not brought back.
+    maps[1].dispose();
+    await step();
+    await step();
+    assert.deepEqual(uploaded, ["a", "c"]);
+    assert.equal(await warm, true);
+    assert.ok(settled);
+    // A disposed renderer uploads nothing more, and the wait still ends.
+    const late = rendering.compileShaders(2000, root, null, true);
+    rendering.dispose();
+    await step();
+    await step();
+    await late;
+    assert.deepEqual(uploaded, ["a", "c"]);
+  } finally {
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
+test("a picture the card refuses never holds the ones after it, nor a later warm-up", async () => {
+  const uploaded = [],
+    queue = [],
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const step = async () => {
+    for (const task of queue.splice(0)) task(0);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const { rendering } = createRendering({
+    initTexture(texture) {
+      uploaded.push(texture.name);
+      if (texture.name === "a") throw new Error("out of memory");
+    },
+    compile: (scene) => materialsOf(scene),
+  });
+  const group = (...names) => {
+    const root = new Group();
+    for (const name of names) {
+      const map = Object.assign(new Texture({}), { name });
+      root.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map })));
+    }
+    rendering.homeScene.add(root);
+    return root;
+  };
+  try {
+    let settled = 0;
+    const first = group("a", "b"),
+      second = group("c");
+    rendering.compileShaders(2000, first, first, true).then(() => settled++);
+    rendering.compileShaders(2000, second, second, true).then(() => settled++);
+    for (let i = 0; i < 6; i++) await step();
+    assert.deepEqual(uploaded, ["a", "b", "c"]);
+    assert.equal(settled, 2);
+  } finally {
+    rendering.dispose();
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
 });
 
 test("shader completion rejects an unsuccessful native link even with diagnostics disabled", async () => {
@@ -871,11 +929,11 @@ test("the first draw waits for compositor and caster depth programs without chan
   let result = null;
   const ready = rendering.compileShaders().then((value) => (result = value));
   const depth = compiles.find((subject) => subject.isGroup).children[0];
-  assert.equal(depth.geometry, geometry);
+  assert.ok(depth.geometry === geometry);
   assert.notEqual(depth.material, material);
   assert.equal(depth.material.depthPacking, RGBADepthPacking);
   assert.equal(depth.material.alphaTest, 0.4);
-  assert.equal(caster.parent, rendering.homeScene);
+  assert.ok(caster.parent === rendering.homeScene);
   assert.equal(caster.material, material);
   finishDepth();
   await flush();
@@ -1091,7 +1149,7 @@ test("shader warm-ups compile in their own task, hide waiting subjects and alway
   assert.equal(subject.visible, true);
 });
 
-async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {}) {
+async function warmupHarness({ shown = true, storm = null, outcome = "ready" } = {}) {
   const index = await source("scene/index.js");
   // Execute the real integration callbacks with the real hill and warm-up
   // owners; no WebGL context or whole-scene fixture is needed for this race.
@@ -1101,7 +1159,7 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
   );
   const warmup = index.slice(
     index.indexOf("let openingBackgroundStarted = false;"),
-    index.indexOf("const lanternMount = createLanternMount("),
+    index.indexOf("// A phone's card that gave up"),
   );
   assert.ok(hill && warmup);
   const tasks = [],
@@ -1110,11 +1168,10 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
   let integration, finish;
   const context = {
     storm,
-    WORLD: { SKY_DOME_RADIUS: 130, SUN_POSITION: [0, 0, -1] },
+    WORLD: { SKY_DOME_RADIUS: 130 },
     assetTier: null,
     canvasShown: shown,
     openingPrepared: true,
-    opening: { view: "tree" },
     environmentRoot: { visible: false },
     atmosphereSystem: { root: {} },
     createHillSilhouette: (options) =>
@@ -1122,11 +1179,8 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
         ...options,
         load: () =>
           outcome === "ready"
-            ? Promise.resolve({
-                buildMountains: () =>
-                  new Promise((resolve) => {
-                    finish = () => resolve(new BufferGeometry());
-                  }),
+            ? new Promise((resolve) => {
+                finish = () => resolve({ dispose() {} });
               })
             : new Promise((_, reject) => {
                 finish = () => reject(new Error("offline"));
@@ -1136,12 +1190,21 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
       createShaderWarmup({ ...options, schedule: (task) => tasks.push(task) }),
     groundHeight: () => 0,
     invalidateContent: () => invalidated.push(integration.hillSilhouette.mesh.visible),
-    liveView: null,
+    filmScene: {
+      drawAhead: async (...args) => context.drawn?.(...args),
+      prelinkGround: () => context.prelinked?.(),
+    },
+    groundMapsReady: false,
+    drawingAhead: Promise.resolve(),
+    aheadDue: 0,
+    FIRST_CUT_MS: 12000,
+    solarBody: { root: new Group() },
     measureScene() {},
     qualityDebug: {},
     rendering: {
-      compileShaders(timeout, scope) {
+      compileShaders(timeout, scope, casters) {
         const compile = {
+          casters,
           shown: integration.hillSilhouette.mesh.visible,
           scope,
           ground: context.environmentRoot.visible,
@@ -1154,13 +1217,14 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
       invalidateShadows() {},
     },
     runtimeDisposed: false,
+    webglContextAvailable: false,
+    linkAgain: null,
     sceneNow: () => 0,
-    skyConfig: { shellOpacity: 0.5 },
     state: { profile: { tier: "balanced" } },
   };
   vm.createContext(context);
   vm.runInContext(
-    `${hill}\n${warmup}\nglobalThis.integration = { hillSilhouette, shaderWarmup, warmShaders };`,
+    `${hill}\n${warmup}\nglobalThis.integration = { hillSilhouette, shaderWarmup, warmShaders, linkAgain };`,
     context,
   );
   integration = context.integration;
@@ -1182,7 +1246,7 @@ async function mountainWarmupHarness(outcome, { shown = true, storm = null } = {
 }
 
 test("opening preparation warms the sky first and releases queued subjects only after reveal", async () => {
-  const h = await mountainWarmupHarness("ready", { shown: false });
+  const h = await warmupHarness({ shown: false });
   h.context.openingPrepared = false;
   const subject = { visible: true };
   assert.equal(await h.warmShaders("tree", subject), false);
@@ -1207,23 +1271,10 @@ test("opening preparation warms the sky first and releases queued subjects only 
   h.hillSilhouette.dispose();
 });
 
-test("a tree opening's own warm-up, before the reveal, covers the whole scene", async () => {
-  const h = await mountainWarmupHarness("ready", { shown: false });
-  const opening = h.warmShaders("opening");
-  h.tasks.shift()();
-  assert.equal(h.compiles.length, 1);
-  assert.equal(h.compiles[0].scope, undefined);
-  assert.equal(h.compiles[0].ground, true);
-  assert.equal(h.context.environmentRoot.visible, false, "and the ground's visibility is back");
-  h.compiles[0].finish(true);
-  assert.equal(await opening, true);
-  h.hillSilhouette.dispose();
-});
-
 test("until it strikes, the lightning's bolt links after the reveal for sky and ground lights", async () => {
   const bolt = {},
     storm = { unstruck: bolt };
-  const h = await mountainWarmupHarness("ready", { storm });
+  const h = await warmupHarness({ storm });
   const warm = h.warmShaders("lightning");
   h.tasks.shift()();
   assert.deepEqual(
@@ -1277,53 +1328,27 @@ test("a compiled part of the scene does not count its own lights twice", async (
   material.dispose();
 });
 
-test("a mountain commit after initial warm-ups stays hidden until its own programs settle", async () => {
+test("the ranges' strip arrives without a warm-up or a hidden frame of its own", async () => {
   for (const outcome of ["ready", "fallback"]) {
-    const h = await mountainWarmupHarness(outcome);
+    const h = await warmupHarness({ outcome });
+    h.hillSilhouette.setFilmTreatment(true);
+    // The film's own warm-up links the program that already draws the plain's air.
+    const program = h.hillSilhouette.mesh.material;
     h.warmShaders("scene");
     h.tasks.shift()();
     h.compiles[0].finish(true);
     await flush();
-    assert.equal(h.shaderWarmup.pending, 0, "all earlier preparation has already finished");
-    h.hillSilhouette.setFilmTreatment(true);
+    h.hillSilhouette.setRevealed();
     await flush();
     assert.equal(h.context.qualityDebug.mountains, "loading");
-    assert.equal(h.shaderWarmup.pending, 0, "loading alone cannot start an empty warm-up");
     h.finish();
     await h.hillSilhouette.ready;
     assert.equal(h.context.qualityDebug.mountains, outcome);
-    assert.equal(
-      h.shaderWarmup.pending,
-      1,
-      "the late committed subject gets its own readiness gate",
-    );
-    assert.equal(h.hillSilhouette.mesh.visible, false, "no first draw with unlinked materials");
-    h.tasks.shift()();
-    assert.equal(h.compiles[1].shown, true, "the new subject is shown for synchronous compilation");
-    assert.equal(h.hillSilhouette.mesh.visible, false, "and hidden again while programs link");
-    assert.equal(h.shaderWarmup.pending, 1);
-    h.compiles[1].finish(true);
-    await flush();
+    assert.equal(h.hillSilhouette.mesh.material, program);
+    assert.equal(h.hillSilhouette.mesh.visible, true, "the plain never leaves the picture");
     assert.equal(h.shaderWarmup.pending, 0);
-    assert.equal(h.hillSilhouette.mesh.visible, true, "settling shows the ranges");
-    assert.equal(h.invalidated.at(-1), true, "shown before the redraw request");
-    assert.equal(h.context.qualityDebug.shaders.mountains, "ready");
+    assert.equal(h.compiles.length, 1);
     h.hillSilhouette.dispose();
-  }
-});
-
-test("a late mountain result after teardown cannot start another warm-up", async () => {
-  for (const outcome of ["ready", "fallback"]) {
-    const h = await mountainWarmupHarness(outcome);
-    h.hillSilhouette.setFilmTreatment(true);
-    await flush();
-    h.context.runtimeDisposed = true;
-    h.hillSilhouette.dispose();
-    h.finish();
-    await h.hillSilhouette.ready;
-    assert.equal(h.shaderWarmup.pending, 0);
-    assert.equal(h.tasks.length, 0);
-    assert.equal(h.compiles.length, 0);
   }
 });
 
@@ -1435,7 +1460,8 @@ function recordingGroundRequests(t) {
       requests.push({ url, signal, resolve, reject });
     });
   globalThis.createImageBitmap = async ({ url }) => {
-    const size = Number(url.match(/-(\d+)\.webp$/)[1]);
+    // A picture's own size: 1024, or 512 on balanced, where the repeating tile is 384.
+    const size = !url.includes("-balanced") ? 1024 : url.includes("-tile-") ? 384 : 512;
     return { width: size, height: size, close() {} };
   };
   t.after(() => {
@@ -1446,7 +1472,7 @@ function recordingGroundRequests(t) {
   return requests;
 }
 
-test("a bounded hidden ground preparation keeps a late slate result off the opening hold", async (t) => {
+test("a bounded hidden ground preparation keeps a late map result off the opening hold", async (t) => {
   const createGroundTextures = await loadGroundTextures(),
     requests = recordingGroundRequests(t),
     film = createGround(createGroundTextures);
@@ -1457,25 +1483,21 @@ test("a bounded hidden ground preparation keeps a late slate result off the open
     const before = film.published.at(-1);
     for (const { url, resolve } of requests) resolve({ ok: true, blob: async () => ({ url }) });
     await flush();
-    assert.equal(film.published.at(-1).colorMap, before.colorMap);
+    const held = () => {
+      const now = film.published.at(-1);
+      return now.colorMap === before.colorMap && !now.plainMaps;
+    };
+    assert.ok(held());
     film.ground.update({ revealed: true, still: false });
-    assert.equal(
-      film.published.at(-1).colorMap,
-      before.colorMap,
-      "a late decode cannot replace the first hold",
-    );
+    assert.ok(held(), "a late decode cannot replace the first hold");
     film.ground.update({ revealed: true, cut: true });
-    assert.notEqual(
-      film.published.at(-1).colorMap,
-      before.colorMap,
-      "the next unseen cut may adopt it",
-    );
+    assert.ok(film.published.at(-1).plainMaps, "the next unseen cut may adopt it");
   } finally {
     film.ground.dispose();
   }
 });
 
-test("a ground reset retires late staged slate maps before a later cut or still", async (t) => {
+test("a ground reset retires late staged maps before a later cut or still", async (t) => {
   const createGroundTextures = await loadGroundTextures(),
     requests = recordingGroundRequests(t),
     film = createGround(createGroundTextures);
@@ -1490,7 +1512,7 @@ test("a ground reset retires late staged slate maps before a later cut or still"
     film.ground.applyQuality({ tier: "low" }, { assetTier: "high" });
     assert.equal(film.statuses.at(-1).status, "ready", "adaptive quality retains the startup maps");
     film.ground.applyQuality({ tier: "low" });
-    assert.equal(film.statuses.at(-1).status, "procedural", "an actual map reset withdraws slate");
+    assert.equal(film.statuses.at(-1).status, "procedural", "an actual map reset withdraws them");
     const count = film.published.length;
     for (const frame of [
       { revealed: true, cut: true },
@@ -1531,8 +1553,8 @@ test("a known optional soil failure settles opening preparation without waiting 
   }
 });
 
-test("the lite ground requests no soil roughness and its opening settles on the required maps", async (t) => {
-  // Phones and laptops: index.js passes no onSoilRoughnessChange (scene-bootstrap).
+test("the ground requests no soil roughness and its opening settles on the required maps", async (t) => {
+  // index.js passes no onSoilRoughnessChange on any tier (scene-bootstrap).
   const createGroundTextures = await loadGroundTextures(),
     requests = recordingGroundRequests(t),
     film = createGround(createGroundTextures, { tier: "balanced", groundSize: 512 });
@@ -1546,11 +1568,7 @@ test("the lite ground requests no soil roughness and its opening settles on the 
     await flush();
     assert.deepEqual(
       requests.map(({ url }) => url),
-      [
-        "/images/materials/slate-color-512.webp",
-        "/images/materials/slate-normal-512.webp",
-        "/images/materials/slate-detail-512.webp",
-      ],
+      PLAIN_FILES.map((name) => `/images/materials/${name}-balanced.webp`),
     );
     requests.forEach(({ url, resolve }) => resolve({ ok: true, blob: async () => ({ url }) }));
     await flush();
@@ -1562,7 +1580,7 @@ test("the lite ground requests no soil roughness and its opening settles on the 
   }
 });
 
-test("known slate failure settles hidden preparation immediately and disposal settles a pending run", async (t) => {
+test("a known map failure settles hidden preparation immediately and disposal settles a pending run", async (t) => {
   const createGroundTextures = await loadGroundTextures(),
     requests = recordingGroundRequests(t),
     film = createGround(createGroundTextures);
@@ -1582,7 +1600,7 @@ test("known slate failure settles hidden preparation immediately and disposal se
   assert.equal(await opening, true);
 });
 
-test("successful slate maps avoid full procedural painting until a real film reset", async (t) => {
+test("successful ground maps avoid full procedural painting until a real film reset", async (t) => {
   const createGroundTextures = await loadGroundTextures();
   const requests = recordingGroundRequests(t);
   for (const tier of ["high", "balanced"]) {
@@ -1590,28 +1608,19 @@ test("successful slate maps avoid full procedural painting until a real film res
     const film = createGround(createGroundTextures, { tier });
     assert.equal(requests.length, 0, "inactive film requests no maps");
     film.ground.setFilmActive(true);
-    const size = tier === "high" ? 1024 : 512;
     assert.deepEqual(
       requests.map(({ url }) => url),
-      [
-        `/images/materials/slate-color-${size}.webp`,
-        `/images/materials/slate-normal-${size}.webp`,
-        "/images/materials/slate-detail-512.webp",
-        ...(tier === "high"
-          ? [
-              `/images/materials/slate-grit-${size}.webp`,
-              `/images/materials/slate-relief-${size}.webp`,
-            ]
-          : []),
-      ],
+      PLAIN_FILES.map(
+        (name) => `/images/materials/${name}${tier === "high" ? "" : "-balanced"}.webp`,
+      ),
     );
     requests.forEach(({ url, resolve }) => resolve({ ok: true, blob: async () => ({ url }) }));
     await flush();
     assert.equal(film.statuses.at(-1).status, "ready");
-    assert.notEqual(film.published.at(-1).colorMap, film.ground.colorMap);
-    assert.equal(film.ground.ensureProcedural(), false, "first reveal already has slate");
+    assert.ok(film.published.at(-1).plainMaps);
+    assert.equal(film.ground.ensureProcedural(), false, "first reveal already has its maps");
     await nextTask();
-    assert.deepEqual(film.sizes(), [4, 4], "successful slate never grows the unused canvases");
+    assert.deepEqual(film.sizes(), [4, 4], "successful maps never grow the unused canvases");
     assert.equal(film.draws.filter((draw) => draw !== "fillRect").length, 0);
 
     film.ground.setFilmActive(false);
@@ -1623,7 +1632,7 @@ test("successful slate maps avoid full procedural painting until a real film res
   }
 });
 
-test("a real slate failure paints once while disposal cancels late fallback work", async (t) => {
+test("a real map failure paints once while disposal cancels late fallback work", async (t) => {
   const createGroundTextures = await loadGroundTextures();
   const requests = recordingGroundRequests(t);
   const failed = createGround(createGroundTextures);
@@ -1683,17 +1692,14 @@ test("a step between the tiers' shadow map sizes frees the drawn map for one of 
 
 test("an unfinished hidden camera cannot claim subjects or start opening coverage", async () => {
   const entry = await source("scene/index.js");
-  const begin = entry.indexOf(
-      "        if (\n          !canvasShown &&\n          cinematicApplied",
-    ),
-    end = entry.indexOf("          const lanternSettled", begin);
+  const begin = entry.indexOf("        if (!canvasShown && cinematicApplied"),
+    end = entry.indexOf("          const refit =", begin);
   assert.ok(begin > 0 && end > begin);
   const calls = [],
     context = vm.createContext({
       canvasShown: false,
       cinematicApplied: false,
-      cinematic: { current: "tree", frame: null },
-      opening: { view: "tree" },
+      cinematic: { current: "watch", frame: null },
       sceneFailed: false,
       settleOpening: (stage) => calls.push(stage),
     });
@@ -1733,7 +1739,6 @@ test("the real frame draw waits for complete opening preparation, and lost or di
       sceneNow: () => 0,
       shaderWarmup: { pending: 0 },
       cinematic: { ready: true },
-      groundTextures: { ensureProcedural: () => calls.push("texture") },
       firstFrameDrawn: false,
       frameStart: 0,
       measureScene: () => calls.push("first-frame"),
@@ -1756,11 +1761,11 @@ test("the real frame draw waits for complete opening preparation, and lost or di
   assert.deepEqual(calls, [], "complete assets still wait for pending warm-ups");
   context.shaderWarmup.pending = 0;
   frame.runInContext(context);
-  assert.deepEqual(calls, ["texture", "draw", "first-frame"]);
+  assert.deepEqual(calls, ["draw", "first-frame"]);
   calls.length = 0;
   context.lost = true;
   frame.runInContext(context);
-  assert.deepEqual(calls, ["texture"], "physical context loss prevents Three's uniform lookup");
+  assert.deepEqual(calls, [], "physical context loss prevents Three's uniform lookup");
   calls.length = 0;
   context.lost = false;
   openingGate.reopen("foreground", "shaders");
@@ -1777,4 +1782,212 @@ test("the real frame draw waits for complete opening preparation, and lost or di
   context.disposed = true;
   frame.runInContext(context);
   assert.deepEqual(calls, [], "a retired renderer ignores a stale queued frame");
+});
+
+test("warm-ups that overlap share the frames: one new map a frame between them, and none twice", async () => {
+  const uploaded = [],
+    queue = [],
+    versions = new Map(),
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const { rendering } = createRendering({
+    initTexture(texture) {
+      uploaded.push(texture.name);
+      versions.set(texture, { __version: texture.version });
+    },
+    compile: (scene) => materialsOf(scene),
+  });
+  const get = rendering.renderer.properties.get;
+  rendering.renderer.properties.get = (key) => versions.get(key) ?? get.call(null, key) ?? {};
+  const geometry = new BoxGeometry(),
+    [a, b, c] = ["a", "b", "c"].map((name) => Object.assign(new Texture({}), { name })),
+    group = (...maps) => {
+      const root = new Group();
+      for (const map of maps) root.add(new Mesh(geometry, new MeshBasicMaterial({ map })));
+      rendering.homeScene.add(root);
+      return root;
+    };
+  try {
+    let settled = false;
+    const all = Promise.all(
+      [group(a, b), group(b, c), group(a)].map((root) =>
+        rendering.compileShaders(2000, root, null, true),
+      ),
+    ).then((ready) => ((settled = true), ready));
+    for (let frame = 1; frame <= 3; frame++) {
+      assert.equal(settled, false, "the warm-up waits for its maps");
+      for (const task of queue.splice(0)) task(0);
+      await flush();
+      assert.equal(uploaded.length, frame);
+    }
+    assert.deepEqual(uploaded, ["a", "b", "c"]);
+    assert.deepEqual(await all, [true, true, true]);
+  } finally {
+    rendering.dispose();
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
+test("the page's warm-ups spread their uploads once it shows, and only then", async () => {
+  const index = await source("scene/index.js"),
+    from = index.indexOf("const shaderWarmup = createShaderWarmup({"),
+    to = index.indexOf("// A detail change before the reveal", from);
+  assert.ok(from > 0 && to > from);
+  const warmup = new Function(
+    "canvasShown",
+    "openingBackgroundStarted",
+    "rendering",
+    "environmentRoot",
+    "storm",
+    `const createShaderWarmup = (options) => options, atmosphereSystem = { root: "sky" },
+      openingPrepared = true, FIRST_CUT_MS = 12000;
+    ${index.slice(from, to)} return shaderWarmup.compile();`,
+  );
+  // Hidden, hidden with the work queued behind the opening let go, and shown.
+  for (const [shown, began, spreads] of [
+    [false, false, [false]],
+    [false, true, [false, false, false]],
+    [true, true, [true, true, true]],
+  ]) {
+    const spread = [];
+    const ready = await warmup(
+      shown,
+      began,
+      { compileShaders: async (...args) => (spread.push(Boolean(args[3])), true) },
+      { visible: true },
+      { unstruck: {} },
+    );
+    assert.equal(ready, true);
+    assert.deepEqual(spread, spreads);
+  }
+});
+
+test("a warm-up is not ready before its maps are up", async () => {
+  const queue = [],
+    previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (task) => queue.push(task);
+  const { rendering } = createRendering({
+      initTexture() {},
+      compile: (scene) => materialsOf(scene),
+    }),
+    root = new Group().add(
+      new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map: new Texture({}) })),
+    );
+  rendering.homeScene.add(root);
+  try {
+    let ready = null;
+    rendering.compileShaders(5000, root, null, true).then((value) => (ready = value));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(ready, null, "its programs have linked; its map waits for a frame");
+    while (ready === null && queue.length) {
+      for (const task of queue.splice(0)) task(0);
+      await linkedPoll();
+    }
+    assert.equal(ready, true);
+  } finally {
+    rendering.dispose();
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
+
+test("what stands on the ground is drawn ahead once its programs have linked, only while The watch hides it", async () => {
+  const h = await warmupHarness({ shown: true }),
+    calls = [],
+    mesh = (name) => Object.assign(new Mesh(undefined, new MeshBasicMaterial()), { name }),
+    root = new Group(),
+    tree = mesh("tree"),
+    off = mesh("off");
+  off.visible = false;
+  root.add(tree, off, new Group().add(mesh("lantern")));
+  // The star, which The watch hides and the first cut shows.
+  const star = new Group().add(mesh("star"));
+  star.visible = false;
+  Object.assign(h.context, {
+    environmentRoot: root,
+    webglContextAvailable: true,
+    solarBody: { root: star },
+  });
+  const warm = async (ready = true) => {
+    const done = h.warmShaders("tree");
+    while (h.tasks.length) h.tasks.shift()();
+    h.compiles.at(-1).finish(ready);
+    await done;
+    await flush();
+  };
+  let at = 0;
+  h.context.sceneNow = () => (at += 700);
+  h.context.drawn = (meshes, { linkMs, valid }) => {
+    calls.push(Array.from(meshes, ({ name }) => name));
+    assert.equal(h.context.aheadDue, 1, "the first cut waits for them");
+    assert.equal(linkMs, 700, "the driver's own time after the link counts from its length");
+    assert.equal(valid(), true);
+    root.visible = true;
+    assert.equal(valid(), false, "a cut that shows them ends it");
+    root.visible = false;
+  };
+  root.visible = true;
+  await warm();
+  assert.deepEqual(calls, [], "what already shows needs none");
+  root.visible = false;
+  await warm(false);
+  assert.deepEqual(calls, [], "nor a program still linking");
+  await warm();
+  assert.deepEqual(calls, [["tree", "lantern", "star"]], "though the group is hidden");
+  assert.equal(h.context.aheadDue, 0);
+  off.visible = true;
+  await warm();
+  assert.deepEqual(calls.at(-1), ["off"], "each once");
+  // The ground's own shaded program follows them, once its maps are final.
+  h.context.prelinked = () => calls.push("ground");
+  await warm();
+  assert.deepEqual(calls.at(-1), ["off"], "not with its maps still loading");
+  h.context.groundMapsReady = true;
+  const late = mesh("late");
+  root.add(late);
+  await warm();
+  assert.deepEqual(calls.slice(-2), [["late"], "ground"]);
+  // A context lost and restored links it all again, and draws each once more.
+  const before = h.compiles.length;
+  calls.length = 0;
+  h.linkAgain();
+  while (h.tasks.length) h.tasks.shift()();
+  assert.deepEqual(
+    h.compiles
+      .slice(before)
+      .map(({ scope, ground }) => [scope === root ? "ground" : scope, ground]),
+    [
+      [h.context.atmosphereSystem.root, false],
+      ["ground", true],
+    ],
+    "the sky as it is drawn now, and all that stands on the ground",
+  );
+  const shadows = [];
+  late.visible = false;
+  h.compiles.at(-1).casters.traverseVisible(({ name }) => name && shadows.push(name));
+  late.visible = true;
+  assert.deepEqual(shadows, ["tree", "off", "lantern", "late"], "hidden ones too");
+  h.compiles.at(-1).finish(true);
+  await flush();
+  await flush();
+  assert.deepEqual(calls, [["tree", "off", "lantern", "late", "star"], "ground"]);
+  h.context.canvasShown = false;
+  h.linkAgain();
+  assert.equal(h.tasks.length, 0, "before the reveal the opening prepares itself again");
+  h.context.canvasShown = true;
+  assert.match(
+    flat(await source("scene/index.js")),
+    /onContextRestored\(\) \{ webglContextAvailable = true; [^}]*linkAgain\(\);/,
+  );
+  root.visible = true;
+  calls.length = 0;
+  await warm();
+  assert.deepEqual(calls, [], "never in a shot that shows the ground");
+  assert.match(
+    flat(await source("scene/index.js")),
+    /if \(status\.status === "ready"\) \{ qualityState\.holdSampling\(\); groundMapsReady = true; void drawingAhead\.then\(linkGroundAhead\); \}/,
+    "and maps that come last start it",
+  );
+  h.hillSilhouette.dispose();
 });

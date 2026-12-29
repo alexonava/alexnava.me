@@ -364,6 +364,7 @@ test("optional roughness failure never blocks or resets the required slate set",
   let restored = 0,
     soilLoads = 0;
   const detail = createEarthDetail({
+    preset: "slate",
     profile: { tier: "high" },
     publish: (value) => published.push(value),
     restore() {
@@ -405,6 +406,7 @@ test("an unresolved optional map cannot delay the required maps and binds indepe
     soil = [];
   let resolve;
   const detail = createEarthDetail({
+    preset: "slate",
     profile: { tier: "balanced" },
     publish: (maps) => published.push(maps),
     restore() {},

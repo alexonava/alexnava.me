@@ -6,9 +6,12 @@ import {
   fitShotSteps,
   finishShotSteps,
   isStackedLayout,
+  isUprightPhone,
   resolveDirectedShot,
+  shortPage,
   fitPoses,
   shotPose,
+  STAND,
   PUSH_IN,
   LETTERBOX,
   letterboxShare,
@@ -21,7 +24,7 @@ import {
 export const SHOT_AIR = Object.freeze([1.8, 2]);
 
 // The bootstrap reads the page's layout from here too.
-export { isStackedLayout, PUSH_IN, LETTERBOX, letterboxShare };
+export { isStackedLayout, isUprightPhone, PUSH_IN, LETTERBOX, letterboxShare };
 let preparationTasks, cameraPreparation;
 export const loadPreparationTasks = () =>
   (preparationTasks ||= import("./preparation-tasks.js").then(
@@ -56,6 +59,18 @@ export function cinematicSafeArea(width, height, hero, nav) {
     width: Math.max(140, width - left - 24),
     height: Math.max(120, bottom - top),
   };
+}
+// The page a phone's shots are framed for. On touch WebKit the canvas runs on beneath the browser's
+// bottom bar (styles.css `100lvh`) while the words and Contact are laid out in the page above it
+// (`svh`, `page` tall): framed for the canvas, a shot's foot lies under the bar and its middle comes
+// up into the words. So the safe area is the page's, and carries its height (`page`) for the fit;
+// what the canvas shows below it is only more of the same view, and a bar that folds away uncovers
+// it. `fold` is how far it has: the fixed bottom bar has moved down that much with it.
+export function phonePageArea(width, height, page, hero, nav, fold = 0) {
+  if (!(page > 0 && page < height) || !isUprightPhone(width, page))
+    return cinematicSafeArea(width, height, hero, nav);
+  const top = nav?.top && nav.top - Math.max(0, fold);
+  return { ...cinematicSafeArea(width, page, hero, { top }), page };
 }
 // Page-coordinate layout box from the offsetParent chain. Unlike
 // getBoundingClientRect it ignores scroll and CSS transforms (the hero's reveal
@@ -100,8 +115,9 @@ function keepsFit(lock, shot, measured, area, width, height, defer) {
   )
     return false;
   // The subject's reach below its aim, wherever the shot anchors it.
-  const down = shotAnchor(shot)[1],
-    extent = Math.min(1, (shot.margin ?? 0.85) / (1 - PUSH_IN)) * a.height * (1 - down);
+  const down = (lock.fitted.anchor ?? shotAnchor(shot))[1],
+    margin = lock.fitted.margin ?? shot.margin ?? 0.85,
+    extent = Math.min(1, margin / (1 - PUSH_IN)) * a.height * (1 - down);
   return a.top + a.height * down + extent <= height - 16;
 }
 export function createCinematicCamera({
@@ -112,18 +128,17 @@ export function createCinematicCamera({
   getSafeArea,
   getGroundY,
   // How a subject is measured for a shot: the model itself (measureShot), or a
-  // stored measurement (the watch's, opening-star.js watchMeasure()). A shot
+  // stored measurement (the watch's, opening-watch.js watchMeasure()). A shot
   // with its own measure and fit (ocean.js coastShot()) frames itself.
   measure = measureShot,
   measureSteps,
 }) {
   let watch = null,
-    tree = null,
+    coast = null,
     disposed = false,
-    started = null,
     applied = false,
     preparation;
-  let status = { watch: "pending", tree: "pending" };
+  let status = { watch: "pending", coast: "pending" };
   const target = new Vector3(),
     aim = new Vector3();
   // The fit in use: { shot, measured, fitted, width, height, area, areaKey }.
@@ -167,12 +182,14 @@ export function createCinematicCamera({
   function* fitWithClearance(shot, measured, area, width, height) {
     let cameraY = measured.cameraY,
       fitted;
+    const short = shortPage(shot, width, height),
+      view = short ? { ...shot, ...short } : shot;
     const targetFoot = measured.groundAnchor;
     for (let pass = 0; pass < 6; pass++) {
       fitted = shot.fit
-        ? shot.fit({ ...measured, cameraY }, shot, area, width, height)
-        : yield* fitShotSteps({ ...measured, cameraY }, shot, area, width, height);
-      fitted.cameraY = cameraY;
+        ? shot.fit({ ...measured, cameraY }, view, area, width, height)
+        : yield* fitShotSteps({ ...measured, cameraY }, view, area, width, height);
+      Object.assign(fitted, short, { cameraY });
       if (!getGroundY) break;
       let clearanceY = cameraY;
       // Sample the whole sweep and the dolly-in range (up to PUSH_IN), or a
@@ -236,23 +253,27 @@ export function createCinematicCamera({
   function resolved() {
     if (status.watch === "fallback" || status.watch === "procedural") return "orbit";
     if (!watch || status.watch !== "ready") return null;
-    if (selected === "watch") return "watch";
-    if (tree && status.tree === "ready") return "tree";
-    return ["fallback", "procedural"].includes(status.tree) ? "watch" : null;
+    // The watch stands in until the coast's views have joined.
+    return selected === "coast" && controller.isAvailable("coast") ? "coast" : "watch";
   }
   const controller = {
     get selected() {
       return selected;
     },
+    // The angle on screen (The watch's while it stands in for another).
     get angle() {
-      return angle;
+      return resolved() === selected ? angle : 0;
     },
     isAvailable(kind) {
       return (
         !disposed &&
         Boolean(watch) &&
         status.watch === "ready" &&
-        (kind === "watch" || (kind === "tree" && Boolean(tree) && status.tree === "ready"))
+        (kind === "watch" ||
+          (kind === "coast" &&
+            Boolean(coast) &&
+            status.coast === "ready" &&
+            DIRECTED_SHOTS.coast.length > 0))
       );
     },
     setPreviewShot(kind, nextAngle) {
@@ -265,7 +286,6 @@ export function createCinematicCamera({
         return false;
       selected = kind;
       angle = nextAngle;
-      started = null;
       lock = null;
       return true;
     },
@@ -280,7 +300,7 @@ export function createCinematicCamera({
       }
       preparation ||= factory(
         controller,
-        () => [watch, tree],
+        () => ({ watch, coast }),
         DIRECTED_SHOTS,
         resolveDirectedShot,
         getSafeArea,
@@ -316,22 +336,15 @@ export function createCinematicCamera({
       measurements.clear();
       fits.clear();
       if (kind === "watch") watch = root;
-      else tree = root;
+      else coast = root;
     },
     setStatus(record) {
       if (!disposed) status[record.kind] = record.status;
     },
-    apply({
-      width,
-      height,
-      elapsedSeconds = 0,
-      reducedMotion = false,
-      fallbackFov = 45,
-      tourPhase = null,
-      prepare,
-    }) {
+    apply({ width, height, fallbackFov = 45, tourPhase = null, prepare }) {
       if (disposed) return false;
-      const view = resolved();
+      const view = resolved(),
+        at = view === selected ? angle : 0;
       if (!view || view === "orbit") {
         if (applied) {
           if (fog) Object.assign(fog, originalFog);
@@ -343,55 +356,43 @@ export function createCinematicCamera({
       }
       // Hidden openings finish the same cached fit cooperatively. Visible
       // cuts and resizes retain the synchronous fallback below.
-      if (prepare && controller.prepare(view, angle, width, height) === "pending") {
+      if (prepare && controller.prepare(view, at, width, height) === "pending") {
         prepare();
         return false;
       }
-      started ??= elapsedSeconds;
-      const root = view === "tree" ? tree : watch;
+      const root = view === "coast" ? coast : watch;
       root.updateWorldMatrix(true, true);
+      // Fitted for the page (phonePageArea()): a canvas taller than it shows more below.
+      const area = getSafeArea(width, height),
+        page = area.page ?? height;
       const shot = resolveDirectedShot(
-        DIRECTED_SHOTS[view][angle] || DIRECTED_SHOTS[view][0],
+        DIRECTED_SHOTS[view][at] || DIRECTED_SHOTS[view][0],
         width,
-        height,
+        page,
       );
-      const measured = finishShotSteps(measurementFor(root, shot)),
-        area = getSafeArea(width, height);
-      if (!keepsFit(lock, shot, measured, area, width, height, tourPhase !== null))
+      const measured = finishShotSteps(measurementFor(root, shot));
+      if (!keepsFit(lock, shot, measured, area, width, page, tourPhase !== null))
         lock = {
           shot,
           measured,
-          fitted: finishShotSteps(fitFor(shot, measured, area, width, height)),
+          fitted: finishShotSteps(fitFor(shot, measured, area, width, page)),
           width,
-          height,
+          height: page,
           area,
-          areaKey: areaKeyFor(area, width, height),
+          areaKey: areaKeyFor(area, width, page),
         };
       const { fitted } = lock;
       if (shot.move && currentShot !== shot)
         nearestScale = Math.min(...fitPoses(shot).map((pose) => pose.scale));
       currentShot = shot;
       target.copy(measured.target);
-      // A shot with a move travels its path (below). Others drift at a constant
-      // rate so the camera never settles before a cut; a 2.5% breath follows the
-      // 48-second arc without a tour. A tour shot's dolly-in reaches 4.5% at its
-      // cut; the fit keeps a 15% margin.
-      const phase = Math.min(1, Math.max(0, tourPhase ?? 0));
+      // The camera stands as on a tripod, at one pose of the shot's framing (directed-shots.js
+      // STAND): the clouds and the water move, never the view.
       let fov = shot.fov,
         nearest = fitted.distance,
         pitch = null;
       if (shot.move) {
-        // A move travels its path through a tour hold; without a tour it
-        // breathes out and back over the 48-second arc; reduced motion holds
-        // its middle pose.
-        const pose = shotPose(
-          shot,
-          reducedMotion
-            ? 0.5
-            : tourPhase !== null
-              ? phase
-              : 0.5 - 0.5 * Math.cos(((elapsedSeconds - started) * Math.PI * 2) / 48),
-        );
+        const pose = shotPose(shot, STAND);
         const yaw = ((shot.azimuth + pose.yaw) * Math.PI) / 180,
           reach = fitted.distance * pose.scale,
           side = pose.truck * reach,
@@ -416,47 +417,29 @@ export function createCinematicCamera({
         if (shot.move.tilt) pitch = pose.tilt;
         nearest = fitted.distance * nearestScale;
       } else {
-        const arc = reducedMotion
-          ? 0
-          : tourPhase !== null
-            ? (phase - 0.5) * shot.arc
-            : Math.sin(((elapsedSeconds - started) * Math.PI * 2) / 48) * shot.arc;
-        const push = reducedMotion
-          ? 0
-          : tourPhase !== null
-            ? PUSH_IN * phase
-            : 0.025 * (0.5 - 0.5 * Math.cos(((elapsedSeconds - started) * Math.PI * 2) / 48));
-        const distance = fitted.distance * (1 - push);
-        const yaw = ((shot.azimuth + arc) * Math.PI) / 180;
+        const yaw = (shot.azimuth * Math.PI) / 180;
         camera.position.set(
-          target.x + Math.cos(yaw) * distance,
+          target.x + Math.cos(yaw) * fitted.distance,
           fitted.cameraY,
-          target.z + Math.sin(yaw) * distance,
+          target.z + Math.sin(yaw) * fitted.distance,
         );
         camera.lookAt(target);
       }
-      // A move's tilt travels its path and ease (shotPose), inside the fit. A
-      // shot's own tilt pitches the camera after the fit, from tilt[0] at its
-      // cut to tilt[1] at the next; without a tour it breathes between them
-      // over the 48-second arc.
-      if (shot.tilt && pitch === null) {
-        const [from, to] = shot.tilt;
-        pitch = reducedMotion
-          ? (from + to) / 2
-          : tourPhase !== null
-            ? from + (to - from) * phase
-            : (from + to) / 2 +
-              ((to - from) / 2) * Math.sin(((elapsedSeconds - started) * Math.PI * 2) / 48);
-      }
+      // A shot's own tilt pitches the camera after the fit, a move's inside it.
+      if (shot.tilt && pitch === null) pitch = shot.tilt[0] + (shot.tilt[1] - shot.tilt[0]) * STAND;
       if (pitch) camera.rotateX((pitch * Math.PI) / 180);
       // The aim lands on the shot's anchor in the safe area (its centre unless
       // the shot places it). A kept fit becomes a crop anchored to the top of
       // the canvas: the pixel scale and the subject's distance from the top
       // edge stay constant.
-      const [across, down] = shotAnchor(shot),
+      const [across, down] = fitted.anchor ?? shotAnchor(shot),
         centerX = lock.area.left + lock.area.width * across,
         centerY = lock.area.top + lock.area.height * down;
       fov = fitted.fov ?? fov;
+      // A view set down for one page (directed-shots.js DIRECT_VIEW, shortPage()) opens its lens by the
+      // page's own shape.
+      if (fitted.open)
+        fov = (360 / Math.PI) * Math.atan(Math.tan((fov * Math.PI) / 360) * fitted.open);
       camera.fov =
         height === lock.height
           ? fov
@@ -477,7 +460,7 @@ export function createCinematicCamera({
       if (disposed) return false;
       disposed = true;
       preparation?.cancel();
-      watch = tree = null;
+      watch = coast = null;
       lock = currentShot = null;
       measurements.clear();
       fits.clear();

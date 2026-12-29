@@ -83,22 +83,11 @@ export function createOpeningPresentation(gl = null) {
 }
 
 // The opening's resource orchestration belongs to this already lazy owner.
-// A failed optional sky resolves to the procedural sky; terrain remains required.
-export function prepareOpeningResources(frame, owners, settle) {
-  const { atmosphere, rendering, filmScene, groundTextures, rockScatter, groundContacts } = owners;
-  const sky = atmosphere.prepareOpening(frame.plate).then((changed) => {
+// A failed sky plate resolves to the procedural sky.
+export function prepareOpeningResources(frame, { atmosphere, rendering }, settle) {
+  return atmosphere.prepareOpening(frame.plate).then((changed) => {
     if (changed) rendering.refreshEnvironment();
     settle("sky");
+    return true;
   });
-  if (!frame.tree) return sky.then(() => true);
-  const terrain = filmScene.prepareOpening(frame);
-  const maps = groundTextures.prepareOpening().then(() => {
-    filmScene.prelinkGround?.();
-    settle("materials");
-  });
-  const rocks = rockScatter.prepareOpening().then(() => {
-    if (rockScatter.committed) groundContacts.slateRockContact.value = 1;
-    settle("rocks");
-  });
-  return Promise.all([terrain, maps, rocks, sky]).then(([ready]) => ready);
 }

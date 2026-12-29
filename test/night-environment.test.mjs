@@ -7,7 +7,7 @@ import { BackSide, HalfFloatType, PlaneGeometry, ShaderMaterial, Texture, Vector
 import { createEstateSkyMaterial } from "../src/scene/estate-sky.js";
 import { createNightEnvironment, NIGHT_SKY } from "../src/scene/night-environment.js";
 import { createSceneRendering } from "../src/scene/rendering.js";
-import { FILM_UNTONE_GLSL } from "../src/scene/film-light.js";
+import { FILM_TONE_UNIFORM, FILM_UNTONE_SHOT_GLSL } from "../src/scene/film-light.js";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
 
 const skyMaterial = () =>
@@ -89,6 +89,86 @@ test("the first environment capture waits for both sky and filter programs and c
   blur.dispose();
   sky.dispose();
   texture.dispose();
+});
+
+test("the filter and its targets stay between the cuts' draws, and go with the sky", () => {
+  const renderer = parallelRenderer();
+  renderer.extensions.has = () => false;
+  let made = 0,
+    freed = 0,
+    kept = 0,
+    asked = 0,
+    fail = false;
+  const environment = createNightEnvironment(renderer, {
+    createGenerator: () => {
+      made++;
+      return {
+        _pingPongRenderTarget: { dispose: () => assert.fail("the generator's own") },
+        // As Three's, which asks for its targets by this name.
+        _allocateTargets() {
+          asked++;
+          return { texture: new Texture(), dispose: () => kept-- };
+        },
+        fromScene() {
+          if (fail) throw new Error("lost");
+          return this._allocateTargets();
+        },
+        dispose: () => freed++,
+      };
+    },
+  });
+  const sky = skyMaterial();
+  environment.setSky(sky);
+  assert.ok(environment.capture());
+  assert.ok(environment.refresh());
+  assert.ok(environment.refresh());
+  assert.deepEqual([made, freed], [1, 0], "one filter, its programs linked once");
+  assert.deepEqual([asked, kept], [1, 0], "every cut draws into the same target");
+  environment.contextLost();
+  assert.equal(freed, 1);
+  environment.restore();
+  environment.setSky(sky);
+  assert.ok(environment.capture());
+  assert.equal(made, 2, "a new context gets its own");
+  fail = true;
+  assert.equal(environment.refresh(), null);
+  assert.equal(freed, 2, "a failed draw frees it");
+  environment.dispose();
+  assert.equal(freed, 2);
+  sky.dispose();
+});
+
+test("holding the background's program gives the render target back, whether it compiles or not", () => {
+  for (const fails of [false, true]) {
+    const renderer = parallelRenderer(),
+      plane = new PlaneGeometry(2, 2),
+      sky = skyMaterial(),
+      own = { name: "the page's own target" },
+      captured = { texture: new Texture(), dispose() {} };
+    let compiled = null;
+    renderer.extensions.has = () => false;
+    renderer.compile = (mesh) => {
+      compiled = { mesh, target: renderer.getRenderTarget() };
+      if (fails) throw new Error("lost");
+    };
+    const environment = createNightEnvironment(renderer, {
+      createGenerator: () => ({
+        _pingPongRenderTarget: { dispose() {} },
+        _lodPlanes: [plane],
+        fromScene: () => captured,
+        dispose() {},
+      }),
+    });
+    renderer.setRenderTarget(own);
+    environment.setSky(sky);
+    assert.equal(environment.capture(), captured.texture);
+    assert.equal(compiled.mesh.geometry, plane);
+    assert.equal(compiled.target, captured, "linked for the target the capture draws to");
+    assert.equal(renderer.getRenderTarget(), own, fails ? "after a throw" : "after the link");
+    environment.dispose();
+    plane.dispose();
+    sky.dispose();
+  }
 });
 
 test("disposing during environment preparation never starts a late capture", async () => {
@@ -352,6 +432,11 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
   for (const name of [
     "uCloudMap",
     "uCloudMix",
+    "uCloudNext",
+    "uCloudFlow",
+    "uCloudGrow",
+    "uCloudReach",
+    "uCloudFar",
     "uPlateTurn",
     "uPlateAz",
     "uPlateAlt",
@@ -371,7 +456,8 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
   // The additions sit after the film sky, before the shell's opacity, which they divide out.
   const fragment = material.fragmentShader;
   assert.ok(fragment.includes("uniform vec3 envKeyDirection;\nuniform float uHorizonFill;\n"));
-  assert.ok(fragment.includes(`${FILM_UNTONE_GLSL}\nvoid main()`));
+  assert.ok(fragment.includes(`${FILM_UNTONE_SHOT_GLSL}\nvoid main()`));
+  assert.equal(material.uniforms.uTone, FILM_TONE_UNIFORM, "at the shot's own tone");
   assert.ok(fragment.indexOf("float envKey=") < fragment.indexOf("gl_FragColor=uFilm>.5?"));
   assert.ok(fragment.indexOf("col=col*(1.-cp.a)+cp.rgb*") < fragment.indexOf("float envKey="));
   assert.match(fragment, /\/0\.52;/);
@@ -379,11 +465,11 @@ test("the environment is the film sky shell's own shader, with the moon's glow, 
   assert.ok(fragment.includes("if(uHorizonFill>0.)col+="));
   assert.ok(!sky.fragmentShader.includes("uHorizonFill"));
   // Last, the sky as shown goes back through the tone curve to the scene light
-  // that shows as it (film-light.js filmUntone()): the lit layers' materials take
+  // that shows as it (film-light.js filmUntoneShot()): the lit layers' materials take
   // it in scene light, so a mirror in it shows the sky as the frame does.
   assert.match(
     fragment,
-    /col=filmUntone\(col\*0\.52\)\/0\.52;\s*\}\s*if\(uHorizonFill>0\.\)col\+=[^;]+;\s*gl_FragColor=uFilm>\.5\?/,
+    /col=filmUntoneShot\(col\*0\.52\)\/0\.52;\s*\}\s*if\(uHorizonFill>0\.\)col\+=[^;]+;\s*gl_FragColor=uFilm>\.5\?/,
   );
   const key = material.uniforms.envKeyDirection.value;
   assert.ok(key.distanceTo(new Vector3(32, 17.8, 14).normalize()) < 1e-9);
@@ -604,7 +690,7 @@ test("context loss retires the old environment before a fresh GPU generation can
   lost = false;
   const restored = environment.restore();
   assert.notEqual(restored, original);
-  assert.notEqual(meshes[0].geometry, meshes[1].geometry);
+  assert.ok(meshes[0].geometry !== meshes[1].geometry);
   assert.equal(events.length, 3, "restoring cannot dispose old-context objects");
   assert.equal(borrowedDisposals, 0);
   environment.dispose();

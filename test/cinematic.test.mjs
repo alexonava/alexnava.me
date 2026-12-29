@@ -17,6 +17,7 @@ import {
 } from "three";
 import {
   cinematicSafeArea,
+  phonePageArea,
   createCinematicCamera,
   loadPreparationTasks,
   isStackedLayout,
@@ -27,6 +28,7 @@ import {
 } from "../src/scene/cinematic.js";
 import {
   DIRECTED_SHOTS,
+  DIRECT_VIEW,
   fitPoses,
   fitShot,
   measureShot,
@@ -35,14 +37,31 @@ import {
   MOVE_PHASES,
   resolveDirectedShot,
   shotPose,
+  STAND,
 } from "../src/scene/directed-shots.js";
 import { createCameraTour, TOUR_ORDER } from "../src/scene/camera-tour.js";
-import { COAST_SHOTS, coastShot } from "../src/scene/ocean.js";
+import { COAST_SHOTS, coastShot, FALLS_SHOT } from "../src/scene/ocean.js";
+import { sameValues } from "./support/same.mjs";
+import { FITTED } from "./support/fitted-shots.mjs";
+import { PHONES } from "./support/phone-framing.mjs";
 
-const coastalTourOrder = TOUR_ORDER.flatMap((name) => [
-  name,
-  ...COAST_SHOTS.filter((shot) => shot.after === name).map((shot) => shot.name),
-]);
+// The coast's list holds the tests' own fitted shots until a test lays the coast's there.
+DIRECTED_SHOTS.coast.push(...FITTED);
+const withCoast = (run) => {
+  const estate = new Group();
+  estate.position.y = -6.8;
+  estate.updateMatrixWorld(true);
+  DIRECTED_SHOTS.coast.splice(
+    0,
+    Infinity,
+    ...[...COAST_SHOTS, FALLS_SHOT].map((shot) => coastShot(shot, estate)),
+  );
+  try {
+    return run();
+  } finally {
+    DIRECTED_SHOTS.coast.splice(0, Infinity, ...FITTED);
+  }
+};
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
 
@@ -72,22 +91,77 @@ function setup(selected = "watch", width = 1440, height = 900, angle = 0) {
   };
 }
 
-test("tree waits, fails over to the watch, preserves selection across loading and restores fallback", () => {
-  const f = setup("tree");
-  assert.equal(f.controller.ready, false);
-  assert.equal(f.apply(), false);
-  f.controller.setStatus({ kind: "tree", status: "fallback" });
+// Touch WebKit: the canvas runs on beneath the browser's bottom bar, the words stand in the page above it.
+test("a phone's shots are framed for its page, whatever its canvas shows below it", () => {
+  const hero = { right: 299, bottom: 168 },
+    nav = { top: 660 - 78 };
+  assert.deepEqual(phonePageArea(402, 874, 660, hero, nav), {
+    ...cinematicSafeArea(402, 660, hero, nav),
+    page: 660,
+  });
+  // The bar folds away: Contact, fixed to the window's foot, goes down with it, and the area stays.
+  assert.deepEqual(
+    phonePageArea(402, 874, 660, hero, { top: nav.top + 118 }, 118),
+    phonePageArea(402, 874, 660, hero, nav),
+  );
+  // A canvas no taller than its page, a page of unknown height, a phone on its side and any other screen
+  // keep the area they had.
+  for (const [width, height, page] of [
+    [402, 660, 660],
+    [402, 874, 0],
+    [402, 874, NaN],
+    [874, 402, 380],
+    [820, 1180, 1100],
+    [1440, 900, 800],
+  ])
+    assert.deepEqual(
+      phonePageArea(width, height, page, hero, nav, 40),
+      cinematicSafeArea(width, height, hero, nav),
+    );
+  const root = new Group(),
+    mesh = new Mesh(new BoxGeometry(14, 34, 12), new MeshStandardMaterial());
+  mesh.position.y = 17;
+  root.add(mesh);
+  // Where a point of the subject stands on the glass, in pixels from the page's top left.
+  const stands = (height, area) => {
+    const camera = new PerspectiveCamera(45, 402 / height, 0.1, 1000),
+      controller = createCinematicCamera({ camera, selected: "coast", getSafeArea: () => area });
+    for (const kind of ["watch", "coast"]) {
+      controller.setSubject(kind, root);
+      controller.setStatus({ kind, status: "ready" });
+    }
+    const seen = [0, 0.5, 1].flatMap((tourPhase) => {
+      assert.equal(controller.apply({ width: 402, height, tourPhase }), true);
+      camera.updateMatrixWorld();
+      const at = new Vector3(6, 20, 5).project(camera);
+      return [((at.x + 1) * 402) / 2, ((1 - at.y) * height) / 2];
+    });
+    controller.dispose();
+    return seen;
+  };
+  const page = stands(660, cinematicSafeArea(402, 660, hero, nav)),
+    canvas = stands(874, phonePageArea(402, 874, 660, hero, nav));
+  page.forEach((v, i) => assert.ok(Math.abs(v - canvas[i]) < 0.01, `${page} against ${canvas}`));
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+});
+
+test("The watch stands in for a coast that is not there, and gives way to it as it comes", () => {
+  const f = setup("coast");
+  assert.equal(f.controller.current, "watch");
+  assert.equal(f.apply(), true);
+  f.controller.setStatus({ kind: "coast", status: "fallback" });
   assert.equal(f.controller.current, "watch");
   f.apply();
   const tree = new Mesh(new BoxGeometry(15, 19.8, 15), new MeshBasicMaterial());
   tree.position.set(55.1, 10, 36.1);
-  f.controller.setSubject("tree", tree);
-  f.controller.setStatus({ kind: "tree", status: "ready" });
+  f.controller.setSubject("coast", tree);
+  f.controller.setStatus({ kind: "coast", status: "ready" });
   f.apply();
   near(f.controller.target.x, 55.1);
-  f.controller.setSubject("tree", null);
-  f.controller.setStatus({ kind: "tree", status: "loading" });
-  assert.equal(f.controller.ready, false);
+  f.controller.setSubject("coast", null);
+  f.controller.setStatus({ kind: "coast", status: "loading" });
+  assert.equal(f.controller.current, "watch");
   f.controller.setStatus({ kind: "watch", status: "procedural" });
   assert.equal(f.controller.current, "orbit");
   assert.equal(f.apply(), false);
@@ -249,6 +323,9 @@ test("hero layout rect ignores scroll and transforms so the safe area cannot dri
 // The live scene's level plain and terraces.
 const ground = sceneGround;
 
+// A lens of `fov` degrees opened by a page's shape (directed-shots.js DIRECT_VIEW).
+const opened = (fov, by) => (360 / Math.PI) * Math.atan(Math.tan((fov * Math.PI) / 360) * by);
+
 // Stand-ins for the watch and the tree on the test terrain, with the fit's heavy steps counted:
 // measuring computes bounding boxes and the clearance loop samples the ground.
 function terrainSetup(width, height) {
@@ -275,7 +352,7 @@ function terrainSetup(width, height) {
     return root;
   };
   const watch = subject([14, 34, 12], "watch", 0, 0),
-    tree = subject([4, 20, 4], "meshy-tree", 55.1, 36.1);
+    tree = subject([4, 20, 4], "standing", 55.1, 36.1);
   const controller = createCinematicCamera({
     camera,
     fog,
@@ -292,7 +369,7 @@ function terrainSetup(width, height) {
   });
   for (const [kind, root] of [
     ["watch", watch],
-    ["tree", tree],
+    ["coast", tree],
   ]) {
     controller.setSubject(kind, root);
     controller.setStatus({ kind, status: "ready" });
@@ -335,13 +412,13 @@ test("prepare measures, then fits, a shot ahead of its cut without touching the 
     counts = { ...f.counts };
   // Test phase ordering independently of host contention; slice deadlines have their own clock tests.
   const preparation = (...args) => createCameraPreparation(...args, () => 0);
-  assert.equal(f.controller.prepare("tree", 0, 1440, 900, preparation), "pending");
+  assert.equal(f.controller.prepare("coast", 0, 1440, 900, preparation), "pending");
   assert.ok(f.counts.boxes > counts.boxes, "the first step measures");
   assert.equal(f.counts.ground, counts.ground, "and does not fit yet");
-  assert.equal(f.controller.prepare("tree", 0, 1440, 900, preparation), "ready");
+  assert.equal(f.controller.prepare("coast", 0, 1440, 900, preparation), "ready");
   assert.ok(f.counts.ground > counts.ground, "the second step fits");
   const prepared = { ...f.counts };
-  assert.equal(f.controller.prepare("tree", 0, 1440, 900, preparation), "ready");
+  assert.equal(f.controller.prepare("coast", 0, 1440, 900, preparation), "ready");
   assert.deepEqual(f.counts, prepared, "a prepared shot is cached");
   assert.deepEqual(
     [
@@ -356,9 +433,9 @@ test("prepare measures, then fits, a shot ahead of its cut without touching the 
   assert.equal(f.controller.frame, frame, "the fit in use is untouched");
   assert.equal(f.controller.shot.name, "The watch");
 
-  assert.equal(f.controller.setPreviewShot("tree", 0), true);
+  assert.equal(f.controller.setPreviewShot("coast", 0), true);
   assert.equal(f.apply(1440, 900, 0.01), true);
-  assert.equal(f.controller.shot.name, "Portrait");
+  assert.equal(f.controller.shot.name, "Whole");
   assert.deepEqual(f.counts, prepared, "the cut does no measuring or fitting");
   f.dispose();
 });
@@ -370,7 +447,7 @@ test("a hidden opening applies its exact camera only after cooperative preparati
   let pending = 0;
   const before = [f.camera.position.toArray(), f.camera.fov, f.fog.near, f.fog.far];
   try {
-    for (const fixture of [f, reference]) fixture.controller.setPreviewShot("tree", 1);
+    for (const fixture of [f, reference]) fixture.controller.setPreviewShot("coast", 1);
     let applied = false;
     for (let attempts = 0; !applied && attempts < 1000; attempts++) {
       applied = f.controller.apply({
@@ -412,7 +489,7 @@ test("hidden camera preparation discards a stale viewport and visible cuts stay 
   const f = terrainSetup(1440, 900),
     reference = terrainSetup(390, 844);
   try {
-    for (const fixture of [f, reference]) fixture.controller.setPreviewShot("tree", 0);
+    for (const fixture of [f, reference]) fixture.controller.setPreviewShot("coast", 0);
     assert.equal(
       f.controller.apply({ width: 1440, height: 900, tourPhase: 0, prepare() {} }),
       false,
@@ -425,7 +502,7 @@ test("hidden camera preparation discards a stale viewport and visible cuts stay 
     assert.deepEqual(f.camera.position.toArray(), reference.camera.position.toArray());
     assert.equal(f.controller.frame.distance, reference.controller.frame.distance);
     f.controller.prepare = () => assert.fail("visible cuts must retain their synchronous path");
-    f.controller.setPreviewShot("tree", 2);
+    f.controller.setPreviewShot("coast", 2);
     assert.equal(f.controller.apply({ width: 844, height: 390, tourPhase: 0 }), true);
   } finally {
     f.dispose();
@@ -436,7 +513,7 @@ test("hidden camera preparation discards a stale viewport and visible cuts stay 
 test("unavailable cooperative preparation retains the synchronous camera fallback", () => {
   const f = terrainSetup(390, 844);
   try {
-    f.controller.setPreviewShot("tree", 1);
+    f.controller.setPreviewShot("coast", 1);
     f.controller.prepare = () => "unavailable";
     assert.equal(
       f.controller.apply({
@@ -454,8 +531,8 @@ test("unavailable cooperative preparation retains the synchronous camera fallbac
 
 test("prepare reports unavailable subjects, invalid angles and disposed controllers", () => {
   const f = terrainSetup(390, 844);
-  f.controller.setStatus({ kind: "tree", status: "loading" });
-  assert.equal(f.controller.prepare("tree", 0, 390, 844), "unavailable");
+  f.controller.setStatus({ kind: "coast", status: "loading" });
+  assert.equal(f.controller.prepare("coast", 0, 390, 844), "unavailable");
   assert.equal(f.controller.prepare("watch", 1, 390, 844), "unavailable");
   assert.equal(f.controller.prepare("watch", 9, 390, 844), "unavailable");
   assert.equal(f.controller.prepare("orbit", 0, 390, 844), "unavailable");
@@ -471,8 +548,7 @@ test("an address-bar resize keeps a tour shot's fit as a top-anchored crop until
   const locked = f.controller.frame,
     shot = f.controller.shot,
     before = f.projected(390, 844),
-    // The watch zooms through its hold (a dolly zoom): the lens at phase 0.3.
-    fov = shotPose(shot, 0.3).fov;
+    fov = shotPose(shot, STAND).fov;
   assert.ok(shot.move?.zoom, "a move that changes the lens");
   assert.equal(f.camera.fov, fov);
 
@@ -496,21 +572,21 @@ test("an address-bar resize keeps a tour shot's fit as a top-anchored crop until
   fresh.apply(390, 764);
   assert.notEqual(f.controller.frame, locked);
   assert.deepEqual(f.controller.frame, fresh.controller.frame);
-  assert.equal(f.camera.fov, fov);
+  // Fitted afresh, The watch's phone view closes its lens to keep the page's width of the sky.
+  assert.equal(f.camera.fov, fresh.camera.fov);
+  near(f.camera.fov, opened(fov, 764 / 844));
   fresh.dispose();
   f.dispose();
 });
 
 test("an anchored tour shot keeps its fit through an address bar while its reach below the aim stays on the canvas", () => {
   const f = terrainSetup(390, 844);
-  assert.equal(f.controller.setPreviewShot("tree", 0), true);
+  assert.equal(f.controller.setPreviewShot("coast", 0), true);
   f.apply(390, 844);
   const shot = f.controller.shot,
     locked = f.controller.frame;
-  // Portrait sets the tree on the phone's lower third, a little left of centre, and lifts the
-  // camera to look over the root at the lantern.
-  assert.deepEqual(shot.anchor, [0.39, 0.66]);
-  assert.equal(shot.height, 0.38);
+  assert.deepEqual(shot.anchor, [0.565, 0.635]);
+  assert.equal(shot.height, 0.36);
   const a = cinematicSafeArea(390, 844, f.hero, { top: 844 - 110 }),
     reach =
       a.top +
@@ -533,11 +609,12 @@ test("large height changes, rotation, a moved hero and still framing refit at on
     const locked = f.controller.frame;
     const [w, h, tourPhase] = resize(f);
     f.apply(w, h, tourPhase);
-    // A refit shows the move's own lens (without a tour, the breath's phase 0
-    // on its first frame), never one scaled to a kept fit.
-    const refit =
-      f.controller.frame !== locked &&
-      f.camera.fov === shotPose(f.controller.shot, tourPhase === null ? 0 : (tourPhase ?? 0.3)).fov;
+    // A refit shows the shot's own lens, never one scaled to a kept fit.
+    // A phone's view of The watch opens that lens by the page's shape alone.
+    const pose = shotPose(f.controller.shot, STAND),
+      [across, down] = f.controller.shot.page ?? [390, 844],
+      own = f.controller.shot.fit ? opened(pose.fov, (h * across) / (w * down)) : pose.fov,
+      refit = f.controller.frame !== locked && Math.abs(f.camera.fov - own) < 1e-9;
     f.dispose();
     return refit;
   };
@@ -553,79 +630,53 @@ test("large height changes, rotation, a moved hero and still framing refit at on
     assert.equal(refits(resize), expected, label);
 
   // A loosely framed shot stays on the canvas, so the 20% share alone decides.
-  const lantern = terrainSetup(390, 844);
-  assert.equal(lantern.controller.setPreviewShot("tree", 1), true);
-  lantern.apply(390, 844);
-  const kept = lantern.controller.frame;
-  assert.equal(lantern.controller.shot.name, "Lantern study");
-  lantern.apply(390, 676);
-  assert.equal(lantern.controller.frame, kept, "a 19.9% drop keeps the fit");
-  lantern.apply(390, 844);
-  lantern.apply(390, 666);
-  assert.notEqual(lantern.controller.frame, kept, "a 21% drop refits");
-  lantern.dispose();
+  const loose = terrainSetup(390, 844);
+  assert.equal(loose.controller.setPreviewShot("coast", 1), true);
+  loose.apply(390, 844);
+  const kept = loose.controller.frame;
+  assert.equal(loose.controller.shot.name, "Part");
+  loose.apply(390, 676);
+  assert.equal(loose.controller.frame, kept, "a 19.9% drop keeps the fit");
+  loose.apply(390, 844);
+  loose.apply(390, 666);
+  assert.notEqual(loose.controller.frame, kept, "a 21% drop refits");
+  loose.dispose();
 
-  // On a phone (the name as measured, 390x844) an address bar's 10% keeps every tour shot's
-  // fit, The watch's giant included, though it stands on the bottom of its frame: the crop
-  // takes a little more of its foot, already cut by the bottom edge. The fault's shots too, on
-  // the tree's list as they stand once the sea lands.
-  const estate = new Group();
-  estate.position.y = -6.8;
-  estate.updateMatrixWorld(true);
-  const coast = COAST_SHOTS.map((shot) => coastShot(shot, estate));
-  DIRECTED_SHOTS.tree.push(...coast);
-  for (const name of coastalTourOrder) {
-    const f = terrainSetup(390, 844);
-    f.hero.bottom = 177;
-    const subject = DIRECTED_SHOTS.watch.some((shot) => shot.name === name) ? "watch" : "tree";
-    f.controller.setPreviewShot(
-      subject,
-      DIRECTED_SHOTS[subject].findIndex((shot) => shot.name === name),
-    );
-    f.apply(390, 844);
-    const fit = f.controller.frame;
-    f.apply(390, 760);
-    assert.equal(f.controller.shot.name, name);
-    assert.equal(f.controller.frame, fit, `${name} keeps its fit through an address bar`);
-    f.dispose();
-  }
-  for (const shot of coast) DIRECTED_SHOTS.tree.splice(DIRECTED_SHOTS.tree.indexOf(shot), 1);
+  // On a phone (the name as measured, 390x844) an address bar's 10% keeps every tour shot's fit.
+  withCoast(() => {
+    for (const name of TOUR_ORDER) {
+      const f = terrainSetup(390, 844);
+      f.hero.bottom = 177;
+      const subject = name === "The watch" ? "watch" : "coast";
+      f.controller.setPreviewShot(
+        subject,
+        DIRECTED_SHOTS[subject].findIndex((shot) => shot.name === name),
+      );
+      f.apply(390, 844);
+      const fit = f.controller.frame;
+      f.apply(390, 760);
+      assert.equal(f.controller.shot.name, name);
+      assert.equal(f.controller.frame, fit, `${name} keeps its fit through an address bar`);
+      f.dispose();
+    }
+  });
 });
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, `${a} != ${b}`);
 
-test("directed framing clips actual geometry and includes the entire lantern", () => {
-  const root = new Group();
-  const trunk = new Mesh(new BoxGeometry(5, 20, 5), new MeshStandardMaterial());
-  trunk.name = "meshy-tree";
-  trunk.position.y = 10;
-  const lantern = new Mesh(new BoxGeometry(1, 4, 1), new MeshStandardMaterial());
-  lantern.name = "tree-lantern";
-  lantern.position.set(7, 2, 0);
-  root.add(trunk, lantern);
-  const measured = measureShot(root, DIRECTED_SHOTS.tree[1]);
-  close(measured.region.min.y, 0);
-  close(measured.region.max.y, 4);
-  close(measured.region.max.x, 7.5);
-  close(measured.cameraY, 4 * DIRECTED_SHOTS.tree[1].height);
-  close(measured.region.min.x, 6.5);
-});
-
-test("all directed framing regions fit desktop and phone through both movement extremes and every move's phases", () => {
-  // Without a tour a shot breathes over 48 seconds: phase 0, 0.5, 0.5 and 1.
-  const breath = (t) => 0.5 - 0.5 * Math.cos((t * Math.PI * 2) / 48);
+test("all directed framing regions fit desktop and phone where the camera stands", () => {
   for (const [w, h] of [
     [1440, 900],
     [2560, 1080],
     [390, 844],
     [844, 390],
   ])
-    for (const subject of ["watch", "tree"])
+    for (const subject of ["watch", "coast"])
       for (const angle of DIRECTED_SHOTS[subject].keys()) {
         const camera = new PerspectiveCamera(45, w / h, 0.1, 1000),
           root = new Group();
         const mesh = new Mesh(
-          new BoxGeometry(subject === "tree" ? 4 : 14, 34, subject === "tree" ? 4 : 12),
+          new BoxGeometry(subject === "coast" ? 4 : 14, 34, subject === "coast" ? 4 : 12),
           new MeshStandardMaterial(),
         );
         mesh.position.y = 17;
@@ -640,17 +691,19 @@ test("all directed framing regions fit desktop and phone through both movement e
         });
         controller.setSubject("watch", root);
         controller.setStatus({ kind: "watch", status: "ready" });
-        controller.setSubject("tree", root);
-        controller.setStatus({ kind: "tree", status: "ready" });
+        controller.setSubject("coast", root);
+        controller.setStatus({ kind: "coast", status: "ready" });
         const shot = resolveDirectedShot(DIRECTED_SHOTS[subject][angle], w, h);
-        const measured = measureShot(root, shot);
+        const measured = (shot.measure ?? measureShot)(root, shot);
         const label = `${shot.name} ${w}x${h}`;
-        // The camera height and lens follow the pose: fixed for a drift, raised
-        // by a move's crane and set by its zoom.
+        // Raised by a move's crane and set by its zoom.
         const check = (phase) => {
           const pose = shotPose(shot, phase);
           camera.updateMatrixWorld();
-          close(camera.position.y, -6 + 34 * shot.height + pose.crane * measured.height);
+          close(
+            camera.position.y,
+            -6 + (shot.rise ?? 34 * shot.height) + pose.crane * measured.height,
+          );
           close(camera.fov, pose.fov);
           if (!shot.move) assert.equal(camera.fov, shot.fov, label);
           for (let i = 0; i < measured.points.length; i += 3) {
@@ -672,27 +725,7 @@ test("all directed framing regions fit desktop and phone through both movement e
           if (frame)
             assert.equal(controller.frame, frame, "framing is cached between animation frames");
           frame = controller.frame;
-          check(shot.move ? breath(t) : 0);
-        }
-        // A tour carries a move through each of its sampled phases.
-        if (shot.move)
-          for (const tourPhase of MOVE_PHASES) {
-            controller.apply({ width: w, height: h, elapsedSeconds: 50, tourPhase });
-            assert.equal(controller.frame, frame, "a tour keeps the fit");
-            check(tourPhase);
-          }
-        // Reduced motion holds one pose: the drift's centre, or a move's middle.
-        controller.apply({
-          width: w,
-          height: h,
-          elapsedSeconds: 0,
-          tourPhase: shot.move ? 0.5 : null,
-        });
-        const held = camera.position.clone();
-        for (const t of [17, 31]) {
-          controller.apply({ width: w, height: h, elapsedSeconds: t, reducedMotion: true });
-          close(camera.position.distanceTo(held), 0);
-          check(0.5);
+          check(STAND);
         }
         controller.apply({ width: w + 5, height: h, elapsedSeconds: 18 });
         assert.notEqual(frame, controller.frame, "resize invalidates cached fit");
@@ -840,7 +873,7 @@ test("an anchor sets the aim on its point of the safe area and the fit holds the
   mesh.material.dispose();
 });
 
-test("a move's pan turns the lens in place to the right, and the fit holds the sweep", () => {
+test("a pan turns the lens in place to the right, and the fit holds the whole sweep", () => {
   const [w, h] = [1600, 900],
     area = cinematicSafeArea(w, h, { right: 420, bottom: 220 }, { top: h - 105 });
   // A wide subject, so the sweep binds across the frame.
@@ -862,8 +895,8 @@ test("a move's pan turns the lens in place to the right, and the fit holds the s
     try {
       controller.setSubject("watch", root);
       controller.setStatus({ kind: "watch", status: "ready" });
-      return MOVE_PHASES.map((tourPhase) => {
-        controller.apply({ width: w, height: h, elapsedSeconds: 0, tourPhase });
+      return [STAND].map((phase) => {
+        controller.apply({ width: w, height: h });
         camera.updateMatrixWorld();
         const measured = measureShot(root, shot),
           points = [];
@@ -875,7 +908,7 @@ test("a move's pan turns the lens in place to the right, and the fit holds the s
           offset: camera.position.clone().sub(controller.target),
           forward: camera.getWorldDirection(new Vector3()),
           distance: controller.frame.distance,
-          pan: shotPose(shot, tourPhase).pan,
+          pan: shotPose(shot, phase).pan,
           points,
         };
       });
@@ -891,7 +924,7 @@ test("a move's pan turns the lens in place to the right, and the fit holds the s
   // The fit holds every pose of the sweep, so the panned shot stands further back.
   assert.ok(panned[0].distance > level[0].distance);
   const scale = panned[0].distance / level[0].distance;
-  MOVE_PHASES.forEach((phase, k) => {
+  [STAND].forEach((phase, k) => {
     const a = level[k],
       b = panned[k],
       label = `phase ${phase}`;
@@ -909,9 +942,7 @@ test("a move's pan turns the lens in place to the right, and the fit holds the s
         `${label} keeps the volume in the safe area`,
       );
   });
-  // It opens 8 degrees right and settles on the unpanned composition at the next cut.
-  closeTo(panned[0].pan, 8, 1e-9);
-  closeTo(panned.at(-1).pan, 0, 1e-9);
+  closeTo(panned[0].pan, 4, 1e-9);
   mesh.geometry.dispose();
   mesh.material.dispose();
 });
@@ -925,12 +956,12 @@ test("low shots retain terrain clearance throughout the bounded camera arc", () 
   const ground = (x, z) => 4 + 0.02 * x + 0.025 * z;
   const c = createCinematicCamera({
     camera,
-    selected: "tree",
+    selected: "coast",
     angle: 2,
     getGroundY: ground,
     getSafeArea: () => ({ left: 480, top: 30, width: 920, height: 670 }),
   });
-  for (const kind of ["watch", "tree"]) {
+  for (const kind of ["watch", "coast"]) {
     c.setSubject(kind, root);
     c.setStatus({ kind, status: "ready" });
   }
@@ -943,7 +974,7 @@ test("low shots retain terrain clearance throughout the bounded camera arc", () 
   tree.material.dispose();
 });
 
-test("a foreground ridge cannot hide the roots in a low tree composition", () => {
+test("a foreground ridge cannot hide the foot of a low composition", () => {
   const ground = (x, z) =>
     1.8 * Math.sin(0.055 * x) +
     1.35 * Math.cos(0.052 * z) +
@@ -953,18 +984,17 @@ test("a foreground ridge cannot hide the roots in a low tree composition", () =>
   const camera = new PerspectiveCamera(),
     root = new Group();
   const tree = new Mesh(new BoxGeometry(12, 19.8, 12), new MeshStandardMaterial());
-  tree.name = "meshy-tree";
   tree.position.y = 9.9;
   root.position.set(55.1, ground(55.1, 36.1), 36.1);
   root.add(tree);
   const controller = createCinematicCamera({
     camera,
-    selected: "tree",
+    selected: "coast",
     angle: 1,
     getGroundY: ground,
     getSafeArea: () => ({ left: 20, top: 220, width: 346, height: 460 }),
   });
-  for (const kind of ["watch", "tree"]) {
+  for (const kind of ["watch", "coast"]) {
     controller.setSubject(kind, root);
     controller.setStatus({ kind, status: "ready" });
   }
@@ -980,7 +1010,7 @@ test("a foreground ridge cannot hide the roots in a low tree composition", () =>
       assert.ok(lineY >= ground(point.x, point.z) + 0.07);
     }
   }
-  assert.ok(elevation >= root.position.y + 19.8 * DIRECTED_SHOTS.tree[1].height - 1e-6);
+  assert.ok(elevation >= root.position.y + 19.8 * DIRECTED_SHOTS.coast[1].height - 1e-6);
   controller.dispose();
   tree.geometry.dispose();
   tree.material.dispose();
@@ -995,17 +1025,10 @@ function tourSetup(interval = 5, { props = false } = {}) {
   const material = new MeshBasicMaterial(),
     geometry = new BoxGeometry(10, 20, 10);
   for (const root of [watch, tree]) {
-    // With props, a slim trunk whose surface meets the detail shots' focal
-    // slabs, and a lantern for Lantern study, inside the trunk's bounds.
+    // With props, a slim upright whose surface meets the fitted shots' focal slabs.
     const mesh = new Mesh(props && root === tree ? new BoxGeometry(3, 20, 3) : geometry, material);
     mesh.position.y = 10;
     root.add(mesh);
-  }
-  if (props) {
-    const post = new Mesh(new BoxGeometry(0.8, 2.5, 0.8), material);
-    post.name = "tree-lantern";
-    post.position.set(1, 1.25, 1);
-    tree.add(post);
   }
   tree.position.set(55.1, 0, 36.1);
   const controller = createCinematicCamera({
@@ -1016,13 +1039,13 @@ function tourSetup(interval = 5, { props = false } = {}) {
   });
   for (const [kind, root] of [
     ["watch", watch],
-    ["tree", tree],
+    ["coast", tree],
   ]) {
     controller.setSubject(kind, root);
     controller.setStatus({ kind, status: "ready" });
   }
   const tour = createCameraTour({ camera: controller, interval });
-  const roots = { watch, tree };
+  const roots = { watch, coast: tree };
   const render = (time, flags = {}) => {
     const phase = tour.update({ elapsedSeconds: time, ...flags });
     controller.apply({
@@ -1037,105 +1060,7 @@ function tourSetup(interval = 5, { props = false } = {}) {
   return { camera, controller, tour, render, roots };
 }
 
-// A shot without a move keeps the old constant drift. Every shot moves on a desktop, so a
-// detail shot without one stands in, on the watch's list while a test runs (a URL's angle).
-const DRIFT_PROBE = Object.freeze({
-  name: "Drift probe",
-  region: [0.72, 0.94],
-  fov: 31,
-  azimuth: -100,
-  height: 0.62,
-  arc: 1,
-  hold: 7,
-  focus: { width: 0.27, depth: [0.13, 0.41] },
-  margin: 0.91,
-});
-function withDriftProbe(run) {
-  DIRECTED_SHOTS.watch.push(DRIFT_PROBE);
-  try {
-    return run(DIRECTED_SHOTS.watch.length - 1);
-  } finally {
-    DIRECTED_SHOTS.watch.splice(DIRECTED_SHOTS.watch.indexOf(DRIFT_PROBE), 1);
-  }
-}
-
-test("a shot without a move dollies in slowly within its fitted margin and holds still with reduced motion", () =>
-  withDriftProbe((angle) => {
-    const f = tourSetup(5);
-    assert.equal(f.controller.setPreviewShot("watch", angle), true);
-    const phase0 = f.render(0);
-    assert.equal(phase0, 0);
-    assert.equal(f.controller.shot.name, "Drift probe");
-    assert.equal(f.controller.shot.move, undefined);
-    // The ground distance: the drift never changes the camera's height.
-    const reach = () =>
-      Math.hypot(
-        f.camera.position.x - f.controller.target.x,
-        f.camera.position.z - f.controller.target.z,
-      );
-    const start = reach(),
-      height = f.camera.position.y;
-    f.render(4.99);
-    const end = reach();
-    assert.ok(end < start * (1 - PUSH_IN * 0.9) && end > start * (1 - PUSH_IN * 1.01));
-    assert.equal(f.camera.position.y, height);
-    f.render(2.5, { reducedMotion: true });
-    closeTo(reach(), start, 1e-6);
-    f.tour.dispose();
-    f.controller.dispose();
-  }));
-
-test("shots without a move drift at a constant rate between unchanged start, middle and end poses", () =>
-  withDriftProbe((angle) => {
-    const f = tourSetup(5);
-    assert.equal(f.controller.setPreviewShot("watch", angle), true);
-    const pose = (tourPhase) => {
-      f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 0, tourPhase });
-      const x = f.camera.position.x - f.controller.target.x,
-        z = f.camera.position.z - f.controller.target.z;
-      return { yaw: (Math.atan2(z, x) * 180) / Math.PI, distance: Math.hypot(x, z) };
-    };
-    const start = pose(0);
-    const { shot, frame } = f.controller;
-    assert.equal(shot.move, undefined);
-    const middle = pose(0.5),
-      end = pose(1);
-    closeTo(start.yaw, shot.azimuth - shot.arc / 2, 1e-6);
-    closeTo(middle.yaw, shot.azimuth, 1e-6);
-    closeTo(end.yaw, shot.azimuth + shot.arc / 2, 1e-6);
-    closeTo(start.distance, frame.distance, 1e-6);
-    closeTo(middle.distance, frame.distance * (1 - PUSH_IN / 2), 1e-6);
-    closeTo(end.distance, frame.distance * (1 - PUSH_IN), 1e-6);
-    // The pan and the dolly-in move as fast by the cuts as mid-shot.
-    const rate = (from, to) => {
-      const a = pose(from),
-        b = pose(to);
-      return [(b.yaw - a.yaw) / (to - from), (b.distance - a.distance) / (to - from)];
-    };
-    const [midYaw, midPush] = rate(0.495, 0.505);
-    closeTo(midYaw, shot.arc, 1e-6);
-    closeTo(midPush, -PUSH_IN * frame.distance, 1e-6);
-    for (const [from, to] of [
-      [0, 0.01],
-      [0.99, 1],
-    ]) {
-      const [yaw, push] = rate(from, to);
-      closeTo(yaw, midYaw, 1e-6);
-      closeTo(push, midPush, 1e-6);
-    }
-    // The same drift is shotPose's pose for a shot without a move.
-    for (const phase of [0, 0.3, 1]) {
-      const expected = shotPose(shot, phase);
-      closeTo(expected.yaw, (phase - 0.5) * shot.arc, 1e-12);
-      closeTo(expected.scale, 1 - PUSH_IN * phase, 1e-12);
-      assert.equal(expected.fov, shot.fov);
-      assert.equal(expected.crane + expected.truck, 0);
-    }
-    f.tour.dispose();
-    f.controller.dispose();
-  }));
-
-test("a move carries the camera along shotPose's path through a tour hold, and holds its middle with reduced motion", () => {
+test("the camera stands still at the middle of a move's framing, through a hold, a pause and reduced motion", () => {
   const f = tourSetup(5, { props: true });
   const right = new Vector3(),
     along = new Vector3(),
@@ -1145,156 +1070,62 @@ test("a move carries the camera along shotPose's path through a tour hold, and h
   for (const [subject, shots] of Object.entries(DIRECTED_SHOTS))
     for (const angle of shots.keys()) {
       assert.equal(f.controller.setPreviewShot(subject, angle), true);
-      f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 0, tourPhase: 0 });
-      const { shot, frame } = f.controller;
+      f.render(0);
+      const { shot, frame } = f.controller,
+        measured = measureShot(f.roots[subject], shot),
+        expected = shotPose(shot, STAND),
+        stands = f.camera.matrixWorld.clone();
+      f.camera.updateMatrixWorld();
+      stands.copy(f.camera.matrixWorld);
+      const lens = f.camera.fov;
+      for (const flags of [
+        { tourPhase: 0.5 },
+        { tourPhase: 1 },
+        { tourPhase: null },
+        { tourPhase: null, reducedMotion: true, elapsedSeconds: 7 },
+      ]) {
+        f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 3, ...flags });
+        f.camera.updateMatrixWorld();
+        assert.deepEqual(f.camera.matrixWorld.elements, stands.elements, shot.name);
+        assert.equal(f.camera.fov, lens);
+      }
       if (!shot.move) continue;
       moves++;
-      const measured = measureShot(f.roots[subject], shot);
-      // Where the camera stands for a phase: its reach along the shot's yaw,
-      // slid sideways with its aim by the truck, raised by the crane.
-      const pose = (flags) => {
-        f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 0, ...flags });
-        f.camera.updateMatrixWorld();
-        offset.copy(f.camera.position).sub(f.controller.target);
-        return {
-          y: f.camera.position.y,
-          fov: f.camera.fov,
-          position: f.camera.position.clone(),
-          forward: f.camera.getWorldDirection(forward).clone(),
-        };
-      };
-      for (const phase of [...MOVE_PHASES, 0.01, 0.99]) {
-        const expected = shotPose(shot, phase),
-          got = pose({ tourPhase: phase }),
-          yaw = ((shot.azimuth + expected.yaw) * Math.PI) / 180,
-          reach = frame.distance * expected.scale;
-        along.set(Math.cos(yaw), 0, Math.sin(yaw));
-        right.set(-Math.sin(yaw), 0, Math.cos(yaw));
-        const label = `${shot.name} at ${phase}`;
-        closeTo(offset.dot(along), reach, 1e-6);
-        closeTo(offset.dot(right), expected.truck * reach, 1e-6);
-        closeTo(got.y, frame.cameraY + expected.crane * measured.height, 1e-6);
-        closeTo(got.fov, expected.fov, 1e-9);
-        // The camera looks back along its yaw: a truck slides its aim with it, and a pan
-        // turns the view to the right of it. (A tilt pitches it off that aim.)
-        if (!shot.tilt && !shot.move.tilt) {
-          const aim = f.controller.target
-            .clone()
-            .addScaledVector(right, expected.truck * reach)
-            .sub(got.position)
-            .applyAxisAngle(new Vector3(0, -1, 0), (expected.pan * Math.PI) / 180);
-          closeTo(got.forward.angleTo(aim.normalize()), 0, 1e-6);
-        }
-        assert.ok(Number.isFinite(got.y), label);
-      }
-      // Reduced motion holds the middle pose, with or without a tour.
-      const middle = pose({ tourPhase: 0.5 });
-      for (const tourPhase of [0, 1, null]) {
-        const held = pose({ tourPhase, reducedMotion: true, elapsedSeconds: 7 });
-        closeTo(held.position.distanceTo(middle.position), 0, 1e-6);
-        closeTo(held.fov, middle.fov, 1e-9);
-      }
+      // Its reach along the shot's yaw, slid sideways with its aim by the truck, raised by the crane.
+      const yaw = ((shot.azimuth + expected.yaw) * Math.PI) / 180,
+        reach = frame.distance * expected.scale;
+      offset.copy(f.camera.position).sub(f.controller.target);
+      along.set(Math.cos(yaw), 0, Math.sin(yaw));
+      right.set(-Math.sin(yaw), 0, Math.cos(yaw));
+      closeTo(offset.dot(along), reach, 1e-6);
+      closeTo(offset.dot(right), expected.truck * reach, 1e-6);
+      closeTo(f.camera.position.y, frame.cameraY + expected.crane * measured.height, 1e-6);
+      closeTo(lens, expected.fov, 1e-9);
+      // It looks back along its yaw, a pan turning it to the right and a tilt pitching it: a move's
+      // own, or the shot's, at the same share.
+      const aim = f.controller.target
+          .clone()
+          .addScaledVector(right, expected.truck * reach)
+          .sub(f.camera.position)
+          .applyAxisAngle(new Vector3(0, -1, 0), (expected.pan * Math.PI) / 180)
+          .normalize(),
+        elevation = (v) => (Math.asin(v.y) * 180) / Math.PI,
+        [from, to] = shot.tilt ?? [0, 0],
+        tilt = shot.move.tilt ? expected.tilt : from + (to - from) * STAND;
+      f.camera.getWorldDirection(forward);
+      closeTo(elevation(forward) - elevation(aim), tilt, 1e-6);
     }
-  assert.equal(moves, TOUR_ORDER.length, "every tour shot moves on a desktop");
+  assert.equal(STAND, 0.5);
+  assert.ok(moves >= FITTED.length);
   f.tour.dispose();
   f.controller.dispose();
-});
-
-test("a shot's tilt pitches the camera from its cut to the next, a move's on its ease, and holds the midpoint with reduced motion", () => {
-  const f = tourSetup(5);
-  const forward = new Vector3(),
-    look = new Vector3(),
-    bearing = new Vector3();
-  const elevation = (v) => (Math.asin(v.y) * 180) / Math.PI;
-  // The pose after a frame: the forward vector, the direction straight at the aim (the
-  // target, slid sideways with the camera by a move's truck, so on the view's bearing), and
-  // the pitch between them in degrees (positive is up).
-  const pose = () => {
-    f.camera.getWorldDirection(forward);
-    look.copy(f.controller.target).sub(f.camera.position);
-    bearing.set(forward.x, 0, forward.z).normalize();
-    const reach = look.dot(bearing);
-    look.set(bearing.x * reach, look.y, bearing.z * reach).normalize();
-    return {
-      forward: forward.clone(),
-      look: look.clone(),
-      pitch: elevation(forward) - elevation(look),
-    };
-  };
-  const at = (flags) => {
-    f.controller.apply({ width: 1440, height: 900, elapsedSeconds: 0, ...flags });
-    return pose();
-  };
-  // The watch's cut opens level (its move's tilt starts at 0): the lens looks straight at its
-  // target. It has no tilt of its own.
-  const watch = at({ tourPhase: 0 });
-  assert.equal(f.controller.shot.name, "The watch");
-  assert.ok(!f.controller.shot.tilt);
-  closeTo(watch.forward.angleTo(watch.look), 0, 1e-6);
-  // A move's tilt (The watch's giant) lifts the gaze on the move's eased path (shotPose).
-  const lift = f.controller.shot.move.tilt,
-    quarter = at({ tourPhase: 0.25 });
-  assert.deepEqual(lift, [0, 2.5]);
-  closeTo(quarter.pitch, shotPose(f.controller.shot, 0.25).tilt, 1e-6);
-  assert.ok(Math.abs(quarter.pitch - lift[1] * 0.25) > 0.05, "eased, not linear");
-  closeTo(at({ tourPhase: 1 }).pitch, lift[1], 1e-6);
-
-  assert.equal(f.controller.setPreviewShot("tree", 0), true);
-  // Driven by the tour: the cut opens at tilt[0]. Portrait's own tilt (its move has none)
-  // opens a degree down onto the river and lifts 4 degrees up into the crown by the next cut,
-  // evenly (water to sky, the owner's pick of 2026-10-12).
-  assert.equal(f.render(0), 0);
-  assert.equal(f.controller.shot.name, "Portrait");
-  assert.equal(f.controller.shot, resolveDirectedShot(DIRECTED_SHOTS.tree[0], 1440, 900));
-  assert.ok(f.controller.shot.move && !f.controller.shot.move.tilt);
-  assert.deepEqual(f.controller.shot.tilt, [-1, 4]);
-  const [from, to] = f.controller.shot.tilt,
-    half = (from + to) / 2;
-  closeTo(pose().pitch, from, 1e-6);
-  assert.equal(f.render(2.5), 0.5);
-  closeTo(pose().pitch, half, 1e-6);
-
-  const start = at({ tourPhase: 0 }),
-    middle = at({ tourPhase: 0.5 }),
-    end = at({ tourPhase: 1 });
-  closeTo(start.pitch, from, 1e-6);
-  closeTo(middle.pitch, half, 1e-6);
-  closeTo(end.pitch, to, 1e-6);
-  assert.ok(start.forward.y < end.forward.y, "the cut looks lower than the next cut");
-  // At the next cut the lens sits `to` degrees off its aim.
-  closeTo(end.forward.angleTo(end.look), (Math.abs(to) * Math.PI) / 180, 1e-6);
-
-  // Reduced motion holds the midpoint, with or without a tour phase.
-  for (const tourPhase of [0, 1, null])
-    closeTo(at({ tourPhase, reducedMotion: true }).pitch, half, 1e-6);
-  f.tour.dispose();
-  f.controller.dispose();
-});
-
-test("the five directed shots keep their names and distinct viewpoints", () => {
-  assert.deepEqual(Object.keys(DIRECTED_SHOTS), ["watch", "tree"]);
-  const all = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree];
-  assert.deepEqual(
-    all.map((s) => s.name),
-    ["The watch", "Portrait", "Lantern study", "Close-up", "Root and lantern"],
-  );
-  const keys = new Set(all.map((s) => `${s.azimuth}/${s.height}/${s.region.join()}`));
-  assert.equal(keys.size, 5);
-  for (const shot of all) {
-    // The selected before root shot frames the tree's low root volume.
-    if (shot.name === "Root and lantern") {
-      assert.equal(shot.subject, undefined);
-      assert.equal(shot.height, 0.14);
-    } else assert.ok(shot.height >= 0.1 && shot.height <= 0.7);
-    assert.ok(shot.fov >= 30 && shot.fov <= 46);
-  }
 });
 
 // Every resolved form of the shots with a move: base, letterbox, portrait,
 // squat, landscape and compact variants.
 function movingShots() {
   const shots = new Set();
-  for (const base of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree])
+  for (const base of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.coast])
     for (const [w, h] of [
       [1440, 900],
       [2560, 1080],
@@ -1369,15 +1200,6 @@ test("a move's truck, crane, dolly and zoom run from their first value at the cu
   }
   assert.deepEqual(MOVE_PHASES, [0, 0.25, 0.5, 0.75, 1]);
   assert.ok(Object.isFrozen(MOVE_PHASES));
-  // The spec'd moves: Portrait trucks left to right and cranes up while pushing in.
-  const portrait = DIRECTED_SHOTS.tree[0];
-  near(shotPose(portrait, 0).truck, -0.07);
-  near(shotPose(portrait, 1).truck, 0.07);
-  near(shotPose(portrait, 1).crane, 0.13);
-  near(shotPose(portrait, 1).scale, 0.92);
-  // Root and lantern pulls back.
-  const root = DIRECTED_SHOTS.tree[3];
-  assert.ok(shotPose(root, 1).scale > shotPose(root, 0).scale);
   // The watch (under the milky sky) lifts its gaze on one ease, with no truck or crane (a crane
   // under a fixed aim would flatten the look up), and makes its push a dolly zoom: the lens
   // narrows as the camera backs off, more widely on desktops (the owner's pick of 2026-10-12)
@@ -1393,69 +1215,21 @@ test("a move's truck, crane, dolly and zoom run from their first value at the cu
     assert.equal(shot.name, "The watch");
     assert.equal(shot.move.ease, 0.6, label);
     assert.equal(start.truck + end.truck + start.crane + end.crane, 0, label);
-    assert.deepEqual(shot.move.tilt, [0, 2.5], label);
+    assert.deepEqual(shot.move.tilt, w > h ? [0, 2.5] : [0, 1], label);
     assert.ok(end.tilt > start.tilt, `${label} lifts its gaze`);
     assert.equal(shot.move.dollyZoom, true);
     assert.ok(end.fov < start.fov && end.scale > start.scale, label);
-    assert.deepEqual(shot.move.zoom, w > h ? [46, 36] : [44, 38], label);
+    assert.deepEqual(shot.move.zoom, w > h ? [46, 36] : [33, 29], label);
   }
-  // A drift's fit holds the arc's extremes either way at the fitted distance: Close-up on a
+  // A drift's fit holds the arc's extremes either way at the fitted distance: one on a
   // landscape phone, which keeps the drift.
-  const drift = resolveDirectedShot(DIRECTED_SHOTS.tree[2], 844, 390);
+  const drift = resolveDirectedShot(DIRECTED_SHOTS.coast[2], 844, 390);
   assert.equal(drift.move, null);
   assert.deepEqual(
     fitPoses(drift).map((pose) => pose.yaw),
     [-drift.arc, 0, drift.arc],
   );
   assert.ok(fitPoses(drift).every((pose) => pose.scale === 1 && pose.fov === drift.fov));
-});
-
-test("The watch's dolly zoom keeps its subject's size while the sky behind it swells", () => {
-  const f = setup("watch", 1440, 900);
-  f.apply(0, { tourPhase: 0 });
-  const shot = f.controller.shot;
-  assert.equal(shot.name, "The watch");
-  assert.equal(shot.move.dollyZoom, true);
-  assert.ok(shot.move.zoom[1] < shot.move.zoom[0], "it narrows the lens as it pulls back");
-  const row = (point) => ((1 - point.clone().project(f.camera).y) * 900) / 2;
-  // Pixels per world unit, across the view (along the lens's own up, so the look up's
-  // foreshortening of verticals does not count), at the target and at a point 200 units
-  // behind it along the view.
-  const scales = (tourPhase) => {
-    f.apply(0, { tourPhase });
-    f.camera.updateMatrixWorld(true);
-    const target = f.controller.target,
-      back = target
-        .clone()
-        .sub(f.camera.position)
-        .setY(0)
-        .normalize()
-        .multiplyScalar(200)
-        .add(target);
-    const up = new Vector3(0, 1, 0).applyQuaternion(f.camera.quaternion);
-    return {
-      subject: row(target) - row(target.clone().add(up)),
-      far: row(back) - row(back.clone().add(up)),
-    };
-  };
-  const first = scales(0);
-  for (const phase of MOVE_PHASES) {
-    const { subject, far } = scales(phase);
-    assert.ok(Math.abs(subject / first.subject - 1) < 0.02, `subject at ${phase}: ${subject}`);
-    if (phase > 0) assert.ok(far > first.far, `the background swells by ${phase}`);
-  }
-  const last = scales(1);
-  assert.ok(last.far / first.far > 1.1, "the background swells by over a tenth");
-  // And the camera really travels: it pulls back as the lens narrows.
-  f.apply(0, { tourPhase: 0 });
-  const start = f.camera.position.distanceTo(f.controller.target);
-  f.apply(0, { tourPhase: 1 });
-  assert.ok(f.camera.position.distanceTo(f.controller.target) > start * 1.15);
-  // The fog clears from the move's nearest pose, wherever the camera is now.
-  const nearest = Math.min(...fitPoses(shot).map((pose) => pose.scale));
-  near(f.fog.near, Math.max(62, f.controller.frame.distance * nearest * 0.88));
-  assert.ok(f.fog.near < f.controller.frame.distance * shotPose(shot, 1).scale);
-  f.controller.dispose();
 });
 
 test("widescreen bars cut desktops to 2.39:1, never phones, portrait, narrow or ultrawide screens", () => {
@@ -1509,12 +1283,14 @@ test("widescreen bars cut desktops to 2.39:1, never phones, portrait, narrow or 
   // The bars pick a shot's letterbox variant, built once; shots without one
   // keep their base form. The selected before presets use their base forms.
   assert.deepEqual(
-    [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree].filter((s) => s.letterbox).map((s) => s.name),
+    [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.coast]
+      .filter((s) => s.letterbox)
+      .map((s) => s.name),
     [],
   );
   for (const base of [
     ...DIRECTED_SHOTS.watch,
-    ...DIRECTED_SHOTS.tree,
+    ...DIRECTED_SHOTS.coast,
     { ...DIRECTED_SHOTS.watch[0], letterbox: { margin: 0.5, anchor: [0.5, 0.47] } },
   ]) {
     const boxed = resolveDirectedShot(base, 1440, 900);
@@ -1536,28 +1312,38 @@ test("widescreen bars cut desktops to 2.39:1, never phones, portrait, narrow or 
     assert.ok(height > 500 && letterboxShare(width, height) > 0);
 });
 
-test("cooperative preparation preserves all sixty original delivered-tier camera and measurement signatures", () => {
-  const baseline = JSON.parse(
-    readFileSync(new URL("./support/camera-preparation-baseline.json", import.meta.url), "utf8"),
-  );
-  assert.equal(baseline.source, "046ba230f9cdc273a76210a1272eb8e8417d2296");
-  assert.deepEqual(
-    cameraPreparationSignatures(
-      {
-        createCinematicCamera,
-        cinematicSafeArea,
-        measureShot,
-        measureShotSteps,
-      },
-      createCameraPreparation,
+test("a view set down directly keeps its place and the page's width of the scene on every phone", () => {
+  const root = new Group(),
+    shot = { ...DIRECT_VIEW, aim: [2, 19, -5], azimuth: 0, reach: 52, rise: 4 };
+  root.position.set(10, -7, 30);
+  root.updateMatrixWorld(true);
+  const measured = shot.measure(root, shot);
+  assert.deepEqual(measured.target.toArray(), [12, 12, 25]);
+  assert.equal(measured.cameraY, -3);
+  const across = (width, height, fov) => {
+    const fit = shot.fit(measured, shot, {}, width, height);
+    assert.equal(fit.distance, 52);
+    return (Math.tan((fov * Math.PI) / 360) * fit.open * width) / height;
+  };
+  assert.equal(shot.fit(measured, shot, {}, 390, 844).open, 1);
+  for (const [width, height] of PHONES) near(across(width, height, 37), across(390, 844, 37));
+});
+
+test("cooperative preparation gives the very camera and measurement of a visible cut, as recorded", () => {
+  // Recorded with the camera standing still (directed-shots.js STAND): a change here moves an
+  // approved framing.
+  const recorded = JSON.parse(
+      readFileSync(new URL("./support/camera-preparation-baseline.json", import.meta.url), "utf8"),
     ),
-    baseline.signatures,
-  );
+    tools = { createCinematicCamera, cinematicSafeArea, measureShot, measureShotSteps };
+  assert.equal(Object.keys(recorded).length, 12);
+  assert.deepEqual(cameraPreparationSignatures(tools), recorded);
+  assert.deepEqual(cameraPreparationSignatures(tools, createCameraPreparation), recorded);
 });
 
 test("measurement and fit generators expose many bounded steps without changing their synchronous result", () => {
   const root = new Mesh(new BoxGeometry(4, 20, 4, 32, 32, 32), new MeshBasicMaterial()),
-    shot = DIRECTED_SHOTS.tree[0],
+    shot = DIRECTED_SHOTS.coast[0],
     measured = measureShot(root, shot),
     steps = measureShotSteps(root, shot);
   let count = 0,
@@ -1571,7 +1357,8 @@ test("measurement and fit generators expose many bounded steps without changing 
     count++;
   }
   assert.ok(count > 64, `${count} triangle batches`);
-  assert.deepEqual(result, measured);
+  sameValues(result.points, measured.points);
+  assert.deepEqual({ ...result, points: 0 }, { ...measured, points: 0 });
   const area = cinematicSafeArea(1440, 900),
     fit = fitShot(measured, shot, area, 1440, 900),
     fitting = fitShotSteps(measured, shot, area, 1440, 900);
@@ -1596,7 +1383,7 @@ test("a rejected lazy camera helper settles as unavailable without retrying fore
     end = source.indexOf("    get shot()", begin);
   let requests = 0;
   const context = vm.createContext({
-    DIRECTED_SHOTS: { tree: [{}] },
+    DIRECTED_SHOTS: { coast: [{}] },
     cameraPreparation: undefined,
     controller: null,
     preparation: null,
@@ -1609,9 +1396,82 @@ test("a rejected lazy camera helper settles as unavailable without retrying fore
   context.controller = new vm.Script(
     `({isAvailable:()=>true, ${source.slice(begin, end)}})`,
   ).runInContext(context);
-  assert.equal(context.controller.prepare("tree", 0, 1440, 900), "pending");
+  assert.equal(context.controller.prepare("coast", 0, 1440, 900), "pending");
   await Promise.resolve();
-  assert.equal(context.controller.prepare("tree", 0, 1440, 900), "unavailable");
-  assert.equal(context.controller.prepare("tree", 0, 1440, 900), "unavailable");
+  assert.equal(context.controller.prepare("coast", 0, 1440, 900), "unavailable");
+  assert.equal(context.controller.prepare("coast", 0, 1440, 900), "unavailable");
   assert.equal(requests, 1);
+});
+
+test("with no idle moment at all the next shot is fitted before its cut, the very fit the cut would make", async () => {
+  await loadPreparationTasks();
+  const { queueTourShot } = await import("../src/scene/preparation-tasks.js"),
+    transition = { capture: false, progress: 1 },
+    pose = (f) => [
+      f.camera.position.toArray(),
+      f.camera.quaternion.toArray(),
+      f.camera.fov,
+      [...f.camera.projectionMatrix.elements],
+      f.fog.near,
+      f.fog.far,
+      { ...f.controller.frame },
+    ];
+  // Frames only; the page's size, the shot asked for and the scene's end change part way.
+  for (const change of ["none", "size", "shot", "disposed"]) {
+    const f = terrainSetup(1440, 900),
+      cut = terrainSetup(1440, 900),
+      frames = [];
+    let size = [1440, 900],
+      angle = 1,
+      live = true;
+    const host = {
+        document: { hidden: false },
+        requestIdleCallback: () => 1,
+        requestAnimationFrame: (task) => frames.push(task),
+        cancelIdleCallback() {},
+        cancelAnimationFrame() {},
+      },
+      ask = () =>
+        queueTourShot(
+          f.controller,
+          "coast",
+          angle,
+          () => (live ? [...size, transition, 3] : null),
+          host,
+        );
+    try {
+      for (const fixture of [f, cut]) fixture.apply(1440, 900);
+      const shown = pose(f);
+      ask();
+      let count = 0;
+      for (; frames.length && count < 3000; count++) {
+        if (count === 3) {
+          assert.ok(frames.length, "still at work");
+          if (change === "size") size = [1280, 720];
+          if (change === "shot") {
+            angle = 2;
+            ask();
+          }
+          if (change === "disposed") live = false;
+        }
+        for (const task of frames.splice(0)) task();
+      }
+      assert.equal(frames.length, 0, change);
+      assert.deepEqual(pose(f), shown, "the shot on screen is untouched");
+      if (change === "disposed") {
+        assert.ok(count <= 5, `${count} frames after the scene's end`);
+        continue;
+      }
+      const before = { ...f.counts };
+      for (const fixture of [f, cut]) {
+        fixture.controller.setPreviewShot("coast", angle);
+        fixture.apply(...size, 0);
+      }
+      assert.deepEqual(f.counts, before, `${change}: the cut measures and fits nothing`);
+      assert.deepEqual(pose(f), pose(cut), `${change}: to the bit`);
+    } finally {
+      f.dispose();
+      cut.dispose();
+    }
+  }
 });

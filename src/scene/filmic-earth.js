@@ -6,6 +6,7 @@ import {
 } from "./stone-detail.js";
 import { SLATE_TILING } from "./mud-ground.js";
 import { createSoilRoughness } from "./soil-roughness.js";
+import { PLAIN_KINDS, plainUrl, readyPlainTexture } from "./plain-ground.js";
 
 export const EARTH = Object.freeze({ width: 384, subdivisions: 128 });
 
@@ -28,10 +29,22 @@ export const FILM_GROUND_PRESETS = Object.freeze({
     normalScale: GROUND_DETAIL_SETTINGS.normalScale,
     material: "Cracked Desert Ground",
   }),
+  // The coast's wet plain (plain-ground.js): its form, water and light, each drawn once over the
+  // plain, and one repeating tile. Plain damp sand shows until they land.
+  plain: Object.freeze({
+    kinds: PLAIN_KINDS,
+    // `size` is the picture's own (sizeFor): 1024, or 512 on balanced, where the tile is 384.
+    urlFor: (kind, size) => plainUrl(`plain-${kind}`, size === 1024 ? "high" : "balanced"),
+    sizeFor: (kind, size) => (kind === "tile" && size === 512 ? 384 : size),
+    kindsFor: () => PLAIN_KINDS,
+    ready: (texture, kind, anisotropy) =>
+      readyPlainTexture(texture, `plain-${kind}`, Math.min(4, anisotropy)),
+    material: "Wet Sand",
+  }),
 });
 
 export function createEarthDetail({
-  preset: presetName = "slate",
+  preset: presetName = "plain",
   profile,
   anisotropy,
   publish,
@@ -93,6 +106,10 @@ export function createEarthDetail({
           if (!ctx) throw new Error("Film ground canvas unavailable");
           ctx.drawImage(source, 0, 0);
           const texture = (next[kind] = new CanvasTexture(canvas));
+          if (preset.ready) {
+            preset.ready(texture, kind, anisotropy);
+            continue;
+          }
           texture.wrapS = texture.wrapT = preset.wrap;
           texture.repeat.setScalar(EARTH.width / preset.tile);
           texture.anisotropy = anisotropy;
@@ -100,6 +117,16 @@ export function createEarthDetail({
         }
         clear();
         maps = next;
+        if (preset.ready) {
+          publish({
+            colorMap: null,
+            normalMap: null,
+            bumpMap: null,
+            normalScale: 1,
+            plainMaps: maps,
+          });
+          return;
+        }
         // filmTiled: the repeat already spans the 384-unit film terrain, so
         // index.js must not rescale it from the 176-unit ground disc.
         publish({

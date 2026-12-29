@@ -45,9 +45,9 @@ Lighthouse (`lighthouserc.json`) audits the homepage from the built `dist/` thre
 
 ## Opening and tour review
 
-The query-free live page opens The watch on every device; `?view=tree&angle=2` and `?view=watch` pin each. Before reviewing a release, compare a fresh first reveal of each with a warmed reference. The query-free page reveals The watch, the sky alone, and loading consumes none of its six-second move. On the tree link the tree, supplied or fallback lantern, physical soil and water, root/bank details, nearby rocks and visible foreground must appear together, and loading consumes none of its six-second move.
+Before reviewing a release, compare a fresh first reveal of each with a warmed reference. The query-free page reveals The watch, the sky alone, and loading consumes none of its six-second move.
 
-Compare all eight shots at native move start, quarter, middle, three-quarter and end on high and balanced, with desktop, tall, tablet and both phone orientations. Include full moving tours and the wrap back to The watch. Keep baseline and candidate distributions separate and bind captures to their exact source and output hashes. Camera-pose or deterministic-clock review copies are evidence tools; performance measurements and the three default Lighthouse runs use the normal production distribution and native timing.
+Compare all four shots at native move start, quarter, middle, three-quarter and end on high and balanced, with desktop, tall, tablet and both phone orientations. Include full moving tours and the wrap back to The watch. Keep baseline and candidate distributions separate and bind captures to their exact source and output hashes. Camera-pose or deterministic-clock review copies are evidence tools; performance measurements and the three default Lighthouse runs use the normal production distribution and native timing.
 
 Exercise required missing assets, optional missing/late maps, hidden preparation, cancellation, saved pause, reduced motion, resize and graphics restoration. The functional opening gate ends a stalled attempt after 15 seconds without real download/build progress or 30 seconds of visible preparation; background time is excluded. An unsuccessful attempt retains the standalone title and Contact. Repeat the contrast matrix and dense whole-move sweeps with Contact closed and open, retaining both rectangular and rendered-line measurements and every failure. Both methods must reach 5:1. Use quiet, warmed production runs for paired performance: three 20-second samples per shot on desktop high and phone balanced, no new automatic quality downgrade, at most 5% median and 10% p95 frame-time regression.
 
@@ -75,7 +75,7 @@ If a post-upload smoke check fails, the workflow calls Cloudflare's Pages rollba
 
 ## Headers and caching
 
-`public/_headers` is the baseline. HTML revalidates on every request. Icons, the manifest, `robots.txt`, the discovery files, `security.txt`, `/fonts/OFL.txt` and other stable names revalidate after seven days. Content-hashed scripts, CSS, fonts, models, slate and coast maps, sky plates and paper maps are immutable for a year. Do not add absolute-host patterns: Pages applies rules by path, so a `pages.dev`-only header would reach the apex.
+`public/_headers` is the baseline. HTML revalidates on every request. Icons, the manifest, `robots.txt`, the discovery files, `security.txt`, `/fonts/OFL.txt` and other stable names revalidate after seven days. Content-hashed scripts, CSS, fonts, models, ground and coast files, sky plates and paper maps are immutable for a year. Do not add absolute-host patterns: Pages applies rules by path, so a `pages.dev`-only header would reach the apex.
 
 A deploy does not purge the zone's cache. After a release that changes a stable-named file (`/robots.txt`, `/og.png`, `/favicon.ico`, `/manifest.webmanifest`, `/llms.txt`, `/fonts/OFL.txt` and the like), purge those URLs (Caching → Configuration → Custom Purge). HTML and hashed files need no purge.
 
@@ -88,7 +88,6 @@ The apex is a native custom domain on `alexnava-me`. An exact-host Bulk Redirect
 `cloudflare-audit.yml` runs every Monday at 15:17 UTC and on demand, from scripts in `.github/scripts/`:
 
 - `pages-project` (in the `production` environment) runs `cloudflare-audit.sh project`, which reads the Pages project with the two secrets and keeps only its name, branch and domains, and `cloudflare-audit.sh headers`, which checks the live apex (`200`, effective host exactly `alexnava.me`, security headers), `pages.dev` (`200` with noindex, or `301`/`308` to the apex keeping path and query) and `www` (`301` to the apex). Redirects are inspected, never followed. Sanitized reports are kept 14 days.
-- `edge-settings` runs `cloudflare-edge-settings.sh` with no credentials and checks what dashboard settings can change after `_headers`: no email obfuscation, same-origin scripts only, no `no-store`, immutable fingerprinted assets and a compressed `tree-high` GLB.
 
 Both share `headers.sh`. None of this is on the deploy or rollback path: a rollback cannot fix a dashboard setting.
 
@@ -99,9 +98,8 @@ Settings that rewrite live responses after `_headers`. The `edge-settings` job a
 1. **No appended `no-store`** from Transform Rules, Cache Rules, Browser Cache TTL (keep Respect Existing Headers) or Snippets.
 2. **Email Address Obfuscation off** (Scrape Shield). Each `mailto:` link is also wrapped in `<!--email_off-->`.
 3. **Web Analytics/RUM injection off**, in the Pages project's Metrics and in Speed → Observatory. The CSP blocks the beacon anyway.
-4. **Compress GLBs**: a Compression Rule enables Brotli (gzip fallback) for `model/gltf-binary` and `application/octet-stream`.
-5. **HTTP/3 (with QUIC)** on.
-6. **AI crawlers and HSTS preload.** AI training is declined; search, citation, archive and assistant crawlers stay welcome. Block only the training crawlers in AI Crawl Control (Amazonbot, Bytespider, CCBot, ClaudeBot, FacebookBot, GPTBot, Meta-ExternalAgent) and list the same tokens, plus `Applebot-Extended`, in `robots.txt`. Keep Cloudflare's managed robots.txt off (it disallows Google-Extended). HSTS preload is declined: keep the zone's preload box off and its values identical to `_headers`.
+4. **HTTP/3 (with QUIC)** on.
+5. **AI crawlers and HSTS preload.** AI training is declined; search, citation, archive and assistant crawlers stay welcome. Block only the training crawlers in AI Crawl Control (Amazonbot, Bytespider, CCBot, ClaudeBot, FacebookBot, GPTBot, Meta-ExternalAgent) and list the same tokens, plus `Applebot-Extended`, in `robots.txt`. Keep Cloudflare's managed robots.txt off (it disallows Google-Extended). HSTS preload is declined: keep the zone's preload box off and its values identical to `_headers`.
 
 ## Code scanning
 

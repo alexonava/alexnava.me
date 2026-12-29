@@ -14,11 +14,12 @@ import {
 } from "../src/scene/ocean.js";
 import { RIVER_LINE, dripClock, filmHeight, shadeSlateGround } from "../src/scene/terrain-build.js";
 import { configureGroundShading } from "../src/scene/mud-ground.js";
+import { sameValues } from "./support/same.mjs";
 
 test("coastal study response belongs only to the three coast shots in every layout", () => {
   assert.equal(COAST_MOOD.value, 0, "the shared owner starts on the established response");
   assert.equal(shotLight().coastStudy, 0);
-  for (const shot of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree, ...COAST_SHOTS])
+  for (const shot of [...DIRECTED_SHOTS.watch, ...COAST_SHOTS])
     for (const [width, height] of [
       [1920, 1080],
       [2560, 1080],
@@ -148,9 +149,9 @@ test("coast materials borrow one cut-owned response without rebuilding physical 
     owners.forEach(({ material, mesh }, i) => {
       assert.equal(material.uniforms.coastStudy, mood);
       assert.equal(material.lights, false, "the existing scene light owner remains authoritative");
-      assert.equal(mesh.geometry, geometry[i].object);
-      assert.deepEqual(mesh.geometry.attributes.position.array, geometry[i].positions);
-      assert.deepEqual(mesh.geometry.index?.array, geometry[i].indices);
+      assert.ok(mesh.geometry === geometry[i].object);
+      sameValues(mesh.geometry.attributes.position.array, geometry[i].positions);
+      sameValues(mesh.geometry.index?.array, geometry[i].indices);
     });
     const splash = owners[2].splash;
     assert.equal(splash.material.uniforms.coastStudy, mood);

@@ -1,13 +1,10 @@
-import { resolveSceneOpening } from "../scene/scene-modes.js";
-
 // The title card's loading line (#scene-loader in index.html).
 //
 // main.js begins a run only on the live path, after every static gate has
 // passed, and reports two stages: the scene bundle loaded and the scene
-// initialized. The opening subjects' build steps follow, as the scene's User
-// Timing measures (perf-marks.js names) report them: the watch's commit
-// (assembly) and shader warm-up, and for a tree opening the tree's download
-// (its bytes, through track()), parse, assembly and warm-up. The value is that
+// initialized. The opening's build steps follow, as the scene's User Timing
+// measures (perf-marks.js names) report them: the watch's commit (assembly)
+// and shader warm-up. The value is that
 // real progress, as the label's percentage and as the fill of a bar along the
 // window's top edge, held below 100% until #home-scene gains is-ready (the
 // reveal); it then reads 100% and fades out with the canvas's fade-in. A
@@ -15,22 +12,16 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
 // retires the line below 100%, so it is never left on screen. Static visitors
 // never see it.
 //
-// Its star (#scene-star) is the scene's star as the opening shot will show it:
-// the scene reports where (star()), first from its opening fit to the watch's
-// stored outline, then from its own camera, and from then on the star warms
-// with the progress: an ember at that progress, the scene's star at the reveal,
-// where the canvas fades in over it.
+// Its star (#scene-star) is a light in the opening shot's sky, where that shot has one: the
+// scene would report where (star()), and from then on it warms with the progress: an ember
+// at that progress, whole at the reveal, where the canvas fades in over it. The watch's sky
+// has none, so nothing reports one now and the star stays hidden.
 (() => {
   const site = (window.BabelSite = window.BabelSite || {});
-  // The early and the scene's own model requests: ROLE-TIER[.HASH].glb.
-  const MODEL = /\/(tree)-(high|balanced)(?:\.[0-9a-f]{8})?\.glb(?:[?#]|$)/;
-  // A required subject's build steps, as the scene measures them; the watch
-  // has no model to parse.
-  const STEP = /^babel:(glb-parse|assembly|shaders):(watch|tree)$/;
-  const STEPS = { "glb-parse": 0.35, assembly: 0.25, shaders: 0.4 };
-  const MODELS = ["tree"];
-  // Before the reveal: 10% bundle, 4% initialization, 70% bytes, 12% build;
-  // with no model to download, the build takes the bytes' share.
+  // The watch's build steps, as the scene measures them.
+  const STEP = /^babel:(assembly|shaders):watch$/;
+  const STEPS = { assembly: 0.25, shaders: 0.4 };
+  // Before the reveal: 10% bundle, 4% initialization, 82% build.
   const CAP = 0.96;
   // Longer than the line's own 120ms + 360ms fade.
   const EXIT_MS = 600;
@@ -39,17 +30,10 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
   // The star's parts at full warmth: its disc and its glow out to `glow` radii, as the
   // scene's star shows at the reveal (solar-body.js SOLAR_LOOK).
   const STAR = Object.freeze({ glow: 2.5 });
-  // Each tier's tree size in bytes (build.mjs), as decoded bodies.
-  const SIZES =
-    typeof __BABEL_ARCHITECTURE_PREFETCH_BYTES__ !== "undefined"
-      ? __BABEL_ARCHITECTURE_PREFETCH_BYTES__
-      : null;
   const IDLE = {
     status: "idle",
     target: 0,
     tier: null,
-    roles: [],
-    ledger: [],
     stages: { bundle: false, init: false },
     built: {},
     preparation: null,
@@ -67,45 +51,14 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
       }
     };
   const loading = (r) => r.status === "loading";
-  const fraction = (bytes) =>
-    bytes.done ? 1 : bytes.expected ? Math.min(bytes.received / bytes.expected, 1) : 0;
-
-  // A role's furthest request, so a retried download never adds to the one it
-  // replaced; an unknown size counts nothing until its body ends.
-  function roleBytes(r, role) {
-    let best = { received: 0, expected: SIZES?.[r.tier]?.[role] || 0, done: false };
-    for (const entry of r.ledger) {
-      if (entry.role === role && fraction(entry) >= fraction(best)) best = entry;
-    }
-    return { received: best.received, expected: best.expected, done: best.done };
-  }
-
   function measure(r) {
-    const bytes = r.roles.filter((role) => MODELS.includes(role)).map((role) => roleBytes(r, role));
-    const known = bytes.filter((entry) => entry.expected);
-    // A role of unknown size weighs as much as the average known one.
-    const fallback = known.reduce((sum, entry) => sum + entry.expected, 0) / known.length || 1;
-    let total = 0;
-    let got = 0;
     let built = 0;
     let steps = 0;
-    for (const entry of bytes) {
-      const weight = entry.expected || fallback;
-      total += weight;
-      got += weight * fraction(entry);
+    for (const step in r.built) {
+      steps += STEPS[step];
+      if (r.built[step]) built += STEPS[step];
     }
-    for (const role of r.roles) {
-      for (const step in r.built[role]) {
-        steps += STEPS[step];
-        if (r.built[role][step]) built += STEPS[step];
-      }
-    }
-    const share = bytes.length ? 0.7 : 0;
-    const value =
-      0.1 * r.stages.bundle +
-      0.04 * r.stages.init +
-      (share && (share * got) / total) +
-      ((0.82 - share) * built) / steps;
+    const value = 0.1 * r.stages.bundle + 0.04 * r.stages.init + (0.82 * built) / steps;
     const preparation = r.preparation;
     const prepared = preparation?.total ? preparation.completed / preparation.total : 0;
     const combined = preparation ? value * 0.8 + CAP * 0.2 * prepared : value;
@@ -142,23 +95,13 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
       el.style.opacity = String(Math.round(opacity * 1000) / 1000);
     };
     const [glow, disc] = r.starParts;
-    // A lantern opening's light is the lantern glass's amber (styles.css .scene-star.is-lantern).
-    const lantern = s.kind === "lantern";
-    if (r.lantern !== lantern) {
-      r.lantern = lantern;
-      if (lantern) r.starEl.classList.add("is-lantern");
-      else r.starEl.classList.remove("is-lantern");
-    }
     r.starEl.style.transform = `translate(${s.x}px, ${s.y}px)`;
     set(disc, `scale(${size(2 * s.radius) * (0.4 + 0.6 * glowing)})`, glowing);
-    // Keep the lantern's approved camera glare while the sun uses its tighter
-    // photographed profile's own two-and-a-half-radius reach.
-    const glowRadii = lantern ? 2 : STAR.glow;
-    set(glow, `scale(${size(2 * glowRadii * s.radius) * (0.5 + 0.5 * warm)})`, warm);
+    set(glow, `scale(${size(2 * STAR.glow * s.radius) * (0.5 + 0.5 * warm)})`, warm);
     r.starEl.hidden = false;
   }
 
-  // Byte counts arrive per network chunk; the line redraws at most once a frame.
+  // The line redraws at most once a frame.
   function schedule(r) {
     if (r.frame || !loading(r) || typeof window.requestAnimationFrame !== "function") return;
     r.frame = true;
@@ -177,7 +120,6 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
       schedule(r);
     }
   }
-  const tally = safe(update);
 
   // "revealed" completes the line; "static" (the scene host hidden or the
   // scene declined) and "stalled" retire it where it stands.
@@ -215,14 +157,6 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
     const starEl = document.getElementById("scene-star");
     const starParts = starEl ? Array.from(starEl.children) : [];
     if (run.exit) window.clearTimeout(run.exit);
-    // UI boot and the renderer resolve public links and script selection alike: main.js
-    // chooseOpening() has set The watch unless the address names a view or an angle
-    // (or a script chose first). A tree opening waits for the tree too.
-    const opening = resolveSceneOpening(window.location?.search || "", {
-      view: site.scene?.cinematicSelection,
-      angle: site.scene?.cinematicAngle,
-    });
-    const roles = opening.view === "tree" ? ["watch", "tree"] : ["watch"];
     const r = (run = {
       el,
       fill,
@@ -230,21 +164,11 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
       starEl: starParts.length === 2 ? starEl : null,
       starParts,
       star: null,
-      lantern: false,
       since: 0,
       tier: tier || null,
-      roles,
       status: "loading",
-      ledger: [],
       stages: { bundle: false, init: false },
-      built: Object.fromEntries(
-        roles.map((role) => [
-          role,
-          MODELS.includes(role)
-            ? { "glb-parse": false, assembly: false, shaders: false }
-            : { assembly: false, shaders: false },
-        ]),
-      ),
+      built: { assembly: false, shaders: false },
       preparation: null,
       target: 0,
       seen: 0,
@@ -270,9 +194,9 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
           if (!loading(r)) return;
           // The reveal's mark backs up the class change.
           if (name === "babel:reveal" && entryType === "mark") return end("revealed");
-          const [, step, role] = (entryType === "measure" && STEP.exec(name)) || [];
-          if (r.built[role] && step in r.built[role]) {
-            r.built[role][step] = true;
+          const [, step] = (entryType === "measure" && STEP.exec(name)) || [];
+          if (step) {
+            r.built[step] = true;
             update(r);
           }
         }
@@ -345,65 +269,8 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
     if (next.status === "fallback" || next.status === "failed") end("static");
   }
 
-  // Counts a required model's body as it arrives. The body is read eagerly, so
-  // an early request counts before the scene takes it; the copy returned stays
-  // the data path after the line has ended.
-  function track(url, response) {
-    const r = run;
-    const [, role, tier] = MODEL.exec(String(url)) || [];
-    if (
-      !loading(r) ||
-      !r.roles.includes(role) ||
-      !response?.ok ||
-      !response.body ||
-      typeof window.ReadableStream !== "function" ||
-      typeof window.Response !== "function"
-    )
-      return response;
-    let reader = null;
-    let controller = null;
-    const stream = new window.ReadableStream({
-      start(streamController) {
-        controller = streamController;
-      },
-      cancel(reason) {
-        return reader?.cancel(reason);
-      },
-    });
-    const copy = new window.Response(stream, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    });
-    // The last step that can fail: until here the original stays usable.
-    reader = response.body.getReader();
-    r.tier ||= tier;
-    const entry = { role, expected: SIZES?.[tier]?.[role] || 0, received: 0, done: false };
-    r.ledger.push(entry);
-    // Only the stream steps can end the copy; counting never touches it. A
-    // cancelled copy refuses close() and enqueue(), so it never counts as done.
-    (async () => {
-      for (;;) {
-        let chunk;
-        try {
-          chunk = await reader.read();
-          if (chunk.done) controller.close();
-          else controller.enqueue(chunk.value);
-        } catch (error) {
-          return safe(() => controller.error(error))();
-        }
-        if (chunk.done) entry.done = true;
-        else entry.received += chunk.value.byteLength;
-        tally(r);
-        if (chunk.done) return;
-      }
-    })();
-    return copy;
-  }
-
   // The opening shot's light on screen (postprocess.js lensSource(): canvas UV, y up, and its
-  // radius in frame heights), reported until the reveal once its camera is fitted: the star,
-  // or, when the shot looks at the lantern, its flame (`kind` "lantern").
+  // radius in frame heights), reported until the reveal once its camera is fitted.
   function star(source) {
     const r = run;
     if (!loading(r)) return;
@@ -423,7 +290,6 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
           radius: source.radius,
           width: source.width,
           height: source.height,
-          ...(source.kind === "lantern" ? { kind: "lantern" } : {}),
         }
       : null;
     schedule(r);
@@ -432,7 +298,6 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
   site.sceneLoader = {
     begin: safe(begin),
     star: safe(star),
-    track: safe(track, (url, response) => response),
     stage: safe(stage),
     preparation: safe(preparation),
     end,
@@ -442,12 +307,8 @@ import { resolveSceneOpening } from "../scene/scene-modes.js";
         status: r.status,
         progress: r.target,
         tier: r.tier,
-        roles: [...r.roles],
-        bytes: Object.fromEntries(
-          r.roles.filter((role) => MODELS.includes(role)).map((role) => [role, roleBytes(r, role)]),
-        ),
         stages: { ...r.stages },
-        built: JSON.parse(JSON.stringify(r.built)),
+        built: { ...r.built },
         preparation: r.preparation ? { ...r.preparation } : null,
         star: r.star ? { ...r.star } : null,
       };

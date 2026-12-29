@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MeshStandardMaterial, ShaderLib } from "three";
-import { coastDistance, COAST, SHORE } from "../src/scene/ocean.js";
+import { COAST_GOLD, coastDistance, COAST, SHORE } from "../src/scene/ocean.js";
 import { configureGroundShading } from "../src/scene/mud-ground.js";
 import {
   COAST_BEDROCK,
@@ -67,6 +67,17 @@ test("the shelf and ground share optional albedo and detail bindings without rec
   uniforms.coastAlbedoOn.value = uniforms.coastDetailOn.value = 1;
   assert.equal(shader.fragmentShader, before);
   assert.match(before, /if\(coastAlbedoOn>\.5\)/);
+  // In the coast's shots a bank turned from the sun keeps some light, after the shot's one limit; none is added behind the words.
+  assert.match(
+    before,
+    /filmLimit\(gl_FragColor\.rgb[^\n]*\n\s*if\(slateCoastStudy>\.5\)\{float floorLight=0\.036\*babelLimit\.x;gl_FragColor\.rgb\+=\(1\.-slateBehindText\(\)\)/,
+  );
+  // Until the colour lands, or without it, the rock is one mottled stone: drawn beds and joints read as contour lines.
+  const plain = before.match(
+    /if\(slateBedrock>0\.\)\{\n(diffuseColor\.rgb=[^\n]*)\}\}\nif\(coastAlbedoOn/,
+  )[1];
+  assert.doesNotMatch(plain, /fract|floor|step|abs|fwidth/);
+  assert.equal(COAST_ROCK.bed, undefined);
   // Two turned lookups of each map, blended by a noise, so the tile never repeats.
   assert.equal(before.match(/texture2D\(coastAlbedo,rock[UV]\)/g).length, 2);
   assert.equal(before.match(/texture2D\(coastDetail,rock[UV]\)/g).length, 2);
@@ -143,6 +154,17 @@ test("beside the cliff's shelf the bedrock is whole at the shelf's tone for ever
   assert.match(
     shader.fragmentShader,
     /#ifdef SLATE_MUD_FLAT[^#]*slateClearRest = mix\(slateClearRest, 1\., SLATE_ROCK_LIT\);\s*#endif/,
+  );
+  assert.match(
+    shader.fragmentShader,
+    /slateClearHue = mix\(slateClearHue, vec3\(1\.\), SLATE_ROCK_LIT\);/,
+  );
+  // Under the falls' and the fault's low sun it takes the shelf's own gold, so no seam shows.
+  assert.match(
+    shader.fragmentShader,
+    new RegExp(
+      `mix\\(vec3\\(1\\.\\),vec3\\(${COAST_GOLD.map((v) => v.toFixed(2)).join("0*,")}0*\\),slateBedrock`,
+    ),
   );
   material.dispose();
 });

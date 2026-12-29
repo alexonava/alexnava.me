@@ -1,6 +1,7 @@
 // The sky shell, its text guard and clock, and the sun.
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   Group,
@@ -16,7 +17,6 @@ import {
   MeshStandardMaterial,
   NoBlending,
   NormalBlending,
-  Object3D,
   OneFactor,
   OneMinusSrcAlphaFactor,
   ShaderMaterial,
@@ -29,7 +29,7 @@ import {
   SOLAR_LOOK,
   SOLAR_RADIUS,
 } from "../src/scene/solar-body.js";
-import { STAR_LAYER } from "../src/scene/depth-layers.js";
+import { DEPTH_LAYER, SKY_CODE, STAR_LAYER } from "../src/scene/depth-layers.js";
 import { createSceneAtmosphere } from "../src/scene/atmosphere.js";
 import {
   CLOUD_TEXT_GLSL,
@@ -38,8 +38,11 @@ import {
   FILM_SKY_GLSL,
   GOLDEN_SKY,
 } from "../src/scene/estate-sky.js";
-import { CLOUD_GLSL, cloudDrift } from "../src/scene/clouds.js";
+import { CLOUD_GLSL, CLOUD_NEARER, cloudDrift, PLATE_WINDOWS } from "../src/scene/clouds.js";
+import { MIST_UNIFORMS, setMistLights } from "../src/scene/drifting-mist.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
+import { resolveDirectedShot, shotStar } from "../src/scene/directed-shots.js";
+import { COAST_SHOTS } from "../src/scene/ocean.js";
 import { flat, source } from "./support/code.mjs";
 
 test("the star's two parts and its resources survive repeated transitions", () => {
@@ -175,7 +178,9 @@ test("the star is a camera's: a clipped pale gold core, a redder limb, a soft ed
   const glsl = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
   // The glow draws the whole star; the sphere only writes its depth, no colour or mask.
   assert.equal(disc.colorWrite, false);
-  assert.ok(halo.includes(`float r=length((vUv-.5)*${glsl(plane)});`));
+  assert.ok(
+    halo.includes(`vec2 q=(vUv-.5)*${glsl(plane)};`) && halo.includes("float r=length(q);"),
+  );
   // The aureole falls as the inverse square of the distance from the limb; all of it clips
   // softly at the camera's white.
   assert.ok(
@@ -210,8 +215,8 @@ test("the star holds still: no breath, lean or shimmer, so a pause or reduced mo
     camera: new PerspectiveCamera(),
     position: new Vector3(0, 0, -60),
   });
-  // Nothing of it runs on a clock: its light takes one uniform, the camera's white, which the
-  // quality tier alone sets and no update touches.
+  // Nothing of it runs on a clock: its light takes the camera's white, which the quality tier
+  // alone sets; no update touches it.
   const uniforms = (name) => controller.root.getObjectByName(name).material.uniforms,
     white = uniforms("solar-glow").uWhite.value;
   const still = () => {
@@ -228,6 +233,117 @@ test("the star holds still: no breath, lean or shimmer, so a pause or reduced mo
     assert.equal(controller.update(state), true);
   still();
   controller.dispose();
+});
+
+// index.js commitShotSky(), run as it is written about a real solar body: the scene's other parts
+// stand by, noting nothing but the mist's lights.
+async function skyCommitter() {
+  const index = source("src/scene/index.js"),
+    start = index.indexOf("      function commitShotSky("),
+    end = index.indexOf("\n      }\n", start) + 9;
+  assert.ok(start > 0 && end > start);
+  const world = source("src/scene/world.js").match(
+      /SUN_POSITION: Object\.freeze\((\[[^\]]+\])\)/,
+    )[1],
+    WORLD = { SUN_POSITION: JSON.parse(world), SUN_DIRECTION: [0, 1, 0] },
+    camera = new PerspectiveCamera(),
+    solarBody = createSolarBody({
+      parent: new Group(),
+      camera,
+      position: new Vector3(...WORLD.SUN_POSITION),
+    }),
+    mist = [];
+  camera.position.set(12, -3, 40);
+  const scope = {
+    applyShotTone: () => false,
+    rendering: { setShotSun: () => false, refreshEnvironment() {} },
+    plainGround: { plainState: { value: { x: 0 } } },
+    setPlainShot() {},
+    shotStar,
+    camera,
+    solarBody,
+    sunEye: new Vector3(),
+    sunAt: new Vector3(),
+    WORLD,
+    setMistLights: (...lights) => mist.push(lights),
+    atmosphereSystem: { commitSky: () => false },
+    shotPlate: () => "watch",
+    followSun() {},
+    canvasShown: true,
+  };
+  const commit = new Function(
+    ...Object.keys(scope),
+    `let starShot = null, skyAlone = false, environmentDirty = false;
+    ${index.slice(start, end)}
+    return commitShotSky;`,
+  )(...Object.values(scope));
+  return { commit, solarBody, camera, mist, home: WORLD.SUN_POSITION };
+}
+
+test("each cut stands its own sun in the sky, lit by it or not, and The watch has none", async () => {
+  const { commit, solarBody, camera, home } = await skyCommitter(),
+    place = () => solarBody.root.position.toArray(),
+    watch = (label) => {
+      commit(null, 0, null, "The watch");
+      assert.deepEqual(place(), home, `${label}: the light back in its own place`);
+      assert.equal(solarBody.root.visible, false, label);
+    };
+  watch("the opening");
+  for (const base of COAST_SHOTS)
+    for (const [width, height] of [
+      [1440, 900],
+      [390, 844],
+      [844, 390],
+    ]) {
+      const { name, sun } = resolveDirectedShot(base, width, height),
+        label = `${name} ${width}x${height}`;
+      if (!sun?.at && !sun?.star) continue;
+      commit(sun, 0, null, name);
+      const { at, reach } = shotStar(sun, 0),
+        want = new Vector3(...at).normalize().multiplyScalar(reach).add(camera.position);
+      assert.ok(solarBody.root.position.distanceTo(want) < 1e-6, `${label}: its sun's place`);
+      assert.equal(solarBody.root.visible, true, label);
+      watch(`after ${label}`);
+    }
+  solarBody.dispose();
+});
+
+test("the moon stands where The watch was approved, in the clear between its clouds", async () => {
+  // The body's own place is the moon's alone. A few units off it the framing tests still pass, with the
+  // moon against a cloud or over the glow. A move is a new look: every size of The watch, by eye.
+  const world = await readFile(new URL("../src/scene/world.js", import.meta.url), "utf8"),
+    [, place] = world.match(/SUN_POSITION: Object\.freeze\(\[([^\]]+)\]\)/);
+  assert.deepEqual(place.split(",").map(Number), [-72.25, 50, -11.9]);
+});
+
+test("in The watch neither the mist nor the air about it takes a sun's warm light", async () => {
+  const { x, y, z, w } = MIST_UNIFORMS.mistStar.value,
+    way = { ...MIST_UNIFORMS.mistMoon.value };
+  setMistLights([0, 1, 0], [1, 2, 3]);
+  assert.deepEqual(
+    { ...MIST_UNIFORMS.mistStar.value },
+    { x: 1, y: 2, z: 3, w: 1 },
+    "a sun lends it",
+  );
+  setMistLights([0, 1, 0], null);
+  assert.equal(MIST_UNIFORMS.mistStar.value.w, 0, "the bare sky lends none");
+  setMistLights([way.x, way.y, way.z], w ? [x, y, z] : null);
+  // The cut to the bare sky, or from it, tells the mist, even where nothing else changed.
+  const index = flat(source("src/scene/index.js"));
+  assert.match(
+    index,
+    /if \(changed \|\| starShot \|\| sky !== skyAlone\) setMistLights\(sun\?\.at \?\? WORLD\.SUN_DIRECTION, sky \? null : solarBody\.root\.position\.toArray\(\)\); skyAlone = sky;/,
+  );
+  // The watch's plate alone is a bare sky's, and the sky's scatter is off for it unless a shot
+  // shows its own sun under that plate.
+  assert.deepEqual(
+    Object.keys(PLATE_WINDOWS).filter((plate) => PLATE_WINDOWS[plate].bare),
+    ["watch", "watch-phone"],
+  );
+  assert.match(
+    flat(source("src/scene/atmosphere.js")),
+    /uPlateSun\.value\.set\(x \/ reach, y \/ reach, z \/ reach, bare && !shown \? 0 : 1\);/,
+  );
 });
 
 function skyMaterial(textGuard = null) {
@@ -319,11 +435,14 @@ test("estate sky keeps one world-space shell, the golden gradient alone until a 
   assert.equal(material.depthWrite, false);
   assert.match(material.vertexShader, /modelMatrix \* vec4\(position/);
   assert.match(material.fragmentShader, /if \(uFilm>.5\)/);
-  // The opaque film shell writes the sky's depth layer; the baseline keeps its opacity.
+  // The opaque film shell writes the sky's depth layer, by the one uniform high's pipeline marks
+  // it with (scene-postprocess.test.mjs); the baseline keeps its opacity.
   assert.match(
     material.fragmentShader,
-    /gl_FragColor=uFilm>\.5\?vec4\(col\*0\.9,0\.0\):vec4\(col,0\.9\);/,
+    /gl_FragColor=uFilm>\.5\?vec4\(col\*0\.9,uSkyCode\):vec4\(col,0\.9\);/,
   );
+  assert.equal(material.uniforms.uSkyCode, SKY_CODE);
+  assert.equal(SKY_CODE.value, Number(DEPTH_LAYER.sky));
   assert.equal(material.uniforms.uCloudMap.value, null);
   assert.equal(material.uniforms.uCloudMix.value, 0);
   assert.ok(material.fragmentShader.includes(CLOUD_GLSL));
@@ -388,17 +507,24 @@ test("the clouds drift by the scheduler clock, freeze for reduced motion and sto
       return sky.uniforms.uPlateTurn.value;
     };
   atmosphere.setSkyMaterial(sky);
-  assert.equal(turn(), 0);
+  assert.equal(turn(), cloudDrift(0));
   atmosphere.update({ elapsedSeconds: 12 });
   assert.equal(turn(), cloudDrift(12));
+  assert.equal(sky.uniforms.uCloudDrift.value, CLOUD_NEARER.share * cloudDrift(12));
+  assert.equal(sky.uniforms.uCloudTime.value, 12);
+  // Reduced motion: the plate's own place, the billows as they stand.
   atmosphere.update({ elapsedSeconds: 24, reducedMotion: true });
-  assert.equal(turn(), cloudDrift(12));
+  assert.equal(turn(), 0);
+  assert.equal(sky.uniforms.uCloudTime.value, 12);
   atmosphere.update({ elapsedSeconds: 25 });
   assert.equal(turn(), cloudDrift(25));
+  atmosphere.startShot();
+  assert.equal(turn(), cloudDrift(0), "each cut starts it anew");
+  assert.equal(sky.uniforms.uCloudTime.value, 25);
   assert.equal(sky.uniforms.uPlateSun.value.w, 0, "no sun's scatter without a sun's plate");
   atmosphere.dispose();
   atmosphere.update({ elapsedSeconds: 30 });
-  assert.equal(turn(), cloudDrift(25));
+  assert.equal(turn(), cloudDrift(0));
   sky.dispose();
 });
 
@@ -408,7 +534,7 @@ test("the bootstrap centres the sky shell on the world origin", () => {
   // clouds' text guard borrows the ground's text boxes, made just before it.
   assert.match(
     index,
-    /const groundContacts = createSlateContacts\(estateContacts\(\)\);[^]*?const skyShell = new Mesh\(new SphereGeometry\(WORLD\.SKY_DOME_RADIUS, skyWidthSegments, skyHeightSegments\), createEstateSkyMaterial\(skyConfig, groundContacts\)\);/,
+    /const groundContacts = createSlateContacts\(\);[^]*?const skyShell = new Mesh\(new SphereGeometry\(WORLD\.SKY_DOME_RADIUS, skyWidthSegments, skyHeightSegments\), createEstateSkyMaterial\(skyConfig, groundContacts\)\);/,
   );
   assert.equal(index.match(/createSlateContacts\(/g).length, 1);
   assert.doesNotMatch(index, /skyShell\.position/);

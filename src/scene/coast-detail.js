@@ -6,6 +6,7 @@ import {
   SRGBColorSpace,
   Texture,
 } from "three";
+import { stage } from "./steps.js";
 
 // Imported only by the lazy coastal owner. This URL never enters the entry's
 // material manifest; one small data map serves every live startup tier.
@@ -19,6 +20,9 @@ export const COAST_DETAIL = Object.freeze({
   timeoutMs: 8000,
   tile: 6.56,
 });
+// A download that times out or fails is tried again after each of these waits, with twice the time
+// each time: a page that stalls past the first deadline must not go without the stone's colour for good.
+export const COAST_RETRY = Object.freeze([3000, 10000, 30000]);
 export const COAST_ALBEDO_URL =
   typeof __BABEL_COAST_ALBEDO_URL__ !== "undefined"
     ? __BABEL_COAST_ALBEDO_URL__
@@ -41,7 +45,8 @@ export async function loadCoastImage(
     signal,
     maxBytes = COAST_DETAIL.maxBytes,
     fetcher = globalThis.fetch,
-    decode = globalThis.createImageBitmap,
+    decode = globalThis.BabelSite?.scene?.decodePicture ?? globalThis.createImageBitmap,
+    orientation = "flipY", // null: the rows as stored
   } = {},
 ) {
   const response = await fetcher(url, { signal });
@@ -72,7 +77,7 @@ export async function loadCoastImage(
     reader.releaseLock();
   }
   return decode(new Blob(chunks, { type: "image/webp" }), {
-    imageOrientation: "flipY",
+    ...(orientation ? { imageOrientation: orientation } : {}),
     premultiplyAlpha: "none",
     colorSpaceConversion: "none",
   });
@@ -98,25 +103,12 @@ export function createCoastAlbedo(options = {}) {
   });
 }
 
-// Directional lighting baked from the fine sculpt. It is independent of both
-// tiling scans and an unavailable image leaves the vertex occlusion intact.
-export function createStackLight(options = {}) {
-  return createCoastMaterial({
-    ...options,
-    url:
-      typeof __BABEL_STACK_LIGHT_URL__ !== "undefined"
-        ? __BABEL_STACK_LIGHT_URL__
-        : "/images/materials/stack-light-512.webp",
-    settings: { size: 512, maxBytes: 48 * 1024, timeoutMs: 8000 },
-    colorSpace: NoColorSpace,
-  });
-}
-
 function createCoastMaterial({
   url,
   settings,
   colorSpace,
   tier = "high",
+  renderer,
   anisotropy = 4,
   apply,
   reset,
@@ -124,11 +116,15 @@ function createCoastMaterial({
   loadImage = loadCoastImage,
   createTexture = (image) => new Texture(image),
   timeoutMs = settings.timeoutMs,
+  retry = COAST_RETRY,
+  now = () => performance.now(),
 } = {}) {
   let active = false,
     revealed = false,
     disposed = false,
     attempted = false,
+    failures = 0, // in a row; Infinity: the picture itself is wrong, so no more tries
+    retryAt = Infinity,
     applied = false,
     generation = 0,
     pending = null,
@@ -154,18 +150,28 @@ function createCoastMaterial({
     cached.image.close?.();
     cached = null;
   }
+  function failed(forGood = false) {
+    retryAt = forGood || failures >= retry.length ? Infinity : now() + retry[failures];
+    failures++;
+    report("fallback");
+  }
   function start() {
-    if (disposed || !active || !revealed || !eligible || attempted || cached) return;
+    if (disposed || !active || !revealed || !eligible || cached || pending) return;
+    if (attempted && now() < retryAt) return;
     attempted = true;
+    retryAt = Infinity;
     const current = ++generation,
       abort = new AbortController();
-    const timer = setTimeout(() => {
-      if (current !== generation || disposed) return;
-      generation++;
-      pending = null;
-      abort.abort();
-      report("fallback");
-    }, timeoutMs);
+    const timer = setTimeout(
+      () => {
+        if (current !== generation || disposed) return;
+        generation++;
+        pending = null;
+        abort.abort();
+        failed();
+      },
+      timeoutMs * 2 ** failures,
+    );
     pending = { abort, timer };
     report("loading");
     Promise.resolve()
@@ -192,17 +198,18 @@ function createCoastMaterial({
             texture.anisotropy = anisotropy;
             texture.needsUpdate = true;
             cached = { texture, image };
+            stage(renderer, [texture], () => cached?.texture === texture).catch(() => {});
           } catch {
             texture?.dispose();
             image?.close?.();
-            report("fallback");
+            failed(true);
           }
         },
         () => {
           if (current !== generation || disposed) return;
           clearTimeout(timer);
           pending = null;
-          report("fallback");
+          failed();
         },
       );
   }
@@ -224,11 +231,11 @@ function createCoastMaterial({
     applyQuality() {
       return false;
     },
-    take({ revealed: shown = false, running = true, cut = false } = {}) {
+    take({ revealed: shown = false, running = true, cut = false, hidden = false } = {}) {
       if (disposed) return false;
       if (shown) revealed = true;
       start();
-      if (!active || !cached || applied || (running && !cut)) return false;
+      if (!active || !cached || applied || (running && !cut && !hidden)) return false;
       try {
         apply(cached.texture);
         applied = true;
@@ -237,7 +244,7 @@ function createCoastMaterial({
       } catch {
         reset();
         free();
-        report("fallback");
+        failed(true);
         return false;
       }
     },

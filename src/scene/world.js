@@ -20,7 +20,7 @@
     GROUND_RADIUS: 88,
 
     // --- Sky & atmosphere ---
-    // The sky shell's radius; the ranges take it too.
+    // The sky shell's radius; the ranges' haze reads the sky on it too.
     SKY_DOME_RADIUS: 130,
 
     // --- Lights (positions are world-space, feet-anchored) ---
@@ -35,11 +35,10 @@
     // mud-ground.js MOON_LIGHTS restates it (ground.test holds them equal).
     FILL_LIGHT_POSITION: Object.freeze([-30, 22, -28]),
 
-    // --- The star (the visible warm disc, solar-body.js; not a light) ---
+    // --- The star (solar-body.js; not a light): the moon, unless a shot has its own sun ---
     // Placed in open sky over the watch's side of the field. The watch frames
     // it; every other shot shows it whole or not at all, never behind geometry
-    // (framing.test). The mountain
-    // shading reads it too; it never moves per shot.
+    // (framing.test). It never moves per shot.
     SUN_POSITION: Object.freeze([-72.25, 50, -11.9]),
 
     // --- Main camera (PerspectiveCamera) ---

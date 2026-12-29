@@ -22,7 +22,11 @@ const SCENE_ENTRY = "src/scene-entry.js";
 const WEBGL_PROBE_ENTRY = "src/webgl-probe-worker.js";
 // The opening's doors drawn as paper: the UI loads it on the live path only.
 const DOORS_ENTRY = "src/doors-entry.js";
+// Decodes the scene's pictures off the page's thread on WebKit (src/scene/pictures.js); built first,
+// for the scene names it.
+const PICTURE_WORKER_ENTRY = "src/picture-worker.js";
 const SCRIPT_ENTRIES = [
+  { basename: "picture-worker", entry: PICTURE_WORKER_ENTRY },
   { basename: "scene", entry: SCENE_ENTRY, split: true },
   { basename: "webgl-probe", entry: WEBGL_PROBE_ENTRY },
   { basename: "doors", entry: DOORS_ENTRY },
@@ -62,17 +66,18 @@ const STATIC_FILES = [
 // Watched as a whole. Every file in images/ is fingerprinted, so fonts/ alone
 // publishes a plain copy (its licence).
 const STATIC_DIRS = ["fonts", "images"];
-// Sources the build publishes only as hashed copies (path relative to the
-// project root, any separator).
+// Sources the build publishes only as hashed copies, or not at all (the slate's maps): never under
+// their plain names (path relative to the project root, any separator).
 export function isFingerprintedSource(file) {
   const path = file.split(sep).join("/");
   return (
     /^fonts\/[^/]+\.woff2$/.test(path) ||
-    /^images\/architecture\/[^/]+\.glb$/.test(path) ||
-    /^images\/materials\/(?:slate-[^/]+|coast-detail-256|coast-albedo-512|stack-light-512|cloud-[\w-]+)\.webp$/.test(
+    /^images\/materials\/(?:slate-[^/]+|plain-(?:broad|near|tile|light-broad|light-near)(?:-balanced)?|coast-detail-256|coast-albedo-512|ranges(?:-balanced)?|cloud-[\w-]+|coast-(?:rock|water)-[\w-]+)\.(?:webp|bin)$/.test(
       path,
     ) ||
-    /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path)
+    /^images\/materials\/plain-lift\.bin$/.test(path) ||
+    /^images\/paper\/paper-(?:detail|height)\.webp$/.test(path) ||
+    /^images\/film\/[^/]+\.(?:bin|webp)$/.test(path)
   );
 }
 export const BUILD_INPUT_FILES = [
@@ -126,34 +131,6 @@ function sha8(buf) {
   return createHash("sha256").update(buf).digest("hex").slice(0, 8);
 }
 
-// { urls, sizes, files }: each tier's hashed model URLs and byte sizes by role.
-async function architectureAssetManifest() {
-  const urls = {};
-  const sizes = {};
-  const files = [];
-  for (const tier of ["high", "balanced"]) {
-    urls[tier] = {};
-    sizes[tier] = {};
-    for (const role of [
-      "tree",
-      "lantern",
-      "lichen-rock",
-      "weathered-stone",
-      "mountain-ridge",
-      "mountain-spine",
-      "mountain-summit",
-    ]) {
-      const name = role + "-" + tier + ".glb";
-      const bytes = await readFile(join(__dirname, "images", "architecture", name));
-      const hashedName = name.replace(".glb", "." + sha8(bytes) + ".glb");
-      urls[tier][role] = "/images/architecture/" + hashedName;
-      sizes[tier][role] = bytes.length;
-      files.push({ hashedName, bytes });
-    }
-  }
-  return { urls, sizes, files };
-}
-
 // Every fonts/*.woff2 publishes as fonts/NAME.HASH.woff2: { urls, files },
 // where urls maps each source URL to its hashed URL for the stylesheet's
 // url()s and the pages' preloads.
@@ -170,36 +147,49 @@ async function fontAssetManifest() {
   return { urls, files };
 }
 
-// The sky's plates, by key (src/scene/cloud-plate.js CLOUD_PLATES restates them).
-const CLOUD_PLATE_KEYS = ["watch", "moon", "broken-coast", "close-up", "root-and-lantern"];
-// The film slate's maps (images/materials/slate-*.webp) are hashed too:
-// { source name: hashed URL }, which the scene entry reads (stone-detail.js).
-const SLATE_MAPS = [
-  "color-1024",
-  "normal-1024",
-  "grit-1024",
-  "relief-1024",
-  "color-512",
-  "normal-512",
-  "detail-512",
-  "soil-roughness-512",
-];
-async function materialAssetManifest() {
-  const urls = {};
-  const files = [];
-  for (const map of SLATE_MAPS) {
-    const name = `slate-${map}.webp`;
-    const bytes = await readFile(join(__dirname, "images", "materials", name));
-    const hashedName = name.replace(".webp", `.${sha8(bytes)}.webp`);
-    urls[name] = `/images/materials/${hashedName}`;
+// The film's own models and maps (images/film/*), asked for after the opening where the film may
+// load (film-switch.js): each part's lazy chunk alone names its files (film-rock.js the rock-*,
+// film-water.js the water-*, tall-falls-stage.js the falls-*).
+async function filmAssetManifest() {
+  const rock = {},
+    water = {},
+    falls = {},
+    files = [];
+  for (const name of (await readdir(join(__dirname, "images", "film")).catch(() => [])).sort()) {
+    const bytes = await readFile(join(__dirname, "images", "film", name)),
+      hashedName = name.replace(/\.(\w+)$/, `.${sha8(bytes)}.$1`);
+    const part = { rock, falls }[name.split("-")[0]] ?? water;
+    part[name] = `/images/film/${hashedName}`;
     files.push({ hashedName, bytes });
+  }
+  return { rock, water, falls, files };
+}
+
+// The sky's plates, by key (src/scene/cloud-plate.js CLOUD_PLATES restates them).
+const CLOUD_PLATE_KEYS = ["watch", "watch-later", "moon", "broken-coast"];
+// One file for both tiers: a phone's plates, and the ways the clouds grow.
+const CLOUD_SHARED_KEYS = ["watch-flow", "watch-phone", "watch-phone-later", "watch-phone-flow"];
+// The old slate's maps (images/materials/slate-*.webp) are not published at all: no page asks
+// for them (isFingerprintedSource() keeps their plain names out as well).
+async function materialAssetManifest() {
+  const files = [];
+  // The wet plain's pictures and its lift (src/scene/plain-ground.js, plain-shape.js).
+  const plainUrls = {},
+    plainShapeUrls = {},
+    plainNames = ["plain-lift.bin"];
+  for (const map of ["broad", "near", "tile", "light-broad", "light-near"])
+    for (const tier of ["", "-balanced"]) plainNames.push(`plain-${map}${tier}.webp`);
+  for (const name of plainNames) {
+    const bytes = await readFile(join(__dirname, "images", "materials", name)),
+      hashedName = name.replace(/\.(\w+)$/, `.${sha8(bytes)}.$1`);
+    files.push({ hashedName, bytes });
+    (name.endsWith(".bin") ? plainShapeUrls : plainUrls)[name] = `/images/materials/${hashedName}`;
   }
   // The coast's optional maps belong only to their lazy owner, not
   // the entry's slate manifest; revising it never grows that manifest.
   const coast = {};
   for (const [key, name] of [
     ["coastUrl", "coast-detail-256.webp"],
-    ["stackLightUrl", "stack-light-512.webp"],
     ["coastAlbedoUrl", "coast-albedo-512.webp"],
   ]) {
     const bytes = await readFile(join(__dirname, "images", "materials", name)),
@@ -207,18 +197,78 @@ async function materialAssetManifest() {
     files.push({ hashedName, bytes });
     coast[key] = `/images/materials/${hashedName}`;
   }
-  const cloudPlateUrls = {};
+  // The sky's plates and the mountain ranges' strip (src/scene/hill-silhouette.js), by tier.
+  const cloudPlateUrls = {},
+    rangeUrls = {};
   for (const tier of ["high", "balanced"]) {
     cloudPlateUrls[tier] = {};
-    for (const key of CLOUD_PLATE_KEYS) {
-      const name = `cloud-${key}${tier === "balanced" ? "-balanced" : ""}.webp`,
+    for (const key of [...CLOUD_PLATE_KEYS, "ranges"]) {
+      const name = `${key === "ranges" ? key : `cloud-${key}`}${tier === "balanced" ? "-balanced" : ""}.webp`,
         bytes = await readFile(join(__dirname, "images", "materials", name)),
-        hashedName = name.replace(".webp", `.${sha8(bytes)}.webp`);
+        hashedName = name.replace(".webp", `.${sha8(bytes)}.webp`),
+        url = `/images/materials/${hashedName}`;
       files.push({ hashedName, bytes });
-      cloudPlateUrls[tier][key] = `/images/materials/${hashedName}`;
+      if (key === "ranges") rangeUrls[tier] = url;
+      else cloudPlateUrls[tier][key] = url;
     }
   }
-  return { urls, files, ...coast, cloudPlateUrls };
+  for (const key of CLOUD_SHARED_KEYS) {
+    const bytes = await readFile(join(__dirname, "images", "materials", `cloud-${key}.webp`)),
+      hashedName = `cloud-${key}.${sha8(bytes)}.webp`;
+    files.push({ hashedName, bytes });
+    for (const tier of ["high", "balanced"])
+      cloudPlateUrls[tier][key] = `/images/materials/${hashedName}`;
+  }
+  // The coast's stone (src/scene/coast-rock.js): each tier's mesh and its two lights.
+  const coastRockUrls = {};
+  for (const tier of ["high", "balanced"]) {
+    coastRockUrls[tier] = {};
+    for (const [key, name] of [
+      ["mesh", `coast-rock-${tier}.bin`],
+      ["coast", `coast-rock-${tier}-coast.webp`],
+      ["coastHue", `coast-rock-${tier}-coast-hue.webp`],
+      ["day", `coast-rock-${tier}-day.webp`],
+      ["dayHue", `coast-rock-${tier}-day-hue.webp`],
+    ]) {
+      const bytes = await readFile(join(__dirname, "images", "materials", name)),
+        hashedName = name.replace(/\.(?=\w+$)/, `.${sha8(bytes)}.`);
+      files.push({ hashedName, bytes });
+      coastRockUrls[tier][key] = `/images/materials/${hashedName}`;
+    }
+  }
+  // The coast's water and beach (src/scene/coast-water.js): one set for both tiers but the falls' picture.
+  const coastWaterUrls = { high: {}, balanced: {} };
+  for (const [key, name, tiers] of [
+    ["flow", "coast-water-flow.webp", ["high"]],
+    ["flow", "coast-water-flow-balanced.webp", ["balanced"]],
+    ...["foot", "foam", "sand", "ground", "lay", "grit"].map((part) => [
+      part,
+      `coast-water-${part}.webp`,
+      ["high", "balanced"],
+    ]),
+    ["burst", "coast-water-burst.webp", ["high"]],
+    ["burst", "coast-water-burst-balanced.webp", ["balanced"]],
+    ["river", "coast-water-river.webp", ["high"]],
+    ["river", "coast-water-river-balanced.webp", ["balanced"]],
+    ["slabs", "coast-water-slabs.webp", ["high"]],
+    ["slabs", "coast-water-slabs-balanced.webp", ["balanced"]],
+    ["beach", "coast-water-beach.bin", ["high", "balanced"]],
+  ]) {
+    const bytes = await readFile(join(__dirname, "images", "materials", name)),
+      hashedName = name.replace(/\.(?=\w+$)/, `.${sha8(bytes)}.`);
+    files.push({ hashedName, bytes });
+    for (const tier of tiers) coastWaterUrls[tier][key] = `/images/materials/${hashedName}`;
+  }
+  return {
+    files,
+    plainUrls,
+    plainShapeUrls,
+    ...coast,
+    cloudPlateUrls,
+    rangeUrls,
+    coastRockUrls,
+    coastWaterUrls,
+  };
 }
 
 // The opening's paper (images/paper/paper-*.webp, a CC0 scan's detail and height) is
@@ -270,6 +320,12 @@ function fingerprintChunks({ basename, entry: source }, { metafile, outputFiles 
     for (const { path: dependency, kind, external } of meta.imports) {
       if (external) throw new Error(`${key} imports external ${dependency}`);
       const chunk = visit(dependency);
+      // esbuild lists a chunk once for each module that imports it; one pass renames them all.
+      const known = imports.find((other) => other.chunk === chunk);
+      if (known) {
+        known.lazy &&= kind === "dynamic-import";
+        continue;
+      }
       const from = dependency.split("/").pop();
       let replaced = 0;
       for (const quote of ['"', "'", "`"]) {
@@ -310,57 +366,42 @@ function fingerprintChunks({ basename, entry: source }, { metafile, outputFiles 
 // The lazy chunks every opening imports before it can show (atmosphere.js, index.js).
 const OPENING_CHUNKS = ["cloud-plate", "preparation-tasks"];
 
-// The scene loads every role. The UI can request the startup tree and lantern
-// beside the scene bundle, so it names only those, with the trees' sizes: the
-// other roles' hashes (the rocks among them) then never change the UI bundle.
 // Returns the published scripts, entry first, as [{ name, text, lazy }].
 async function buildScriptBundle(
   { basename, entry, split },
-  { architecture, materials, paper },
+  { materials, paper, film },
   { modulePreloads = [], openingPreloads = [] },
-  webglProbeUrl,
-  doorsUrl,
+  { webglProbeUrl, doorsUrl, pictureWorkerUrl },
 ) {
   const options = scriptBuildOptions(entry, split);
-  const { urls, sizes } = architecture;
-  const openingModels = (manifest, roles) =>
-    Object.fromEntries(
-      Object.entries(manifest).map(([tier, files]) => [
-        tier,
-        Object.fromEntries(roles.map((role) => [role, files[role]])),
-      ]),
-    );
   // The scene manifests are string literals that the scene parses: an
   // object-valued define becomes a virtual module that splitting places in the
-  // shared Three.js chunk, so each model or map revision would change its URL.
+  // shared Three.js chunk, so each map revision would change its URL.
   options.define =
     entry === SCENE_ENTRY
       ? {
-          __BABEL_ARCHITECTURE_URLS__: JSON.stringify(JSON.stringify(urls)),
-          __BABEL_MATERIAL_URLS__: JSON.stringify(JSON.stringify(materials.urls)),
+          __BABEL_PLAIN_URLS__: JSON.stringify(JSON.stringify(materials.plainUrls)),
+          __BABEL_PLAIN_SHAPE_URLS__: JSON.stringify(JSON.stringify(materials.plainShapeUrls)),
           __BABEL_COAST_MATERIAL_URL__: JSON.stringify(materials.coastUrl),
-          __BABEL_STACK_LIGHT_URL__: JSON.stringify(materials.stackLightUrl),
+          __BABEL_COAST_ROCK_URLS__: JSON.stringify(JSON.stringify(materials.coastRockUrls)),
+          __BABEL_COAST_WATER_URLS__: JSON.stringify(JSON.stringify(materials.coastWaterUrls)),
           __BABEL_COAST_ALBEDO_URL__: JSON.stringify(materials.coastAlbedoUrl),
+          __BABEL_FILM_ROCK_URLS__: JSON.stringify(JSON.stringify(film.rock)),
+          __BABEL_FILM_WATER_URLS__: JSON.stringify(JSON.stringify(film.water)),
+          __BABEL_TALL_FALLS_URLS__: JSON.stringify(JSON.stringify(film.falls)),
           __BABEL_CLOUD_PLATE_URLS__: JSON.stringify(JSON.stringify(materials.cloudPlateUrls)),
+          __BABEL_RANGE_URLS__: JSON.stringify(JSON.stringify(materials.rangeUrls)),
+          __BABEL_PICTURE_WORKER_URL__: JSON.stringify(pictureWorkerUrl ?? ""),
         }
       : {
-          __BABEL_ARCHITECTURE_PREFETCH_URLS__: JSON.stringify(
-            openingModels(urls, ["tree", "lantern"]),
-          ),
-          // The trees' sizes, which the title card's loading line
-          // (src/ui/scene-loader.js) counts their downloads against.
-          __BABEL_ARCHITECTURE_PREFETCH_BYTES__: JSON.stringify(openingModels(sizes, ["tree"])),
           __BABEL_SCENE_MODULE_PRELOADS__: JSON.stringify(modulePreloads),
           __BABEL_SCENE_OPENING_PRELOADS__: JSON.stringify(openingPreloads),
           // The sky plate each tier opens under (src/scene/cloud-plate.js).
-          __BABEL_SKY_PREFETCH_URLS__: JSON.stringify(
-            Object.fromEntries(
-              Object.entries(materials.cloudPlateUrls).map(([tier, plates]) => [
-                tier,
-                plates.watch,
-              ]),
-            ),
-          ),
+          __BABEL_SKY_PREFETCH_URLS__: JSON.stringify({
+            high: materials.cloudPlateUrls.high.watch,
+            balanced: materials.cloudPlateUrls.balanced.watch,
+            phone: materials.cloudPlateUrls.balanced["watch-phone"],
+          }),
           __BABEL_WEBGL_PROBE_URL__: JSON.stringify(webglProbeUrl ?? ""),
           __BABEL_DOORS_URL__: JSON.stringify(doorsUrl ?? ""),
         };
@@ -385,14 +426,20 @@ async function buildScriptBundle(
 // the whole entry, one round trip later; the UI bundle therefore names those
 // chunks, and main.js adds a modulepreload for each ahead of the entry script. Of the
 // lazily imported chunks it names only those every opening needs (OPENING_CHUNKS).
-// `assets` holds the architecture, material and paper manifests. Returns [{ script, chunks }].
+// `assets` holds the material, paper and film manifests. Returns [{ script, chunks }].
 async function buildScripts(assets) {
   const built = [];
   const scenePreloads = {};
   let webglProbeUrl;
   let doorsUrl;
+  let pictureWorkerUrl;
   for (const script of SCRIPT_ENTRIES) {
-    const chunks = await buildScriptBundle(script, assets, scenePreloads, webglProbeUrl, doorsUrl);
+    const chunks = await buildScriptBundle(script, assets, scenePreloads, {
+      webglProbeUrl,
+      doorsUrl,
+      pictureWorkerUrl,
+    });
+    if (script.entry === PICTURE_WORKER_ENTRY) pictureWorkerUrl = `/scripts/${chunks[0].name}`;
     if (script.entry === SCENE_ENTRY) {
       scenePreloads.modulePreloads = chunks
         .slice(1)
@@ -443,13 +490,13 @@ async function writePayload(DIST_DIR) {
   const DIST_CSS_DIR = join(DIST_DIR, "css");
   await mkdir(DIST_SCRIPTS_DIR, { recursive: true });
   await mkdir(DIST_CSS_DIR, { recursive: true });
-  const architecture = await architectureAssetManifest();
   const materials = await materialAssetManifest();
   const fonts = await fontAssetManifest();
   const paper = await paperAssetManifest();
+  const film = await filmAssetManifest();
 
   const scriptPaths = {};
-  for (const { script, chunks } of await buildScripts({ architecture, materials, paper })) {
+  for (const { script, chunks } of await buildScripts({ materials, paper, film })) {
     for (const { name, text } of chunks) await writeFile(join(DIST_SCRIPTS_DIR, name), text);
     scriptPaths[script.basename] = `/scripts/${chunks[0].name}`;
 
@@ -466,7 +513,10 @@ async function writePayload(DIST_DIR) {
   // Git checkouts can use CRLF on Windows; hash and publish the same LF bytes
   // everywhere so a release has one asset URL independent of the build host.
   let cssSrc = (await readFile(join(__dirname, "styles.css"), "utf8")).replace(/\r\n?/g, "\n");
-  for (const [sourcePath, hashedPath] of Object.entries({ ...fonts.urls, ...paper.urls })) {
+  for (const [sourcePath, hashedPath] of Object.entries({
+    ...fonts.urls,
+    ...paper.urls,
+  })) {
     cssSrc = cssSrc.replaceAll(sourcePath, hashedPath);
   }
   const staleFont = cssSrc.match(UNHASHED_FONT) ?? cssSrc.match(UNHASHED_PAPER);
@@ -491,7 +541,7 @@ async function writePayload(DIST_DIR) {
     }),
   );
   // Fingerprinted sources publish only under their hashed names: the fonts,
-  // every model, the slate, coast and sky maps and the opening's paper.
+  // the slate, coast and sky maps and the opening's paper.
   // Nothing the build writes names their source paths, so no plain copy is
   // kept; images/ holds nothing else, and fonts/ keeps its licence.
   await cp(join(__dirname, "fonts"), join(DIST_DIR, "fonts"), {
@@ -499,18 +549,18 @@ async function writePayload(DIST_DIR) {
     filter: (source) => !isFingerprintedSource(relative(__dirname, source)),
   });
 
-  // A font, model or map revision receives a new URL.
+  // A font or map revision receives a new URL.
   await mkdir(join(DIST_DIR, "fonts"), { recursive: true });
   for (const { hashedName, bytes } of fonts.files) {
     await writeFile(join(DIST_DIR, "fonts", hashedName), bytes);
   }
-  await mkdir(join(DIST_DIR, "images", "architecture"), { recursive: true });
-  for (const { hashedName, bytes } of architecture.files) {
-    await writeFile(join(DIST_DIR, "images", "architecture", hashedName), bytes);
-  }
   await mkdir(join(DIST_DIR, "images", "materials"), { recursive: true });
   for (const { hashedName, bytes } of materials.files) {
     await writeFile(join(DIST_DIR, "images", "materials", hashedName), bytes);
+  }
+  await mkdir(join(DIST_DIR, "images", "film"), { recursive: true });
+  for (const { hashedName, bytes } of film.files) {
+    await writeFile(join(DIST_DIR, "images", "film", hashedName), bytes);
   }
   await mkdir(join(DIST_DIR, "images", "paper"), { recursive: true });
   for (const { hashedName, bytes } of paper.files) {
@@ -585,9 +635,9 @@ async function main() {
     });
   } else if (mode === "--check") {
     await buildScripts({
-      architecture: await architectureAssetManifest(),
       materials: await materialAssetManifest(),
       paper: await paperAssetManifest(),
+      film: await filmAssetManifest(),
     });
     console.log(`verified ${SCRIPT_ENTRIES.map(({ entry }) => entry).join(", ")}`);
   } else {

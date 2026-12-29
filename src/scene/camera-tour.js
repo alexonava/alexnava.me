@@ -1,33 +1,25 @@
-import { DIRECTED_SHOTS, shotPose } from "./directed-shots.js";
-import { PUSH_IN } from "./cinematic.js";
+import { DIRECTED_SHOTS } from "./directed-shots.js";
 
 // Visitors get each shot's own hold; ?tour=3, 5 and 20 are fixed cadences for review.
 export const TOUR_PER_SHOT = "shot";
 export const DEFAULT_TOUR_INTERVAL = TOUR_PER_SHOT;
 const TOUR_INTERVALS = [3, 5, 20];
 export const TOUR_HOLD_FALLBACK = 7;
-// The tour is a circle that continues from whichever shot is on screen, so an ordinary
-// visit, which opens on The watch, goes on to Portrait. Each adjacent tree pair is a
-// change of height and bearing (Lantern study and Root and lantern nearly share both,
-// so they are kept apart); one sky shot, the owner's call. The fault's three shots
-// (ocean.js COAST_SHOTS) join once the sea has landed: wide down the coast after
-// Portrait, the falls after Lantern study, and the bay from above after Root and
-// lantern, before The watch.
+// The tour is a circle that continues from whichever shot is on screen: the sky, then the coast from
+// wide to near and back to its height (the owner's choice of 2026-12-29: four still views where the
+// clouds and the water move). The coast's three join once their stone and water stand
+// (terrain-build.js landShots()); until then The watch holds on.
 export const TOUR_ORDER = Object.freeze([
-  "Lantern study",
-  "Close-up",
-  "Root and lantern",
   "The watch",
-  "Portrait",
+  "The broken coast",
+  "The falls",
+  "Over the fault",
 ]);
-// The tour's views as the lists stand: the fault's shots join the tree's when
-// the sea lands (ocean.js COAST_SHOTS), and until then the tour passes them by.
+// The tour's views as the lists stand.
 const tourViews = () =>
   TOUR_ORDER.flatMap((name) =>
     Object.entries(DIRECTED_SHOTS).flatMap(([subject, shots]) =>
-      shots.flatMap((shot, angle) =>
-        (shot.after || shot.name) === name ? { subject, angle } : [],
-      ),
+      shots.flatMap((shot, angle) => (shot.name === name ? { subject, angle } : [])),
     ),
   );
 
@@ -44,17 +36,16 @@ export function readTourInterval(search = "") {
 // shots, and all geometry, materials and decoded images remain loaded.
 // Shots join by a depth-staggered dissolve: the post-process pipeline keeps the
 // outgoing shot's last frame and dissolves it into the live one over 1 second,
-// or 30% of a shorter hold, sky first, then mountains, ground and subject. The
-// kept frame keeps pushing in by `zoom`, matching the drift it replaces. The
+// or 30% of a shorter hold, sky first, then mountains, ground and subject. Both
+// stand still: the camera is on a tripod (directed-shots.js STAND). The
 // upcoming shot is fitted in idle time `prepareAfter` seconds after the
 // dissolve, or by mid-hold.
 export const TOUR_TRANSITION = Object.freeze({
   dissolve: 1,
   maxShare: 0.3,
   prepareAfter: 1,
-  minZoom: 0.004,
 });
-export const TOUR_IDLE = Object.freeze({ capture: false, cut: false, progress: 1, zoom: 0 });
+export const TOUR_IDLE = Object.freeze({ capture: false, cut: false, progress: 1 });
 
 export function createCameraTour({
   camera,
@@ -70,17 +61,6 @@ export function createCameraTour({
     cadence === TOUR_PER_SHOT
       ? (DIRECTED_SHOTS[camera.current]?.[camera.angle]?.hold ?? TOUR_HOLD_FALLBACK)
       : cadence;
-  // The outgoing shot's push at its cut, per hold: how fast the subject grows
-  // there (a dolly-in, a narrowing lens), so the kept frame carries it on; a
-  // pull-out or a dolly-zoom's steady subject keeps the minimum.
-  const closingPush = () => {
-    const shot = camera.shot ?? DIRECTED_SHOTS[camera.current]?.[camera.angle];
-    if (!shot?.move) return PUSH_IN;
-    const a = shotPose(shot, 0.98),
-      b = shotPose(shot, 1),
-      size = (pose) => 1 / (pose.scale * Math.tan((pose.fov * Math.PI) / 360));
-    return Math.max(0, (size(b) / size(a) - 1) / 0.02);
-  };
   const dissolve = () => Math.min(TOUR_TRANSITION.dissolve, TOUR_TRANSITION.maxShare * hold());
   const transition = { ...TOUR_IDLE };
   let elapsed = 0,
@@ -98,28 +78,29 @@ export function createCameraTour({
     cut = false,
     dissolving = false,
     dissolveSeconds = 0,
-    zoom = 0,
     prepared = false,
     // A shot whose hold has run out while the next shot cannot show yet (update's
-    // cutReady) stays on its last frame; waited counts that time.
-    waiting = false,
-    waited = 0;
+    // cutReady) stays at its last pose.
+    waiting = false;
   const running = () => !disposed && ready && !paused && !reduced && !held;
-  // A shot outside the tour (a URL's) is followed by the tour's first.
+  // The next shot that can show, or null while there is none but the one on screen: the tour then
+  // holds it. A shot outside the tour (a URL's) is followed by the tour's first.
   function findNext(accept) {
     const views = tourViews(),
       start = views.findIndex(
         ({ subject, angle }) => subject === camera.current && angle === camera.angle,
-      );
-    for (let offset = 1; offset <= views.length; offset++) {
+      ),
+      others = start < 0 ? views.length : views.length - 1;
+    for (let offset = 1; offset <= others; offset++) {
       const view = views[(start + offset) % views.length];
       if (accept(view)) return view;
     }
     return null;
   }
+  const upcoming = () => findNext(({ subject }) => camera.isAvailable(subject));
   function advance() {
     findNext(({ subject, angle }) => camera.setPreviewShot(subject, angle));
-    elapsed = waited = 0;
+    elapsed = 0;
     waiting = false;
     prepared = false;
     invalidate();
@@ -127,8 +108,8 @@ export function createCameraTour({
   // Fits the upcoming shot ahead of its cut, once per shot and never between a
   // cut and the end of its dissolve.
   function prepareUpcoming() {
-    prepared = true;
-    const view = prepare && findNext(({ subject }) => camera.isAvailable(subject));
+    const view = prepare && upcoming();
+    prepared = Boolean(view);
     if (view) prepare(view.subject, view.angle);
   }
   const prepareDue = () =>
@@ -158,7 +139,6 @@ export function createCameraTour({
       transition.capture = capturing;
       transition.cut = cut;
       transition.progress = dissolving ? elapsed / dissolveSeconds : 1;
-      transition.zoom = capturing || dissolving ? zoom : 0;
       return transition;
     },
     get running() {
@@ -168,7 +148,7 @@ export function createCameraTour({
     // preparation target. This observes the same next view that advance takes.
     get nextShot() {
       if (disposed) return null;
-      const view = findNext(({ subject }) => camera.isAvailable(subject));
+      const view = upcoming();
       if (!view) return null;
       const shot = DIRECTED_SHOTS[view.subject]?.[view.angle];
       return { ...view, name: shot?.name ?? null, shot };
@@ -190,13 +170,10 @@ export function createCameraTour({
         total: views.length,
       };
     },
-    // Whether the shot on screen has run its hold and stays on its last frame until the next
-    // can show (cutReady); `waited` is how long, in seconds.
+    // Whether the shot on screen has run its hold and stays, its clouds or water moving, until the
+    // next can show (cutReady).
     get waiting() {
       return waiting;
-    },
-    get waited() {
-      return waited;
     },
     update({
       elapsedSeconds,
@@ -223,16 +200,14 @@ export function createCameraTour({
         if (dissolving && elapsed >= dissolveSeconds) dissolving = false;
         const seconds = hold();
         waiting = false;
-        if (!cut && !dissolving && elapsed >= seconds && !cutReady) {
-          // The next shot cannot show yet: hold this one's last frame.
-          waited += elapsed - seconds;
+        if (!cut && !dissolving && elapsed >= seconds && !(cutReady && upcoming())) {
+          // The next shot cannot show yet: this one holds on.
           elapsed = seconds;
           waiting = true;
         } else if (!cut && !dissolving && elapsed >= seconds) {
           elapsed = seconds;
           capturing = true;
           dissolveSeconds = dissolve();
-          zoom = Math.max(TOUR_TRANSITION.minZoom, (closingPush() * dissolveSeconds) / seconds);
         } else if (!cut && prepareDue()) prepareUpcoming();
       }
       lastTime = elapsedSeconds;

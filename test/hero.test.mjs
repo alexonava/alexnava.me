@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 
 // The hero's chrome (src/ui/hero.js) in a fake DOM: the tablet intro's text
-// scrim follows the scene host's is-ready through the hero's is-over-scene.
+// scrim follows the scene host's is-ready through the hero's is-over-scene, as an
+// upright phone's foot shade does through the footer's.
 const source = await readFile(new URL("../src/ui/hero.js", import.meta.url), "utf8");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -32,7 +33,8 @@ function classList(names, onChange = () => {}) {
 
 function createHarness({ withHost = true, mutationObserver = true, ready = false } = {}) {
   const observers = [];
-  const hero = { style: {}, classList: classList([]) };
+  const hero = { style: {}, classList: classList([]) },
+    footer = { classList: classList([]) };
   const host = {};
   host.classList = classList(ready ? ["scene-canvas", "is-ready"] : ["scene-canvas"], () => {
     for (const observer of observers)
@@ -52,6 +54,7 @@ function createHarness({ withHost = true, mutationObserver = true, ready = false
   const document = {
     getElementById: (id) =>
       id === "hero-minimal" ? hero : id === "home-scene" && withHost ? host : null,
+    querySelector: (selector) => (selector === ".site-footer" ? footer : null),
   };
   const window = {
     BabelSite: { shared: { reducedMotionQuery: () => null } },
@@ -62,7 +65,7 @@ function createHarness({ withHost = true, mutationObserver = true, ready = false
   };
   vm.runInNewContext(source, { window, document, requestAnimationFrame: () => 1 });
   window.BabelSite.ui.initHeroChrome();
-  return { hero, host, observers };
+  return { hero, footer, host, observers };
 }
 
 test("the intro's scrim shows only while the scene host is ready", async () => {
@@ -79,6 +82,20 @@ test("the intro's scrim shows only while the scene host is ready", async () => {
   host.classList.remove("is-ready");
   await settle();
   assert.equal(hero.classList.contains("is-over-scene"), false);
+});
+
+test("the footer is over the scene with the hero, and never where its scene cannot be watched", async () => {
+  const { hero, footer, host } = createHarness();
+  assert.equal(footer.classList.contains("is-over-scene"), false);
+  for (const ready of [true, false]) {
+    host.classList.toggle("is-ready", ready);
+    await settle();
+    assert.equal(footer.classList.contains("is-over-scene"), ready);
+    assert.equal(hero.classList.contains("is-over-scene"), ready);
+  }
+  // Its ovals stay then: they hold Contact over any picture.
+  const blind = createHarness({ mutationObserver: false });
+  assert.equal(blind.footer.classList.contains("is-over-scene"), false);
 });
 
 test("a hero initialised after the reveal takes the scrim at once", () => {

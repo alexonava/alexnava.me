@@ -1,39 +1,19 @@
 import {
   BufferAttribute,
   BufferGeometry,
-  DataTexture,
+  ClampToEdgeWrapping,
+  CustomBlending,
   DoubleSide,
   FrontSide,
-  Group,
   Mesh,
   MeshLambertMaterial,
-  NearestFilter,
-  NoBlending,
-  NoColorSpace,
-  RepeatWrapping,
-  SRGBColorSpace,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
   ShaderMaterial,
-  UniformsLib,
-  UniformsUtils,
-  Vector2,
-  Vector3,
-  Vector4,
+  ZeroFactor,
 } from "three";
-import {
-  ARCHITECTURE_ASSET_URLS,
-  collectResources,
-  loadArchitectureAsset,
-} from "./architecture-assets.js";
-import { DEPTH_LAYER } from "./depth-layers.js";
 import { FILM_SKY_GLSL } from "./estate-sky.js";
-import {
-  FILM_LIGHT,
-  FILM_TONE,
-  FILM_TONE_UNIFORM,
-  FILM_UNTONE_SHOT_GLSL,
-  filmExposure,
-  HORIZON_AIR_UNIFORM,
-} from "./film-light.js";
+import { FILM_TONE_GLSL, FILM_TONE_UNIFORM, HORIZON_AIR_UNIFORM } from "./film-light.js";
 import { MIST_PARS, MIST_RANGES, MIST_UNIFORMS, mistOn } from "./drifting-mist.js";
 
 // South Downs elevation traverse, 48 samples (SRTM-derived public-domain
@@ -53,168 +33,107 @@ export const HILL = Object.freeze({
   color: 0x262b39,
 });
 
-// Moonlit snow on the film ranges (the shader below; the ranges themselves are
-// built by the lazy mountain-build.js). Each massif (aTerrain.w: its smoothed
-// height) above `line` degrees carries a cap `depth` x (massif - line) deep, at
-// most `max`, whose level snowline is jittered by noise (a share of the cap,
-// at least `jitterMin` degrees) and drops a further `tongue` x cap down the
-// gullies. It reflects `albedo` of the moon and the night sky's light
-// (MOUNTAIN_LIGHT), as the rock does, seen through the range's air.
-export const SNOW = Object.freeze({
-  line: 2.9,
-  depth: 0.6,
-  max: 3.6,
-  jitter: 0.3,
-  jitterMin: 0.25,
-  tongue: 0.5,
-  albedo: 0.8,
-});
-// The massifs' snow (MASSIFS): the rings' rule, deeper, with each copy's
-// own snowline `line` (mountain-build.js RANGE_PLACEMENTS snow), so the
-// massifs carry real caps, the lower ones too. Snow lies smoother than the rock under it: it
-// holds on the relief `hold` mip levels down, takes its soft light from
-// `soft` levels down and its crisp terminator from `edge` levels down, so the
-// source's small bumps never punch round holes in it and its flutes never
-// stripe it; `rib` x the source's fine whiteness (the mask less its blur)
-// thins it along the dark ribs down the fall line, by at most `ribShare` of
-// it: a small dark speck of the mask would otherwise carve a round bare hole.
-// The ribs come in as the massif grows on screen, from `ribScale` [0] to [1]
-// pixels per degree, so a squat window's small cap lies whole. The source's
-// broad whiteness (its mask 2.5 levels down) leans the hold by only `white`
-// either way, so its dark blotches never open round bare holes in the cap;
-// over them the snow lies thinner instead, `thin` of the rock showing
-// through. Its lit faces take `tone` x the finer relief's light about the
-// smoother's, so a lit face never reads as one flat tone; it lightens a face
-// by at most `toneCap` of that, so a sharp tip, where the finer relief turns
-// furthest to the moon, never glints like a lit rim.
-export const MASSIF_SNOW = Object.freeze({
-  ...SNOW,
-  depth: 0.7,
-  max: 3.4,
-  hold: 2,
-  soft: 3,
-  edge: 5,
-  rib: 2.5,
-  white: 0.1,
-  thin: 0.2,
-  ribShare: 0.5,
-  ribScale: Object.freeze([12, 30]),
-  tone: 1.5,
-  toneCap: 0.05,
-});
-// JS mirror of the shader's snowline: whether snow can reach `elevation`
-// degrees on a massif `massif` degrees high, with the jitter and gully tongue
-// at their most generous (`snow`: SNOW for the rings, MASSIF_SNOW for the
-// massifs). 1 inside that reach, 0 beyond it.
-export function snowReach(elevation, massif, snow = SNOW) {
-  const { line, depth, max, jitter, jitterMin, tongue } = snow,
-    cap = Math.min(max, Math.max(0, (massif - line) * depth));
-  return cap > 0.001 && elevation > massif - cap * (1 + tongue) - Math.max(cap * jitter, jitterMin)
-    ? 1
-    : 0;
-}
-// The ranges' air and rock (photoreal, 2026-10-19): the rock reflects `rock`
-// x its range's `albedo` (near to far) of the scene's own moonlight and the
-// night sky's light (MOUNTAIN_LIGHT: the key the ground and the subjects take,
-// a shot's mood with it, and `sky` x the hemisphere's and the ambient's light,
-// the sky's radiance in the shade), as the ground does, in the scene's light.
-// Seen through the air it hazes by its distance (`haze`: clear to [0] units,
-// then thinning by [1] a unit, Beer-Lambert; summits see through thinner air:
-// it rises toward its square root from 0.5 to 6 degrees by `thin`) toward the
-// path light, the clear film sky plus `lift` of the clouds' average lift, in
-// the scene's light too (filmUntoneShot()), so the far air meets the sky as shown.
-// It never exceeds `rockMax` x the sky behind it, and each farther range reads
-// lighter than the one before it. The feet fade to the shared slate over the
-// lowest `footHazeHeight` units above the ground. valley: the level air lying between the
-// ranges [its share at eye level, the degrees over which it thins, the degrees over which it
-// eases in above the nearer skyline].
-export const MOUNTAIN_AIR = Object.freeze({
-  haze: Object.freeze([202, 0.0066]),
-  albedo: Object.freeze([0.55, 0.8, 0.9, 1, 1.18]),
-  thin: 0.5,
-  lift: 0.3,
-  rock: 0.095,
-  sky: 0.31,
-  // The moon lights the faces as it lights the ground (Lambert: no wrap past the
-  // terminator, the owner's 2026-10-19 "everything else is photoreal"); the sky's
-  // own light fills the shade.
-  wrap: 0,
-  rockMax: 0.97,
-  valley: Object.freeze([0.42, 0.9, 0.25]),
-  footHazeHeight: 3,
+// The film's mountains: one picture strip of the whole skyline, on a cylinder that rides on
+// the camera (images/materials/ranges.webp, ranges-balanced.webp; docs/ASSETS.md "The mountain
+// ranges"). Real terrain traced offline in the evening's own light and air, with its colours as
+// shown, like the cloud plates: premultiplied by cover, its cover in the alpha.
+// - azimuth: the degrees (atan2(z, x)) from its left edge to its right, the long way round the
+//   land; between them, north-east, lies the open sea. altitude: the degrees from its bottom
+//   row to its top.
+// - tint: how far its haze follows the sky the page draws. The strip was traced against the
+//   film's sky by altitude; the page reads that sky off a near shell, so from a low lens (a
+//   phone's most) it stands bluer behind the summits.
+// - foot: the degrees below eye level over which the strip gives way to the plain's air.
+// - coast: the degrees from either edge over which the plain below the land gives way to the sea.
+// - spray: the salt haze that lies on the sea at the land's foot: how high it stands (degrees, and how much more
+//   by turns along the shore) and how much of the land it takes, or the two met in one ruled line.
+// - radius: the cylinder's, in units from the lens.
+// - fade: the seconds it takes to come in where it lands mid-shot. timeout: the milliseconds
+//   its request may take.
+// - rim: the land's own hue at its skyline (colour over luminance). The picture's outermost
+//   pixels, up to half covered, carry its light right but a red hue; the shader gives them this.
+// - tiers: each strip's own size, limits and texels per degree along the skyline ([azimuth,
+//   density], straight between), finest where a shot looks, from which the strip was packed.
+export const RANGES = Object.freeze({
+  azimuth: Object.freeze([117, 361.4]),
+  altitude: Object.freeze([-0.35, 6.65]),
+  tint: 0.7,
+  foot: 0.35,
+  rim: Object.freeze([1.31, 0.95, 0.82]),
+  coast: 3,
+  spray: Object.freeze([0.5, 0.9, 0.72]),
+  radius: 230,
+  fade: 1.8,
+  timeout: 8000,
   renderOrder: -0.5,
+  tiers: Object.freeze({
+    high: Object.freeze({
+      size: Object.freeze([3072, 256]),
+      bytes: 150 * 1024,
+      density: Object.freeze(
+        [
+          [117, 29.4],
+          [131.3, 29.4],
+          [132.5, 23],
+          [149, 23],
+          [153, 14],
+          [164, 10.5],
+          [170, 9.3],
+          [325, 9.3],
+          [338, 10],
+          [344.5, 23],
+          [361.4, 23],
+        ].map(Object.freeze),
+      ),
+    }),
+    balanced: Object.freeze({
+      size: Object.freeze([2048, 160]),
+      bytes: 75 * 1024,
+      density: Object.freeze(
+        [
+          [117, 20.5],
+          [131, 20.5],
+          [131.3, 23.6],
+          [149, 23.6],
+          [152, 10],
+          [164, 7],
+          [170, 5.6],
+          [325, 5.6],
+          [339, 6.5],
+          [344.5, 16.5],
+          [361.4, 16.5],
+        ].map(Object.freeze),
+      ),
+    }),
+  }),
 });
-const smooth01 = (a, b, x) => {
-  const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return u * u * (3 - 2 * u);
-};
-// The scene's moonlight on the ranges, kept from its own lights each draw
-// (createHillSilhouette()): rgb the key's colour times its intensity, w the
-// hemisphere's and the ambient's intensities; the film's balance until then.
-export const MOUNTAIN_LIGHT = {
-  value: new Vector4(...FILM_LIGHT.moon.map((c) => c * FILM_LIGHT.rangeKey), FILM_LIGHT.rangeSky),
-};
-// JS mirror of the shader's bare rock body (tests), at `distance` units in the
-// film's own light: its luma as a share of the sky's behind it (a horizon sky
-// shown at `sky`, as the scene's light sees it), before snow and mist. lit: the
-// face's moonlight, 0 (shadow) to 1 (turned full to the moon); up: the
-// normal's y; clear: the share of the sky's luma that is clear sky rather than
-// cloud lift.
-export function mountainBody(
-  range,
-  lit,
-  { distance, up = 0.6, elevation = 1, clear = 0.75, sky = 0.2 } = {},
-) {
-  const { haze, albedo, thin, lift, rock, sky: skyShare, rockMax } = MOUNTAIN_AIR,
-    { contrast, mid } = FILM_TONE,
-    luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2],
-    shown = ((sky + 0.055) / 1.055) ** 2.4,
-    behind = ((mid * shown) / (1 - shown)) ** (1 / contrast) / filmExposure(),
-    light = MOUNTAIN_LIGHT.value,
-    t = Math.exp(-Math.max(distance - haze[0], 0) * haze[1]),
-    seen = t + (Math.sqrt(t) - t) * thin * smooth01(0.5, 6, elevation),
-    air = clear + lift * (1 - clear),
-    body =
-      (rock *
-        albedo[range] *
-        (luma([light.x, light.y, light.z]) * lit + skyShare * light.w * (0.6 + 0.4 * up))) /
-      behind;
-  return Math.min(rockMax, air + (body - air) * seen);
-}
-// The mountain feet reach the far plain's air (HORIZON_AIR) over this distance.
-// Ground uses a later distance fade and an independent fade before its edge.
-export const HORIZON_HAZE = Object.freeze({ near: 150, far: 190 });
+const RANGE_URLS =
+  typeof __BABEL_RANGE_URLS__ === "string"
+    ? JSON.parse(__BABEL_RANGE_URLS__)
+    : {
+        high: "/images/materials/ranges.webp",
+        balanced: "/images/materials/ranges-balanced.webp",
+      };
+
 // Linear-light slate: the distant terrain's dark tone, which the puddles'
 // mirror takes for its horizon (terrain-build.js) and HORIZON_AIR lifts for the
-// far plain. The post chain writes it about 12/255 on screen. It is tuned
-// against balanced, the phone default, whose lit slate is darker than high's:
-// it stays near 57% of the lit ground on high and 67-80% on balanced; near luma
-// .08 it would match the balanced slate at the frame edges.
+// slate's far edge. It is tuned against balanced, the phone default, whose lit slate is
+// darker than high's.
 export const TERRAIN_HORIZON = "vec3(.062,.065,.073)";
-// The far plain's air. Below eye level, past the terrain's edge, the frame
-// shows the ranges' lower bodies, which read as the plain itself; the bare
-// slate there (11/255) would lie darker than both the mountain feet and the lit
-// ground, a near-black band. So that body eases, within about a degree below
-// eye level, to the slate lifted by `horizon` at eye level, rising to `edge`
-// where the terrain's edge (TERRAIN_EDGE) meets the view: dark air that starts
-// from the range's own dark foot at eye level and lightens below it, to about
-// 18-22/255 on screen, still darker than the lit ground (about 33/255). The
-// slate's far edge darkens toward `ground` x the slate but
-// never lightens: the grade (postprocess.js) keeps the ground's cel step at
-// luma .1 (x0.76 below, lifted above), and this gain stays above it, so the
-// plain's edge never drops into the step.
-export const HORIZON_AIR = Object.freeze({ horizon: 1.65, edge: 1.9, ground: 1.75 });
+// The far plain's air, below eye level and past the terrain's edge: the horizon's own air
+// (film-light.js HORIZON_AIR_UNIFORM) at eye level, where the land's feet stand in it, easing to
+// `edge` of it, keeping `warmth` of its colour, where the terrain ends (TERRAIN_EDGE): the wet
+// plain mirrors that same air, so the two meet without a seam. A shot's low mist (RANGE_MIST) lies
+// there in `mist` of it: its own colour was mixed for dark slate, and drew a blue step along the sand. Bare slate's far edge darkens
+// toward `ground` x the slate but never lightens.
+export const HORIZON_AIR = Object.freeze({ edge: 0.6, mist: 0.85, warmth: 0.6, ground: 1.75 });
 // The film terrain's half-width (filmic-earth.js EARTH, 384 units wide about the
 // world origin); a test holds them equal.
 export const TERRAIN_EDGE = 192;
-// The ranges past the fault (ocean.js, the owner's open sea of 2026-10-17):
-// where a range's point stands out over the sea, beyond uSea's plane (its
-// direction x, y and offset z), it sinks under the sea's horizon over 60 units,
-// so the open sea runs to the sky and the ranges either side slope down into
-// it. Off (w 0) until the sea lands with the film terrain (terrain-build.js).
-export const SEA_SINK = { value: { x: 0, y: 0, z: 0, w: 0 } };
-const SINK_GLSL =
-  "w.y-=uSea.w*smoothstep(0.,60.,dot(w.xz,uSea.xy)-uSea.z)*(w.y-modelMatrix[3].y+40.);vL=w.xyz-cameraPosition;";
+// 1 while the open sea lies past the fault (ocean.js; terrain-build.js sets it as the sea lands
+// with the film terrain): the far plain then stops at the coast (RANGES.coast), so the sea runs
+// to the sky. 0 before, when the plain runs all the way round.
+export const OPEN_SEA = { value: 0 };
 
 function sampleProfile(angle) {
   const n = HILL_PROFILE.length,
@@ -270,705 +189,263 @@ export function createHillGeometry({
 }
 
 const glslFloat = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
-// A per-range constant as GLSL: the range index (vT.y, or the GLSL `at`) selects
-// its value.
-const perRange = (values, at = "vT.y") =>
-  values
-    .slice(1)
-    .reduce(
-      (glsl, value, i) => `mix(${glsl},${glslFloat(value)},step(${i + 0.5},${at}))`,
-      glslFloat(values[0]),
-    );
+const RAD = Math.PI / 180;
 
-// GLSL both film mountain materials share, the procedural ranges (EstateMountains) and the
-// massifs (EstateMeshyRanges); each reads vL (the camera-relative position), vT.y (the
-// range) and, from the first, the names it declares. The sky behind the pixel: the view ray
-// cast onto the real sky shell (uSky: radius squared, shell opacity) gives the film sky there
-// (s0), with the cloud banks' average lift (s) and the path light the rock hazes toward (air).
-const SKY_BEHIND_GLSL = `vec3 d=normalize(vL), o=cameraPosition, W=vec3(.2126,.7152,.0722), K=vec3(.816,.454,.357);
-float b=dot(o,d), t=-b+sqrt(max(b*b-dot(o,o)+uSky.x,0.)), a=(o.y+d.y*t)*inversesqrt(uSky.x);
-vec3 s0=filmSky(a)*uSky.y, lift=vec3(.24,.24,.3)*smoothstep(-.03,.17,a)*uSky.y, s=s0+lift, air=s0+${glslFloat(MOUNTAIN_AIR.lift)}*lift;
-// The air glows warm toward the orb, as haze does toward a bright light (forward scattering).
-vec2 v=d.xz/max(length(d.xz),1e-4), toSun=normalize(uSun.xz-o.xz);
-air*=1.+vec3(.1,.03,-.05)*pow(max(dot(v,toSun),0.),10.);
-// In the scene's light: the light the shot's tone curve shows as that sky.
-s=filmUntoneShot(s);air=filmUntoneShot(air);`;
-// Valley air: one level layer over the land between the ranges, thinning with height above
-// eye level and easing in just above the nearer layers' skyline (under, degrees), so the
-// feet sink into it and no band follows a crest. Its colour is the horizon's own air
-// (uAir, film-light.js HORIZON_AIR_UNIFORM), never lighter than the sky behind it.
-const VALLEY_AIR_GLSL = `float mist=far*${glslFloat(MOUNTAIN_AIR.valley[0])}*exp(-max(el,0.)/${glslFloat(MOUNTAIN_AIR.valley[1])})*smoothstep(0.,${glslFloat(MOUNTAIN_AIR.valley[2])},el-under);
-c=mix(c,uAir*min(1.,${glslFloat(MOUNTAIN_AIR.rockMax)}*sL/max(dot(uAir,W),1e-4)),mist);`;
-// The rock body from the face's moonlight (lit), its upward share (n.y) and occlusion (ao)
-// in the scene's light (MOUNTAIN_LIGHT, uLight), of range `at`'s albedo, seen through
-// the air over `far` units (MOUNTAIN_AIR) and never lighter than the sky behind it.
-const rockBodyGLSL = (at, far, surface = "") => {
-  const { haze, albedo, thin, rock, sky, rockMax } = MOUNTAIN_AIR;
-  return `float T=exp(-max(${far}-${glslFloat(haze[0])},0.)*${glslFloat(haze[1])}), alb=${perRange(albedo, at)};
-// The moon's light and the night sky's blue light in the shade.
-vec3 c=(uLight.rgb*lit+vec3(.8117,.9991,1.5611)*uLight.w*${glslFloat(sky)}*(.6+.4*n.y))*ao*alb*${glslFloat(rock)};
-${surface}
-float Th=mix(T,sqrt(T),${glslFloat(thin)}*smoothstep(.5,6.,el));
-c=mix(air,c,Th);
-c*=min(1.,${glslFloat(rockMax)}*sL/max(dot(c,W),1e-4));`;
-};
-// The key's light on a face's normal n (MOUNTAIN_AIR.wrap: none, Lambert).
-const WRAP_GLSL = `float nl=dot(n,K), lit=clamp((nl+${glslFloat(MOUNTAIN_AIR.wrap)})/${glslFloat(1 + MOUNTAIN_AIR.wrap)},0.,1.)`;
-// The ranges' feet below eye level break into a rocky skirt (the owner's pick of
-// 2026-10-09) instead of meeting the far plain's air at one level line: along
-// the ring a sum of waves (`waves`: [frequency per radian, weight, phase] and,
-// on the first, a slower wave bending it, [frequency, depth]) sets each column's
-// skirt, which lifts the fade's line by up to `lift` of view slope about its
-// middle and sets the air's tone there (`tone`: base and range), and the fade
-// runs over `fade` of view slope rather than .02.
-export const HORIZON_SKIRT = Object.freeze({
-  waves: Object.freeze([
-    Object.freeze([23, 0.22, 0, 9, 2]),
-    Object.freeze([61, 0.16, 1.7]),
-    Object.freeze([137, 0.12, 0.3]),
-  ]),
-  lift: 0.05,
-  tone: Object.freeze([0.7, 0.65]),
-  fade: Object.freeze([-0.05, 0.004]),
-});
-const SKIRT_WAVES = HORIZON_SKIRT.waves
-  .map(
-    ([frequency, weight, phase, bend, depth]) =>
-      `${glslFloat(weight)}*sin(skA*${glslFloat(frequency)}${bend ? `+${glslFloat(depth)}*sin(skA*${glslFloat(bend)})` : ""}${phase ? `+${glslFloat(phase)}` : ""})`,
-  )
-  .join("+");
-// The far plain's air (HORIZON_AIR) and the hazed feet (HORIZON_HAZE), on the fog's distances.
-const FAR_PLAIN_GLSL = `#ifdef USE_FOG
-// The far plain's air (HORIZON_AIR): from eye level to where the view meets the
-// terrain's edge (the ray's horizontal reach to its square, at the camera's height
-// above the datum, vH-vL.y). The body below eye level eases to it through its rocky
-// skirt (HORIZON_SKIRT), and the feet haze to it.
-vec2 hz=vL.xz/r, ah=max(abs(hz),1e-4), eq=(${glslFloat(TERRAIN_EDGE)}-hz/ah*o.xz)/ah;
-vec3 pa=${TERRAIN_HORIZON}*mix(${glslFloat(HORIZON_AIR.horizon)},${glslFloat(HORIZON_AIR.edge)},clamp(vL.y/r*min(eq.x,eq.y)/(vL.y-vH),0.,1.));
-float fh=max(smoothstep(fogNear,fogFar,vD),smoothstep(${HORIZON_HAZE.near}.,${HORIZON_HAZE.far}.,vD));
-{float skE=vL.y/r,skA=atan(vL.z,vL.x),skN=.5+${SKIRT_WAVES};c=mix(c,pa*(${glslFloat(HORIZON_SKIRT.tone[0])}+${glslFloat(HORIZON_SKIRT.tone[1])}*skN),fh*(1.-smoothstep(${glslFloat(HORIZON_SKIRT.fade[0])},${glslFloat(HORIZON_SKIRT.fade[1])},skE-${glslFloat(HORIZON_SKIRT.lift)}*(skN-.5))));}
-c=mix(c,pa,fh*(1.-smoothstep(0.,${glslFloat(MOUNTAIN_AIR.footHazeHeight)},vH)*smoothstep(-.05,-.008,vL.y/r)));
-#endif`;
-// A shot's low mist on the ranges' feet (mud-ground.js SLATE_LOOK, written each
+// The strip's columns, [azimuth, share of its width]: one a degree and one at each change of
+// density, the share its running total. The picture was packed with these very steps.
+export function rangeColumns(tier) {
+  const { density } = RANGES.tiers[tier],
+    [from, to] = RANGES.azimuth,
+    at = density.map(([azimuth]) => azimuth);
+  for (let azimuth = from; azimuth < to; azimuth++) at.push(azimuth);
+  const azimuths = [...new Set(at)].sort((a, b) => a - b);
+  const texels = (azimuth) => {
+    const i = Math.max(
+      1,
+      density.findIndex(([end]) => end >= azimuth),
+    );
+    const [a, p] = density[i - 1],
+      [b, q] = density[i];
+    return p + ((q - p) * (azimuth - a)) / (b - a);
+  };
+  let total = 0;
+  const sums = azimuths.map((azimuth, i) => {
+    if (i) total += ((azimuth - azimuths[i - 1]) * (texels(azimuth) + texels(azimuths[i - 1]))) / 2;
+    return total;
+  });
+  return azimuths.map((azimuth, i) => [azimuth, sums[i] / total]);
+}
+
+// The cylinder about the lens: over the land from `low` to the strip's top, over the sea only
+// the plain's part, up to eye level. uv.x is the strip's (its height is each pixel's own), uv.y
+// how far the plain stands there with the sea in place (OPEN_SEA).
+export function createRangeGeometry(tier, low = -20) {
+  const columns = rangeColumns(tier),
+    [from, to] = RANGES.azimuth,
+    sea = [];
+  for (let azimuth = to; azimuth < from + 360; azimuth += 5) sea.push([azimuth, 1]);
+  sea.push([from + 360, 1]);
+  const position = [],
+    uv = [],
+    index = [];
+  for (const [arc, high] of [
+    [columns, RANGES.altitude[1]],
+    [sea, 0],
+  ])
+    arc.forEach(([azimuth, u], i) => {
+      const x = Math.cos(azimuth * RAD) * RANGES.radius,
+        z = Math.sin(azimuth * RAD) * RANGES.radius,
+        plain = Math.max(
+          0,
+          Math.min(1, (azimuth - from) / RANGES.coast, (to - azimuth) / RANGES.coast),
+        ),
+        at = position.length / 3;
+      for (const altitude of [low, high]) {
+        position.push(x, Math.tan(altitude * RAD) * RANGES.radius, z);
+        uv.push(u, plain);
+      }
+      if (i) index.push(at - 2, at, at - 1, at - 1, at, at + 1);
+    });
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(position), 3));
+  geometry.setAttribute("uv", new BufferAttribute(new Float32Array(uv), 2));
+  geometry.setIndex(index);
+  return geometry;
+}
+
+// A shot's low mist on the far plain (mud-ground.js SLATE_LOOK, written each
 // frame by slateCalmFor(), whose ground mist matches it at the ground line):
 // below the ground line (view slope RANGE_MIST_SHAPE.floor) up to w of its
 // colour (xyz, linear), thinning by `top` of view slope above it, the top
 // wavering along the ring. Off (w 0) unless a shot asks for it.
 export const RANGE_MIST = { value: { x: 0, y: 0, z: 0, w: 0 } };
-// The drifting mist (drifting-mist.js) over the ranges' feet, under the shot's own
-// low mist, gathered along their view ray (MIST_RANGES).
-const MOUNTAIN_MIST_PARS = mistOn ? `uniform mat4 projectionMatrix;\n${MIST_PARS}` : "";
-const MOUNTAIN_MIST = MIST_RANGES;
 export const RANGE_MIST_SHAPE = Object.freeze({ floor: -0.03, top: 0.016 });
-const RANGE_MIST_GLSL = `if(uMist.w>0.){float rmE=vL.y/r,rmA=atan(vL.z,vL.x),rmW=.5+.3*sin(rmA*17.+1.3)+.2*sin(rmA*41.+.4);
-c=mix(c,uMist.rgb,uMist.w*(1.-smoothstep(${glslFloat(RANGE_MIST_SHAPE.floor)},${glslFloat(RANGE_MIST_SHAPE.top)}*(.6+.8*rmW),rmE)));}`;
 
-// Film mountains: vertices ride on the camera (world = cameraPosition + position), so
-// every shot and viewport gets a known backdrop. The ranges (mountain-build.js) carry
-// per vertex aTerrain (degrees below the column's crest, range, a coarse vertex shade,
-// massif height) and aForm (the face's turn along the ring, its lean to the viewer,
-// convex/concave fold, and the nearer ranges' skyline in degrees).
-// Each pixel is lit by the moon key: faces turn toward or away from it (wrapped
-// as the ground's are, MOUNTAIN_AIR.wrap, lit neutral grey to blue shadow),
-// broken by spurs, gullies and fine bands from polar noise whose cells stay at least
-// 6 px wide; gullies and spurs slant down each flank along its fall line. The rock
-// is seen through the range's air (MOUNTAIN_AIR) toward the path light and never
-// lighter than the sky behind it, found by casting the ray onto the real sky shell
-// (uSky: radius squared, shell opacity) plus the cloud banks' average lift. Level
-// air lies between the ranges (VALLEY_AIR_GLSL), and on thin low strips the lean holds
-// still, so stacked ranges read as layers rather than echoing stripes. Snow (SNOW) is set against the sky: a
-// level, noisy snowline per massif with tongues down the gullies, bare ribs and
-// steep faces, and blue in shadow; its edge is anti-aliased across its own screen
-// gradient, so steep tongue sides stay smooth. The air glows faintly warm toward
-// the orb. No rim or ink is drawn about the crests, and the grade takes no cel step
-// or ink on this layer (postprocess.js uLayerRelief): the ranges read as real rock
-// under the moon. Below eye level the body eases into the far
-// plain's air (HORIZON_AIR, the lifted TERRAIN_HORIZON slate), and feet near the
-// floor or below the horizon haze to it over the ground's horizon distances
-// (HORIZON_HAZE), which hides where the ranges meet the plane. Transparent with no
-// blending, writing its depth layer (depth-layers.js) exactly. Noise hashes reach about
-// 1100 cells: highp.
-function mountainMaterial({ skyRadius, shellOpacity, sunPosition }) {
-  const material = new ShaderMaterial({
-    name: "EstateMountains",
+// The strip over the plain's air. Drawn after the sky at the far plane, behind all that stands
+// nearer, and blended over it by its cover, keeping the sky's depth layer (depth-layers.js):
+// the strip, like the clouds, is display-referred, so the grade shows it as it is. The air
+// below eye level is the scene's light, with the drifting mist (MIST_RANGES) and the shot's own
+// over it, so it passes the shot's tone here (filmTone()) and meets the terrain's edge as graded.
+const [LOW, HIGH] = RANGES.altitude;
+function rangeMaterial(skyRadius) {
+  return new ShaderMaterial({
+    name: "EstateRanges",
     transparent: true,
-    blending: NoBlending,
+    premultipliedAlpha: true,
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneMinusSrcAlphaFactor,
+    blendSrcAlpha: ZeroFactor,
+    blendDstAlpha: OneFactor,
     depthTest: true,
-    depthWrite: true,
+    depthWrite: false,
     side: FrontSide,
-    fog: true,
-    extensions: { derivatives: true },
-    uniforms: UniformsUtils.merge([
-      UniformsLib.fog,
-      {
-        uSky: { value: new Vector2(skyRadius ** 2, shellOpacity) },
-        uSun: { value: new Vector3(...sunPosition) },
-      },
-    ]),
-    // Compress backdrop depth so it cannot cut through world-space foothills.
+    uniforms: {
+      uRanges: { value: null },
+      uLand: { value: 0 },
+      uTone: FILM_TONE_UNIFORM,
+      uAir: HORIZON_AIR_UNIFORM,
+      uMist: RANGE_MIST,
+      uSea: OPEN_SEA,
+      ...(mistOn ? MIST_UNIFORMS : {}),
+    },
     vertexShader: `
-attribute vec4 aTerrain, aForm;
-uniform vec4 uSea;
-varying vec4 vT, vF;
-varying vec3 vL;
-varying float vD, vH;
-void main() {
-vT=aTerrain; vF=aForm; vL=position;
-vec4 w=vec4(cameraPosition+position,1.0);
-${SINK_GLSL}
-vec4 m=viewMatrix*w;
-vH=w.y-modelMatrix[3].y; vD=-m.z;
-gl_Position=projectionMatrix*m;
-gl_Position.z=mix(gl_Position.z,gl_Position.w,.8);
-}`,
-    fragmentShader: `
-uniform vec4 uMist, uLight;
-${MOUNTAIN_MIST_PARS}
-uniform vec2 uSky;
-uniform vec3 uSun, uAir, fogColor;
-uniform float fogNear, fogFar;
-varying vec4 vT, vF;
-varying vec3 vL;
-varying float vD, vH;
-${FILM_SKY_GLSL}
-${FILM_UNTONE_SHOT_GLSL}
-float mh(vec2 p){vec3 q=fract(p.xyx*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-// Value noise periodic in x over P cells around the ring; .y is its x slope.
-vec2 pn(vec2 p,float P){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);float i0=mod(i.x,P),i1=mod(i.x+1.,P);
-float a=mh(vec2(i0,i.y)),b=mh(vec2(i1,i.y)),c=mh(vec2(i0,i.y+1.)),d=mh(vec2(i1,i.y+1.));
-return vec2(mix(mix(a,b,u.x),mix(c,d,u.x),u.y),6.*f.x*(1.-f.x)*mix(b-a,d-c,u.y));}
-void main() {
-${SKY_BEHIND_GLSL}
-float sL=max(dot(s,W),1e-4), far=step(.5,vT.y), k=vT.y*.25, px=vT.x/max(fwidth(vT.x),1e-5), r=length(vL.xz);
-float el=degrees(atan(vL.y,r)), az=degrees(atan(vL.z,vL.x)), ppd=1./max(fwidth(el),1e-4);
-vec2 h=vL.xz/r;
-vec3 X=vec3(-h.y,0.,h.x), I=vec3(-h.x,0.,-h.y);
-// How far this range rises above the nearer skyline here: a low strip only a
-// degree or so tall keeps a nearly even body, so stacked strips never echo.
-float crest=el+vT.x, rise=crest-vF.w, slim=far*(1.-smoothstep(.6,2.2,rise));
-// Rock detail fades below the horizon (the fogged feet) and in the crest band (evenly on
-// thin strips).
-float det=smoothstep(-.6,.5,el)*mix(smoothstep(.1,.9,vT.x),.45,slim)*mix(.35,1.,far);
-// Fall lines: gullies and spurs slant down each flank (aForm.x) by the depth below the
-// smooth massif (aTerrain.w), not the toothed crest, so they bend smoothly across columns.
-// Gullies (gw) leave thin strips and the near range's low crests: one gully cell spans such a
-// strip top to bottom, so they would hang under its crest as a comb of vertical streaks.
-float gw=(1.-slim)*mix(smoothstep(1.,3.,crest),1.,far), below=mix(vT.x,max(vT.w-el,0.),far), w=az+.6*(pn(vec2(az*.5,el*.5),180.).x-.5)-.35*clamp(vF.x,-2.,2.)*below;
-// Gullies: ridged polar noise down the fall line, fine near the crest and merging into
-// broad ones lower down; every cell stays >= 6 px (the fine octave fades on phones).
-// The fine octave, the strata and the snowline's noise run only where they show (no
-// derivative inside these branches, so they stay real branches on every backend).
-vec2 g1=pn(vec2(w*1.3,el*.4),468.), g2=vec2(.5,0.);
-float f2=smoothstep(6.,10.,ppd/3.1)*(1.-smoothstep(.4,2.4,vT.x));
-if(f2>0.)g2=pn(vec2(w*3.1,el*1.1+7.),1116.);
-// Creases turn the face through an anti-aliased sign (about a pixel wide), so the
-// rock and the snow that follows them keep smooth edges.
-float gs=mix(2.*g1.x-1.,2.*g2.x-1.,f2), gG=mix(g1.y,g2.y*2.4,f2)*clamp(gs/max(fwidth(gs),1e-4),-1.,1.)*.65*gw, gully=abs(gs);
-// Spurs: broad facets (~2 degree cells) that open up below the summits, turned
-// alternately toward and away from the moon.
-vec2 g0=pn(vec2(w*.45,el*.22+11.),162.);
-float q=2.*g0.x-1., gP=clamp(q/max(fwidth(q),1e-4),-1.,1.)*g0.y*.72, gS=gP*smoothstep(.3,2.5,vT.x)*det, gd=gG*det+gS;
-// The snow reads the same relief faded in by the smooth massif depth instead, so its
-// edges never copy the crest's teeth down the flank.
-float dS=smoothstep(-.6,.5,el)*smoothstep(.1,.9,below), sS=gP*smoothstep(.3,2.5,below)*dS, steep=abs(vF.x+gG*dS+sS);
-float st=smoothstep(6.,10.,ppd/2.2)*det;
-if(st>0.)st*=pn(vec2(az*.3,el*2.2+.8*g1.x),108.).x-.5;
-// Moonlit form: the face turns along the ring (aForm.x), leans to the viewer (y), folds (z).
-// A thin strip keeps one lean and little fold from its crest down, so no terminator
-// or fold contour runs parallel to the crest below it.
-float lean=mix(vF.y,1.3-.33*k,slim), fold=vF.z*(1.-.7*slim);
-vec3 n=normalize(X*(vF.x+gd)+I*lean*(1.+.25*fold)+vec3(0.,1.,0.));
-// Moonlight on the faces (MOUNTAIN_AIR.wrap); te, the terminator's
-// width on screen, keeps the snow's own light crisp where it turns (below).
-${WRAP_GLSL};
-float te=max(.05,1.5*fwidth(nl));
-float ao=(1.-.18*max(-fold,0.))*(1.-.24*gully*gully*det*gw)*(1.+.18*st);
-${rockBodyGLSL("vT.y", "length(vL)")}
-float under=vF.w;
-${VALLEY_AIR_GLSL}
-// Snow: a level, noisy snowline per massif (aTerrain.w), long tongues down the gullies,
-// bare rock on ribs and steep faces, blue in shadow.
-float rib1=1.-abs(2.*g1.x-1.), ribT=0., line=0.;
-float cap=clamp((vT.w-${glslFloat(SNOW.line)})*${glslFloat(SNOW.depth)},0.,${glslFloat(SNOW.max)});
-if(cap>0.){ribT=1.-abs(2.*pn(vec2(w*1.6,el*.12+5.),576.).x-1.);
-line=vT.w-cap+max(cap*${glslFloat(SNOW.jitter)},${glslFloat(SNOW.jitterMin)})*(1.2*pn(vec2(w*.6,el*.6+3.),216.).x+.8*mix(.5,pn(vec2(w*2.5,el*2.+9.),900.).x,smoothstep(6.,10.,ppd/2.5))-1.)
--cap*${glslFloat(SNOW.tongue)}*smoothstep(.5,1.,1.-rib1)+.6*smoothstep(.6,1.,rib1)*smoothstep(1.2,4.,steep);}
-// Rock ribs push up through the lower snowfield as fingers that taper higher up, fading
-// out where they would be narrower than about two pixels instead of aliasing.
-float rt=mix(1.01,.9-.08*smoothstep(.8,3.2,steep),smoothstep(line+.35*cap,line,el)), rw=max(fwidth(ribT),1e-4);
-// Anti-aliased across the snowline's own screen gradient: smooth on steep tongue sides too.
-float se=el-line, sw=max(fwidth(se),.5/ppd);
-if(cap>0.){float snow=step(.001,cap)*smoothstep(0.,1.6*sw,se)*(1.-.85*smoothstep(3.2,5.,steep))*(1.-.9*smoothstep(rt-rw,rt+rw,ribT)*smoothstep(.2,.8,below)*smoothstep(1.5,3.,1.9*(1.-rt)*ppd));
-// Snow lies smoother than the rock under it: planar faces (big form and spurs, no gully relief).
-float ns=dot(normalize(X*(vF.x+.35*sS)+I*lean*(1.+.25*fold)+vec3(0.,1.,0.)),K);
-float sk=mix(smoothstep(-.3,1.,ns),smoothstep(.3-te,.3+te,ns),.5);
-vec3 sn=(uLight.rgb*sk+vec3(.8117,.9991,1.5611)*uLight.w*${glslFloat(MOUNTAIN_AIR.sky)})*${glslFloat(SNOW.albedo)}*(1.-.1*gully*det)*(1.+.12*(2.*st+.6*(g2.x-.5)*f2));
-sn=mix(air,sn,mix(1.,T,.55));
-c=mix(c,sn,snow*(1.-mist));}
-${FAR_PLAIN_GLSL}
-${MOUNTAIN_MIST}${RANGE_MIST_GLSL}
-gl_FragColor=vec4(c,${DEPTH_LAYER.mountains});
-}`,
-  });
-  // Set after the merge, so every mountain material shares the ground's one object.
-  material.uniforms.uMist = RANGE_MIST;
-  material.uniforms.uLight = MOUNTAIN_LIGHT;
-  material.uniforms.uTone = FILM_TONE_UNIFORM;
-  material.uniforms.uAir = HORIZON_AIR_UNIFORM;
-  material.uniforms.uSea = SEA_SINK;
-  if (mistOn) Object.assign(material.uniforms, MIST_UNIFORMS);
-  return material;
-}
-
-// The massifs (mountain-build.js RANGE_PLACEMENTS): three real Alpine massifs,
-// one mesh each with every copy of it, drawn before the backdrop rings
-// (renderOrder) in front of them. Their GLBs load at the startup tier when the
-// ranges are requested; their nearer layers' skyline texture follows
-// mountain-build.js RANGE_SKY (a test holds them equal).
-export const MASSIFS = Object.freeze({
-  roles: Object.freeze(["mountain-ridge", "mountain-spine", "mountain-summit"]),
-  renderOrder: -0.6,
-  // Milliseconds the ranges wait for the massifs' GLBs before the five rings land instead.
-  deadline: 12000,
-  sky: Object.freeze({ texture: 4096, floor: -10, span: 40 }),
-  // Big massifs far off: their albedo is the next range's (MOUNTAIN_AIR), and they
-  // haze as if `air` x as far as their shells stand.
-  air: 1.15,
-  // The relief's mip bias: the normal map read this many levels sharper than the
-  // screen's footprint, so the moonlit faces keep their ridges and gullies.
-  sharpen: -0.75,
-});
-
-// The massifs' shading: the ranges' moonlit style on the models' own
-// relief. The object-space normal map (the GLB's normalTexture) is turned into
-// the world by each copy's placement (aInst: the turn's cos and sin, mirror,
-// squash); photographic albedo follows the same UVs. The mask (occlusionTexture:
-// R ambient occlusion, G the source's whiteness) shades crevices and lays snow.
-// The rock, its air (glowing toward the
-// orb) and the far plain are the ranges' own (the shared GLSL above), with
-// aTerrain = (degrees below the copy's own crest, layer, snowline: 0 on a bare
-// copy, massif height).
-// The valley air begins at the nearer layers' skyline (uNearer: layer 0's and
-// layers 0-1's, MASSIFS.sky). Snow (MASSIF_SNOW) keeps the ranges' level snowline per
-// massif, jittered by smooth noise and drawn down gullies (the source's white or
-// its occlusion) by up to `tongue` x the cap, never past snowReach(); above it the
-// snow holds on all but near-vertical rock (of the smoothed relief) and the
-// source's dark ribs, and is lit by a smoother relief still. Only copies with
-// `snow` carry it.
-function massifMaterial({
-  skyRadius,
-  shellOpacity,
-  sunPosition,
-  normalMap,
-  maskMap,
-  albedoMap,
-  albedoMean,
-  nearerMap,
-}) {
-  const { texture: bins, floor, span } = MASSIFS.sky;
-  const material = new ShaderMaterial({
-    name: "EstateMeshyRanges",
-    transparent: true,
-    blending: NoBlending,
-    depthTest: true,
-    depthWrite: true,
-    side: FrontSide,
-    fog: true,
-    extensions: { derivatives: true },
-    uniforms: UniformsUtils.merge([
-      UniformsLib.fog,
-      {
-        uSky: { value: new Vector2(skyRadius ** 2, shellOpacity) },
-        uSun: { value: new Vector3(...sunPosition) },
-      },
-    ]),
-    vertexShader: `
-attribute vec4 aTerrain, aInst;
-uniform vec4 uSea;
-varying vec4 vT, vI;
 varying vec3 vL;
 varying vec2 vU;
-varying float vD, vH;
+varying float vH;
 void main() {
-vT=aTerrain; vI=aInst; vU=uv; vL=position;
-vec4 w=vec4(cameraPosition+position,1.0);
-${SINK_GLSL}
-vec4 m=viewMatrix*w;
-vH=w.y-modelMatrix[3].y; vD=-m.z;
-gl_Position=projectionMatrix*m;
-gl_Position.z=mix(gl_Position.z,gl_Position.w,.8);
+vL=position; vU=uv;
+vH=cameraPosition.y-modelMatrix[3].y;
+gl_Position=projectionMatrix*viewMatrix*vec4(cameraPosition+position,1.);
+gl_Position.z=gl_Position.w;
 }`,
     fragmentShader: `
-uniform vec4 uMist, uLight;
-${MOUNTAIN_MIST_PARS}
-uniform vec2 uSky;
-uniform vec3 uSun, uAir, fogColor;
-uniform float fogNear, fogFar;
-uniform sampler2D uNormal, uMask, uAlbedo, uNearer;
-uniform float uAlbedoMean;
-varying vec4 vT, vI;
+uniform sampler2D uRanges;
+uniform float uLand, uSea;
+uniform vec3 uAir;
+uniform vec4 uMist;
 varying vec3 vL;
 varying vec2 vU;
-varying float vD, vH;
+varying float vH;
+${mistOn ? `uniform mat4 projectionMatrix;\n${MIST_PARS}` : ""}
 ${FILM_SKY_GLSL}
-${FILM_UNTONE_SHOT_GLSL}
-// Smooth value noise, 0..1 (the snowline's jitter).
-float vn(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);
-vec4 h=fract(sin(vec4(dot(i,vec2(127.1,311.7)),dot(i+vec2(1,0),vec2(127.1,311.7)),dot(i+vec2(0,1),vec2(127.1,311.7)),dot(i+1.,vec2(127.1,311.7))))*43758.5453);
-return mix(mix(h.x,h.y,u.x),mix(h.z,h.w,u.x),u.y);}
-// The relief b mip levels down, turned by the copy's placement: mirror x, undo
-// the squash, turn about the vertical.
-vec3 relief(float b){vec3 m=texture2D(uNormal,vU,b).xyz*2.-1.;
-m.x*=vI.z; m.y/=vI.w;
-return normalize(vec3(m.x*vI.x-m.z*vI.y,m.y,m.x*vI.y+m.z*vI.x));}
-// The nearer layers' skyline at azimuth az (degrees): .x layer 0's, .y layers 0-1's.
-vec2 nearer(float az){float x=fract(az/360.)*${glslFloat(bins)}-.5, i=floor(x), f=x-i;
-vec4 p=texture2D(uNearer,vec2((mod(i,${glslFloat(bins)})+.5)/${glslFloat(bins)},.5)), q=texture2D(uNearer,vec2((mod(i+1.,${glslFloat(bins)})+.5)/${glslFloat(bins)},.5));
-return mix((p.xz*65280.+p.yw*255.)/65535.,(q.xz*65280.+q.yw*255.)/65535.,f)*${glslFloat(span)}+${glslFloat(floor)};}
+${FILM_TONE_GLSL}
 void main() {
-${SKY_BEHIND_GLSL}
-float sL=max(dot(s,W),1e-4), far=step(.5,vT.y), k=vT.y*.25, px=vT.x/max(fwidth(vT.x),1e-5), r=length(vL.xz), slim=0.;
-float el=degrees(atan(vL.y,r)), az=degrees(atan(vL.z,vL.x)), ppd=1./max(fwidth(el),1e-4);
-vec3 n=relief(${glslFloat(MASSIFS.sharpen)});
-vec2 mk=texture2D(uMask,vU).gr;
-// Moonlight on the faces, as the ranges' (MOUNTAIN_AIR.wrap).
-${WRAP_GLSL}, ao=mix(1.,mk.y,.6);
-${rockBodyGLSL("(vT.y+1.)", `length(vL)*${glslFloat(MASSIFS.air)}`, "c*=clamp(texture2D(uAlbedo,vU).rgb/max(uAlbedoMean,.03),vec3(.15),vec3(2.));")}
-vec2 nr=nearer(az);
-float under=mix(nr.x,nr.y,step(1.5,vT.y));
-${VALLEY_AIR_GLSL}
-float cap=clamp((vT.w-vT.z)*${glslFloat(MASSIF_SNOW.depth)},0.,${glslFloat(MASSIF_SNOW.max)});
-// The tongues follow the mask a few mip levels down, so they never step with its texels.
-// The snowline, its edge and the hold are derived outside the branch below.
-vec2 mb=texture2D(uMask,vU,2.5).gr;
-float wv=smoothstep(.45,.85,mb.x), gully=max(wv,smoothstep(.95,.75,mb.y));
-float line=vT.w-cap*(1.+${glslFloat(MASSIF_SNOW.tongue)}*gully)-max(cap*${glslFloat(MASSIF_SNOW.jitter)},${glslFloat(MASSIF_SNOW.jitterMin)})*vn(vec2(az*1.7,el*.8));
-float se=el-line, sw=max(fwidth(se),.5/ppd);
-// Snow lies smoother than the rock under it. Above the line it holds where the smoothed
-// relief is not near-vertical, a little steeper where the source is broadly white, with a
-// crisp, anti-aliased edge to the bare rock; along the source's fine dark ribs, which run
-// down the fall line, it lies thinner, never bare. Over the source's dark blotches it lies
-// thinner too. Its light comes from smoother relief still, so the source's flutes never
-// stripe it, with a share of the finer relief's, so a lit face is never one flat tone.
-vec3 nh=relief(${glslFloat(MASSIF_SNOW.hold)}), ns=relief(${glslFloat(MASSIF_SNOW.soft)}), ne=relief(${glslFloat(MASSIF_SNOW.edge)});
-float rib=(mk.x-texture2D(uMask,vU,3.).g)*smoothstep(${glslFloat(MASSIF_SNOW.ribScale[0])},${glslFloat(MASSIF_SNOW.ribScale[1])},ppd);
-float bare=nh.y+${glslFloat(MASSIF_SNOW.white)}*(wv-.5), hold=bare+${glslFloat(MASSIF_SNOW.rib)}*rib, hw=max(1.5*fwidth(hold),.04);
-if(vT.z>.5&&cap>0.){float snow=smoothstep(0.,1.6*sw,se)*mix(clamp((bare+.04)/hw+.5,0.,1.),clamp((hold+.04)/hw+.5,0.,1.),${glslFloat(MASSIF_SNOW.ribShare)});
-float sk=clamp((dot(normalize(mix(ns,ne,.15)),K)+.15)/1.15,0.,1.)*(1.+${glslFloat(MASSIF_SNOW.tone)}*clamp(dot(nh,K)-dot(ns,K),-${glslFloat(MASSIF_SNOW.toneCap)},${glslFloat(MASSIF_SNOW.toneCap)}));
-vec3 sn=(uLight.rgb*sk+vec3(.8117,.9991,1.5611)*uLight.w*${glslFloat(MOUNTAIN_AIR.sky)})*${glslFloat(MASSIF_SNOW.albedo)};
-sn=mix(air,sn,mix(1.,T,.55));
-c=mix(c,sn,snow*(1.-mist)*(${glslFloat(1 - MASSIF_SNOW.thin)}+${glslFloat(MASSIF_SNOW.thin)}*wv));}
-${FAR_PLAIN_GLSL}
-${MOUNTAIN_MIST}${RANGE_MIST_GLSL}
-gl_FragColor=vec4(c,${DEPTH_LAYER.mountains});
+float r=length(vL.xz), slope=vL.y/r, el=degrees(atan(slope));
+vec3 d=normalize(vL), o=cameraPosition;
+// The strip, its haze turned to the sky the page draws here (RANGES.tint), the ray cast onto
+// the sky's shell.
+vec4 land=texture2D(uRanges,vec2(vU.x,(${glslFloat(HIGH)}-el)/${glslFloat(HIGH - LOW)}));
+land.rgb=mix(dot(land.rgb,vec3(.2126,.7152,.0722))*vec3(${RANGES.rim.map(glslFloat)}),land.rgb,smoothstep(0.,.5,land.a));
+land*=uLand*smoothstep(${glslFloat(-RANGES.foot)},0.,el);
+float b=dot(o,d), t=-b+sqrt(max(b*b-dot(o,o)+${glslFloat(skyRadius ** 2)},0.));
+land.rgb*=mix(vec3(1.),filmSky((o.y+d.y*t)/${glslFloat(skyRadius)})/filmSky(max(d.y,0.)),${glslFloat(RANGES.tint)});
+float along=atan(vL.z,vL.x),spray=uSea*${glslFloat(RANGES.spray[2])}*(1.-smoothstep(-.05,${glslFloat(RANGES.spray[0])}+${glslFloat(RANGES.spray[1])}*(.5+.3*sin(along*23.+.7)+.2*sin(along*61.+2.)),el));
+land.rgb=mix(land.rgb,land.a*filmTone(uAir),spray);
+vec4 shown=land;
+if(slope<0.){
+// The far plain's air (HORIZON_AIR), from the horizon's own at eye level to the terrain's edge
+// (the ray's horizontal reach to its square).
+vec2 hz=vL.xz/r, ah=max(abs(hz),1e-4), eq=(${glslFloat(TERRAIN_EDGE)}-hz/ah*o.xz)/ah;
+vec3 c=mix(uAir,mix(vec3(dot(uAir,vec3(.2126,.7152,.0722))),uAir,${glslFloat(HORIZON_AIR.warmth)})*${glslFloat(HORIZON_AIR.edge)},smoothstep(0.,1.,-slope*min(eq.x,eq.y)/max(vH,.01)));
+${MIST_RANGES}if(uMist.w>0.){float a=atan(vL.z,vL.x),wave=.5+.3*sin(a*17.+1.3)+.2*sin(a*41.+.4);
+c=mix(c,mix(vec3(dot(uAir,vec3(.2126,.7152,.0722))),uAir,${glslFloat(HORIZON_AIR.warmth)})*${glslFloat(HORIZON_AIR.mist)},uMist.w*(1.-smoothstep(${glslFloat(RANGE_MIST_SHAPE.floor)},${glslFloat(RANGE_MIST_SHAPE.top)}*(.6+.8*wave),slope)));}
+shown+=(1.-land.a)*mix(1.,vU.y,uSea)*vec4(filmTone(c),1.);}
+gl_FragColor=shown;
 }`,
   });
-  // After the merge, which would clone the textures.
-  Object.assign(material.uniforms, {
-    uNormal: { value: normalMap },
-    uMask: { value: maskMap },
-    uAlbedo: { value: albedoMap },
-    uAlbedoMean: { value: albedoMean },
-    uNearer: { value: nearerMap },
-    uMist: RANGE_MIST,
-    uLight: MOUNTAIN_LIGHT,
-    uTone: FILM_TONE_UNIFORM,
-    uAir: HORIZON_AIR_UNIFORM,
-    uSea: SEA_SINK,
-    ...(mistOn ? MIST_UNIFORMS : {}),
+}
+
+// The strip for a tier: requested once, within its limits and its time, through the sky
+// plates' own loader (a chunk the opening already holds).
+async function loadRanges(url, signal, { size: [width, height], bytes }) {
+  const { loadCloudPlateTexture } = await import("./cloud-plate.js");
+  const texture = await loadCloudPlateTexture(url, signal, {
+    fetchImpl: (...request) => globalThis.fetch(...request),
+    limits: { bytes, pixels: width * height },
   });
-  return material;
+  texture.wrapS = ClampToEdgeWrapping;
+  return texture;
 }
 
-// Film shows nothing behind the scene until the ranges land: an empty stand-in
-// with the ranges' attributes, which draws nothing.
-function emptyRanges() {
-  const geometry = new BufferGeometry();
-  for (const [name, size] of [
-    ["position", 3],
-    ["aTerrain", 4],
-    ["aForm", 4],
-  ])
-    geometry.setAttribute(name, new BufferAttribute(new Float32Array(0), size));
-  return geometry;
-}
-
-// The baseline keeps the South Downs ring; film swaps in the camera-centred ranges.
-// Their geometry is the lazy mountain-build.js chunk, requested only when the film
-// treatment is on: it builds in short slices and lands at once where the change cannot
-// show mid-shot (before the reveal, on a tour cut, or while the tour is not running),
-// otherwise fading in over the sky (0.45 s under the canvas's fade-in, 1.8 s mid-shot;
-// mountain-build.js entrance()). Until then, or if the chunk fails, the film shows the
-// empty stand-in.
-// At a model tier (tier: high or balanced, the startup tier) the request also loads
-// the massifs' GLBs (MASSIFS.roles, at low fetch priority, beside the chunk),
-// and the build is the massifs with RANGE_BACKDROP's two rings behind them; if a GLB
-// fails, the five rings land instead and the status reads "fallback".
-// ready: the request's promise (null until requested), settled once the ranges
-// land or the request fails. onStatus reports "loading", "ready" or "fallback".
+// The baseline keeps the South Downs ring; film swaps in the ranges. The plain's air stands from
+// the film's first frame; the strip is asked for only once the film is on and the scene has
+// been revealed (setRevealed()), so nothing of it holds the opening. It lands at once on a tour
+// cut or while the tour is not running, and fades in over RANGES.fade otherwise; until then, or
+// if it fails, clean sky stands there. onStatus reports "loading", "ready" or "fallback".
 export function createHillSilhouette({
   groundHeight,
   skyRadius = 130,
-  shellOpacity = 1,
-  sunPosition = [0, 0, -1],
-  rendering = null,
-  tour = null,
   tier = null,
   invalidate = () => {},
   onStatus = () => {},
-  load = () => import("./mountain-build.js"),
-  loadAsset = loadArchitectureAsset,
-  urls = ARCHITECTURE_ASSET_URLS,
+  load = loadRanges,
+  urls = RANGE_URLS,
+  scheduleTimeout = setTimeout,
+  cancelTimeout = clearTimeout,
   ...overrides
 } = {}) {
-  const geometry = createHillGeometry({ groundHeight, ...overrides });
-  const material = new MeshLambertMaterial({ color: HILL.color, side: DoubleSide });
-  const mesh = new Mesh(geometry, material);
+  const baseline = {
+    geometry: createHillGeometry({ groundHeight, ...overrides }),
+    material: new MeshLambertMaterial({ color: HILL.color, side: DoubleSide }),
+  };
+  const strip = tier in RANGES.tiers ? tier : "balanced";
+  const mesh = new Mesh(baseline.geometry, baseline.material);
   mesh.name = "hill-silhouette";
   mesh.castShadow = mesh.receiveShadow = false;
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
-  // The ranges' moonlight from the scene's own lights (MOUNTAIN_LIGHT), before each draw.
-  // The scene's key and sky light as they stand (the shot's mood included), at the ranges'
-  // own strengths (FILM_LIGHT.rangeKey and rangeSky over the film's), so their haze still
-  // orders them by distance below the sky at golden hour.
-  const keyShare = FILM_LIGHT.rangeKey / FILM_LIGHT.key,
-    skyShare = FILM_LIGHT.rangeSky / (FILM_LIGHT.hemisphere + FILM_LIGHT.ambient);
-  const lightRanges = () => {
-    const { sun, hemisphere, ambient } = rendering?.lights ?? {};
-    if (sun)
-      MOUNTAIN_LIGHT.value.set(
-        sun.color.r * sun.intensity * keyShare,
-        sun.color.g * sun.intensity * keyShare,
-        sun.color.b * sun.intensity * keyShare,
-        ((hemisphere?.intensity ?? 0) + (ambient?.intensity ?? 0)) * skyShare,
-      );
-  };
-  mesh.onBeforeRender = lightRanges;
-  // The massifs ride under the ranges' mesh.
-  const massifRoot = new Group();
-  massifRoot.name = "film-massifs";
-  massifRoot.visible = false;
-  mesh.add(massifRoot);
   let disposed = false,
     active = false,
-    ranges = null,
-    standIn = null,
+    revealed = false,
+    film = null,
+    texture = null,
     pending = null,
-    mountainShading = null,
-    massifs = null,
-    abort = null,
-    failed = false;
-  // The massifs' GLBs, their meshes and materials. Their maps stay for the
-  // meshes; the rest of each parsed asset (its geometry once the build has read
-  // it, its standard material) is freed by release(). Resolves to null if any
-  // GLB fails, having freed the others.
-  function loadMassifs() {
-    if (!["high", "balanced"].includes(tier)) return Promise.resolve(null);
-    abort = new AbortController();
-    const { signal } = abort;
-    let late = false,
-      timer = null;
-    // A stalled request must not hold the ranges back: past the deadline the
-    // requests abort and the five rings land.
-    const deadline = new Promise((resolve) => {
-      timer = setTimeout(() => {
-        late = true;
-        abort.abort();
-        resolve();
-      }, MASSIFS.deadline);
-    });
-    const settled = Promise.allSettled(
-      MASSIFS.roles.map((role) =>
-        loadAsset(urls[tier]?.[role], { signal, tier, role, priority: "low" }),
-      ),
-    ).finally(() => clearTimeout(timer));
-    return Promise.race([settled, deadline.then(() => settled)]).then((results) => {
-      const assets = results.map((result) => (result.status === "fulfilled" ? result.value : null)),
-        parts = assets.map((asset) => {
-          let found = null;
-          asset?.scene?.traverse?.((object) => {
-            if (object.isMesh && !found) found = object;
-          });
-          return found;
-        }),
-        resources = assets.filter(Boolean).map((asset) => collectResources(asset));
-      const free = (keep = new Set()) =>
-        resources.forEach((asset) =>
-          Object.entries(asset).forEach(([kind, set]) =>
-            set.forEach((resource) => {
-              if (keep.has(resource)) return;
-              if (kind === "bitmaps") resource.close();
-              else resource.dispose?.();
-            }),
-          ),
-        );
-      const usable = parts.every(
-        (part) =>
-          part?.geometry?.attributes?.position &&
-          part.geometry.attributes.uv &&
-          part.geometry.index &&
-          part.material?.normalMap &&
-          part.material.map &&
-          part.material.aoMap &&
-          part.userData?.mountain?.materialLayout === "albedo-ao-snow-v1" &&
-          Number.isFinite(part.userData.mountain.albedoMean) &&
-          part.userData.mountain.albedoMean > 0 &&
-          part.userData.mountain.albedoMean <= 1 &&
-          part.userData?.height > 0,
-      );
-      if (disposed || failed || late || !usable) {
-        free();
-        return null;
-      }
-      const nearer = new DataTexture(
-        new Uint8Array(MASSIFS.sky.texture * 4),
-        MASSIFS.sky.texture,
-        1,
-      );
-      nearer.magFilter = nearer.minFilter = NearestFilter;
-      nearer.wrapS = RepeatWrapping;
-      const maps = new Set(),
-        meshes = {},
-        models = {};
-      MASSIFS.roles.forEach((role, i) => {
-        const part = parts[i],
-          { normalMap, map, aoMap } = part.material;
-        // The mask is data, not colour.
-        aoMap.colorSpace = NoColorSpace;
-        aoMap.needsUpdate = true;
-        map.colorSpace = SRGBColorSpace;
-        map.needsUpdate = true;
-        maps.add(normalMap).add(map).add(aoMap);
-        for (const texture of [normalMap, map, aoMap]) {
-          const image = texture.source?.data ?? texture.image;
-          if (typeof image?.close === "function") maps.add(image);
-        }
-        const massif = new Mesh(
-          new BufferGeometry(),
-          massifMaterial({
-            skyRadius,
-            shellOpacity,
-            sunPosition,
-            normalMap,
-            maskMap: aoMap,
-            albedoMap: map,
-            albedoMean: part.userData.mountain.albedoMean,
-            nearerMap: nearer,
-          }),
-        );
-        massif.name = `film-massifs-${role}`;
-        massif.frustumCulled = false;
-        massif.renderOrder = MASSIFS.renderOrder;
-        massif.castShadow = massif.receiveShadow = false;
-        // The massifs draw first (renderOrder), so they keep the light too.
-        massif.onBeforeRender = lightRanges;
-        massifRoot.add(massif);
-        meshes[role] = massif;
-        models[role] = {
-          position: part.geometry.attributes.position,
-          uv: part.geometry.attributes.uv,
-          index: part.geometry.index,
-          height: part.userData.height,
-        };
-      });
-      massifs = { meshes, nearer, maps };
-      return { models, meshes, texels: nearer.image.data, release: () => free(maps) };
-    });
-  }
-  function freeMassifs() {
-    if (!massifs) return;
-    massifRoot.clear();
-    Object.values(massifs.meshes).forEach((massif) => {
-      massif.geometry.dispose();
-      massif.material.dispose();
-    });
-    massifs.nearer.dispose();
-    // Textures before the bitmaps they read.
-    const maps = [...massifs.maps];
-    maps.filter((item) => item.isTexture).forEach((texture) => texture.dispose());
-    maps.filter((item) => !item.isTexture).forEach((bitmap) => bitmap.close());
-    massifs = null;
-  }
+    abort = null;
+  const release = (loaded) => {
+    loaded?.dispose();
+    loaded?.image?.close?.();
+  };
   function request() {
-    if (pending || disposed || !active) return;
+    if (pending || disposed || !active || !revealed) return;
     onStatus("loading");
-    const wanted = ["high", "balanced"].includes(tier);
-    let loaded = null;
-    const models = loadMassifs();
-    pending = Promise.all([load(), models])
-      .then(([{ buildMountains }, models]) => {
-        loaded = models;
-        return buildMountains({
-          rendering,
-          tour,
-          cancelled: () => disposed,
-          mesh,
-          models: models?.models ?? null,
-          massifs: models?.meshes ?? null,
-          texels: models?.texels ?? null,
-        });
-      })
-      .then((built) => {
-        // The parsed GLBs' geometries and materials were read by the build.
-        loaded?.release();
-        if (!built) return;
-        // A build finished after disposal is freed, never kept.
-        if (disposed) return built.dispose();
-        ranges = built;
-        if (active) mesh.geometry = ranges;
-        standIn?.dispose();
-        standIn = null;
-        if (massifs) {
-          massifs.nearer.needsUpdate = true;
-          massifRoot.visible = active;
+    abort = new AbortController();
+    const { signal } = abort,
+      timer = scheduleTimeout(() => abort.abort(), RANGES.timeout);
+    pending = Promise.resolve()
+      .then(() => load(urls[strip], signal, RANGES.tiers[strip]))
+      .then((loaded) => {
+        if (signal.aborted) {
+          release(loaded);
+          throw new Error("Ranges cancelled");
         }
-        onStatus(wanted && !massifs ? "fallback" : "ready");
+        texture = film.material.uniforms.uRanges.value = loaded;
+        onStatus("ready");
         invalidate();
       })
       .catch(() => {
-        // The chunk failed: the massifs, loaded or still loading, are freed too.
-        failed = true;
-        abort?.abort();
-        loaded?.release();
-        freeMassifs();
-        models.then((late) => {
-          late?.release();
-          freeMassifs();
-        });
-        onStatus("fallback"); // Keep the empty stand-in.
-      });
+        if (!disposed) onStatus("fallback");
+      })
+      .finally(() => cancelTimeout(timer));
   }
   return {
     mesh,
     lifecycleOrder: 24,
+    // The request's promise (null until it is made), settled once the strip is here or failed.
     get ready() {
       return pending;
     },
     setFilmTreatment(next) {
       if (disposed) return false;
       active = Boolean(next);
-      if (active) mountainShading ||= mountainMaterial({ skyRadius, shellOpacity, sunPosition });
-      mesh.geometry = active ? ranges || (standIn ||= emptyRanges()) : geometry;
-      mesh.material = active ? mountainShading : material;
+      if (active)
+        film ||= { geometry: createRangeGeometry(strip), material: rangeMaterial(skyRadius) };
+      Object.assign(mesh, active ? film : baseline);
       // The ranges surround the camera, so their world bounds never apply.
       mesh.frustumCulled = !active;
-      mesh.renderOrder = active ? MOUNTAIN_AIR.renderOrder : 0;
-      massifRoot.visible = active && Boolean(massifs && ranges);
+      mesh.renderOrder = active ? RANGES.renderOrder : 0;
       request();
       return true;
+    },
+    setRevealed() {
+      revealed = true;
+      request();
+    },
+    update({ cut = false, still = false, deltaSeconds = 0 } = {}) {
+      const land = film?.material.uniforms.uLand;
+      if (!texture || land.value === 1) return;
+      land.value = cut || still ? 1 : Math.min(1, land.value + deltaSeconds / RANGES.fade);
     },
     dispose() {
       if (disposed) return false;
       disposed = true;
       abort?.abort();
       mesh.removeFromParent();
-      geometry.dispose();
-      material.dispose();
-      ranges?.dispose();
-      standIn?.dispose();
-      mountainShading?.dispose();
-      freeMassifs();
+      for (const part of [baseline, film]) {
+        part?.geometry.dispose();
+        part?.material.dispose();
+      }
+      release(texture);
       return true;
     },
   };

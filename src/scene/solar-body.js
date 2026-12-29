@@ -42,8 +42,7 @@ export const SOLAR_LOOK = Object.freeze({
   hold: Object.freeze({ reach: 2.5, feather: 0.45, cover: 0.18 }),
   plane: 7,
 });
-// The aureole's furthest reach in world units (framing.test keeps it clear of the text and of
-// The watch's crests).
+// The aureole's furthest reach in world units (framing.test keeps it clear of the text).
 export const SOLAR_GLOW_RADIUS = SOLAR_RADIUS * SOLAR_LOOK.reach;
 const glsl = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
 const vec3 = (values) => `vec3(${values.map(glsl).join(",")})`;
@@ -84,7 +83,8 @@ const GLOW_FRAGMENT = `
 varying vec2 vUv;
 ${LIGHT}
 void main() {
-  float r=length((vUv-.5)*${glsl(L.plane)});
+  vec2 q=(vUv-.5)*${glsl(L.plane)};
+  float r=length(q);
   vec3 color=solarLight(r);
   float alpha=min(dot(color,vec3(.2126,.7152,.0722)),1.0)*(1.0-smoothstep(${glsl(L.plane / 2 - 0.6)},${glsl(L.plane / 2)},r));
   // The mask alone (its light is added with factor one): whole over the near aureole, past its end.
@@ -100,7 +100,9 @@ export function createSolarBody({ parent, camera, position, profile = {} }) {
   root.name = "solar-body";
   root.position.copy(position);
   parent.add(root);
-  const uniforms = { uWhite: { value: null } },
+  const uniforms = {
+      uWhite: { value: null },
+    },
     setWhite = ({ postprocessBloom }) =>
       (uniforms.uWhite.value = SOLAR_LOOK.white[postprocessBloom === true ? "bloom" : "plain"]);
   setWhite(profile);
@@ -140,6 +142,11 @@ export function createSolarBody({ parent, camera, position, profile = {} }) {
   const controller = {
     lifecycleOrder: 31,
     root,
+    // Whether the shot on screen shows its own sun. Called only where a change cannot show
+    // (hidden preparation and cuts).
+    show(sun) {
+      if (!disposed) root.visible = Boolean(sun);
+    },
     applyQuality(next = {}) {
       if (!disposed) setWhite(next);
     },

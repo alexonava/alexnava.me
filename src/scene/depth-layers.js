@@ -1,7 +1,22 @@
 // Film depth layers for the tour's staggered dissolve (postprocess.js): evenly
 // spaced codes in the scene target's alpha, so the final pass decodes layer =
-// 3 * code. Unstamped opaque surfaces keep 1: the subject.
+// 3 * code. Unstamped opaque surfaces keep 1: the subject. The mountain ranges are drawn as
+// shown, over the sky and on its layer (hill-silhouette.js), so no surface stamps `mountains`
+// now; the pass still times that code's window.
 export const DEPTH_LAYER = Object.freeze({ sky: "0.0", mountains: "0.3333", ground: "0.6667" });
+
+// High averages four samples a pixel (postprocess.js), and the grade tones the surfaces in an edge
+// pixel apart from the sky in it, so it must know how many of the four were sky. While high's
+// target is drawn the sky's samples take SKY_MARK in place of its code: more than the
+// nearer samples' codes can add up to, so a pixel's alpha is below zero exactly where it holds
+// sky, by the sky's share of it. The scene's copy takes the mark off again, so every later pass reads
+// the plain codes. SKY_CODE is the sky's own uniform: 0, or the mark (createPostprocessPipeline()).
+export const SKY_MARK = -3.5;
+export const SKY_CODE = { value: 0 };
+// The sky's share of a pixel by its marked alpha, in quarters; 0 without the mark.
+export const SKY_SHARE_GLSL = `float skyShare(float a) {
+  return a < 0.0 ? 0.25 * ceil(a * ${(4 / SKY_MARK).toFixed(6)} - 0.01) : 0.0;
+}`;
 
 // The star's mask over the sky: it adds STAR_LAYER times its
 // own coverage, at most 1, to the code (constant-alpha blending), so the star

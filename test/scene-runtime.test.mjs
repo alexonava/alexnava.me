@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
 import {
+  cardMark,
   createDeferredQualityStep,
   createPixelRatioWatcher,
   createRefreshEstimator,
@@ -16,13 +17,9 @@ import {
   runSceneInitialization,
 } from "../src/scene/subsystem.js";
 import { createSceneRendering } from "../src/scene/rendering.js";
-import {
-  FILM_LIGHT,
-  LANTERN_MOOD,
-  SHOT_LIGHT_DEFAULT,
-  shotLight,
-} from "../src/scene/film-light.js";
+import { FILM_LIGHT, SHOT_LIGHT_DEFAULT, shotLight } from "../src/scene/film-light.js";
 import { DIRECTED_SHOTS } from "../src/scene/directed-shots.js";
+import { COAST_SHOTS } from "../src/scene/ocean.js";
 import { flat, source } from "./support/code.mjs";
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -133,6 +130,85 @@ function createFrameHarness() {
     },
   };
 }
+
+test("a frame that is not ready waits for a later vsync and reads as one long frame", () => {
+  const frames = createFrameHarness();
+  const updates = [];
+  let ready = true;
+  const scheduler = createSceneFrameScheduler({
+    cancelFrame: frames.cancelFrame,
+    onUpdate(frame) {
+      updates.push(frame);
+    },
+    readyToDraw: () => ready,
+    requestFrame: frames.requestFrame,
+  });
+  scheduler.start();
+  frames.step(0);
+  frames.step(16);
+  assert.equal(updates.length, 2);
+  ready = false;
+  frames.step(32);
+  frames.step(48);
+  assert.equal(updates.length, 2, "no draw while it waits");
+  assert.equal(frames.pending, 1, "and the page is asked again on the next vsync");
+  ready = true;
+  frames.step(64);
+  assert.equal(updates.length, 3);
+  const last = updates.at(-1);
+  for (const key of ["deltaSeconds", "sampleDeltaSeconds"])
+    assert.ok(Math.abs(last[key] - 0.048) < 1e-9, `${key} ${last[key]}`);
+  assert.ok(Math.abs(last.elapsedSeconds - 0.064) < 1e-9, "no scene time is lost");
+  // A still scene's one frame waits too, and is not lost.
+  ready = false;
+  scheduler.setReducedMotion(true);
+  frames.step(80);
+  assert.equal(updates.length, 3);
+  ready = true;
+  frames.step(96);
+  assert.equal(updates.length, 4);
+  assert.equal(frames.pending, 0);
+  scheduler.dispose();
+});
+
+test("a mark says when the card has caught up, without waiting for it, or that its time is over", (t) => {
+  let now = 0,
+    made = 0,
+    lost = false;
+  t.mock.method(performance, "now", () => now);
+  const calls = [],
+    done = new Set(),
+    gl = {
+      SIGNALED: 7,
+      SYNC_GPU_COMMANDS_COMPLETE: 1,
+      SYNC_STATUS: 2,
+      fenceSync: () => (calls.push("mark"), { id: ++made }),
+      flush: () => calls.push("flush"),
+      isContextLost: () => lost,
+      getSyncParameter: (mark) => (done.has(mark.id) ? 7 : 3),
+      deleteSync: () => calls.push("free"),
+    };
+  const caughtUp = cardMark(gl, 60);
+  assert.deepEqual(calls.splice(0), ["mark", "flush"], "handed over at once, or never reached");
+  now = 59;
+  assert.equal(caughtUp(), false);
+  done.add(1);
+  assert.equal(caughtUp(), true);
+  assert.equal(caughtUp(), true);
+  assert.deepEqual(calls.splice(0), ["free"], "once");
+  // A card that stays behind, and a context that goes.
+  const slow = cardMark(gl, 60);
+  now += 59;
+  assert.equal(slow(), false);
+  now += 1;
+  assert.equal(slow(), true);
+  const gone = cardMark(gl, 60);
+  lost = true;
+  assert.equal(gone(), true);
+  // WebGL1 has no fences, and a lost context makes none.
+  assert.equal(cardMark({}, 60)(), true);
+  assert.equal(cardMark({ fenceSync: () => null }, 60)(), true);
+});
 
 test("touch frame stride keeps render delta while sampling each rAF interval", () => {
   const frames = createFrameHarness();
@@ -866,6 +942,9 @@ test("scene subsystem registry invokes in order and disposes once in reverse ord
       applyQuality() {
         calls.push("quality-a");
       },
+      setPixelRatio(ratio) {
+        calls.push(`ratio-a ${ratio}`);
+      },
       dispose() {
         calls.push("dispose-a");
       },
@@ -889,6 +968,8 @@ test("scene subsystem registry invokes in order and disposes once in reverse ord
   registry.update();
   registry.resize();
   registry.applyQuality();
+  // Only what draws in device pixels has the hook.
+  registry.setPixelRatio(1.25);
   assert.deepEqual(calls, [
     "update-a",
     "update-b",
@@ -896,6 +977,7 @@ test("scene subsystem registry invokes in order and disposes once in reverse ord
     "resize-b",
     "quality-a",
     "quality-b",
+    "ratio-a 1.25",
   ]);
 
   assert.equal(registry.dispose(), true);
@@ -1074,6 +1156,10 @@ test("scene rendering owns quality, sizing, rendering, and disposal lifecycle", 
   rendering.applyQuality(profile, { pixelRatio: 1.5 });
   assert.equal(rendererRatio, 1.5);
   assert.equal(composerRatio, rendererRatio, "composer targets follow the canvas pixel ratio");
+  // The size alone, for the frame after a cut's step (index.js).
+  rendering.setPixelRatio(1.25);
+  assert.deepEqual([rendererRatio, composerRatio], [1.25, 1.25]);
+  rendering.setPixelRatio(1.5);
   assert.equal(
     calls.some((entry) => entry[0] === "postprocessSize"),
     false,
@@ -1348,6 +1434,47 @@ test("a lost context ends a tour crossfade before the scene hears of it", () => 
   assert.equal(listeners.webglcontextlost, undefined);
 });
 
+test("the canvas waits for what a lost context emptied, two seconds at most", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  let drawn = 0;
+  const rendering = createSceneRendering({
+    container: { appendChild() {} },
+    createPipeline: () => ({
+      composer: { addPass() {}, render() {}, setPixelRatio() {}, setSize() {} },
+      setQualityProfile() {},
+    }),
+    createRenderer: () => ({ domElement: {}, shadowMap: {}, setClearColor() {} }),
+    disposeResources: () => ({}),
+    height: 600,
+    lighting: { directionalPosition: { x: 21, y: 29, z: 23 } },
+    onInvalidate: () => drawn++,
+    profile: createProfile(),
+    width: 800,
+    world: { FILL_LIGHT_POSITION: [-20, 14, -18] },
+  });
+  assert.equal(rendering.refilling, false);
+  let give;
+  rendering.refill(new Promise((resolve) => (give = resolve)));
+  rendering.refill(Promise.reject(new Error("lost again")));
+  await settle();
+  assert.deepEqual([rendering.refilling, drawn], [true, 1]);
+  give();
+  await settle();
+  assert.deepEqual([rendering.refilling, drawn], [false, 2], "a still page draws it once");
+  rendering.refill(new Promise(() => {}));
+  t.mock.timers.tick(1999);
+  await settle();
+  assert.equal(rendering.refilling, true);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.deepEqual([rendering.refilling, drawn], [false, 3]);
+  rendering.refill(Promise.resolve());
+  rendering.dispose();
+  await settle();
+  assert.equal(drawn, 3);
+});
+
 test("a shot's light mood scales only the film key and fill, without redrawing the shadow map", () => {
   const renderer = {
     capabilities: { getMaxAnisotropy: () => 8 },
@@ -1452,8 +1579,6 @@ test("the film's golden hour: a low warm sun key many times the sky's light, the
     sky: [0.42, 0.48, 0.72],
     ground: [0.42, 0.3, 0.2],
     haze: [0.4, 0.34, 0.36],
-    rangeKey: 2.2,
-    rangeSky: 0.55,
     candle: [1, 0.58, 0.24],
   });
   assert.ok(
@@ -1473,85 +1598,18 @@ test("the film's golden hour: a low warm sun key many times the sky's light, the
 });
 
 test("a shot's light mood merges over the neutral default and never shares it", () => {
-  assert.ok(Object.isFrozen(SHOT_LIGHT_DEFAULT));
-  assert.deepEqual(SHOT_LIGHT_DEFAULT, {
-    key: 1,
-    fill: 1,
-    lantern: 1,
-    grassInside: 0,
-    glintText: 0,
-    stoneText: 0,
-    poolAbout: 0,
-    coastStudy: 0,
-  });
-  for (const shot of [null, undefined, {}, { light: null }])
-    assert.deepEqual(shotLight(shot), SHOT_LIGHT_DEFAULT);
-  const mood = shotLight({ light: { fill: 0.8, lantern: 1.3 } });
-  assert.deepEqual(mood, {
-    key: 1,
-    fill: 0.8,
-    lantern: 1.3,
-    grassInside: 0,
-    glintText: 0,
-    stoneText: 0,
-    poolAbout: 0,
-    coastStudy: 0,
-  });
+  assert.deepEqual(shotLight(null), SHOT_LIGHT_DEFAULT);
+  const mood = shotLight({ light: { fill: 0.8 } });
+  assert.deepEqual(mood, { key: 1, fill: 0.8, coastStudy: 0 });
   assert.notEqual(shotLight(null), SHOT_LIGHT_DEFAULT, "a fresh object each time");
   mood.key = 3;
   assert.equal(SHOT_LIGHT_DEFAULT.key, 1);
   // Every directed mood names only known parts with positive strengths.
-  for (const shot of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree]) {
-    if (!shot.light) continue;
-    for (const [part, value] of Object.entries(shot.light)) {
+  for (const shot of [...DIRECTED_SHOTS.watch, ...COAST_SHOTS])
+    for (const [part, value] of Object.entries(shot.light ?? {})) {
       assert.ok(part in SHOT_LIGHT_DEFAULT, `${shot.name}: ${part}`);
       assert.ok(value > 0 && value < 3, `${shot.name}: ${part} ${value}`);
     }
-  }
-  // The lantern shots raise the practical; the rest leave it at 1.
-  assert.ok(shotLight(DIRECTED_SHOTS.tree[1]).lantern > 1);
-  assert.ok(shotLight(DIRECTED_SHOTS.tree[3]).lantern > 1);
-  assert.equal(shotLight(DIRECTED_SHOTS.watch[0]).lantern, 1);
-  // No painted rim or pale wood is left to set: the moon and the materials light the edges.
-  for (const shot of [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree])
-    for (const part of ["rim", "pale", "rimText"]) assert.ok(!(part in (shot.light ?? {})));
-  // The lantern shots and Close-up keep the bark's glints off their text, wholly:
-  // their wet roots' glints stood behind Lantern study's name and Root and
-  // lantern's intro (4.67:1 and 4.32:1), a twig's sparkle behind Close-up's
-  // intro on the small window (5.25:1).
-  const glint = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree].filter(
-    (shot) => shotLight(shot).glintText > 0,
-  );
-  assert.deepEqual(
-    glint.map((shot) => shot.name),
-    ["Lantern study", "Close-up", "Root and lantern"],
-  );
-  for (const shot of glint) assert.equal(shotLight(shot).glintText, 1);
-  // Only Lantern study keeps its lantern's pool off Contact (its push-in on a
-  // portrait monitor), and wholly.
-  const pool = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree]
-    .filter((shot) => shotLight(shot).poolAbout > 0)
-    .map((shot) => [shot.name, shotLight(shot).poolAbout]);
-  assert.deepEqual(pool, [["Lantern study", 1]]);
-  // Only Lantern study keeps its stones' lamplight off its text, wholly: the
-  // lantern lit a stone in the stream at the corner of its name's box
-  // (4.76:1 at 1440x900).
-  const stone = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree]
-    .filter((shot) => shotLight(shot).stoneText > 0)
-    .map((shot) => [shot.name, shotLight(shot).stoneText]);
-  assert.deepEqual(stone, [["Lantern study", 1]]);
-  // Only the lantern shots read their grass inside the blades, wholly: a
-  // blade's tip read past its edge sparkled on Lantern study's name (lit by
-  // the lantern, 4.19:1) and under Root and lantern's intro (lit by the moon,
-  // 4.21:1).
-  const inside = [...DIRECTED_SHOTS.watch, ...DIRECTED_SHOTS.tree].filter(
-    (shot) => shotLight(shot).grassInside > 0,
-  );
-  assert.deepEqual(
-    inside.map((shot) => shot.name),
-    ["Lantern study", "Root and lantern"],
-  );
-  for (const shot of inside) assert.equal(shotLight(shot).grassInside, 1);
 });
 
 test("each frame applies the shot's light, lens, bars and grain, holding the grain while still", () => {
@@ -1560,27 +1618,12 @@ test("each frame applies the shot's light, lens, bars and grain, holding the gra
   // The mood follows the shot on screen in film only.
   assert.ok(
     index.includes(
-      "const mood = shotLight(filmActive && cinematicApplied ? cinematic.shot : null), look = shotLook(filmActive && cinematicApplied ? cinematic.shot : null); rendering.setShotLight?.(mood, look); rendering.setShotFill?.(filmActive && cinematicApplied ? (cinematic.shot?.fill ?? null) : null); applyShotTone(look); if (LANTERN_MOOD.value !== mood.lantern) { LANTERN_MOOD.value = mood.lantern; treeArchitecture?.refreshLantern?.(); } COAST_MOOD.value = filmActive ? mood.coastStudy : 0; GLINT_MOOD.value = filmActive ? mood.glintText : 0; GRASS_MOOD.value = filmActive ? mood.grassInside : 0;",
+      "const mood = shotLight(filmActive && cinematicApplied ? cinematic.shot : null); rendering.setShotLight?.(mood, look); rendering.setShotFill?.(filmActive && cinematicApplied ? (cinematic.shot?.fill ?? null) : null); if (applyShotTone(look)) { if (canvasShown) rendering.refreshEnvironment(); else environmentDirty = true; } COAST_MOOD.value = filmActive ? mood.coastStudy : 0;",
     ),
-  );
-  // The ground's pool knee about Contact follows it too, off out of film.
-  const pool = index.indexOf(
-    "groundContacts.slatePoolAbout.value = filmActive ? mood.poolAbout : 0;",
   );
   const moodAt = index.indexOf("const mood = shotLight(");
   const coast = index.indexOf("COAST_MOOD.value = filmActive ? mood.coastStudy : 0;");
   assert.ok(coast > moodAt && coast < index.indexOf("camera.updateMatrixWorld();", moodAt));
-  assert.ok(pool > moodAt, "after the mood");
-  assert.ok(pool < index.indexOf("camera.updateMatrixWorld();", moodAt), "in the mood's block");
-  // So does the stones' lamplight knee behind the name and intro, on the
-  // rocks that read the ground's text boxes.
-  const stone = index.indexOf("STONE_MOOD.value = filmActive ? mood.stoneText : 0;");
-  assert.ok(stone > moodAt && stone < index.indexOf("camera.updateMatrixWorld();", moodAt));
-  assert.ok(
-    index.includes(
-      "contacts: groundContacts.slateContacts.value, textGuard: groundContacts, onStatus: (status) => { if (qualityDebug) qualityDebug.rocks = status;",
-    ),
-  );
   // No painted rim follows the moon any more; the lens reads this frame's camera.
   assert.ok(!/RIM_UNIFORMS|setRim|PALE_MOOD/.test(index));
   assert.ok(
@@ -1594,10 +1637,9 @@ test("each frame applies the shot's light, lens, bars and grain, holding the gra
     ),
   );
   assert.ok(!index.includes("setGrade"), "no per-shot grade: the cel step is the sky's alone");
-  // The bars ease out under the dissolve into the walk and back in after it (walk.js bars).
   assert.ok(
     index.includes(
-      "post.setBars?.(filmActive && (cinematicApplied || walking) ? letterboxShare(width, height) * (walk?.bars ?? 1) : 0);",
+      "post.setBars?.(filmActive && cinematicApplied ? letterboxShare(width, height) : 0);",
     ),
   );
   // The grain's frame advances only while the scene moves: never under reduced
@@ -1607,18 +1649,13 @@ test("each frame applies the shot's light, lens, bars and grain, holding the gra
   assert.ok(
     index.includes("if (!reducedMotion && !visitorHold?.paused) post.setFilmTime?.(elapsedTime);"),
   );
-  // The lens (LENS_FX) follows its sources on screen in film only: the star always,
-  // the flame in the shots that look at it, and The watch's kept banks on desktops.
+  // The lens (LENS_FX) follows its sources on screen in film only: the shot's own sun, and The watch's kept banks on desktops.
   assert.ok(
     index.includes(
-      "const shot = filmActive && cinematicApplied ? cinematic.shot : null, flame = shot && treeArchitecture?.light && LENS_FX.heat.flameShots.includes(shot.name), star = shot ? lensSource(camera, solarBody.root.getWorldPosition(lensPoint), SOLAR_RADIUS, lensStar) : null;",
+      "const shot = filmActive && cinematicApplied ? cinematic.shot : null, star = shot ? lensSource(camera, solarBody.root.getWorldPosition(lensPoint), SOLAR_RADIUS, lensStar) : null;",
     ),
   );
-  assert.ok(
-    index.includes(
-      "flame: flame ? lensSource(camera, treeArchitecture.light.getWorldPosition(lensPoint), 1, lensFlame) : null,",
-    ),
-  );
+  assert.ok(index.includes("post.setLensSources?.({ star: solarBody.root.visible ? star : null,"));
   // The kept rect ends short of the star beside it (lensKeepRect).
   assert.ok(
     index.includes(

@@ -20,7 +20,7 @@ import {
   outsideKept,
   skyDirection,
 } from "../src/scene/lightning.js";
-import { STAR_LAYER } from "../src/scene/depth-layers.js";
+import { SKY_CODE, STAR_LAYER } from "../src/scene/depth-layers.js";
 import { CLOUD_TEXT_REACH } from "../src/scene/estate-sky.js";
 import {
   FLASH_GROUND,
@@ -35,6 +35,7 @@ import { flat, source } from "./support/code.mjs";
 // The entry's shared values the lazy chunk borrows (index.js `lib`).
 const lib = {
   STAR_LAYER,
+  SKY_CODE,
   CLOUD_TEXT_REACH,
   MIST_UNIFORMS,
   FLASH_GROUND,
@@ -287,6 +288,9 @@ test("a flash lights the film's materials, the ground and the mist, then nothing
   assert.equal(rig.lightning.state.event.bolt, true);
   assert.equal(rig.bolt.visible, true);
   assert.ok(rig.bolt.geometry.drawRange.count > 0);
+  // Blended by max, its alpha stands on the sky's own code: on high the mark survives it.
+  assert.equal(rig.bolt.material.uniforms.uSkyCode, SKY_CODE);
+  assert.ok(rig.bolt.material.fragmentShader.includes(`min(c,1.)*${STAR_LAYER}+uSkyCode);`));
   assert.ok(rig.bolt.material.uniforms.uLevel.value > 1);
   rig.step(1.5);
   assert.equal(rig.lightning.state.level, 0, "gone after the event");
@@ -304,7 +308,7 @@ test("the bolt asks for its program ahead of its first strike only, where the ti
   const strike = [{ at: 1, u: 0.7, v: 0.6, bolt: true, strength: 1 }];
   const rig = lightningRig({ forceAt: strike });
   rig.step(0.2);
-  assert.equal(rig.lightning.unstruck, rig.bolt);
+  assert.ok(rig.lightning.unstruck === rig.bolt);
   rig.step(1);
   assert.equal(rig.lightning.unstruck, null, "it has drawn: it keeps that program");
   rig.lightning.dispose();
@@ -559,22 +563,7 @@ test("flashHook adds the flash after a material's lights, composed and keyed, gu
   Object.assign(FLASH_UNIFORMS, before);
 });
 
-test("every lit film material takes the flash, and none of the scene's lights moves for it", () => {
-  const architecture = flat(source("src/scene/architecture.js"));
-  assert.ok(
-    architecture.includes(
-      'flashHook(material, { sky: "babelEnvironment.x" }); return mistHook(material);',
-    ),
-    "the tree and the rocks",
-  );
-  assert.equal(architecture.match(/flashHook\(\s*mistHook\(new MeshStandardMaterial/g)?.length, 2);
-  assert.ok(
-    flat(source("src/scene/estate-ground-detail.js")).includes(
-      "flashHook(material); return stampDepthLayer(mistHook(material), DEPTH_LAYER.ground);",
-    ),
-    "the growth, litter and rushes",
-  );
-  assert.ok(flat(source("src/scene/lantern.js")).includes("material = flashHook(source.clone());"));
+test("the flash lights materials alone: none of the scene's lights moves for it", () => {
   assert.ok(!flat(source("src/scene/rendering.js")).includes("setFlash"));
   assert.ok(
     !/RIM_UNIFORMS|babelFlashRim|babelFlashView/.test(flat(source("src/scene/lightning.js"))),
@@ -614,7 +603,7 @@ test("the ground, the water and the mist take the flash off the text", () => {
   assert.ok(!ground.includes("babelFillAim"), "the slate's fill keeps its fixed direction");
   assert.ok(
     ground.includes(
-      "Object.assign(shader.uniforms, uniforms, FLASH_GROUND, FLASH_UNIFORMS, SHOT_KEY, SLATE_LOOP);",
+      "Object.assign(shader.uniforms, uniforms, FLASH_GROUND, FLASH_UNIFORMS, SHOT_KEY, SLATE_LOOP, SLATE_LIMIT);",
     ),
   );
   assert.ok(ground.includes("if (babelFlashLight.w > 0.0)"));
@@ -667,12 +656,11 @@ test("index.js fetches the lightning only in season and wires it in film, by sho
   );
   assert.ok(
     index.includes(
-      "lib: { STAR_LAYER, CLOUD_TEXT_REACH, MIST_UNIFORMS, FLASH_GROUND, FLASH_UNIFORMS },",
+      "lib: { STAR_LAYER, SKY_CODE, CLOUD_TEXT_REACH, MIST_UNIFORMS, FLASH_GROUND, FLASH_UNIFORMS },",
     ),
   );
   assert.ok(index.includes("film: () => filmActive,"));
-  // The shot on screen: none while the walk drives the camera (walk.js).
-  assert.ok(index.includes("shot: () => shotOnScreen()?.name ?? null,"));
+  assert.ok(index.includes("shot: () => cinematic.shot?.name ?? null,"));
   // The tour's time to its next capture (LIGHTNING.cutFade), Infinity without one.
   assert.ok(index.includes("cutIn: () => tourCutIn,"));
   assert.ok(

@@ -24,7 +24,7 @@ export async function loadSoilRoughnessImage(
     signal,
     maxBytes = SOIL_ROUGHNESS.maxBytes,
     fetcher = globalThis.fetch,
-    decode = globalThis.createImageBitmap,
+    decode = globalThis.BabelSite?.scene?.decodePicture ?? globalThis.createImageBitmap,
   } = {},
 ) {
   const response = await fetcher(url, { signal });

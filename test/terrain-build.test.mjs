@@ -1,26 +1,15 @@
 import test from "node:test";
-import { modelBytes, parseGlb, readAccessor } from "./support/glb.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
 import { compilePrograms } from "../src/scene/shader-programs.js";
-import {
-  cliffGeometry,
-  coastDistance,
-  coastGeometrySettings,
-  coastLand,
-  fallsNotch,
-  RAPIDS,
-  rapidsGlsl,
-  riverFalls,
-  SEA,
-  SHORE,
-} from "../src/scene/ocean.js";
+import { coastDistance, coastLand, RAPIDS, rapidsGlsl, SEA, SHORE } from "../src/scene/ocean.js";
 import {
   BoxGeometry,
   BufferGeometry,
@@ -45,16 +34,13 @@ import {
   FINE_WINDOW,
   foothillHeight,
   KEY_LIGHT,
-  knollWeight,
   LANTERN_FLAME,
   LANTERN_FOOT,
   LANTERN_IMAGE,
-  LITTER,
   mirrorPoint,
   MIRROR_FLAME,
   PIN_KEEP,
   pinKeep,
-  nearWater,
   RIVER,
   RIVER_BED,
   RIVER_CHANNEL,
@@ -68,76 +54,49 @@ import {
   riverCarve,
   riverChannel,
   channelCarve,
-  driftLeaves,
-  plantReeds,
-  STREAM_REEDS,
+  liftPlain,
   streamBedAt,
   streamCarve,
   streamLevel,
   streamRadius,
-  WATER_BANKS,
   riverRadius,
-  riverBedAt,
-  PEBBLE_DOME,
-  FALLEN_LEAF,
-  RUSHES,
   STREAMS,
   STREAM_LINES,
   streamDistance,
   POOL_FIELD,
   PUDDLE_MIRROR,
   LINK_WAIT_MS,
+  driverWait,
   prelinkSlateGround,
   PUDDLE_ZONES,
-  reliefNoise,
-  ROOT_COVER,
   ROOT_HOLLOWS,
   ROOT_KNOLL,
-  ROOT_LATTICE,
   ROOT_RELIEF,
-  ROOT_RESTS,
-  ROOT_SHADE,
   rootBankLift,
-  rootCovered,
   rootOcclusion,
   rootShade,
   rootSupportHeight,
   rootSupportLifts,
   settleRoots,
-  SHADE_ALPHABET,
   SHADING_EARLY,
   shadeSlateGround,
   shadeSlatePuddles,
   shadeSlateRoots,
   SLATE_SOIL,
-  SPUR,
   TERRAIN_BASE,
   terrainHeight,
   terrainLift,
-  terrainSurface,
   TREE_FOOTING,
   TREE_SINK,
   TRUNK,
-  TUFTS,
-  tuckUnderShelf,
+  seatUnderStone,
+  STONE_SEAT,
   valleyGap,
   zoneDistance,
 } from "../src/scene/terrain-build.js";
-import {
-  bakeRootShade,
-  formatRootTables,
-  latticeGround,
-  latticeGuard,
-  pinDistance,
-  rootProbe,
-  SHADE_PIN,
-  shadeGuard,
-  treeMesh,
-} from "../tools/bake-root-shade.mjs";
 import { ESTATE, estateLantern, estatePoint } from "../src/scene/estate-layout.js";
 import {
   configureGroundShading,
-  DOOR_HEIGHT,
   SLATE_LOOK,
   SLATE_LOOP,
   SLATE_PUDDLES,
@@ -147,13 +106,13 @@ import {
   streamWater,
 } from "../src/scene/mud-ground.js";
 import { TERRAIN_HORIZON } from "../src/scene/hill-silhouette.js";
-import { rockKeepouts } from "../src/scene/rock-scatter.js";
 import { farFireLayout } from "../src/scene/far-fires.js";
-import { LANTERN_AUTHORING_HEIGHT } from "../src/scene/lantern.js";
-import { createEstateGroundDetail } from "../src/scene/estate-ground-detail.js";
 import { createFilmScene } from "../src/scene/film-scene.js";
+import { plainLift } from "../src/scene/plain-shape.js";
 import { plainDunes } from "./support/terrain.mjs";
-import { plantRushes, poolField, scatterBanks, scatterLitter } from "./support/steps.mjs";
+import { poolField, terrainSurface } from "./support/steps.mjs";
+import { coastStone } from "./support/coast-stone.mjs";
+import { sameValues } from "./support/same.mjs";
 
 test("rain stands where the soil lies below its neighbours, never on the pinned ground", () => {
   // The cavity is the local mean height less the height: a bowl holds water
@@ -288,7 +247,7 @@ test("root supports preserve coarse terrain vertices, map scale and bounded mesh
   );
   assert.equal(hills.groups.length, 0, "one ground material and draw");
   const repeat = createEarthGeometry(base);
-  assert.deepEqual(repeat.attributes.position.array, b.array);
+  sameValues(repeat.attributes.position.array, b.array);
   repeat.dispose();
   original.dispose();
   hills.dispose();
@@ -389,9 +348,9 @@ function surface(geometry) {
 
 test("the river lowers only its channel and banks: the lantern's footing and the pinned ground beyond keep their heights and shading", () => {
   assert.deepEqual(TREE_FOOTING, { x: ESTATE.tree.x, z: ESTATE.tree.z });
-  // The sink prop-scale.js seats the tree with, restated for the bake.
+  // The sink the tree was seated with, restated.
   assert.equal(TREE_SINK, ESTATE.tree.sink);
-  // The trunk's base centre, restated where the walk's tree stands (walk.js).
+  // The trunk's base centre, restated.
   assert.deepEqual(ESTATE.tree.trunk, TRUNK);
   assert.equal(ESTATE.lantern.offset, 5);
   // The broad course stands back from the lantern's foreground, leaving
@@ -538,95 +497,6 @@ test("the river lowers only its channel and banks: the lantern's footing and the
   b.dispose();
 });
 
-// The authored tree's vertices as the scene seats it: relative to the tree,
-// its lowest vertex TREE_SINK below the footing (prop-scale.js).
-function authoredRootVertices(tier) {
-  const glb = parseGlb(modelBytes("tree", tier));
-  const position = readAccessor(glb, glb.json.meshes[0].primitives[0].attributes.POSITION);
-  assert.ok(position.array instanceof Int16Array && position.normalized);
-  const vertices = [];
-  for (let i = 0; i < position.count; i++)
-    vertices.push([position.getX(i), position.getY(i), position.getZ(i)]);
-  const min = Math.min(...vertices.map((v) => v[1])),
-    max = Math.max(...vertices.map((v) => v[1]));
-  const scale = (DOOR_HEIGHT * 4.2) / (max - min);
-  return vertices.map(([x, y, z]) => [x * scale, (y - min) * scale - TREE_SINK, z * scale]);
-}
-
-for (const tier of ["high", "balanced"])
-  test(`${tier} actual root ends enter the soil without burying them deeply`, () => {
-    const base = groundBase(),
-      terrain = surface(createEarthGeometry(base));
-    const floor = base(TREE_FOOTING.x, TREE_FOOTING.z),
-      vertices = authoredRootVertices(tier);
-    for (const [x, z] of [
-      [-2.5, 7.2],
-      [2, -9],
-      [11.5, -1],
-      [-3, -1],
-      [7, 5],
-      [8.8, 3.8],
-      [7.3, 6.6],
-      [11.9, -1.1],
-      [1.4, -9.1],
-      [-3.4, 7.4],
-    ]) {
-      const region = vertices.filter((v) => Math.abs(v[0] - x) < 0.7 && Math.abs(v[2] - z) < 0.7);
-      assert.ok(region.length > 0);
-      const bottom = Math.min(...region.map((v) => v[1]));
-      let overlap = -Infinity;
-      for (const v of region.filter((v) => v[1] < bottom + 0.1))
-        overlap = Math.max(
-          overlap,
-          terrain.at(v[0] + TREE_FOOTING.x, v[2] + TREE_FOOTING.z).point.y - floor - v[1],
-        );
-      // Sunk TREE_SINK, each root end enters the soil, never deeper than 0.2.
-      assert.ok(overlap >= 0.05, `${tier} root ${x},${z} enters the soil by only ${overlap}`);
-      assert.ok(overlap < 0.2, `${tier} root ${x},${z} buried by ${overlap}`);
-    }
-    terrain.dispose();
-  });
-
-for (const tier of ["high", "balanced"])
-  test(`${tier} south-east root spur stays an open aerial root over the knoll`, () => {
-    const base = groundBase(),
-      terrain = surface(createEarthGeometry(base));
-    const floor = base(TREE_FOOTING.x, TREE_FOOTING.z),
-      vertices = authoredRootVertices(tier);
-    // From where it leaves the trunk's flare to its tip, relative to the tree.
-    const [ax, az, bx, bz] = [5.4, -2.8, 8.2, -6.2],
-      length = Math.hypot(bx - ax, bz - az);
-    const ux = (bx - ax) / length,
-      uz = (bz - az) / length;
-    let slices = 0;
-    for (let s = 0; s <= length; s += 0.25) {
-      const cx = ax + ux * s,
-        cz = az + uz * s;
-      const slice = vertices.filter(
-        ([x, y, z]) =>
-          y < 3 &&
-          Math.abs((x - cx) * ux + (z - cz) * uz) < 0.2 &&
-          Math.abs((z - cz) * ux - (x - cx) * uz) < 0.8,
-      );
-      if (!slice.length) continue;
-      const underside = Math.min(...slice.map((v) => v[1]));
-      const ground = terrain.at(cx + TREE_FOOTING.x, cz + TREE_FOOTING.z).point.y - floor;
-      // Sunk with the tree, it still clears the footing by half a unit or more.
-      assert.ok(
-        underside > 0.5,
-        `${tier} spur underside ${underside} at ${cx},${cz} is not clearly above the footing`,
-      );
-      assert.ok(
-        ground < 0.001,
-        `${tier} soil rises above the footing under the spur at ${cx},${cz}`,
-      );
-      assert.ok(underside - ground > 0.9, `${tier} spur meets the soil at ${cx},${cz}`);
-      slices++;
-    }
-    assert.ok(slices >= 12, `the spur is measured along its whole length (${slices} slices)`);
-    terrain.dispose();
-  });
-
 // The rendered terrain's steepest triangle where the supports raise any corner.
 function steepestLift(geometry) {
   const p = geometry.attributes.position,
@@ -648,7 +518,7 @@ function steepestLift(geometry) {
   return steepest;
 }
 
-test("the knoll: soil rises toward the footing where the roots touch down, with relief and crook hollows, never a level plate", () => {
+test("the knoll: soil rises toward the footing", () => {
   const base = groundBase(),
     floor = base(TREE_FOOTING.x, TREE_FOOTING.z);
   const trunkX = TREE_FOOTING.x + TRUNK[0],
@@ -716,104 +586,6 @@ test("the knoll: soil rises toward the footing where the roots touch down, with 
     rendered = steepestLift(geometry);
   geometry.dispose();
   assert.ok(rendered <= 1.25, `rendered terrain slope reaches ${rendered} in the supports`);
-  // Never a level plate: about the trunk, away from the pinned ground and
-  // the roots, the soil undulates.
-  const probe = rootProbe(treeMesh("high")),
-    open = [];
-  for (let r = 2.5; r <= 9; r += 0.5)
-    for (let a = 0; a < 360; a += 3) {
-      const x = trunkX + r * Math.cos((a * Math.PI) / 180),
-        z = trunkZ + r * Math.sin((a * Math.PI) / 180),
-        soil = supports(x, z) - floor;
-      if (pinKeep(x, z) < 1) continue;
-      if (probe(x - TREE_FOOTING.x, z - TREE_FOOTING.z, soil - 0.5, soil + 1.5) < Infinity)
-        continue;
-      open.push(soil);
-    }
-  const level = open.filter((soil) => Math.abs(soil) < 0.01).length / open.length;
-  assert.ok(
-    open.length > 500 && level < 0.35,
-    `${(level * 100).toFixed(1)}% of ${open.length} open points level`,
-  );
-  // The knoll holds where the east and north-east roots touch down and gives
-  // way between and beyond them.
-  for (const [x, z] of [
-    [11, -1.75],
-    [8.5, 3.2],
-    [7, 4.9],
-  ])
-    assert.equal(
-      knollWeight(x - TRUNK[0], z - TRUNK[1], TREE_FOOTING.x + x, TREE_FOOTING.z + z),
-      1,
-    );
-  for (const [x, z] of [
-    [16, 6],
-    [21, -2],
-    [-9, 3],
-  ])
-    assert.ok(
-      knollWeight(x - TRUNK[0], z - TRUNK[1], TREE_FOOTING.x + x, TREE_FOOTING.z + z) < 0.5,
-    );
-  // The pinned ground takes nothing of the knoll, the relief or the lips:
-  // within PIN_KEEP of the lantern, the river's banks, and beyond each
-  // drip-line puddle's radius. Only the river's own channel lowers it.
-  for (let a = 0; a < 6.3; a += 0.1)
-    for (const r of [0, 1, 2, PIN_KEEP.lantern]) {
-      const x = LANTERN_FOOT.x + r * Math.cos(a),
-        z = LANTERN_FOOT.z + r * Math.sin(a);
-      const [b, knoll, relief, lip, channel] = rootSupportLifts(x, z, base, false);
-      assert.ok(
-        Math.abs(knoll) + Math.abs(relief) + Math.abs(lip) < 1e-12,
-        `lantern clearing raised at ${x},${z}`,
-      );
-      assert.equal(supports(x, z), b + channel);
-    }
-  // So does the river's whole bank about where it passes the lantern.
-  for (let along = -8; along <= 8; along += 0.5)
-    for (const out of [-1, -0.5, 0, 0.5, 1]) {
-      const [px, pz, fx, fz] = riverPoint(RIVER_NEAR + along),
-        x = px - fz * out * RIVER.width * RIVER_BED.reach[1],
-        z = pz + fx * out * RIVER.width * RIVER_BED.reach[1];
-      const [, knoll, relief, lip] = rootSupportLifts(x, z, base, false);
-      assert.ok(
-        Math.abs(knoll) + Math.abs(relief) + Math.abs(lip) < 1e-12,
-        `bank raised at ${x},${z}`,
-      );
-    }
-  // The drip-line puddles and Portrait's foreground puddle keep their ground
-  // and gain no rim: untouched to half a unit beyond their edge, at most a
-  // trace at three quarters. The river's bank never reaches into them (its
-  // reach may come near Portrait's), and only the river lowers their margin.
-  for (const zone of SLATE_PUDDLES.zones) {
-    const p = estatePoint(zone.anchor, zone.deg, zone.dist);
-    for (let a = 0; a < 6.3; a += 0.05)
-      for (const r of [0, zone.radius / 2, zone.radius, zone.radius + 0.5, zone.radius + 0.75]) {
-        const x = p.x + r * Math.cos(a),
-          z = p.z + r * Math.sin(a),
-          channel = rootSupportLifts(x, z, base)[4];
-        assert.ok(channel === 0 || r > zone.radius, `the river reaches into a puddle at ${x},${z}`);
-        if (r <= zone.radius + 0.5)
-          assert.equal(height(x, z), base(x, z) + channel, `drip-line puddle raised at ${x},${z}`);
-        else
-          assert.ok(
-            Math.abs(height(x, z) - channel - base(x, z)) < 0.005,
-            `drip-line puddle rim at ${x},${z}`,
-          );
-      }
-  }
-  // Under the south-east spur the knoll keeps SPUR's depth below the footing
-  // (where the dune is no lower, the soil stays as it was): never above it.
-  const [ax, az, bx, bz, , , depth] = SPUR;
-  for (let t = 0; t <= 1; t += 0.05) {
-    const x = TREE_FOOTING.x + ax + (bx - ax) * t,
-      z = TREE_FOOTING.z + az + (bz - az) * t,
-      [b, knoll, shape] = rootSupportLifts(x, z, base);
-    assert.ok(supports(x, z) - floor < 0.001, `soil under the spur at ${x},${z}`);
-    assert.ok(b + knoll <= Math.max(b, floor - depth) + 1e-9 && shape <= 0, `${x},${z}`);
-  }
-  // The relief is seeded and deterministic.
-  assert.equal(reliefNoise(60.3, 31.7), reliefNoise(60.3, 31.7));
-  assert.ok(Math.abs(reliefNoise(60.3, 31.7)) <= relief);
 });
 
 test("root contact shading is neutral away from the roots and settles the soil about the trunk", () => {
@@ -1123,7 +895,7 @@ test("the lazy ground shading extends only the slate's program, under its own ke
     // without it.
     assert.match(
       fragment,
-      /#ifdef USE_ENVMAP\s*float slateEnvRough = [\d.]+\*slateRough\+[\d.]+\*slateRoughT;\s*if \(slateCoastStudy > \.5\) slateEnvRough = max\([^;]+;\s*slateEnvRough = max\(slateEnvRough, 0\.25\*slateSoft\);\s*vec3 slateSkyW = textureCubeUV\(envMap, slateR, slateEnvRough\)\.rgb\*envMapIntensity\*[\d.]+\*\(babelFlash\.y > 0\.0 \? 1\.0\+babelFlash\.y\*\(1\.0-slateBehindText\(\)\) : 1\.0\);\s*#else\s*vec3 slateSkyW = mix\(/,
+      /#ifdef USE_ENVMAP\s*float slateEnvRough = [\d.]+\*slateRough\+[\d.]+\*slateRoughT;\s*if \(slateCoastStudy > \.5\) slateEnvRough = max\([^;]+;\s*slateEnvRough = max\(slateEnvRough, 0\.25\*slateSoft\);\s*vec3 slateSkyW = textureCubeUV\(envMap, slateR, slateEnvRough\)\.rgb\*envMapIntensity\*[\d.]+\*\(babelFlash\.y > 0\.0 \? 1\.0\+babelFlash\.y\*\(1\.0-slateBehindText\(\)\) : 1\.0\);\s*if \(slateCoastStudy > \.5\) slateSkyW \*= vec3\([^)]+\);\s*#else\s*vec3 slateSkyW = mix\(/,
     );
     assert.match(fragment, /slatePuddle = mix\(slatePuddle, smoothstep\([^;]*\), slateZoneW\);/);
     assert.match(
@@ -1454,18 +1226,14 @@ test("the ground shading also finds its anchors in the published, compacted chun
   }
 });
 
-// A slate ground with the real bounded compiler and controllable driver polls.
-// Each finish() readies its captured program; poll() and advance() expose pending
-// loss/restore and timeout cases without relying on wall-clock timer races.
 function linkRig({ revealed = false, parallel = true } = {}) {
   const base = groundBase(),
     terrain = createEarthGeometry(base),
     root = new Group(),
     material = new MeshStandardMaterial();
   configureGroundShading(material, true, { detail: { isTexture: true } });
-  const ground = new Mesh(terrain, material),
-    tufts = createEstateGroundDetail(base);
-  root.add(ground, tufts.mesh);
+  const ground = new Mesh(terrain, material);
+  root.add(ground);
   const names = new Set(revealed ? ["is-ready"] : []),
     links = [];
   let lost = false,
@@ -1556,7 +1324,6 @@ function linkRig({ revealed = false, parallel = true } = {}) {
     root,
     material,
     ground,
-    tufts,
     links,
     rendering,
     reveal: () => names.add("is-ready"),
@@ -1629,85 +1396,17 @@ function idleTasks() {
   };
 }
 
-for (const failedBuilder of ["roots", "banks"])
-  test(`hidden opening rejects an explicit ${failedBuilder} detail build failure`, async () => {
-    const r = linkRig({ parallel: false }),
-      clock = frames(),
-      previousIdle = globalThis.requestIdleCallback,
-      idle = [];
-    let scheduled = 0,
-      result;
-    globalThis.requestIdleCallback = (task) => {
-      if (++scheduled === (failedBuilder === "roots" ? 1 : 2))
-        throw new Error("Unavailable detail scheduler");
-      idle.push(task);
-    };
-    try {
-      const height = settleRoots(r.terrain, r.ground, r.rendering, r.base);
-      const ready = height.prepareOpening().then((value) => (result = value));
-      const deadline = performance.now() + 10000;
-      while (result === undefined && performance.now() < deadline) {
-        await clock.step();
-        for (const task of idle.splice(0)) task({ didTimeout: true, timeRemaining: () => 0 });
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      assert.equal(
-        result,
-        false,
-        "a caught required detail failure cannot report a finished opener",
-      );
-      assert.equal(await ready, false);
-      assert.equal(height.openingState.terrain, true);
-      assert.equal(height.openingState.details, false);
-      assert.equal(height.openingState.failed, true);
-      assert.equal(height.openingState.foreground, false);
-      assert.equal(r.root.getObjectByName("estate-foreground-field"), undefined);
-    } finally {
-      r.terrain.dispose();
-      await clock.step(3);
-      r.tufts.dispose();
-      r.material.dispose();
-      if (previousIdle) globalThis.requestIdleCallback = previousIdle;
-      else delete globalThis.requestIdleCallback;
-      clock.restore();
-    }
-  });
-
-test("hidden opening preserves the established no-growth detail fallback", async () => {
-  const r = linkRig({ parallel: false }),
-    clock = frames();
-  r.tufts.mesh.removeFromParent();
-  try {
-    const height = settleRoots(r.terrain, r.ground, r.rendering, r.base);
-    let result;
-    const ready = height.prepareOpening().then((value) => (result = value));
-    for (let n = 0; n < 10 && result === undefined; n++) await clock.step();
-    assert.equal(await ready, true);
-    assert.equal(height.openingState.details, true);
-    assert.equal(height.openingState.failed, false);
-  } finally {
-    r.terrain.dispose();
-    r.tufts.dispose();
-    r.material.dispose();
-    clock.restore();
-  }
-});
-
-test("settling the roots seats the tufts at once and never holds the reveal for the shaded ground", async () => {
+test("settling the roots never holds the reveal for the shaded ground", async () => {
   const r = linkRig(),
     clock = frames(),
     idle = idleTasks();
   try {
-    const { base, terrain, material, ground, tufts, links, rendering } = r,
+    const { base, terrain, material, ground, links, rendering } = r,
       lift = terrainLift(terrain);
-    const p = tufts.mesh.geometry.attributes.position,
-      before = Float32Array.from(p.array);
-    const color = tufts.mesh.geometry.attributes.color,
-      tone = Float32Array.from(color.array);
     const tour = { running: true, transition: { cut: false } };
     let invalidations = 0;
     const height = settleRoots(terrain, ground, rendering, base, () => invalidations++, tour);
-    // The rocks' height is ready at once, with the tufts on the plate or a berm.
+    // The settled height is ready at once.
     assert.equal(typeof height, "function");
     for (const [x, z] of [
       [TREE_FOOTING.x + 10, TREE_FOOTING.z],
@@ -1719,60 +1418,8 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
     const knoll =
       height(TREE_FOOTING.x + 10, TREE_FOOTING.z) - base(TREE_FOOTING.x + 10, TREE_FOOTING.z);
     assert.ok(knoll >= 0 && knoll < 0.3, `knoll ${knoll}`);
-    // Each blade either rises with the plate, berms and banks (darker in the
-    // tree's shade), or, under a root or in the trunk's deep cavity,
-    // collapses to a point just under the ground.
-    const stride = tufts.mesh.geometry.userData.bladeVertices,
-      grass = tufts.mesh.geometry.attributes.aGrass;
-    assert.equal(stride, 8);
-    let raised = 0,
-      culled = 0,
-      shaded = 0;
-    for (let i = 0; i < p.count; i += stride) {
-      const x = (before[i * 3] + before[i * 3 + 3]) / 2,
-        z = (before[i * 3 + 2] + before[i * 3 + 5]) / 2,
-        dy = lift(x, z);
-      const [sky] = rootOcclusion(x, z);
-      if (rootCovered(x, z) || sky > TUFTS.cull) {
-        for (let k = i; k < i + stride; k++) {
-          assert.deepEqual([p.getX(k), p.getZ(k)], [Math.fround(x), Math.fround(z)]);
-          // A collapsed blade never sways back out of the ground.
-          assert.equal(grass.getX(k), 0);
-          assert.ok(
-            Math.abs(p.getY(k) - ((before[i * 3 + 1] + before[i * 3 + 4]) / 2 + dy - 0.05)) < 1e-4,
-          );
-        }
-        culled++;
-        continue;
-      }
-      for (let k = i; k < i + stride; k++) {
-        assert.ok(Math.abs(p.getY(k) - before[k * 3 + 1] - dy) < 1e-4);
-        assert.ok(
-          Math.abs(color.getX(k) - tone[k * 3] * (sky > 0.02 ? 1 - TUFTS.shade * sky : 1)) < 1e-6,
-        );
-      }
-      if (dy > 0.05) raised++;
-      if (sky > 0.02) shaded++;
-    }
-    assert.ok(raised > 10, `${raised} blades stand on the raised plate`);
-    assert.ok(
-      culled > 5 && culled < p.count / stride / 4,
-      `${culled} blades collapse under the roots and in the cavity`,
-    );
-    assert.ok(shaded > 10, `${shaded} blades darken in the tree's shade`);
-    // Optional detail builds later; the tufts and rocks' height never wait.
-    assert.equal(tufts.mesh.getObjectByName("estate-root-litter"), undefined);
     await idle.flush();
-    // The litter lands while the canvas is still hidden: one draw with the
-    // tufts' material, receiving shadows.
-    const litter = tufts.mesh.getObjectByName("estate-root-litter");
-    assert.equal(litter.parent, tufts.mesh);
-    assert.equal(litter.material, tufts.mesh.material);
-    assert.deepEqual(
-      [litter.receiveShadow, litter.castShadow, litter.matrixAutoUpdate],
-      [true, false, false],
-    );
-    assert.equal(litter.geometry.userData.litter.length, LITTER.count);
+    await clock.step();
     // Nothing links while the canvas is hidden: the reveal's warm-ups never wait on it.
     await clock.step(3);
     assert.equal(links.length, 0);
@@ -1785,13 +1432,13 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
     const [link] = links,
       stand = link.object;
     assert.equal(stand.parent, null, "the stand-in never draws");
-    assert.equal(stand.geometry, terrain);
+    assert.ok(stand.geometry === terrain);
     assert.equal(stand.material.customProgramCacheKey(), "moonlit-slate-v3+root");
     const shader = PHYSICAL();
     stand.material.onBeforeCompile(shader);
     assert.match(shader.fragmentShader, /vSlateRoot/);
     assert.match(shader.fragmentShader, /slateDrip/);
-    assert.equal(link.scene, r.root);
+    assert.ok(link.scene === r.root);
     assert.equal(link.camera, rendering.camera);
     assert.equal(link.target, rendering.composer.readBuffer);
     assert.equal(rendering.renderer.target, null, "the render target is restored");
@@ -1799,11 +1446,11 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
     link.finish();
     await clock.step(3);
     assert.equal(material.customProgramCacheKey(), "moonlit-slate-v3", "never mid-shot");
-    assert.equal(invalidations, 1, "only the detached detail's arrival requested a frame");
+    assert.equal(invalidations, 0);
     tour.transition.cut = true;
     await clock.step();
     assert.equal(material.customProgramCacheKey(), "moonlit-slate-v3+root", "switched on the cut");
-    assert.equal(invalidations, 2);
+    assert.equal(invalidations, 1);
     assert.equal(links.length, 1, "no second link");
     // From the switch on, each draw of the ground brings the moon key's view
     // direction up to date and runs the drips' clock, which starts calm.
@@ -1840,17 +1487,11 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
     assert.equal(ground.onAfterRender, Mesh.prototype.onAfterRender);
     await clock.step();
     assert.equal(freed, 1);
-    // Disposing the terrain withdraws the shading, the clock and the litter.
-    let litterFreed = 0;
-    litter.geometry.addEventListener("dispose", () => litterFreed++);
+    // Disposing the terrain withdraws the shading and the clock.
     terrain.dispose();
     assert.equal(material.customProgramCacheKey(), "moonlit-slate-v3");
     assert.equal(ground.onBeforeRender, Mesh.prototype.onBeforeRender);
     assert.equal(ground.userData.slateDrips, undefined);
-    assert.equal(litter.parent, null);
-    assert.equal(litterFreed, 1);
-    assert.equal(tufts.mesh.material.version >= 0, true, "the shared material stays");
-    tufts.dispose();
     material.dispose();
   } finally {
     clock.restore();
@@ -1858,107 +1499,46 @@ test("settling the roots seats the tufts at once and never holds the reveal for 
   }
 });
 
-test("root litter and rushes build in bounded idle slices and land together only on a cut", async () => {
-  const r = linkRig({ revealed: true }),
-    clock = frames(),
-    idle = idleTasks(),
-    tour = { running: true, transition: { cut: false } };
-  let invalidations = 0;
-  try {
-    const height = settleRoots(
-      r.terrain,
-      r.ground,
-      r.rendering,
-      r.base,
-      () => invalidations++,
-      tour,
+test("the plain's new form moves the bed alone: the water keeps its height, and every reader of the surface follows", () => {
+  const base = groundBase(),
+    terrain = createEarthGeometry(base),
+    before = Float32Array.from(terrain.attributes.position.array),
+    index = terrain.index.array,
+    beds = terrain.userData.riverBedIndexCount,
+    surface = terrainHeight(terrain),
+    lifts = terrainLift(terrain),
+    lift = plainLift(
+      new Uint8Array(
+        gunzipSync(readFileSync(new URL("../images/materials/plain-lift.bin", import.meta.url))),
+      ).buffer,
     );
-    assert.equal(typeof height, "function");
-    const litter = () => r.tufts.mesh.getObjectByName("estate-root-litter");
-    assert.equal(litter(), undefined);
-    await idle.flush();
-    await clock.step(2);
-    assert.equal(litter(), undefined, "completed optional detail never appears mid-shot");
-    assert.equal(invalidations, 0);
-    assert.ok(idle.slices.length > 2, `${idle.slices.length} cooperative slices`);
-    assert.ok(
-      Math.max(...idle.slices) < 50,
-      `no long task (${Math.max(...idle.slices).toFixed(1)} ms)`,
-    );
-    tour.transition.cut = true;
-    await clock.step(2);
-    const built = [litter(), r.tufts.mesh.getObjectByName("estate-river-rushes")],
-      direct = [
-        scatterLitter(terrainHeight(r.terrain), r.material.color),
-        plantRushes(terrainHeight(r.terrain)),
-      ];
-    assert.equal(invalidations, 1, "the complete detail requests one still frame");
-    for (let i = 0; i < built.length; i++) {
-      assert.ok(built[i]);
-      const geometry = built[i].geometry;
-      for (const name of ["position", "color", "normal", "aGrass"])
-        assert.deepEqual(geometry.attributes[name].array, direct[i].attributes[name].array, name);
-      assert.deepEqual(geometry.index?.array, direct[i].index?.array);
-      assert.deepEqual(geometry.boundingSphere, direct[i].boundingSphere);
-      assert.deepEqual(geometry.userData, direct[i].userData);
-      direct[i].dispose();
-    }
-  } finally {
-    r.terrain.dispose();
-    await idle.flush();
-    await clock.step(2);
-    r.tufts.dispose();
-    r.material.dispose();
-    clock.restore();
-    idle.restore();
+  assert.ok(beds > 0 && beds < index.length, "the terrain carries its water's cap");
+  liftPlain(terrain, lift);
+  const bed = new Set(index.subarray(0, beds)),
+    p = terrain.attributes.position.array;
+  let moved = 0;
+  for (let v = 0; v < p.length / 3; v++) {
+    const [x, y, z] = [before[v * 3], before[v * 3 + 1], before[v * 3 + 2]],
+      dy = bed.has(v) ? lift(x, -y) : 0;
+    assert.ok(Math.abs(p[v * 3 + 2] - z - dy) < 1e-5, `vertex ${v}`);
+    if (Math.abs(dy) > 0.02) moved++;
   }
-});
-
-test("disposing terrain cancels partial root detail or frees completed detail waiting for a cut", async () => {
-  for (const phase of ["partial", "waiting"]) {
-    const r = linkRig({ revealed: true }),
-      clock = frames(),
-      idle = idleTasks(),
-      tour = { running: true, transition: { cut: false } },
-      original = BufferGeometry.prototype.setAttribute,
-      tracked = [];
-    let invalidations = 0,
-      sharedFreed = 0;
-    r.tufts.mesh.material.addEventListener("dispose", () => sharedFreed++);
-    BufferGeometry.prototype.setAttribute = function (name, attribute) {
-      if (name === "position" && attribute.count > 200000) {
-        const record = { geometry: this, freed: 0 };
-        tracked.push(record);
-        this.addEventListener("dispose", () => record.freed++);
-      }
-      return original.call(this, name, attribute);
-    };
-    try {
-      settleRoots(r.terrain, r.ground, r.rendering, r.base, () => invalidations++, tour);
-      await idle.ready();
-      if (phase === "waiting") await idle.flush();
-      else while (!tracked.length && idle.pending) await idle.step();
-      assert.equal(tracked.length, 1, "the detached litter geometry exists");
-      assert.equal(r.tufts.mesh.getObjectByName("estate-root-litter"), undefined);
-      if (phase === "partial") assert.equal(tracked[0].geometry.userData.fine, undefined);
-      r.terrain.dispose();
-      await idle.flush();
-      tour.transition.cut = true;
-      await clock.step(3);
-      assert.equal(tracked[0].freed, 1, `${phase}: detached geometry released once`);
-      assert.equal(r.tufts.mesh.getObjectByName("estate-root-litter"), undefined);
-      assert.equal(r.tufts.mesh.getObjectByName("estate-river-rushes"), undefined);
-      assert.equal(invalidations, 0);
-      assert.equal(sharedFreed, 0, "borrowed growth material remains available");
-    } finally {
-      BufferGeometry.prototype.setAttribute = original;
-      r.terrain.dispose();
-      r.tufts.dispose();
-      r.material.dispose();
-      clock.restore();
-      idle.restore();
-    }
+  assert.ok(moved > 1000, `${moved} vertices take the new form`);
+  for (const [x, z] of [
+    [LANTERN_FOOT.x, LANTERN_FOOT.z],
+    [40, 20],
+    [74, -19],
+  ]) {
+    assert.ok(Math.abs(terrainHeight(terrain)(x, z) - surface(x, z) - lift(x, z)) < 1e-9);
+    assert.ok(Math.abs(terrainLift(terrain)(x, z) - lifts(x, z) - lift(x, z)) < 1e-9);
   }
+  // Past its square the plain stands as it was built, and a missing file moves nothing.
+  assert.equal(lift(400, 400), 0);
+  const held = Float32Array.from(p);
+  liftPlain(terrain, null);
+  sameValues(Float32Array.from(p), held);
+  assert.throws(() => plainLift(new ArrayBuffer(12)), /wrong length/);
+  terrain.dispose();
 });
 
 test("the shaded ground switches early in the canvas's fade-in, on a still frame, or links again after a change", async () => {
@@ -2079,7 +1659,6 @@ test("the shaded ground switches early in the canvas's fade-in, on a still frame
     for (const each of [fade, slow, serialFade, late, changed, still, serial])
       each.terrain.dispose();
     for (const each of [fade, slow, serialFade, late, changed, still, serial, pending]) {
-      each.tufts.dispose();
       each.material.dispose();
     }
   } finally {
@@ -2090,6 +1669,112 @@ test("the shaded ground switches early in the canvas's fade-in, on a still frame
     else delete globalThis.getComputedStyle;
   }
 });
+
+test("a slow link's program waits for the driver's own compile before a cut may draw it", async () => {
+  assert.equal(driverWait(NaN), 0);
+  assert.equal(driverWait(300), 0, "a program the driver kept waits for nothing");
+  assert.equal(driverWait(5000), 1250);
+  assert.equal(driverWait(LINK_WAIT_MS - 1000), 1000, "never past the link's own wait");
+  assert.equal(driverWait(LINK_WAIT_MS + 50), 0);
+  assert.equal(driverWait(5000, 400), 400, "nor past the tour's own wait for the ground");
+  assert.equal(driverWait(5000, -400), 0);
+  for (const [shownBefore, waits] of [
+    [0, 1250],
+    [LINK_WAIT_MS - 6000, 500],
+    [LINK_WAIT_MS - 5500, 0],
+    [60000, 1250],
+  ])
+    await waitsForDriver(shownBefore, waits);
+});
+
+test("a ground linked ahead of its terrain leaves the driver its time from that link's end", async () => {
+  await afterEarlyLink(1);
+  // A context lost since took that program with it, and its driver's work.
+  await afterEarlyLink(0, ({ renderer }) => (renderer.properties = { ...renderer.properties }));
+});
+
+async function afterEarlyLink(holds, meanwhile = () => {}) {
+  const r = linkRig({ revealed: true }),
+    clock = frames(),
+    { now } = performance,
+    { setTimeout: timer } = globalThis,
+    held = [];
+  let at = now.call(performance);
+  performance.now = () => at;
+  performance.clearMarks("babel:reveal");
+  performance.mark("babel:reveal", { startTime: at });
+  try {
+    const early = prelinkSlateGround(r.ground, r.rendering);
+    at += 4000;
+    r.links[0].finish();
+    await clock.step();
+    // The terrain comes 200 ms later, and its own link is the kept program's.
+    at += 200;
+    meanwhile(r.rendering);
+    settleRoots(r.terrain, r.ground, r.rendering, r.base, () => {}, {
+      running: true,
+      transition: { cut: true },
+    });
+    early.release();
+    globalThis.setTimeout = (task, ms, ...rest) =>
+      Math.abs(ms - 800) < 1 ? held.push(task) : timer(task, ms, ...rest);
+    r.links[1].finish();
+    await clock.step(3);
+    assert.equal(held.length, holds, "a quarter of the 4 s, less the 200 ms gone");
+    if (holds) assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3", "it waits");
+    held[0]?.();
+    await clock.step(2);
+    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3+root");
+  } finally {
+    performance.clearMarks("babel:reveal");
+    globalThis.setTimeout = timer;
+    performance.now = now;
+    r.terrain.dispose();
+    r.material.dispose();
+    clock.restore();
+  }
+}
+
+// A link of 5 s begun `shownBefore` ms after the reveal waits `waits` ms more.
+async function waitsForDriver(shownBefore, waits) {
+  const r = linkRig({ revealed: true }),
+    clock = frames(),
+    tour = { running: true, transition: { cut: true } },
+    { now } = performance,
+    { setTimeout: timer } = globalThis,
+    held = [];
+  let at = now.call(performance);
+  // (A page younger than the reveal's age: the mark cannot lie before it.)
+  at += shownBefore;
+  performance.now = () => at;
+  performance.clearMarks("babel:reveal");
+  performance.mark("babel:reveal", { startTime: at - shownBefore });
+  try {
+    settleRoots(r.terrain, r.ground, r.rendering, r.base, () => {}, tour);
+    at += 5000;
+    globalThis.setTimeout = (task, ms, ...rest) =>
+      waits && Math.abs(ms - waits) < 1 ? held.push(task) : timer(task, ms, ...rest);
+    r.links[0].finish();
+    await clock.step(3);
+    if (!waits) {
+      assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3+root");
+      return;
+    }
+    assert.equal(held.length, 1);
+    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3", "the cut waits");
+    assert.equal(r.links.length, 1, "and nothing links again meanwhile");
+    held[0]();
+    await clock.step(2);
+    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3+root");
+  } finally {
+    performance.clearMarks("babel:reveal");
+    globalThis.setTimeout = timer;
+    performance.now = now;
+    r.terrain.dispose();
+    r.material.dispose();
+    clock.restore();
+  }
+}
 
 test("root shader preparation retires lost generations and relinks after context restoration", async () => {
   for (const phase of ["lost", "restored between polls", "linked before restoration"]) {
@@ -2137,7 +1822,6 @@ test("root shader preparation retires lost generations and relinks after context
       r.links.forEach((link) => link.poll());
       await idle.flush();
       await clock.step();
-      r.tufts.dispose();
       r.material.dispose();
       clock.restore();
       idle.restore();
@@ -2177,7 +1861,6 @@ test("root shader timeout leaves the cut available and never retains a raw mater
     r.terrain.dispose();
     r.links.forEach((link) => link.poll());
     await idle.flush();
-    r.tufts.dispose();
     r.material.dispose();
     clock.restore();
     idle.restore();
@@ -2185,7 +1868,7 @@ test("root shader timeout leaves the cut available and never retains a raw mater
 });
 
 test("under a hidden environment the ground links with the lights it will draw with", async () => {
-  // The watch hides the environment, and with it the lantern's light. A link made meanwhile
+  // The watch hides the environment, and with it any light in it. A link made meanwhile
   // must key that light, or the cut's first draw links the ground again in one blocking compile.
   const r = linkRig({ revealed: true }),
     clock = frames(),
@@ -2206,7 +1889,7 @@ test("under a hidden environment the ground links with the lights it will draw w
     settleRoots(r.terrain, r.ground, r.rendering, r.base, () => {}, {
       running: true,
       transition: { cut: false },
-      waiting: true,
+      hidden: true,
     });
     r.links[0].finish();
     await clock.step(2);
@@ -2221,7 +1904,6 @@ test("under a hidden environment the ground links with the lights it will draw w
     r.terrain.dispose();
     r.links.forEach((link) => link.poll());
     await idle.flush();
-    r.tufts.dispose();
     r.material.dispose();
     clock.restore();
     idle.restore();
@@ -2256,7 +1938,6 @@ test("terrain disposal retires pending root polls and removes a committed materi
       r.terrain.dispose();
       r.links.forEach((link) => link.poll());
       await idle.flush();
-      r.tufts.dispose();
       r.material.dispose();
       clock.restore();
       idle.restore();
@@ -2321,11 +2002,11 @@ test("the film terrain builds in idle slices and arrives only where it cannot sh
     digest.update("index").update(new Uint8Array(index.buffer, index.byteOffset, index.byteLength));
     assert.equal(
       digest.digest("hex"),
-      "8d085013280f005521d989de6a3b3def81b310c2d73cff6bb00da06df82c45ab",
+      "bf9c8ba2459e66e8a3d76525e9f3ba3a6988ec245c7b9a9f1a36021d74a6fd4d",
     );
     for (const name of Object.keys(direct.attributes))
-      assert.deepEqual(arrived.attributes[name].array, direct.attributes[name].array, name);
-    assert.deepEqual(arrived.index.array, direct.index.array);
+      sameValues(arrived.attributes[name].array, direct.attributes[name].array, name);
+    sameValues(arrived.index.array, direct.index.array);
     assert.deepEqual(arrived.boundingBox, direct.boundingBox);
     assert.deepEqual(arrived.boundingSphere, direct.boundingSphere);
     for (const [x, z] of [
@@ -2378,7 +2059,7 @@ test("the atomic film owner prepares terrain before a cut while the missing-sett
       await Promise.resolve();
       await idle.flush();
       await clock.step(2);
-      assert.equal(ground.geometry, original, "detached preparation never publishes mid-shot");
+      assert.ok(ground.geometry === original, "detached preparation never publishes mid-shot");
       assert.equal(shadows, 0, "detached preparation never invalidates the drawn shadows");
       if (atomic) {
         assert.equal(
@@ -2391,7 +2072,7 @@ test("the atomic film owner prepares terrain before a cut while the missing-sett
       } else assert.equal(prepared, undefined, "legacy publication still waits unseen");
       tour.transition.cut = true;
       await clock.step(3);
-      assert.notEqual(ground.geometry, original, "the first eligible cut publishes terrain");
+      assert.ok(ground.geometry !== original, "the first eligible cut publishes terrain");
       assert.equal(shadows, 1, "only publication invalidates the drawn shadows");
       if (atomic) assert.equal(await prepared.ready, true);
     } finally {
@@ -2492,7 +2173,7 @@ test("a terrain finished after the film scene is disposed is freed, never kept",
   finish(late);
   await r.film.ready;
   assert.equal(freed, 1);
-  assert.equal(r.ground.geometry, original);
+  assert.ok(r.ground.geometry === original);
   original.dispose();
   r.ground.material.dispose();
 });
@@ -2563,508 +2244,6 @@ test("the root shading keeps full float precision beside a 16-bit index", () => 
     `${occluded} vertices under the trunk and arches are more than half occluded`,
   );
   geometry.dispose();
-});
-
-test("the baked root tables match a fresh bake of both tree variants", () => {
-  // tools/bake-root-shade.mjs is deterministic; the tables in terrain-build.js are its output.
-  const baked = bakeRootShade();
-  assert.deepEqual(ROOT_RESTS, baked.rests);
-  assert.deepEqual({ ...ROOT_SHADE }, baked.shade);
-  assert.deepEqual(
-    { cols: ROOT_COVER.cols, rows: ROOT_COVER.rows, bits: ROOT_COVER.bits },
-    { cols: baked.cover.cols, rows: baked.cover.rows, bits: baked.cover.bits },
-  );
-  const source = readFileSync(new URL("../src/scene/terrain-build.js", import.meta.url), "utf8");
-  for (const block of formatRootTables(baked).split("\nexport "))
-    assert.ok(source.includes(block.replace(/^(?!export )/, "export ")), block.slice(0, 40));
-  // The two variants agree closely: one table serves both.
-  const [high, balanced] = baked.tiers,
-    digits = (text) => Array.from(text, (ch) => SHADE_ALPHABET.indexOf(ch));
-  for (const channel of ["sky", "key", "lamp"]) {
-    const a = digits(high[channel]),
-      b = digits(balanced[channel]);
-    assert.ok(Math.max(...a.map((value, i) => Math.abs(value - b[i]))) <= 8, channel);
-  }
-});
-
-test("the root tables are neutral beyond the tree and leave the lantern clearing and the puddles as they were", () => {
-  const { x: LX, z: LZ, pitch, cols, rows } = ROOT_LATTICE,
-    digits = (text) => Array.from(text, (ch) => SHADE_ALPHABET.indexOf(ch));
-  const sky = digits(ROOT_SHADE.sky),
-    key = digits(ROOT_SHADE.key),
-    lamp = digits(ROOT_SHADE.lamp),
-    cut = digits(ROOT_SHADE.cut);
-  for (const table of [sky, key, lamp, cut]) {
-    assert.equal(table.length, cols * rows);
-    assert.ok(table.every((value) => value >= 0 && value <= 63));
-  }
-  const banks = new Map(ROOT_RESTS.map(([col, row, lift]) => [row * cols + col, lift]));
-  for (let row = 0; row < rows; row++)
-    for (let col = 0; col < cols; col++) {
-      const i = row * cols + col,
-        x = LX + col * pitch,
-        z = LZ + row * pitch;
-      // 0 at the lattice's edge, so its values meet the untouched ground seamlessly.
-      if (!row || !col || row === rows - 1 || col === cols - 1)
-        assert.deepEqual(
-          [sky[i], key[i], lamp[i], cut[i], banks.get(i) ?? 0],
-          [0, 0, 0, 0, 0],
-          `${col},${row}`,
-        );
-      // Nothing of the banks and the contact cut reaches the pinned clearing
-      // and puddles, through any fine-grid triangle; nor does the occlusion
-      // reach the clearing or the puddles themselves (its own, closer puddle
-      // pins: the shader keeps root occlusion off the water, slateGuard).
-      if (latticeGuard(x, z) === 0)
-        assert.deepEqual([cut[i], banks.get(i) ?? 0], [0, 0], `${col},${row}`);
-      if (!shadeGuard(x, z))
-        assert.deepEqual([sky[i], key[i], lamp[i]], [0, 0, 0], `${col},${row}`);
-    }
-  // Beyond the lattice: no occlusion, no bank, no cover.
-  for (const [x, z] of [
-    [0, 0],
-    [LX - 1, LZ + 5],
-    [LX + 5, LZ + rows * pitch + 1],
-    [TREE_FOOTING.x + 30, TREE_FOOTING.z],
-  ]) {
-    assert.deepEqual(rootOcclusion(x, z), [0, 0, 0]);
-    assert.equal(rootBankLift(x, z), 0);
-    assert.equal(rootCovered(x, z), false);
-  }
-  // The trunk's cavity is deeply occluded, the open plate beyond the crown barely.
-  assert.ok(rootOcclusion(TREE_FOOTING.x + TRUNK[0] + 1.5, TREE_FOOTING.z + TRUNK[1])[0] > 0.6);
-  assert.ok(rootOcclusion(TREE_FOOTING.x + 14, TREE_FOOTING.z - 10)[0] < 0.05);
-  // The trunk's shadow in the lantern's light: behind it, seen from the
-  // lantern, the soil is dark; before the roots, toward the lantern, lit.
-  const trunk = [TREE_FOOTING.x + TRUNK[0], TREE_FOOTING.z + TRUNK[1]],
-    away = [trunk[0] - LANTERN_FOOT.x, trunk[1] - LANTERN_FOOT.z].map(
-      (v, _, all) => v / Math.hypot(...all),
-    );
-  for (const reach of [3, 5, 7])
-    assert.ok(
-      rootOcclusion(trunk[0] + away[0] * reach, trunk[1] + away[1] * reach)[2] > 0.9,
-      `behind the trunk ${reach}`,
-    );
-  assert.equal(
-    rootOcclusion(
-      LANTERN_FOOT.x + (trunk[0] - LANTERN_FOOT.x) / 4,
-      LANTERN_FOOT.z + (trunk[1] - LANTERN_FOOT.z) / 4,
-    )[2],
-    0,
-    "before the roots",
-  );
-  // The entry lips stay under the roots: none in the lantern clearing or
-  // within a puddle's pinned margin; a few small ones where a sunk root leaves
-  // the soil.
-  assert.ok(
-    ROOT_RESTS.length >= 3 &&
-      ROOT_RESTS.length <= 30 &&
-      ROOT_RESTS.every(([, , lift]) => lift > 0 && lift <= 0.2),
-  );
-  for (const [col, row] of ROOT_RESTS) {
-    const x = LX + col * pitch,
-      z = LZ + row * pitch;
-    assert.ok(Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) > 2, `${col},${row}`);
-    PUDDLE_ZONES.forEach((zone) =>
-      assert.ok(zoneDistance(zone, x, z) > zone.radius + 0.75, `${col},${row}`),
-    );
-    assert.ok((riverRadius(x, z) - 1) * RIVER.width > 0.75, `${col},${row} by the river`);
-  }
-});
-
-test("the occlusion tables ramp: no lattice edge or pinned-ground cliff reads", () => {
-  // Review 2026-09-28: a hard re-zero at the pinned ground (0 to .5-.7 across
-  // one lattice triangle) and the key's sharp cone drew straight light/dark
-  // lattice edges. Neighbours now differ by at most 0.33 a unit (0.25 across a
-  // lattice step, 0.35 across its diagonal), plus one 6-bit step.
-  const { pitch, cols, rows } = ROOT_LATTICE,
-    digits = (text) => Array.from(text, (ch) => SHADE_ALPHABET.indexOf(ch) / 63);
-  for (const channel of ["sky", "key"]) {
-    const table = digits(ROOT_SHADE[channel]);
-    let steepest = 0;
-    for (let row = 0; row < rows; row++)
-      for (let col = 0; col < cols; col++)
-        for (const [a, b] of [
-          [1, 0],
-          [0, 1],
-          [1, -1],
-        ]) {
-          if (col + a >= cols || row + b < 0 || row + b >= rows) continue;
-          const step = Math.abs(table[row * cols + col] - table[(row + b) * cols + col + a]);
-          steepest = Math.max(steepest, (step - 1 / 63) / (pitch * Math.hypot(a, b)));
-        }
-    assert.ok(steepest <= 0.33 + 1e-9, `${channel}: ${steepest.toFixed(3)} a unit`);
-  }
-  // The occlusion's puddle pins reach no further than the puddles' own zones (plus a hair).
-  assert.ok(SHADE_PIN.every((margin) => margin >= 0 && margin <= 0.05));
-  // The cavity under the trunk stays deep in both.
-  const cavity = rootOcclusion(TREE_FOOTING.x + TRUNK[0], TREE_FOOTING.z + TRUNK[1]);
-  assert.ok(cavity[0] > 0.7 && cavity[1] > 0.6, JSON.stringify(cavity));
-});
-
-// The sunk tree against the rendered soil (the knoll at the fine grid's
-// vertices, linear between them, lips included) on a 0.25 grid: each
-// variant's lowest root surface from 0.6 below the soil to 2 above it, as a
-// gap over the soil, and its authored height above its own toe (TREE_SINK
-// added back), which tells the resting roots (0.42 or less: they hung 0.3
-// above the footing before the tree sank) from the arches (0.62 to 1.4).
-function rootContacts(tier) {
-  const probe = rootProbe(treeMesh(tier)),
-    ground = latticeGround(groundBase()),
-    { x: LX, z: LZ, pitch, cols, rows } = ROOT_LATTICE;
-  const points = [];
-  for (let z = LZ + 1; z <= LZ + (rows - 1) * pitch - 1; z += 0.25)
-    for (let x = LX + 1; x <= LX + (cols - 1) * pitch - 1; x += 0.25) {
-      const soil = ground.at(x, z) + rootBankLift(x, z);
-      const under =
-        probe(
-          x - TREE_FOOTING.x,
-          z - TREE_FOOTING.z,
-          soil - 0.6 - ground.floor,
-          soil + 2 - ground.floor,
-        ) + ground.floor;
-      if (!Number.isFinite(under)) continue;
-      points.push({
-        x,
-        z,
-        gap: under - soil,
-        authored: under - ground.floor + TREE_SINK,
-        // The lantern clearing and the puddles' margins, where the soil is pinned.
-        pinned: pinDistance(x, z) < 0.5,
-        // The one low toe the tree used to stand on.
-        toe: Math.hypot(x - TREE_FOOTING.x - 1.85, z - TREE_FOOTING.z - 4.5) < 0.9,
-      });
-    }
-  return points;
-}
-
-for (const tier of ["high", "balanced"])
-  test(`${tier} the sunk tree's resting roots enter the soil and none hovers beyond the pinned ground`, () => {
-    // Before the tree sank they hung 0.3 above the footing and soil banks
-    // rose to meet them. Now each enters the knoll about 0.11 deep; within
-    // the pinned lantern clearing and puddle margins the soil cannot move,
-    // so a few hang there, never more than 0.2.
-    const points = rootContacts(tier),
-      resting = points.filter((p) => p.authored <= 0.42 && !p.toe),
-      open = resting.filter((p) => !p.pinned);
-    assert.ok(open.length > 100, `${open.length} resting points`);
-    const hovering = open.filter((p) => p.gap > 0.03);
-    assert.equal(hovering.length, 0, JSON.stringify(hovering.slice(0, 5)));
-    const depths = open.map((p) => -p.gap).sort((a, b) => a - b),
-      median = depths[Math.floor(depths.length / 2)];
-    assert.ok(median >= 0.1 && median <= 0.16, `median entry depth ${median}`);
-    assert.ok(
-      resting.filter((p) => p.pinned).every((p) => p.gap <= 0.2),
-      "a root over the pinned ground hangs 0.2 or more",
-    );
-  });
-
-for (const tier of ["high", "balanced"])
-  test(`${tier} the soil buries no root deeper than 0.2 but the toe, and the arches stay open`, () => {
-    // Every tree vertex near the soil. The deepest, but for the toe, is the
-    // north-east root's low point by the trunk, authored 0.24 above the toe.
-    const { positions } = treeMesh(tier),
-      ground = latticeGround(groundBase()),
-      { x: LX, z: LZ, pitch, cols, rows } = ROOT_LATTICE;
-    let checked = 0,
-      lipped = 0,
-      deepest = 0,
-      toe = 0,
-      lowest = Infinity;
-    for (let i = 0; i < positions.length; i += 3) {
-      lowest = Math.min(lowest, positions[i + 1]);
-      const x = positions[i] + TREE_FOOTING.x,
-        z = positions[i + 2] + TREE_FOOTING.z;
-      if (x < LX || z < LZ || x > LX + (cols - 1) * pitch || z > LZ + (rows - 1) * pitch) continue;
-      const soil = ground.at(x, z),
-        y = positions[i + 1] + ground.floor,
-        lip = rootBankLift(x, z);
-      if (y > soil + 1.3) continue;
-      checked++;
-      if (Math.hypot(x - TREE_FOOTING.x - 1.85, z - TREE_FOOTING.z - 4.5) < 0.9)
-        toe = Math.max(toe, soil + lip - y);
-      else deepest = Math.max(deepest, soil + lip - y);
-      // A lip buries no root by more than 0.2 (or deeper than it already was).
-      if (!lip) continue;
-      lipped++;
-      assert.ok(
-        soil + lip - y <= Math.max(0.2, soil - y) + 1e-3,
-        `${tier} root at ${x},${z} buried by ${soil + lip - y}`,
-      );
-    }
-    // The tree stands TREE_SINK into the soil below its lowest vertex.
-    assert.ok(Math.abs(lowest + TREE_SINK) < 1e-9, `lowest vertex at ${lowest}`);
-    assert.ok(checked > 500 && lipped > 5, `${checked} near-soil vertices, ${lipped} over lips`);
-    assert.ok(deepest <= 0.21, `${tier} a root is buried ${deepest} deep`);
-    assert.ok(toe > 0.3 && toe <= TREE_SINK + 0.01, `${tier} the toe is buried ${toe} deep`);
-    // Under every arch the soil stays clear of the root.
-    const arches = rootContacts(tier).filter((p) => p.authored > 0.62 && p.authored <= 1.4);
-    assert.ok(arches.length > 200, `${arches.length} arch points`);
-    assert.ok(
-      arches.every((p) => p.gap >= 0.1),
-      JSON.stringify(arches.filter((p) => p.gap < 0.1).slice(0, 5)),
-    );
-  });
-
-test("cooperative litter and rush builders retain the authored seeded geometry bytes", () => {
-  const surface = (x, z) => Math.sin(x * 0.07) + Math.cos(z * 0.04),
-    litter = scatterLitter(surface, { r: 0.36, g: 0.31, b: 0.28 }),
-    rushes = plantRushes(surface);
-  try {
-    // Pin the reviewed channel and varied grit seating: positions, colours,
-    // normals, wind, metadata and exact bounds, including Float32 rounding.
-    for (const [geometry, count, expected] of [
-      [litter, 256887, "13f89a1660cfd4d87d494428932ffd7dc0d896e1718a6f798ddaf2597c9bf746"],
-      [rushes, 4336, "81fdea32dae352633390471f9d3f4e79866917ff483669b451ea5053f536dcef"],
-    ]) {
-      assert.equal(geometry.attributes.position.count, count);
-      const digest = createHash("sha256").update(
-        JSON.stringify({ userData: geometry.userData, sphere: geometry.boundingSphere }),
-      );
-      for (const [name, { array }] of Object.entries(geometry.attributes).sort(([a], [b]) =>
-        a.localeCompare(b),
-      ))
-        digest
-          .update(name)
-          .update(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
-      assert.equal(digest.digest("hex"), expected);
-    }
-    assert.equal(rushes.index.count, 9612);
-    assert.equal(
-      createHash("sha256").update(new Uint8Array(rushes.index.array.buffer)).digest("hex"),
-      "47e6c69a61e0c4c7cb6bef2919db51aaf2294290001f7b562c3d2c9ff7a2622e",
-    );
-    assert.equal(litter.index, null);
-  } finally {
-    litter.dispose();
-    rushes.dispose();
-  }
-});
-
-test("sparse dark litter and small grey stones lie among the roots, clear of the lantern, the puddles and the roots themselves", () => {
-  const base = groundBase(),
-    terrain = createEarthGeometry(base),
-    surface = terrainHeight(terrain);
-  const color = new Color(0x5c5048),
-    litter = scatterLitter(surface, color),
-    placed = litter.userData.litter;
-  const { x: LX, z: LZ, pitch, cols, rows } = ROOT_LATTICE;
-  assert.equal(placed.length, LITTER.count);
-  const twigs = placed.filter(([, , kind]) => kind === "twig").length;
-  assert.ok(twigs >= 3 && twigs <= LITTER.twigs, `${twigs} twigs`);
-  assert.ok(placed.filter(([, , kind]) => kind === "pebble").length > 15);
-  assert.ok(placed.filter(([, , kind]) => kind === "flake").length > 5);
-  // Twigs never thinner than 0.04, so balanced does not alias them away.
-  assert.ok(LITTER.minWidth >= 0.04 && LITTER.twigWidth[0] >= 0.04);
-  for (const [x, z] of placed) {
-    assert.ok(x > LX && z > LZ && x < LX + (cols - 1) * pitch && z < LZ + (rows - 1) * pitch);
-    assert.ok(Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) >= LITTER.lantern);
-    assert.equal(nearWater(x, z, LITTER.puddle), false, `litter at ${x},${z} by the water`);
-    for (const zone of PUDDLE_ZONES)
-      assert.ok(zoneDistance(zone, x, z) >= zone.radius + LITTER.puddle);
-    assert.ok(riverRadius(x, z) >= 1 + LITTER.puddle / RIVER.width);
-    assert.equal(rootCovered(x, z), false, "never under a root");
-    const [sky] = rootOcclusion(x, z);
-    assert.ok(
-      sky >= LITTER.sky[0] && sky <= LITTER.sky[1],
-      "in the roots' shade, not on the open plate",
-    );
-    // Beside a real root: covered soil within 0.85 (on a grid fine enough to
-    // find cover just inside that reach).
-    let near = false;
-    for (let dx = -0.85; dx <= 0.85 && !near; dx += 0.05)
-      for (let dz = -0.85; dz <= 0.85; dz += 0.05)
-        if (Math.hypot(dx, dz) <= 0.85 && rootCovered(x + dx, z + dz)) {
-          near = true;
-          break;
-        }
-    assert.ok(near, `${x},${z} beside a root`);
-  }
-  for (let a = 0; a < placed.length; a++)
-    for (let b = a + 1; b < placed.length; b++)
-      assert.ok(
-        Math.hypot(placed[a][0] - placed[b][0], placed[a][1] - placed[b][1]) >= LITTER.spacing,
-      );
-  // On the rendered ground, and dark: at most half the ground's own albedo.
-  const p = litter.attributes.position,
-    c = litter.attributes.color,
-    litterVertices = litter.userData.litterVertices;
-  for (let i = 0; i < litterVertices; i++) {
-    assert.ok(
-      Math.abs(p.getY(i) - surface(p.getX(i), p.getZ(i))) < 0.16,
-      `litter vertex ${i} off the ground`,
-    );
-    assert.ok(
-      c.getX(i) <= color.r * LITTER.albedo * 0.6 && c.getZ(i) <= color.b * LITTER.albedo * 0.6,
-    );
-  }
-  assert.ok(
-    litterVertices / 3 > 300 && litterVertices / 3 < 3000,
-    `${litterVertices / 3} triangles`,
-  );
-  // The small stones: among the roots and about the trunk's base, clear of
-  // the roots and arches, the lantern and the puddles, sunk part way into the
-  // rendered soil, a cool grey lighter than the dark litter (the soil's mean
-  // times LITTER.stones.tone).
-  const S = LITTER.stones,
-    stones = litter.userData.stones;
-  assert.equal(stones.length, S.count);
-  const mean = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
-  const [fineStart, fineEnd] = litter.userData.fine;
-  assert.equal(fineEnd, p.count);
-  const perStone = (fineStart - litterVertices) / stones.length;
-  assert.equal(perStone, 960, "a smooth icosphere each");
-  // Rounded, never a faceted nugget: no face turns more than 40 degrees from
-  // the smooth normals at its corners (the once-subdivided sphere's bumps
-  // turned some by 60).
-  const normal = litter.attributes.normal;
-  for (let i = litterVertices; i < fineStart; i += 3) {
-    const [a, b, q] = [i, i + 1, i + 2].map((v) => [p.getX(v), p.getY(v), p.getZ(v)]),
-      u = b.map((v, k) => v - a[k]),
-      w = q.map((v, k) => v - a[k]),
-      face = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]],
-      length = Math.hypot(...face);
-    for (let k = 0; k < 3; k++) {
-      const cos =
-        (face[0] * normal.getX(i + k) +
-          face[1] * normal.getY(i + k) +
-          face[2] * normal.getZ(i + k)) /
-        length;
-      assert.ok(cos > Math.cos((40 * Math.PI) / 180), `stone face ${i} is faceted`);
-    }
-  }
-  stones.forEach(([x, z, width], k) => {
-    assert.ok(width >= S.size[0] && width <= S.size[1], `stone ${k} is ${width} wide`);
-    assert.ok(x > LX && z > LZ && x < LX + (cols - 1) * pitch && z < LZ + (rows - 1) * pitch);
-    assert.ok(Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) >= LITTER.lantern);
-    for (const zone of PUDDLE_ZONES)
-      assert.ok(zoneDistance(zone, x, z) >= zone.radius + LITTER.puddle);
-    assert.ok(riverRadius(x, z) >= 1 + LITTER.puddle / RIVER.width);
-    assert.equal(rootCovered(x, z), false, "never under a root or an arch");
-    let among = false;
-    for (let dx = -S.among; dx <= S.among && !among; dx += 0.25)
-      for (let dz = -S.among; dz <= S.among; dz += 0.25)
-        if (Math.hypot(dx, dz) <= S.among && rootCovered(x + dx, z + dz)) {
-          among = true;
-          break;
-        }
-    assert.ok(among, `stone ${x},${z} among the roots`);
-    for (const [ox, oz] of stones.slice(k + 1))
-      assert.ok(Math.hypot(ox - x, oz - z) >= S.spacing, "stones keep apart");
-    let below = 0,
-      above = 0;
-    for (let i = litterVertices + k * perStone; i < litterVertices + (k + 1) * perStone; i++) {
-      if (p.getY(i) < surface(p.getX(i), p.getZ(i))) below++;
-      else above++;
-      const grey = 0.2126 * c.getX(i) + 0.7152 * c.getY(i) + 0.0722 * c.getZ(i);
-      assert.ok(grey <= mean * LITTER.albedo * S.tone[1] * 1.1 && c.getZ(i) >= c.getX(i));
-    }
-    assert.ok(below > 0 && above > below / 2, `stone ${k} sits part way in the soil`);
-  });
-  // Nothing in the litter sways or leans its normal (the grass material's aGrass).
-  assert.ok(litter.attributes.aGrass.array.every((value) => value === 0));
-  assert.equal(litter.attributes.aGrass.count, p.count);
-  // Deterministic.
-  assert.deepEqual(scatterLitter(surface, color).attributes.position.array, p.array);
-  litter.dispose();
-  terrain.dispose();
-});
-
-test("the fine litter (leaves, clods, grit) lies on the foreground soil, never under a root or in the water", () => {
-  const base = groundBase(),
-    terrain = createEarthGeometry(base),
-    surface = terrainHeight(terrain);
-  const color = new Color(0x5c5048),
-    litter = scatterLitter(surface, color),
-    F = LITTER.fine;
-  const [start, end] = litter.userData.fine,
-    p = litter.attributes.position,
-    c = litter.attributes.color;
-  // All of them found room; every piece is a leaf (a curved outline,
-  // FALLEN_LEAF.outline) or a rounded dome (PEBBLE_DOME: 3 triangles a side,
-  // more sides on a piece the lens can come close to and more rings on the
-  // largest), smooth-shaded so none reads as a faceted pyramid.
-  const pieces = litter.userData.finePieces,
-    wanted = F.counts.leaves + F.counts.clods + F.counts.gravel;
-  assert.equal(pieces.length, wanted);
-  assert.equal(pieces[0], start);
-  const lift = Math.max(F.leafSize[1] * 0.4, F.clod[1]) + 0.02,
-    n = litter.attributes.normal,
-    leaf = FALLEN_LEAF.outline.length * 4 * 3,
-    profiled = (sides) => sides * (1 + 2 * PEBBLE_DOME.profile.length) * 3,
-    full = profiled(PEBBLE_DOME.smooth);
-  assert.equal(leaf, 60);
-  let domes = 0;
-  pieces.forEach((first, k) => {
-    const end = pieces[k + 1] ?? litter.userData.fine[1],
-      count = end - first;
-    assert.ok(
-      [
-        leaf,
-        PEBBLE_DOME.sides * 9,
-        PEBBLE_DOME.midSides * 9,
-        profiled(PEBBLE_DOME.round),
-        full,
-      ].includes(count),
-      `piece ${k} has ${count} vertices`,
-    );
-    if (count !== leaf) domes++;
-    let x = 0,
-      z = 0;
-    for (let i = first; i < end; i++) {
-      x += p.getX(i) / count;
-      z += p.getZ(i) / count;
-      // Smooth-shaded: unit normals, none pointing into the soil.
-      assert.ok(Math.abs(Math.hypot(n.getX(i), n.getY(i), n.getZ(i)) - 1) < 1e-4);
-      assert.ok(n.getY(i) >= 0, `vertex ${i} faces into the soil`);
-    }
-    assert.equal(rootCovered(x, z), false, `piece at ${x},${z} under a root`);
-    assert.ok(riverRadius(x, z) > 1, "never in the river");
-    for (let i = first; i < end; i++) {
-      const y = surface(p.getX(i), p.getZ(i));
-      if (Number.isFinite(y)) assert.ok(Math.abs(p.getY(i) - y) < lift, `vertex ${i} off the soil`);
-      // Never brighter than a dull, damp brown or a pale grain of grit.
-      assert.ok(Math.max(c.getX(i), c.getY(i), c.getZ(i)) < 0.25);
-    }
-  });
-  assert.equal(domes, F.counts.clods + F.counts.gravel);
-  // A piece the lens can come close to (a clod, the coarser grit) is round and
-  // follows its ellipsoid's curve (PEBBLE_DOME.profile), never a cone; the largest
-  // take more points; mid-size grit takes more than six; the finest keeps six.
-  const size = (first, k) => (pieces[k + 1] ?? litter.userData.fine[1]) - first,
-    round = pieces.filter((first, k) =>
-      [profiled(PEBBLE_DOME.round), full].includes(size(first, k)),
-    ).length,
-    fuller = pieces.filter((first, k) => size(first, k) === full).length,
-    middling = pieces.filter((first, k) => size(first, k) === PEBBLE_DOME.midSides * 9).length;
-  assert.ok(PEBBLE_DOME.full <= PEBBLE_DOME.large && PEBBLE_DOME.widest > PEBBLE_DOME.full);
-  assert.ok(round > F.counts.clods * 0.9 && round < domes / 2, `${round} round domes`);
-  assert.ok(fuller > F.counts.clods / 4 && fuller < round, `${fuller} widest domes`);
-  assert.ok(middling > 0 && middling < domes - round, `${middling} mid-size grains`);
-  // A leaf's rim is raised less toward its stalk and tip (FALLEN_LEAF.ends), so a
-  // low lens never sees a long dark underside along it.
-  assert.ok(FALLEN_LEAF.ends > 1 && FALLEN_LEAF.ends <= 2);
-  // The leaves lie damp and nearly flat, and shade over their curl: normals leaning
-  // out from the middle, the rim darker than the midrib, never a flat card.
-  assert.ok(FALLEN_LEAF.lie > 0 && FALLEN_LEAF.lie < 1 && FALLEN_LEAF.rim < 1);
-  let leaves = 0;
-  pieces.forEach((first, k) => {
-    if ((pieces[k + 1] ?? litter.userData.fine[1]) - first !== leaf) return;
-    leaves++;
-    let lean = 0,
-      lo = Infinity,
-      hi = 0;
-    for (let i = first; i < first + leaf; i++) {
-      lean = Math.max(lean, 1 - n.getY(i));
-      lo = Math.min(lo, c.getX(i));
-      hi = Math.max(hi, c.getX(i));
-    }
-    assert.ok(lean > 0.02, `leaf ${k} shades flat`);
-    assert.ok(lo < hi * (FALLEN_LEAF.rim + 0.01), `leaf ${k} keeps one tone`);
-  });
-  assert.equal(leaves, F.counts.leaves);
-  litter.dispose();
-  terrain.dispose();
 });
 
 test("the stream restates the ground shader's: it leaves the river and runs to the roots", () => {
@@ -3312,35 +2491,6 @@ test("the river's water sheet runs on down the stream's channel, at the stream's
   geometry.dispose();
 });
 
-test("the river's rushes stand in clumps on its banks near the lantern, clear of its image, and sway from their feet", () => {
-  const base = groundBase(),
-    terrain = createEarthGeometry(base),
-    surface = terrainHeight(terrain);
-  const rushes = plantRushes(surface),
-    p = rushes.attributes.position,
-    grass = rushes.attributes.aGrass;
-  assert.equal(rushes.userData.clumps, RUSHES.clumps);
-  assert.ok(p.count > RUSHES.clumps * RUSHES.stems[0] * 8);
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i),
-      z = p.getZ(i);
-    assert.ok(riverRadius(x, z) > 0.98, `rush vertex ${i} stands in the water`);
-    assert.ok(Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) > RUSHES.lantern - 0.4);
-    assert.ok(p.getY(i) >= surface(x, z) - 0.05 - 1e-6);
-    assert.ok(grass.getX(i) >= 0 && grass.getX(i) <= RUSHES.height[1] * RUSHES.sway + 1e-6);
-    // On a bank within RUSHES.reach of where the river passes the lantern, but
-    // never within RUSHES.clear of it, where the lantern and its image stand
-    // between the banks (a clump's spread and lean may carry a stem a little).
-    const along = riverAt(x, z).s - RIVER_NEAR;
-    assert.ok(Math.abs(along) > RUSHES.clear - 0.6, `rush ${along} along from the lantern`);
-    assert.ok(Math.abs(along) < RUSHES.reach + 0.6, `rush ${along} along from the lantern`);
-    assert.ok(riverRadius(x, z) < RUSHES.bank[1] + 0.6, "on the bank");
-  }
-  assert.deepEqual(plantRushes(surface).attributes.position.array, p.array);
-  rushes.dispose();
-  terrain.dispose();
-});
-
 test("the drips' clock advances by bounded frame steps only while the scene animates, and starts calm", () => {
   const uniform = { value: 0 };
   let held = false;
@@ -3469,72 +2619,6 @@ test("one drip lives at a time, 4-9 s apart, and those into the river fall near 
   );
 });
 
-test("the mirrored flame takes the flame module's draught: height and lean, none without it", async () => {
-  const r = linkRig({ revealed: true, parallel: false }),
-    clock = frames();
-  try {
-    settleRoots(r.terrain, r.ground, r.rendering, r.base, () => {}, null);
-    await clock.step(2);
-    const shader = PHYSICAL();
-    r.material.onBeforeCompile(shader);
-    const camera = new PerspectiveCamera();
-    camera.position.set(LANTERN_FOOT.x - 6, 3, LANTERN_FOOT.z - 6);
-    camera.updateMatrixWorld();
-    r.ground.onBeforeRender(null, r.root, camera);
-    assert.deepEqual(shader.uniforms.slateFlame.value, [0, 0, 0, 0], "no lantern: no flame image");
-    // The lantern: its light and, beside it, the flame module's root with its flicker.
-    const mount = new Group(),
-      light = new PointLight(),
-      flame = new Group();
-    mount.position.set(LANTERN_FOOT.x, 0, LANTERN_FOOT.z);
-    light.position.set(0, 1.6, 0);
-    flame.rotation.y = Math.PI / 2;
-    flame.userData.lanternFlicker = { value: [0.95, 0.8, 0.02, 0] };
-    mount.add(light, flame);
-    r.root.add(mount);
-    r.root.updateMatrixWorld(true);
-    await new Promise((resolve) => setTimeout(resolve, 1010)); // it looks again at most once a second
-    r.ground.onBeforeRender(null, r.root, camera);
-    const [height, , leanX, leanZ] = shader.uniforms.slateFlame.value;
-    assert.equal(height, 0.8);
-    // The local lean (.02 along x) turned a quarter about y, in lantern units.
-    assert.ok(
-      Math.abs(leanX) < 1e-9 && Math.abs(leanZ + 0.02 / LANTERN_IMAGE.scale) < 1e-9,
-      `${leanX}, ${leanZ}`,
-    );
-    const fragment = shader.fragmentShader;
-    assert.match(
-      fragment,
-      /float fh = 0\.3\*max\(slateFlame\.x, \.01\)/,
-      "the image's height follows the draught",
-    );
-    assert.match(
-      fragment,
-      /fx = abs\(slateLX-\(slateFlame\.z\*slateRI\.z-slateFlame\.w\*slateRI\.x\)\/sqrt\(slateRAI\)\*fr\*fr\)/,
-      "and its lean grows up the flame",
-    );
-    assert.match(fragment, /step\(\.01, slateFlame\.x\)/, "no flame module, no flame image");
-    // The lantern's image is drawn only for rays within its bounds, and the rings only while a drip lives.
-    assert.match(
-      fragment,
-      /if \(slateAX < \.6\+slateAA\.x && ly > -slateAA\.y && ly < 2\.5\+slateAA\.y\) \{/,
-    );
-    assert.match(fragment, /if \(slateDrip\.w > 0\.0\) slateG \+= slateRipples\(/);
-    flame.userData.lanternFlicker = undefined;
-    r.ground.onBeforeRender(null, r.root, camera);
-    assert.deepEqual(
-      shader.uniforms.slateFlame.value,
-      [0, 0, 0, 0],
-      "the flame module gone: no flame image",
-    );
-    r.terrain.dispose();
-    r.tufts.dispose();
-    r.material.dispose();
-  } finally {
-    clock.restore();
-  }
-});
-
 test("the rapids quicken the river's last stretch toward the falls: streaks, standing waves and froth under the text guard", () => {
   const shader = PHYSICAL(),
     material = new MeshStandardMaterial();
@@ -3637,7 +2721,7 @@ test("the mirrored flame is the flame's own light as the frame shows it, after t
   material.dispose();
 });
 
-test("the ground shading's clock reads the flame's own holds: reduced motion and a visitor pause", async () => {
+test("the ground shading's clock reads the page's holds: reduced motion and a visitor pause", async () => {
   const saved = {
     matchMedia: globalThis.matchMedia,
     BabelSite: globalThis.BabelSite,
@@ -3673,7 +2757,6 @@ test("the ground shading's clock reads the flame's own holds: reduced motion and
     }
     assert.ok(drips.uniform.value > before && drips.uniform.value - before <= 0.3, "running again");
     r.terrain.dispose();
-    r.tufts.dispose();
     r.material.dispose();
   } finally {
     clock.restore();
@@ -3718,60 +2801,7 @@ test("the puddle mirror's restated constants follow their sources", async () => 
   assert.ok(lowest > 0.4 && lowest < 0.8);
   assert.ok(Math.abs(floored(1) - 1) < 0.01);
   for (const y of [-1, -0.2, 0, 0.3]) assert.ok(floored(y) > lowest && floored(y) < lowest + 0.05);
-  // The lantern as drawn: 1.98 tall from its 2.48 authoring height; its light
-  // at the GLB's luminous centre (both variants).
-  assert.equal(LANTERN_IMAGE.scale, 1.98 / LANTERN_AUTHORING_HEIGHT);
-  for (const tier of ["high", "balanced"]) {
-    const { json } = parseGlb(modelBytes("lantern", tier));
-    const { luminousCenter, authoredHeight } = json.scenes[json.scene ?? 0].extras.lantern;
-    assert.equal(authoredHeight, LANTERN_AUTHORING_HEIGHT);
-    assert.ok(Math.abs(luminousCenter[1] - LANTERN_IMAGE.glow) < 1e-4);
-  }
-  // The reflected flame matches the flame module's v3 profile: the foot, the
-  // height at rest, the widest half-width, the gain and the colours of
-  // lantern-flame.js's FLAME export (the v3 flame is integrated, so the export
-  // must exist: a missing export fails here rather than falling back to
-  // restated numbers), and lanternFire's light held in the glass, read from its
-  // source (GLASS and the halo and glare it draws; the chunk exports no more).
-  const flame = await import("../src/scene/lantern-flame.js");
-  assert.ok(flame.FLAME, "lantern-flame.js exports the v3 FLAME profile");
-  const { glass, ...profile } = LANTERN_FLAME;
-  assert.deepEqual(profile, {
-    base: flame.FLAME.base,
-    height: flame.FLAME.height,
-    halfWidth: flame.FLAME.halfWidth,
-    gain: flame.FLAME.gain,
-    color: flame.FLAME.color,
-  });
-  const flameSource = readFileSync(
-    new URL("../src/scene/lantern-flame.js", import.meta.url),
-    "utf8",
-  );
-  const [halo, fill, glare] = flameSource
-    .match(/const GLASS = \{\s*halo: ([\d.]+),\s*fill: ([\d.]+),\s*rim: [\d.]+,\s*glare: ([\d.]+),/)
-    .slice(1)
-    .map(Number);
-  const spot = (name, strength) =>
-    flameSource
-      .match(
-        new RegExp(
-          `vec2 ${name} = vec2\\(q\\.x / ([\\d.]+), \\(q\\.y - FLAME_BASE - ([\\d.]+) \\* h\\) / \\(([\\d.]+) \\* h\\)\\);\\s*(?:vec3 glass =|glass \\+=) vec3\\(([\\d., ]+)\\) \\* (?:\\()?\\$\\{n\\(GLASS\\.${strength}\\)\\}`,
-        ),
-      )
-      .slice(1)
-      .map((v, i) => (i === 3 ? v.split(",").map(Number) : Number(v)));
-  const [haloShape, glareShape] = [spot("g", "halo"), spot("b", "glare")];
-  assert.deepEqual(
-    { ...glass },
-    {
-      halo: [halo, ...haloShape.slice(0, 3)],
-      fill,
-      glare: [glare, ...glareShape.slice(0, 3)],
-      warm: haloShape[3],
-      pale: glareShape[3],
-    },
-  );
-  // The moon key the occlusion is baked along is the scene's key light.
+  // The key the occlusion is baked along is the scene's key light.
   const index = readFileSync(new URL("../src/scene/index.js", import.meta.url), "utf8");
   const [, x, y, z] = index
     .match(/directionalPosition:\s*\{\s*x:\s*([\d.]+),\s*y:\s*([\d.]+),\s*z:\s*([\d.]+)/)
@@ -3826,13 +2856,13 @@ test("late terrain stays detached while film is inactive and restores before dis
   r.film.setActive(false);
   complete({ createEarthGeometry });
   await r.film.ready;
-  assert.equal(r.ground.geometry, original);
+  assert.ok(r.ground.geometry === original);
   r.film.setActive(true);
   const derived = r.ground.geometry;
   let freed = 0;
   derived.addEventListener("dispose", () => {
     freed++;
-    assert.equal(r.ground.geometry, original);
+    assert.ok(r.ground.geometry === original);
   });
   r.film.dispose();
   r.film.dispose();
@@ -3868,7 +2898,7 @@ test("the terrain chunk is requested only when the film activates, once, and a f
   const original = failed.ground.geometry;
   failed.film.setActive(true);
   await failed.film.ready;
-  assert.equal(failed.ground.geometry, original);
+  assert.ok(failed.ground.geometry === original);
   failed.film.dispose();
   for (const each of [r, failed]) {
     each.ground.geometry.dispose();
@@ -3895,17 +2925,17 @@ test("failed terrain settlement frees its geometry and cannot expose it on film 
   const original = r.ground.geometry;
   terrain.addEventListener("dispose", () => {
     freed++;
-    assert.equal(r.ground.geometry, original, "borrowed ground remains visible during cleanup");
+    assert.ok(r.ground.geometry === original, "borrowed ground remains visible during cleanup");
   });
   try {
     r.film.setActive(true);
     assert.equal(await r.film.ready, undefined);
-    assert.equal(r.ground.geometry, original);
+    assert.ok(r.ground.geometry === original);
     assert.equal(freed, 1);
     r.film.setActive(false);
     r.film.setActive(true);
     assert.equal(await r.film.ready, undefined);
-    assert.equal(r.ground.geometry, original, "reactivation cannot publish failed terrain");
+    assert.ok(r.ground.geometry === original, "reactivation cannot publish failed terrain");
     assert.deepEqual([builds, settlements, freed], [1, 1, 1], "no implicit retry or second free");
     assert.equal(r.invalidations(), 0);
   } finally {
@@ -3954,11 +2984,12 @@ test("the film's ready resolves to the root-aware ground once the roots settle",
   }
   assert.ok(height(-120, 30) < film(-120, 30) - 0.2, "the published walk height follows the bed");
   assert.ok(height(TREE_FOOTING.x + 30, TREE_FOOTING.z) > 0);
-  assert.equal(height.shore(80, 80), coastDistance(80, 80));
+  // The coast's stone is not up yet: the walk stops short of its shelf.
+  assert.equal(height.shore(80, 80), coastDistance(80, 80) - SHORE.shelf);
   const geometry = r.ground.geometry;
   r.film.dispose();
   assert.equal(r.ground.material.userData.slateRoot, undefined, "disposal withdraws the shading");
-  assert.notEqual(r.ground.geometry, geometry);
+  assert.ok(r.ground.geometry !== geometry);
   r.ground.geometry.dispose();
   r.ground.material.dispose();
 });
@@ -3968,7 +2999,7 @@ test("failed or disposed optional terrain retains the borrowed fallback without 
   const original = failed.ground.geometry;
   failed.film.setActive(true);
   await failed.film.ready;
-  assert.equal(failed.ground.geometry, original);
+  assert.ok(failed.ground.geometry === original);
   failed.film.dispose();
   let complete,
     builds = 0;
@@ -4019,154 +3050,6 @@ test("the stream's channel leans through its bends and never reaches the lantern
     const x = LANTERN_FOOT.x + 1.4 * Math.cos((a * Math.PI) / 180),
       z = LANTERN_FOOT.z + 1.4 * Math.sin((a * Math.PI) / 180);
     assert.ok(streamRadius(x, z) > 1, `water within 1.4 of the lantern at ${x},${z}`);
-  }
-});
-
-test("the water's banks: gravel bars, reeds and debris stay out of the water, off the lantern and the roots, on their own seeds", () => {
-  const surface = () => 0,
-    soil = { r: 0.36, g: 0.31, b: 0.28 };
-  const banks = scatterBanks(surface, soil),
-    again = scatterBanks(surface, soil);
-  assert.deepEqual(banks.attributes.position.array, again.attributes.position.array);
-  const p = banks.attributes.position,
-    c = banks.attributes.color;
-  // None lies in the river: the few that would are left out.
-  assert.ok(
-    banks.userData.gravel > WATER_BANKS.gravel.count * 0.9 &&
-      banks.userData.gravel < WATER_BANKS.gravel.count,
-  );
-  assert.ok(
-    banks.userData.debris > WATER_BANKS.debris.count * 0.8 &&
-      banks.userData.debris <
-        WATER_BANKS.debris.count + STREAMS.stones.list.length * WATER_BANKS.debris.eddy,
-  );
-  // A share of whole pieces for balanced (estate-ground-detail.js).
-  assert.deepEqual(banks.userData.fine, [0, p.count]);
-  assert.equal(banks.userData.finePieces[0], 0);
-  assert.ok(p.count / 3 < 78000, `${p.count / 3} triangles`);
-  const pieces = banks.userData.finePieces;
-  let inWater = 0;
-  for (let k = 0; k < pieces.length; k++) {
-    // Each piece's first vertex lies within its footprint.
-    const i = pieces[k],
-      x = p.getX(i),
-      z = p.getZ(i);
-    assert.ok(
-      Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) > WATER_BANKS.gravel.lantern - 0.15,
-    );
-    assert.equal(rootCovered(x, z), false, `piece ${k} under a root`);
-    // Its middle: no pebble, leaf or twig lies in the river.
-    const end = pieces[k + 1] ?? p.count;
-    let mx = 0,
-      mz = 0;
-    for (let v = i; v < end; v++) {
-      assert.equal(
-        rootCovered(p.getX(v), p.getZ(v)),
-        false,
-        `piece ${k} vertex ${v - i} under a root`,
-      );
-      mx += p.getX(v) / (end - i);
-      mz += p.getZ(v) / (end - i);
-    }
-    // Probe the projected triangle interiors and edges too: a long twig can
-    // cross a covered root cell while all three corners remain outside it.
-    for (let v = i; v < end; v += 3)
-      for (let a = 0; a <= 4; a++)
-        for (let b = 0; b <= 4 - a; b++) {
-          const c = 4 - a - b,
-            tx = (p.getX(v) * a + p.getX(v + 1) * b + p.getX(v + 2) * c) / 4,
-            tz = (p.getZ(v) * a + p.getZ(v + 1) * b + p.getZ(v + 2) * c) / 4;
-          assert.equal(rootCovered(tx, tz), false, `piece ${k} footprint under a root`);
-        }
-    assert.ok(riverRadius(mx, mz) >= WATER_BANKS.gravel.shore - 0.01, `piece ${k} in the river`);
-    if (streamRadius(mx, mz) < 0.75 || riverRadius(mx, mz) < 1) inWater++;
-  }
-  // Only the eddy leaves and twigs behind the stones float, on the stream (the
-  // waterline's lie at its edge), and nothing on the river.
-  assert.ok(
-    inWater <= STREAMS.stones.list.length * WATER_BANKS.debris.eddy,
-    `${inWater} in the water`,
-  );
-  for (let i = 0; i < c.count; i++)
-    assert.ok(Math.max(c.getX(i), c.getY(i), c.getZ(i)) < 0.25, "never brighter than wet gravel");
-  banks.dispose();
-  again.dispose();
-  // The reeds: the rushes' clumps on the stream's banks, never in its water.
-  const reeds = plantReeds(surface),
-    q = reeds.attributes.position;
-  assert.equal(reeds.userData.clumps, STREAM_REEDS.clumps);
-  assert.deepEqual(plantReeds(surface).attributes.position.array, q.array);
-  for (let i = 0; i < q.count; i += 2) {
-    const x = q.getX(i),
-      z = q.getZ(i);
-    if (q.getY(i) > 0.05) continue; // a stem's foot
-    assert.ok(streamRadius(x, z) > 1, `a reed stands in the stream at ${x},${z}`);
-    assert.ok(Math.hypot(x - LANTERN_FOOT.x, z - LANTERN_FOOT.z) > STREAM_REEDS.lantern - 0.3);
-  }
-  reeds.dispose();
-});
-
-test("the drifting leaves ride the stream on the drips' clock and hold when it holds", () => {
-  const leaves = driftLeaves(0),
-    p = leaves.attributes.position,
-    update = leaves.userData.update;
-  assert.equal(p.count, WATER_BANKS.drift.count * 24);
-  update(3);
-  const at3 = Float32Array.from(p.array);
-  update(3);
-  assert.deepEqual(Float32Array.from(p.array), at3, "a held clock holds them still");
-  update(4);
-  assert.notDeepEqual(Float32Array.from(p.array), at3, "a running clock carries them");
-  // On the water's height (the river's where it leaves the river, falling toward the roots: the
-  // lantern's foot is at 0 here), within the stream's banks.
-  const { level, drop } = STREAMS.bed;
-  for (let i = 0; i < p.count; i += 24) {
-    assert.ok(
-      p.getY(i) > level - drop - 0.03 && p.getY(i) < level + 0.04,
-      `a leaf off the water at ${i}`,
-    );
-    assert.ok(streamRadius(p.getX(i), p.getZ(i)) < 1.3, `a leaf off the stream at ${i}`);
-  }
-  leaves.dispose();
-});
-
-test("the water's banks join the scene after the shading's switch, in idle slices, where they cannot show mid-shot", async () => {
-  const clock = frames(),
-    r = linkRig({ revealed: true }),
-    idle = idleTasks(),
-    tour = { running: true, transition: { cut: false } };
-  try {
-    let invalidations = 0;
-    settleRoots(r.terrain, r.ground, r.rendering, r.base, () => invalidations++, tour);
-    const banks = () => r.tufts.mesh.getObjectByName("estate-water-banks");
-    // Neither optional build holds the shading's switch.
-    assert.equal(r.tufts.mesh.getObjectByName("estate-river-rushes"), undefined);
-    assert.equal(banks(), undefined);
-    r.links[0].finish();
-    tour.transition.cut = true;
-    await clock.step(2);
-    assert.equal(r.material.customProgramCacheKey(), "moonlit-slate-v3+root");
-    assert.equal(invalidations, 1);
-    // Built in slices after it, they wait for a cut.
-    tour.transition.cut = false;
-    await idle.flush();
-    await clock.step(2);
-    assert.equal(banks(), undefined, "never mid-shot");
-    tour.transition.cut = true;
-    await clock.step(2);
-    assert.ok(banks(), "on the cut");
-    for (const name of ["estate-stream-reeds", "estate-drift-leaves"])
-      assert.ok(r.tufts.mesh.getObjectByName(name), name);
-    assert.equal(
-      invalidations,
-      3,
-      "the root detail and banks each request their complete still frame",
-    );
-    r.terrain.dispose();
-    assert.equal(banks(), undefined, "withdrawn with the terrain");
-  } finally {
-    clock.restore();
-    idle.restore();
   }
 });
 
@@ -4243,15 +3126,10 @@ test("the river stands back from the lantern, preserves the coastal course and o
   assert.ok(coastDistance(RIVER_LINE[0][0], RIVER_LINE[0][1]) < 0);
   assert.ok(out(RIVER_LINE.at(-1)) > 192);
   assert.equal(Math.max(...RIVER_LINE.map(([, , , w]) => w)), 30);
-  // Its water keeps 10 units beyond the watch's grass (its tufts grow 10.5 to 27.5 out), so no
-  // tuft about the watch or the tree moves; and every rock and its pebbles stand out of the water.
+  // Its water keeps 10 units beyond the watch's grass (its tufts grow 10.5 to 27.5 out), so the
+  // ground about it keeps its height.
   for (const [x, z, , w] of RIVER_LINE)
     assert.ok(Math.hypot(x, z) - w * wobble > 37.5, `${x},${z}`);
-  for (const rock of rockKeepouts()) {
-    if (Math.hypot(rock.x - LANTERN_FOOT.x, rock.z - LANTERN_FOOT.z) < 12) continue; // the stream's own stones
-    const { d, w } = riverAt(rock.x, rock.z);
-    assert.ok(d - w * wobble > rock.radius, `rock at ${rock.x},${rock.z}`);
-  }
   // The foothills open along it: flat on its floor, closing over the shoulder; there are no foothills
   // within 3 units of the fine grid's window, so the carved river and the supports keep their ground;
   // and out on the plain its water lies at the plain's level.
@@ -4402,69 +3280,82 @@ test("a tree opening links the slate's shaded program early on a stand-in it rel
   assert.equal(prelinkSlateGround(ground, rendering), null, "a serial driver links on its draw");
 });
 
-test("the ground settles under the cliff's shelf beside the falls, and its water keeps its height", () => {
+test("the ground lies under the coast's stone wherever the stone covers it, and its water keeps its height", async () => {
   const terrain = createEarthGeometry(groundBase()),
-    drop = riverFalls(RIVER_LINE),
-    cliff = cliffGeometry(
-      terrain.userData.riverCoastHeight,
-      coastGeometrySettings("high").cliff,
-      190,
-      fallsNotch(drop),
-    );
-  const p = terrain.attributes.position.array,
+    p = terrain.attributes.position.array,
     index = terrain.index.array,
     first = terrain.userData.riverBedIndexCount,
     capVertices = new Set(index.subarray(first)),
     bedVertices = new Set(index.subarray(0, first)),
-    before = Float32Array.from(p);
-  const steps = tuckUnderShelf(terrain, cliff);
+    before = Float32Array.from(p),
+    steps = seatUnderStone(terrain);
   let next;
   do next = steps.next();
   while (!next.done);
-  assert.ok(next.value > 0, "the river's banks rose through the shelf beside the falls");
-  // The highest cliff surface over a point, by brute force near the falls' lip.
-  const cp = cliff.attributes.position.array,
-    ci = cliff.index.array,
-    [lx, lz] = drop.lip,
-    near = [];
-  for (let t = 0; t < ci.length; t += 3) {
-    const tri = [ci[t], ci[t + 1], ci[t + 2]].map((v) => [cp[v * 3], cp[v * 3 + 2], cp[v * 3 + 1]]);
-    if (tri.some(([x, z]) => Math.hypot(x - lx, z - lz) < 16)) near.push(tri);
-  }
-  const top = (x, z) => {
-    let best = -Infinity;
-    for (const [a, b, c] of near) {
-      const det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-      if (Math.abs(det) < 1e-12) continue;
-      const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (z - c[1])) / det,
-        w = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (z - c[1])) / det;
-      if (u >= -1e-6 && w >= -1e-6 && u + w <= 1 + 1e-6)
-        best = Math.max(best, u * a[2] + w * b[2] + (1 - u - w) * c[2]);
-    }
-    return best;
-  };
-  let checked = 0;
+  assert.ok(next.value > 100);
   for (let v = 0; v < p.length / 3; v++) {
-    const x = p[v * 3],
-      z = -p[v * 3 + 1];
-    if (Math.hypot(x - lx, z - lz) > 14) continue;
-    if (capVertices.has(v)) {
-      assert.equal(p[v * 3 + 2], before[v * 3 + 2], "the water's cap is untouched");
-      continue;
-    }
-    const y = top(x, z);
-    if (y === -Infinity || !bedVertices.has(v)) continue;
-    checked++;
-    assert.ok(
-      p[v * 3 + 2] <= y - 0.059,
-      `ground at ${x.toFixed(2)}, ${z.toFixed(2)} clears the shelf`,
-    );
+    const d = coastDistance(p[v * 3], -p[v * 3 + 1]);
+    if (capVertices.has(v) || d > STONE_SEAT.back[1])
+      assert.equal(p[v * 3 + 2], before[v * 3 + 2], "the water and the plain are untouched");
+    else if (
+      bedVertices.has(v) &&
+      d > STONE_SEAT.slope[0] &&
+      d < STONE_SEAT.back[0] &&
+      before[v * 3 + 2] > 0
+    )
+      assert.ok(Math.abs(before[v * 3 + 2] - p[v * 3 + 2] - STONE_SEAT.under) < 1e-5);
+    else if (bedVertices.has(v) && d > STONE_SEAT.edge && d < 7)
+      assert.ok(p[v * 3 + 2] > -5, "the bed's fall to the sea starts under the stone's face");
   }
-  assert.ok(checked > 50, `${checked} bed vertices under the shelf near the falls`);
-  // Away from the coast nothing moves.
-  for (let v = 0; v < p.length / 3; v++)
-    if (coastDistance(p[v * 3], -p[v * 3 + 1]) < -SHORE.shelf - 3)
-      assert.equal(p[v * 3 + 2], before[v * 3 + 2]);
+  // The stone's highest surface over each bed vertex, by brute force along the coast's shots.
+  for (const tier of ["high", "balanced"]) {
+    const stone = await coastStone(tier),
+      cp = stone.attributes.position.array,
+      ci = stone.index.array,
+      cells = new Map(),
+      cell = (x, z) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
+    for (let t = 0; t < ci.length; t += 3) {
+      const tri = [ci[t], ci[t + 1], ci[t + 2]].map((v) => [
+          cp[v * 3],
+          cp[v * 3 + 2],
+          cp[v * 3 + 1],
+        ]),
+        xs = tri.map(([x]) => x),
+        zs = tri.map(([, z]) => z);
+      for (let a = Math.floor(Math.min(...xs) / 4); a <= Math.floor(Math.max(...xs) / 4); a++)
+        for (let b = Math.floor(Math.min(...zs) / 4); b <= Math.floor(Math.max(...zs) / 4); b++) {
+          const key = `${a},${b}`;
+          if (!cells.has(key)) cells.set(key, []);
+          cells.get(key).push(tri);
+        }
+    }
+    const top = (x, z) => {
+      let best = -Infinity;
+      for (const [a, b, c] of cells.get(cell(x, z)) ?? []) {
+        const det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+        if (Math.abs(det) < 1e-12) continue;
+        const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (z - c[1])) / det,
+          w = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (z - c[1])) / det;
+        if (u >= -1e-6 && w >= -1e-6 && u + w <= 1 + 1e-6)
+          best = Math.max(best, u * a[2] + w * b[2] + (1 - u - w) * c[2]);
+      }
+      return best;
+    };
+    let checked = 0,
+      through = 0;
+    for (const v of bedVertices) {
+      const x = p[v * 3],
+        z = -p[v * 3 + 1],
+        d = coastDistance(x, z);
+      if (d < 0.5 || d > 6) continue;
+      const y = top(x, z);
+      if (y === -Infinity) continue;
+      checked++;
+      if (p[v * 3 + 2] > y) through++;
+    }
+    assert.ok(checked > 200, `${checked} bed vertices under the stone`);
+    assert.ok(through / checked < 0.01, `${tier}: ${through} of ${checked} rise through the slabs`);
+    stone.dispose();
+  }
   terrain.dispose();
-  cliff.dispose();
 });

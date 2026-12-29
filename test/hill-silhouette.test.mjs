@@ -1,47 +1,44 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import test from "node:test";
 import vm from "node:vm";
-import { flat } from "./support/code.mjs";
 import {
-  BufferGeometry,
-  Color,
+  ClampToEdgeWrapping,
+  CustomBlending,
   FrontSide,
-  Group,
-  NoBlending,
-  PerspectiveCamera,
-  ShaderMaterial,
-  Vector3,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  ZeroFactor,
 } from "three";
 import {
   createHillGeometry,
   createHillSilhouette,
+  createRangeGeometry,
   HILL,
   HILL_PROFILE,
-  HORIZON_HAZE,
-  MOUNTAIN_AIR,
-  MOUNTAIN_LIGHT,
-  mountainBody,
+  OPEN_SEA,
   RANGE_MIST,
   RANGE_MIST_SHAPE,
-  SNOW,
-  snowReach,
+  rangeColumns,
+  RANGES,
   TERRAIN_HORIZON,
 } from "../src/scene/hill-silhouette.js";
-import {
-  buildMountains,
-  MOUNTAIN_ENTRANCE,
-  MOUNTAINS,
-  mountainRows,
-  sectorsInView,
-  showRanges,
-} from "../src/scene/mountain-build.js";
-import { FILM_LIGHT, FILM_TONE_UNIFORM, HORIZON_AIR_UNIFORM } from "../src/scene/film-light.js";
+import { FILM_TONE_UNIFORM, HORIZON_AIR_UNIFORM } from "../src/scene/film-light.js";
 import { FILM_SKY_GLSL } from "../src/scene/estate-sky.js";
-import { createMountainGeometry, mountainCrests } from "./support/steps.mjs";
+import { RANGE_RECORD } from "./support/ranges.mjs";
 
 const near = (a, b, eps = 1e-4) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const groundHeight = (x, z) => 1.2 * Math.sin(0.05 * x) + 0.8 * Math.cos(0.04 * z);
+const TIERS = Object.keys(RANGES.tiers);
+const stripFile = (tier) =>
+  new URL(
+    `../images/materials/ranges${tier === "balanced" ? "-balanced" : ""}.webp`,
+    import.meta.url,
+  );
+const flush = async () => {
+  for (let n = 0; n < 12; n++) await Promise.resolve();
+};
 
 test("the real-elevation profile is a normalized, non-trivial circular sample set", () => {
   assert.ok(HILL_PROFILE.length >= 24);
@@ -121,1023 +118,328 @@ test("custom radii and amplitude are honoured by the geometry factory", () => {
   geometry.dispose();
 });
 
-// Film mountains (mountain-build.js): crests are elevation angles in degrees per world azimuth.
-const crests = mountainCrests();
-const skyline = crests[0].map((_, j) => Math.max(...crests.map((range) => range[j])));
-const step = 360 / MOUNTAINS.columns;
-const columnOf = (azimuth) =>
-  Math.round((((azimuth % 360) + 360) % 360) / step) % MOUNTAINS.columns;
-function columns(from, to) {
-  const out = [];
-  for (let a = from; a <= to + 1e-9; a += step) out.push(columnOf(a));
-  return out;
-}
-const highest = (profile, from, to) => Math.max(...columns(from, to).map((j) => profile[j]));
-function correlation(a, b) {
-  const mean = (v) => v.reduce((x, y) => x + y) / v.length,
-    ma = mean(a),
-    mb = mean(b);
-  let ab = 0,
-    aa = 0,
-    bb = 0;
-  for (let i = 0; i < a.length; i++) {
-    ab += (a[i] - ma) * (b[i] - mb);
-    aa += (a[i] - ma) ** 2;
-    bb += (b[i] - mb) ** 2;
-  }
-  return ab / Math.sqrt(aa * bb);
-}
-const rotate = (profile, by) => profile.map((_, j) => profile[(j + by) % profile.length]);
-const elevationOf = (p, i) =>
-  (Math.atan2(p.getY(i), Math.hypot(p.getX(i), p.getZ(i))) * 180) / Math.PI;
-const geometry = createMountainGeometry();
-const perRange = MOUNTAINS.rows.length * MOUNTAINS.columns;
-
-test("film mountains are five camera-centred ranges of rows x columns in one wrapped Uint16 mesh that faces the centre", () => {
-  const { radii, rows, columns: n, foot } = MOUNTAINS,
-    p = geometry.attributes.position,
-    terrain = geometry.attributes.aTerrain,
-    form = geometry.attributes.aForm,
-    index = geometry.index.array;
-  // Six rows by 2160 columns per range: 64,800 vertices, still inside Uint16 indices.
-  assert.equal(rows.length, 6);
-  assert.equal(n, 2160);
-  assert.equal(p.count, radii.length * rows.length * n);
-  assert.ok(p.count < 65536, "Uint16 indices");
-  assert.ok(index instanceof Uint16Array);
-  assert.equal(index.length / 3, radii.length * (rows.length - 1) * n * 2);
-  assert.equal(
-    geometry.attributes.normal,
-    undefined,
-    "the shader lights each pixel, so no normal ships",
-  );
-  assert.equal(terrain.itemSize, 4);
-  assert.equal(form.itemSize, 4);
-  radii.forEach((radius, range) => {
-    for (let j = 0; j < n; j++) {
-      const crest = range * perRange + j,
-        base = crest + (rows.length - 1) * n;
-      near(Math.hypot(p.getX(crest), p.getZ(crest)), radius, 1e-3);
-      near(elevationOf(p, crest), crests[range][j], 1e-3);
-      assert.equal(terrain.getX(crest), 0);
-      assert.equal(terrain.getY(crest), range);
-      near(elevationOf(p, base), foot, 1e-3);
-      // Each row sits on its own radius, strictly below the row above it.
-      for (let row = 1; row < rows.length; row++) {
-        const v = crest + row * n;
-        near(Math.hypot(p.getX(v), p.getZ(v)), radius * rows[row], 1e-3);
-        assert.ok(
-          elevationOf(p, v - n) - elevationOf(p, v) >= 0.08 - 1e-4,
-          `range ${range} column ${j} row ${row}`,
-        );
-        near(terrain.getX(v), crests[range][j] - elevationOf(p, v), 1e-3);
-      }
-    }
-    // Each range's quad from the last column wraps to column 0: no duplicate seam column at azimuth 0.
-    let wraps = 0;
-    for (let t = 0; t < index.length; t += 6)
-      if (Math.floor(index[t] / perRange) === range && index[t] % n === n - 1) {
-        assert.deepEqual(
-          [...index.subarray(t, t + 6)].map((v) => v % n),
-          [n - 1, n - 1, 0, n - 1, 0, 0],
-        );
-        wraps++;
-      }
-    assert.equal(wraps, rows.length - 1);
-  });
-  // Every quad once (sector by sector: see the sectors test).
-  assert.equal(
-    new Set(Array.from({ length: index.length / 6 }, (_, q) => index[q * 6])).size,
-    index.length / 6,
-  );
-  for (let t = 0; t < index.length; t += 3) {
-    const [a, b, c] = [0, 1, 2].map((k) => [
-      p.getX(index[t + k]),
-      p.getY(index[t + k]),
-      p.getZ(index[t + k]),
-    ]);
-    const u = b.map((v, k) => v - a[k]),
-      v = c.map((w, k) => w - a[k]);
-    const nx = u[1] * v[2] - u[2] * v[1],
-      nz = u[0] * v[1] - u[1] * v[0];
-    assert.ok(
-      nx * (a[0] + b[0] + c[0]) + nz * (a[2] + b[2] + c[2]) < 0,
-      `triangle ${t / 3} faces outward`,
-    );
-  }
-  // The rows are progressively smoothed crests, so lower spurs broaden downward.
-  const rowsOf = mountainRows(crests[4]),
-    roughness = (row) => row.reduce((sum, e, j) => sum + Math.abs(row[(j + 1) % n] - e), 0);
-  for (let row = 1; row < rowsOf.length - 1; row++)
-    assert.ok(roughness(rowsOf[row]) < roughness(rowsOf[row - 1]));
-});
-
-test("aForm carries each face's turn, lean and fold and the nearer ranges' skyline", () => {
-  const form = geometry.attributes.aForm,
-    n = MOUNTAINS.columns;
-  for (let v = 0; v < form.count; v++) {
-    const range = Math.floor(v / perRange),
-      j = v % n;
-    assert.ok(Math.abs(form.getX(v)) <= 3 + 1e-6, "face turn clamped to +-3");
-    assert.ok(form.getY(v) > 0.4 && form.getY(v) <= 1.35 + 1e-6, "leans toward the viewer");
-    assert.ok(Math.abs(form.getZ(v)) <= 1 + 1e-6, "fold clamped to +-1");
-    if (range === 0) assert.equal(form.getW(v), -90);
-    else near(form.getW(v), Math.max(-5, ...crests.slice(0, range).map((crest) => crest[j])), 1e-3);
-  }
-  // The lean eases from the crest to the feet, and farther ranges lean less.
-  assert.ok(form.getY(0) > form.getY(5 * n));
-  assert.ok(form.getY(0) > form.getY(4 * perRange));
-  // The watch summit (150 degrees, far range) under the moon key (32, 17.8, 14):
-  // the flank turned toward it is lit, the other falls past the terminator.
-  const key = [32, 17.8, 14].map((value) => value / Math.hypot(32, 17.8, 14));
-  const facing = (row, degrees) => {
-    const j = columnOf(degrees),
-      v = 4 * perRange + row * n + j,
-      azimuth = (j * step * Math.PI) / 180,
-      tangent = [-Math.sin(azimuth), Math.cos(azimuth)],
-      inward = [-Math.cos(azimuth), -Math.sin(azimuth)],
-      lean = form.getY(v) * (1 + 0.25 * form.getZ(v)),
-      normal = [
-        tangent[0] * form.getX(v) + inward[0] * lean,
-        1,
-        tangent[1] * form.getX(v) + inward[1] * lean,
-      ];
-    return (normal[0] * key[0] + normal[1] * key[1] + normal[2] * key[2]) / Math.hypot(...normal);
-  };
-  for (const row of [1, 2]) {
-    assert.ok(facing(row, 147) > 0.6, `row ${row} lit flank ${facing(row, 147)}`);
-    assert.ok(facing(row, 153) < 0.3, `row ${row} shadow flank ${facing(row, 153)}`);
+// The film's mountains: one picture strip on a cylinder about the lens.
+test("each tier's strip is the recorded picture, within its size, bytes and texture memory", async () => {
+  assert.deepEqual(TIERS, ["high", "balanced"]);
+  for (const tier of TIERS) {
+    const { size, bytes } = RANGES.tiers[tier],
+      file = await readFile(stripFile(tier));
+    assert.ok(file.length <= bytes, `${tier} strip is ${file.length} bytes; limit ${bytes}`);
+    // The skyline and columns the tests project are this very file's.
+    assert.equal(createHash("sha256").update(file).digest("hex"), RANGE_RECORD[tier].sha256);
+    // WebP, extended with alpha: 24-bit width and height less one from byte 24.
+    assert.equal(file.toString("latin1", 8, 16), "WEBPVP8X");
+    assert.ok(file[20] & 0x10, "carries its cover");
+    assert.deepEqual([file.readUIntLE(24, 3) + 1, file.readUIntLE(27, 3) + 1], [...size]);
+    // With its mipmaps, a third more.
+    assert.ok((size[0] * size[1] * 4 * 4) / 3 <= 4.2e6, `${tier} texture memory`);
   }
 });
 
-test("mountain crests keep the sun saddle, tree shots and Close-up clear and the tour peaks dramatic", () => {
-  for (const [from, to, cap] of [
-    [171, 183, 3],
-    [22, 86, 2.1],
-    [232, 280, 3],
-    [-1, 8, 3.2],
-  ])
-    assert.ok(
-      highest(skyline, from, to) <= cap,
-      `${from}-${to} rises to ${highest(skyline, from, to)}`,
-    );
-  for (const [from, to, least] of [
-    [141, 164, 7],
-    [5, 17, 5.4],
-    [96, 120, 4],
-  ])
-    assert.ok(
-      highest(skyline, from, to) >= least,
-      `${from}-${to} peaks at ${highest(skyline, from, to)}`,
-    );
-  const means = crests.map((range) => range.reduce((a, b) => a + b) / range.length);
-  for (let range = 1; range < means.length; range++) assert.ok(means[range] > means[range - 1]);
-  assert.ok(Math.max(...crests[0]) <= 2.5, "the near range stays low");
-});
-
-test("mountain crests never repeat around the ring, between ranges or across tour windows", () => {
-  const n = MOUNTAINS.columns;
-  for (const profile of [...crests, skyline])
-    for (let k = 2; k <= 8; k++)
-      assert.ok(correlation(profile, rotate(profile, Math.round(n / k))) < 0.5);
-  for (let a = 0; a < crests.length; a++)
-    // Ranges share the authored height envelope (framing), so they correlate
-    // somewhat, but no range is a copy of another.
-    for (let b = a + 1; b < crests.length; b++) assert.ok(correlation(crests[a], crests[b]) < 0.7);
-  // The watch, Portrait, Lantern study and Close-up windows, 40 degrees from each left edge.
-  const windows = [141.5, 68.4, 31.8, -4.6].map((from) =>
-    columns(from, from + 40).map((j) => skyline[j]),
-  );
-  for (let a = 0; a < windows.length; a++)
-    for (let b = a + 1; b < windows.length; b++)
-      assert.ok(correlation(windows[a], windows[b]) < 0.5);
-  let peaks = 0,
-    steepest = 0;
-  for (let j = 0; j < n; j++) {
-    steepest = Math.max(steepest, Math.abs(skyline[(j + 1) % n] - skyline[j]) / step);
-    const height = skyline[j];
-    if (!(height > skyline[(j + n - 1) % n] && height >= skyline[(j + 1) % n])) continue;
-    // Prominence: the drop to the higher of the two lowest cols toward a higher summit.
-    const col = (direction) => {
-      let low = height;
-      for (let k = 1; k < n; k++) {
-        const v = skyline[(j + direction * k + n) % n];
-        if (v > height) return low;
-        low = Math.min(low, v);
-      }
-      return Math.min(...skyline);
-    };
-    if (height - Math.max(col(-1), col(1)) >= 0.3) peaks++;
+test("the strip's columns are the ones its picture was packed with, on both tiers", () => {
+  for (const tier of TIERS) {
+    const columns = rangeColumns(tier),
+      packed = RANGE_RECORD[tier].columns;
+    assert.equal(columns.length, packed.length);
+    columns.forEach(([azimuth, share], i) => {
+      near(azimuth, packed[i][0], 1e-9);
+      near(share, packed[i][1], 1e-6);
+    });
+    assert.deepEqual(columns[0], [RANGES.azimuth[0], 0]);
+    assert.deepEqual(columns.at(-1), [RANGES.azimuth[1], 1]);
   }
-  // The reshaped crests (asymmetric summits, shoulders and teeth that grow
-  // with height) keep many distinct summits and steep faces.
-  assert.ok(peaks >= 40, `${peaks} peaks with 0.3 degree prominence`);
-  assert.ok(steepest >= 1.2, `crest slope reaches only ${steepest} degrees per degree`);
 });
 
-test("snow caps only the high massifs of the farther ranges, mirrored exactly by snowReach", () => {
-  const p = geometry.attributes.position,
-    terrain = geometry.attributes.aTerrain,
-    n = MOUNTAINS.columns;
-  // aTerrain.w carries the column's massif height (0 on the near range, which
-  // stays bare): a smoothed maximum of the crest around it, the snowline's reference.
-  const snowy = (v) => snowReach(elevationOf(p, v), terrain.getW(v));
-  const snowIn = (from, to) =>
-    columns(from, to).some((j) => crests.some((_, range) => snowy(range * perRange + j)));
-  for (let v = 0; v < terrain.count; v++) {
-    const range = Math.floor(v / perRange),
-      j = v % n,
-      massif = terrain.getW(v);
-    if (range === 0) assert.equal(massif, 0);
-    else {
-      let window = -Infinity;
-      for (let k = -42; k <= 42; k++) window = Math.max(window, crests[range][(j + k + n) % n]);
-      assert.ok(massif <= window + 1e-4 && massif >= 0.9 * crests[range][j], `massif at ${v}`);
-    }
-    if (massif <= SNOW.line) assert.equal(snowy(v), 0, "low massifs stay bare");
-  }
-  // The cap deepens with the massif, up to its limit, and its reach includes the
-  // noisy snowline and the gully tongues at their most generous.
-  assert.equal(snowReach(4, 4), 1);
-  assert.equal(snowReach(2.8, 4), 1);
-  assert.equal(snowReach(2.7, 4), 0);
-  assert.equal(snowReach(2.6, 9), 1);
-  assert.equal(snowReach(2.4, 9), 0);
-  assert.equal(snowReach(10, SNOW.line), 0);
-  assert.ok(snowIn(141, 164), "The watch massif carries snow");
-  assert.ok(snowIn(5, 17), "the Close-up horn carries snow");
-  assert.ok(snowIn(95, 120), "the Portrait peaks carry snow");
-  // The shader sizes the same cap, jitter and tongue from SNOW.
-  const hill = createHillSilhouette({ groundHeight });
-  hill.setFilmTreatment(true);
-  const shader = hill.mesh.material.fragmentShader;
-  assert.ok(shader.includes(`clamp((vT.w-${SNOW.line})*${SNOW.depth},0.,${SNOW.max})`));
-  assert.ok(shader.includes(`max(cap*${SNOW.jitter},${SNOW.jitterMin})`));
-  assert.ok(shader.includes(`-cap*${SNOW.tongue}*`));
-  hill.dispose();
-});
-
-test("the snow edge is anti-aliased across its own gradient and never copies the crest's teeth", () => {
-  const hill = createHillSilhouette({ groundHeight });
-  hill.setFilmTreatment(true);
-  const shader = hill.mesh.material.fragmentShader,
-    // Its assignment (the snowline is assigned where a massif carries snow).
-    statement = (name) =>
-      shader.match(new RegExp(String.raw`\b${name}=(?!0\.[,;])[^;]*;`))?.[0] ?? "";
-  // The snowline and the steepness that sheds snow depend only on smooth fields
-  // (the massif depth, polar noise and the face's turn), never on vT.x, the
-  // depth below the toothed crest, whose per-column steps would echo down the
-  // flank as stair-stepped tongue edges.
-  for (const name of ["line", "dS"]) {
-    assert.ok(statement(name), `${name} is declared`);
-    assert.doesNotMatch(statement(name), /vT\.x/, `${name} follows the smooth massif`);
-  }
-  assert.match(shader, /float se=el-line, sw=max\(fwidth\(se\),\.5\/ppd\);/);
-  assert.match(shader, /smoothstep\(0\.,1\.6\*sw,se\)/);
-  // Creases turn the face through an anti-aliased sign, not a hard sign().
-  assert.doesNotMatch(shader, /\bsign\(/);
-  // The fine octave, the strata and the snowline's noise run only where they
-  // show (perf review 2026-09-28), in branches that hold no derivative, so
-  // they stay real branches (ANGLE flattens a branch holding one) and every
-  // derivative is taken in uniform control flow.
-  const branches = [...shader.matchAll(/if\((f2|st|cap)>0\.\)/g)].map((match) => {
-    let at = match.index + match[0].length,
-      depth = 0;
-    const start = at;
-    for (; at < shader.length; at++) {
-      if (shader[at] === "{") depth++;
-      else if (shader[at] === "}" && --depth === 0) return shader.slice(start, at + 1);
-      else if (shader[at] === ";" && depth === 0) return shader.slice(start, at + 1);
-    }
-    return "";
-  });
-  assert.equal(branches.length, 4);
-  for (const body of branches) assert.doesNotMatch(body, /fwidth|dFd/, body.slice(0, 60));
-  assert.match(
-    shader,
-    /vec2 g1=pn\(vec2\(w\*1\.3,el\*\.4\),468\.\), g2=vec2\(\.5,0\.\);/,
-    "a skipped fine octave weighs nothing",
-  );
-  hill.dispose();
-});
-
-test("thin low strips part as layers without echoing their crest", () => {
-  const hill = createHillSilhouette({ groundHeight });
-  hill.setFilmTreatment(true);
-  const shader = hill.mesh.material.fragmentShader;
-  // slim: 1 on a far range that rises less than about half a degree above the
-  // nearer skyline (aForm.w), 0 from about 2.2 degrees.
-  assert.match(shader, /rise=crest-vF\.w, slim=far\*\(1\.-smoothstep\(\.6,2\.2,rise\)\)/);
-  // Stacked strips never echo as a second light-dark band under each crest: the air
-  // between the ranges is level, thinning with height above eye level, and only
-  // eases in at the nearer skyline, in the horizon's own air as the shot shows it,
-  // never lighter than the sky; the lean's change with depth fades; no rim or ink
-  // is drawn about any crest (realistic ranges).
-  assert.match(
-    shader,
-    /float mist=far\*0\.42\*exp\(-max\(el,0\.\)\/0\.9\)\*smoothstep\(0\.,0\.25,el-under\);\s*c=mix\(c,uAir\*min\(1\.,0\.97\*sL\/max\(dot\(uAir,W\),1e-4\)\),mist\);/,
-  );
-  assert.equal(hill.mesh.material.uniforms.uAir, HORIZON_AIR_UNIFORM);
-  assert.equal(hill.mesh.material.uniforms.uTone, FILM_TONE_UNIFORM);
-  assert.doesNotMatch(shader, /float cr=|c\+=cr\*/);
-  assert.match(shader, /float lean=mix\(vF\.y,[^,]+,slim\)/);
-  hill.dispose();
-});
-
-test("the rock body stays ordered by distance, below the sky and with a readable lit and shadow flank", () => {
-  const { haze, albedo, rock, sky, rockMax } = MOUNTAIN_AIR;
-  assert.equal(albedo.length, MOUNTAINS.radii.length);
-  // Each ring at its own distance, in the film's moonlight.
-  const mountainAt = (range, lit, options) =>
-    mountainBody(range, lit, { distance: MOUNTAINS.radii[range], ...options });
-  for (const lit of [0, 0.5, 1]) {
-    for (let range = 0; range < albedo.length; range++) {
-      const body = mountainAt(range, lit);
-      assert.ok(
-        body > 0.1 && body <= rockMax && rockMax < 1,
-        `range ${range} stays visible and below the sky`,
+test("both strips carry one skyline, inside the picture", () => {
+  const [high, balanced] = TIERS.map((tier) => RANGE_RECORD[tier].skyline),
+    gaps = [];
+  high.forEach(([azimuth, elevation], i) => {
+    const other = balanced[i][1];
+    if (elevation === null || other === null)
+      // The land runs out only where the coast begins.
+      return assert.ok(
+        azimuth < RANGES.azimuth[0] + RANGES.coast || azimuth > RANGES.azimuth[1] - RANGES.coast,
+        `no land at ${azimuth}`,
       );
-      if (range > 0)
-        assert.ok(body - mountainAt(range - 1, lit) >= 0.025, `range ${range} approaches the sky`);
+    assert.ok(elevation < RANGES.altitude[1] && elevation > RANGES.altitude[0]);
+    gaps.push(Math.abs(elevation - other));
+  });
+  gaps.sort((a, b) => a - b);
+  assert.ok(gaps[Math.floor(gaps.length * 0.95)] < 0.15, "the tiers agree on the skyline");
+});
+
+test("the cylinder faces the lens all the way round: the land to the strip's top, the sea's arc to eye level", () => {
+  const rad = Math.PI / 180,
+    [from, to] = RANGES.azimuth;
+  for (const tier of TIERS) {
+    const geometry = createRangeGeometry(tier),
+      { position: p, uv } = geometry.attributes,
+      index = geometry.index.array;
+    let span = 0;
+    for (let v = 0; v < p.count; v++) {
+      near(Math.hypot(p.getX(v), p.getZ(v)), RANGES.radius, 1e-3);
+      const elevation = Math.atan2(p.getY(v), RANGES.radius) / rad,
+        azimuth = (Math.atan2(p.getZ(v), p.getX(v)) / rad + 360) % 360,
+        land = azimuth > from + 0.01 || azimuth < to - 360 - 0.01;
+      if (v % 2 === 0) near(elevation, -20, 1e-3);
+      else if (land) near(elevation, RANGES.altitude[1], 1e-3);
+      // The plain stands under the land, and gives way over RANGES.coast at both its ends.
+      const inside = Math.min((azimuth - from + 360) % 360, (to - azimuth + 360) % 360);
+      near(uv.getY(v), land ? Math.min(1, inside / RANGES.coast) : 0, 1e-4);
     }
-  }
-  // Moonlit and shadowed faces differ by at least a fifth of the sky's luma on
-  // every range (the former band clamp held them within 1-2/255), and distance
-  // flattens form.
-  const contrast = (range) => mountainAt(range, 1) - mountainAt(range, 0);
-  for (let range = 0; range < albedo.length; range++)
-    assert.ok(contrast(range) >= 0.2, `range ${range} flank ${contrast(range)}`);
-  assert.ok(contrast(4) < contrast(1));
-  // Summits see through thinner air: more of their form.
-  assert.ok(mountainAt(4, 1, { elevation: 6 }) - mountainAt(4, 0, { elevation: 6 }) > contrast(4));
-  // The shader applies the same air, albedo and light: the rock in the scene's
-  // moonlight (MOUNTAIN_LIGHT), hazing by its distance, in the scene's light.
-  const sun = { color: new Color(0.5, 0.6, 0.8), intensity: 2 },
-    hill = createHillSilhouette({
-      groundHeight,
-      rendering: { lights: { sun, hemisphere: { intensity: 0.4 }, ambient: { intensity: 0.1 } } },
-    });
-  hill.setFilmTreatment(true);
-  const { material } = hill.mesh,
-    shader = material.fragmentShader;
-  const g = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
-  assert.ok(shader.includes(`float T=exp(-max(length(vL)-${g(haze[0])},0.)*${g(haze[1])})`));
-  assert.ok(
-    shader.includes(
-      `vec3 c=(uLight.rgb*lit+vec3(.8117,.9991,1.5611)*uLight.w*${g(sky)}*(.6+.4*n.y))*ao*alb*${g(rock)};`,
-    ),
-  );
-  assert.ok(shader.includes("s=filmUntoneShot(s);air=filmUntoneShot(air);"));
-  assert.ok(shader.indexOf("s=filmUntoneShot(s)") < shader.indexOf("float sL=max(dot(s,W),1e-4)"));
-  assert.ok(shader.includes(`c*=min(1.,${rockMax}*sL/max(dot(c,W),1e-4));`));
-  assert.doesNotMatch(
-    shader,
-    /\*sL\*\(1\.-\.1\*gully|bodyLuma|tL-/,
-    "no light in units of the sky",
-  );
-  // The scene's key (a shot's mood with it) and the sky's light, kept each draw, at the
-  // ranges' own strengths (FILM_LIGHT.rangeKey and rangeSky over the film's).
-  assert.equal(material.uniforms.uLight, MOUNTAIN_LIGHT);
-  const before = MOUNTAIN_LIGHT.value.clone();
-  try {
-    hill.mesh.onBeforeRender();
-    const key = FILM_LIGHT.rangeKey / FILM_LIGHT.key,
-      sky = FILM_LIGHT.rangeSky / (FILM_LIGHT.hemisphere + FILM_LIGHT.ambient);
-    const close = (v, w) => v.every((x, i) => Math.abs(x - w[i]) < 1e-9);
-    assert.ok(close(MOUNTAIN_LIGHT.value.toArray(), [1 * key, 1.2 * key, 1.6 * key, 0.5 * sky]));
-  } finally {
-    MOUNTAIN_LIGHT.value.copy(before);
-  }
-  hill.dispose();
-});
-
-test("hill treatment swaps and reuses resources while restoring the original baseline", async () => {
-  const statuses = [];
-  const hill = createHillSilhouette({ groundHeight, onStatus: (status) => statuses.push(status) }),
-    original = hill.mesh.geometry,
-    material = hill.mesh.material;
-  assert.equal(hill.mesh.frustumCulled, true);
-  assert.equal(hill.mesh.renderOrder, 0);
-  assert.equal(hill.ready, null, "nothing is requested before the film");
-  hill.setFilmTreatment(true);
-  // Until the lazy ranges land the film draws an empty stand-in.
-  assert.equal(hill.mesh.geometry.attributes.position.count, 0);
-  assert.ok(hill.ready instanceof Promise);
-  const grade = hill.mesh.material;
-  assert.notEqual(grade, material);
-  assert.ok(grade instanceof ShaderMaterial);
-  assert.equal(grade.fog, true);
-  // Transparent with no blending: drawn after the stars, writing colour and depth layer exactly.
-  assert.equal(grade.transparent, true);
-  assert.equal(grade.blending, NoBlending);
-  assert.equal(grade.depthWrite, true);
-  assert.equal(grade.depthTest, true);
-  assert.equal(grade.side, FrontSide);
-  assert.equal(
-    hill.mesh.frustumCulled,
-    false,
-    "the ranges follow the camera; world bounds never apply",
-  );
-  assert.equal(hill.mesh.renderOrder, MOUNTAIN_AIR.renderOrder);
-  await hill.ready;
-  const film = hill.mesh.geometry;
-  assert.notEqual(film, original);
-  assert.equal(film.attributes.position.count, MOUNTAINS.radii.length * perRange);
-  assert.deepEqual(statuses, ["loading", "ready"]);
-  hill.setFilmTreatment(false);
-  assert.equal(hill.mesh.geometry, original);
-  assert.equal(hill.mesh.material, material);
-  assert.equal(hill.mesh.frustumCulled, true);
-  assert.equal(hill.mesh.renderOrder, 0);
-  hill.setFilmTreatment(true);
-  assert.equal(hill.mesh.geometry, film);
-  assert.equal(hill.mesh.material, grade);
-  assert.equal(hill.mesh.visible, true);
-  assert.deepEqual(statuses, ["loading", "ready"], "requested once");
-  let count = 0;
-  for (const resource of [original, material, film, grade])
-    resource.addEventListener("dispose", () => count++);
-  hill.dispose();
-  hill.dispose();
-  assert.equal(count, 4);
-  assert.equal(hill.setFilmTreatment(true), false);
-});
-
-test("the ranges are requested only for a visible film, keep the stand-in on failure and are freed after disposal", async () => {
-  let requests = 0;
-  const load =
-    (build = () => Promise.resolve(new BufferGeometry())) =>
-    () => {
-      requests++;
-      return Promise.resolve({ buildMountains: build });
-    };
-  const idle = createHillSilhouette({ groundHeight, load: load() });
-  assert.equal(idle.ready, null, "no request until the film is on");
-  assert.equal(requests, 0);
-  idle.setFilmTreatment(true);
-  assert.ok(idle.ready instanceof Promise);
-  assert.equal(requests, 1);
-  // The build receives the scene's rendering and tour, and can be cancelled.
-  const rendering = {},
-    tour = { running: true, transition: { cut: false } };
-  let received = null,
-    invalidated = 0;
-  const wired = createHillSilhouette({
-    groundHeight,
-    rendering,
-    tour,
-    invalidate: () => invalidated++,
-    load: load((options) => {
-      received = options;
-      return Promise.resolve(new BufferGeometry());
-    }),
-  });
-  wired.setFilmTreatment(true);
-  await wired.ready;
-  assert.equal(received.rendering, rendering);
-  assert.equal(received.tour, tour);
-  assert.equal(received.cancelled(), false);
-  assert.equal(invalidated, 1, "a still frame redraws once the ranges land");
-  wired.dispose();
-  assert.equal(received.cancelled(), true);
-  // A failed chunk keeps the empty stand-in and reports a fallback.
-  const statuses = [];
-  const failed = createHillSilhouette({
-    groundHeight,
-    onStatus: (status) => statuses.push(status),
-    load: () => Promise.reject(new Error("offline")),
-  });
-  failed.setFilmTreatment(true);
-  await failed.ready;
-  assert.deepEqual(statuses, ["loading", "fallback"]);
-  assert.equal(failed.mesh.geometry.attributes.position.count, 0);
-  // Ranges finished after disposal are freed, never kept.
-  let finish;
-  const late = new BufferGeometry();
-  let freed = 0;
-  late.addEventListener("dispose", () => freed++);
-  const gone = createHillSilhouette({
-    groundHeight,
-    load: load(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    ),
-  });
-  gone.setFilmTreatment(true);
-  await new Promise((resolve) => setImmediate(resolve));
-  gone.dispose();
-  finish(late);
-  await gone.ready;
-  assert.equal(freed, 1);
-  for (const hill of [idle, failed]) hill.dispose();
-  // hill-silhouette.js never imports the chunk statically, so it stays out of the entry.
-  const source = await readFile(
-    new URL("../src/scene/hill-silhouette.js", import.meta.url),
-    "utf8",
-  );
-  assert.doesNotMatch(source, /from\s+["']\.\/mountain-build\.js["']/);
-  assert.match(source, /import\("\.\/mountain-build\.js"\)/);
-  const chunk = await readFile(new URL("../src/scene/mountain-build.js", import.meta.url), "utf8");
-  assert.deepEqual(
-    [...chunk.matchAll(/from\s+["']([^"']+)["']/g)].map((match) => match[1]),
-    ["three"],
-  );
-});
-
-// A frame clock for requestAnimationFrame (the landing gate polls per frame).
-function frames() {
-  const queue = [],
-    previous = globalThis.requestAnimationFrame;
-  globalThis.requestAnimationFrame = (task) => queue.push(task);
-  return {
-    async step(count = 1) {
-      for (let i = 0; i < count; i++) {
-        for (const task of queue.splice(0)) task(performance.now());
-        await new Promise((resolve) => setImmediate(resolve));
+    for (let t = 0; t < index.length; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => [
+        p.getX(index[t + k]),
+        p.getY(index[t + k]),
+        p.getZ(index[t + k]),
+      ]);
+      const u = b.map((v, k) => v - a[k]),
+        w = c.map((v, k) => v - a[k]);
+      const nx = u[1] * w[2] - u[2] * w[1],
+        nz = u[0] * w[1] - u[1] * w[0];
+      assert.ok(nx * a[0] + nz * a[2] < 0, `triangle ${t / 3} faces away`);
+      if (t % 6 === 0) {
+        const turn = Math.atan2(b[2], b[0]) - Math.atan2(a[2], a[0]);
+        span += (turn / rad + 360) % 360;
       }
-    },
-    restore() {
-      if (previous) globalThis.requestAnimationFrame = previous;
-      else delete globalThis.requestAnimationFrame;
-    },
-  };
-}
-
-test("the ranges build in short idle slices and fade in wherever they could show mid-shot", async () => {
-  const clock = frames(),
-    idle = globalThis.requestIdleCallback,
-    style = globalThis.getComputedStyle,
-    slices = [];
-  let outstanding = 0;
-  try {
-    globalThis.requestIdleCallback = (task, options) => {
-      assert.equal(options.timeout, 100);
-      outstanding++;
-      setImmediate(() => {
-        outstanding--;
-        const start = performance.now();
-        task({ didTimeout: false, timeRemaining: () => 4 });
-        slices.push(performance.now() - start);
-      });
-    };
-    const names = new Set(["is-ready"]),
-      tour = { running: true, transition: { cut: false } };
-    const rendering = {
-      renderer: {
-        domElement: { parentNode: { classList: { contains: (name) => names.has(name) } } },
-      },
-    };
-    globalThis.getComputedStyle = () => ({ transitionDuration: "0s" });
-    let arrived = null;
-    buildMountains({ rendering, tour }).then((built) => {
-      arrived = built;
-    });
-    do await clock.step();
-    while (outstanding);
-    await clock.step(3);
-    // Mid-shot after the fade (a slow phone): it lands at once, fading in over
-    // MOUNTAIN_ENTRANCE.late, rather than leaving the horizon bare until the cut.
-    assert.ok(arrived, "lands mid-shot rather than waiting for a cut");
-    assert.equal(arrived.userData.fadeIn, MOUNTAIN_ENTRANCE.late);
-    assert.ok(slices.length > 3, `${slices.length} slices`);
-    // Each slice stops before a step that could overrun it: never a long task,
-    // and typically within the 4 ms of idle time offered (the suite runs files in
-    // parallel, so a single slice can stretch; the browser check is separate).
-    const sorted = [...slices].sort((a, b) => a - b);
-    assert.ok(sorted.at(-1) < 50, `no long task (${sorted.at(-1).toFixed(1)} ms)`);
-    assert.ok(
-      sorted[sorted.length >> 1] < 8,
-      `median slice ${sorted[sorted.length >> 1].toFixed(1)} ms`,
-    );
-    // Exactly the ranges built at once.
-    for (const name of ["position", "aTerrain", "aForm"])
-      assert.deepEqual(arrived.attributes[name].array, geometry.attributes[name].array, name);
-    assert.deepEqual(arrived.index.array, geometry.index.array);
-    arrived.dispose();
-    tour.running = false; // not touring: any frame is unseen
-    const still = await buildMountains({ rendering, tour });
-    assert.equal(still.userData.fadeIn, 0, "a still frame takes the ranges at once");
-    still.dispose();
-    // Disposed first: the build stops and resolves to nothing.
-    let gone = false;
-    assert.equal(
-      await buildMountains({ rendering, tour, cancelled: () => gone || !(gone = true) }),
-      null,
-    );
-  } finally {
-    clock.restore();
-    if (idle) globalThis.requestIdleCallback = idle;
-    else delete globalThis.requestIdleCallback;
-    if (style) globalThis.getComputedStyle = style;
-    else delete globalThis.getComputedStyle;
-  }
-});
-
-test("under the reveal's fade the ranges rush in back-to-back slices of at most 12 ms", async () => {
-  const idle = globalThis.requestIdleCallback,
-    style = globalThis.getComputedStyle,
-    timeout = globalThis.setTimeout;
-  const tasks = [];
-  let idles = 0;
-  try {
-    globalThis.requestIdleCallback = (task) => {
-      idles++;
-      setImmediate(() => task({ didTimeout: true, timeRemaining: () => 0 }));
-    };
-    globalThis.setTimeout = (task, ms, ...rest) =>
-      timeout(
-        (...args) => {
-          const start = performance.now();
-          task(...args);
-          tasks.push(performance.now() - start);
-        },
-        ms,
-        ...rest,
-      );
-    const names = new Set(["is-ready"]),
-      tour = { running: true, transition: { cut: false } };
-    const rendering = {
-      renderer: {
-        domElement: { parentNode: { classList: { contains: (name) => names.has(name) } } },
-      },
-    };
-    performance.mark("babel:reveal");
-    globalThis.getComputedStyle = () => ({ transitionDuration: "60s" });
-    const built = await buildMountains({ rendering, tour });
-    assert.ok(built?.attributes.aForm, "it lands at once under the fade");
-    assert.equal(
-      built.userData.fadeIn,
-      MOUNTAIN_ENTRANCE.fade,
-      "the canvas is partly opaque: a short fade-in",
-    );
-    assert.equal(idles, 0, "under the fade no slice waits for idle time");
-    // Up to 12 ms each: typically no more, and never a long task under the suite's load.
-    const sorted = [...tasks].sort((a, b) => a - b);
-    assert.ok(
-      sorted.length > 0 && sorted.at(-1) < 50,
-      `longest rushed slice ${sorted.at(-1).toFixed(1)} ms`,
-    );
-    assert.ok(
-      sorted[sorted.length >> 1] <= 13,
-      `median rushed slice ${sorted[sorted.length >> 1].toFixed(1)} ms`,
-    );
-    built.dispose();
-  } finally {
-    globalThis.setTimeout = timeout;
-    if (idle) globalThis.requestIdleCallback = idle;
-    else delete globalThis.requestIdleCallback;
-    if (style) globalThis.getComputedStyle = style;
-    else delete globalThis.getComputedStyle;
-    performance.clearMarks("babel:reveal");
-  }
-});
-
-test("a starved idle wait before the reveal switches to rushed slices as soon as the fade begins", async () => {
-  const clock = frames(),
-    idle = globalThis.requestIdleCallback,
-    style = globalThis.getComputedStyle;
-  try {
-    // A busy phone before and during the reveal: idle callbacks never come.
-    let idles = 0;
-    globalThis.requestIdleCallback = () => {
-      idles++;
-    };
-    const names = new Set(),
-      tour = { running: true, transition: { cut: false } };
-    const rendering = {
-      renderer: {
-        domElement: { parentNode: { classList: { contains: (name) => names.has(name) } } },
-      },
-    };
-    // The canvas container carries its fade (styles.css) before the reveal too;
-    // the build reads it up front, never inside a slice.
-    let styleReads = 0;
-    globalThis.getComputedStyle = () => {
-      styleReads++;
-      return { transitionDuration: "60s" };
-    };
-    let arrived = null;
-    buildMountains({ rendering, tour }).then((built) => {
-      arrived = built;
-    });
-    const readsAtStart = styleReads;
-    await clock.step(3);
-    assert.equal(idles, 1, "waiting for idle time while the canvas is hidden");
-    assert.equal(arrived, null);
-    // The canvas starts fading in: the next frame rushes the pending slice.
-    names.add("is-ready");
-    performance.mark("babel:reveal");
-    // Frames keep coming while the rushed slices (timers) run: up to 10 s here.
-    const began = performance.now();
-    while (!arrived && performance.now() - began < 10000) {
-      await clock.step();
-      await new Promise((resolve) => setTimeout(resolve, 2));
     }
-    assert.equal(styleReads, readsAtStart, "no style read once the build is under way");
-    assert.ok(arrived?.attributes.aForm, "built and landed under the fade");
-    assert.equal(idles, 1, "no further idle waits");
-    arrived.dispose();
-  } finally {
-    clock.restore();
-    if (idle) globalThis.requestIdleCallback = idle;
-    else delete globalThis.requestIdleCallback;
-    if (style) globalThis.getComputedStyle = style;
-    else delete globalThis.getComputedStyle;
-    performance.clearMarks("babel:reveal");
+    near(span, 360, 1e-3);
+    geometry.dispose();
   }
 });
 
-test("hidden, on a cut or still the ranges land at once; otherwise they fade in over the sky by a constant alpha", async () => {
-  const clock = frames(),
-    idle = globalThis.requestIdleCallback,
-    style = globalThis.getComputedStyle;
-  const material = new ShaderMaterial({ transparent: true, blending: NoBlending }),
-    mesh = { material };
-  try {
-    globalThis.requestIdleCallback = (task) =>
-      setImmediate(() => task({ didTimeout: false, timeRemaining: () => 8 }));
-    globalThis.getComputedStyle = () => ({ transitionDuration: "0s" });
-    const names = new Set(),
-      tour = { running: true, transition: { cut: false } };
-    const rendering = {
-      renderer: {
-        domElement: { parentNode: { classList: { contains: (name) => names.has(name) } } },
-      },
-    };
-    // Before the reveal (the canvas is hidden): at once, the material untouched.
-    let pending = buildMountains({ rendering, tour, mesh });
-    let built = null;
-    pending.then((value) => {
-      built = value;
-    });
-    while (!built) await clock.step();
-    assert.equal(built.userData.fadeIn, 0);
-    assert.equal(material.blending, NoBlending, "no fade");
-    assert.equal(typeof mesh.onBeforeRender, "function", "the sectors in view still apply");
-    built.dispose();
-  } finally {
-    clock.restore();
-    if (idle) globalThis.requestIdleCallback = idle;
-    else delete globalThis.requestIdleCallback;
-    if (style) globalThis.getComputedStyle = style;
-    else delete globalThis.getComputedStyle;
-  }
-  // The fade itself: frame time (steps of at most 0.1 s) ramps a constant
-  // alpha that blends colour and depth-layer code alike over what the canvas
-  // shows, then the material's own blending (none) returns.
-  const now = performance.now,
-    times = [0, 16, 5000, 5016, 5116, 5216, 5316, 5416, 5516, 5616, 5716, 5816, 5916, 6016, 6032];
-  const seen = [],
-    faded = { material: new ShaderMaterial({ transparent: true, blending: NoBlending }) },
-    fading = faded.material;
-  try {
-    let t = 0;
-    performance.now = () => times[t];
-    assert.equal(showRanges(faded, new BufferGeometry(), 1), false, "only the sectored ranges");
-    assert.equal(showRanges(faded, geometry, 1), true);
-    assert.equal(fading.blending, 5, "CustomBlending");
-    assert.deepEqual([fading.blendEquation, fading.blendEquationAlpha], [100, 100]);
-    assert.deepEqual(
-      [fading.blendSrc, fading.blendDst, fading.blendSrcAlpha, fading.blendDstAlpha],
-      [213, 214, 213, 214],
-      "constant alpha for colour and the layer code alike",
-    );
-    const camera = new PerspectiveCamera(45, 1.6, 0.1, 500);
-    camera.updateMatrixWorld();
-    faded.onBeforeRender(null, null, camera, new BufferGeometry());
-    assert.equal(fading.blendAlpha, 0, "another geometry (the baseline hills) takes no step");
-    for (; t < times.length; t++) {
-      faded.onBeforeRender(null, null, camera, geometry);
-      seen.push(fading.blendAlpha);
-    }
-    assert.equal(seen[0], 0, "the first frame still shows the sky");
-    assert.ok(seen[2] < 0.05, `a 5 s stall (a hidden page) counts as one 0.1 s step: ${seen[2]}`);
-    for (let i = 1; i < seen.length; i++) assert.ok(seen[i] >= seen[i - 1], "never steps back");
-    assert.equal(seen.at(-1), 1);
-    assert.equal(fading.blending, NoBlending, "whole again: no blending");
-    assert.ok(seen.indexOf(1) >= 11, `about a second of frames (${seen.indexOf(1)})`);
-  } finally {
-    performance.now = now;
-    geometry.setDrawRange(0, Infinity);
-  }
-  assert.ok(
-    MOUNTAIN_ENTRANCE.late >= 1.5 && MOUNTAIN_ENTRANCE.late <= 2,
-    "a gentle mid-shot fade of 1.5-2 s",
-  );
-  assert.ok(
-    MOUNTAIN_ENTRANCE.fade > 0 && MOUNTAIN_ENTRANCE.fade <= 0.5,
-    "under the canvas's own fade, a short one",
-  );
-  // hill-silhouette.js hands the chunk its mesh, and the massifs' models, meshes
-  // and skyline texels once it has loaded them.
-  const source = flat(
-    await readFile(new URL("../src/scene/hill-silhouette.js", import.meta.url), "utf8"),
-  );
-  assert.ok(
-    source.includes(
-      "buildMountains({ rendering, tour, cancelled: () => disposed, mesh, models: models?.models ?? null, massifs: models?.meshes ?? null, texels: models?.texels ?? null })",
-    ),
-  );
-});
-
-test("each draw of the ranges takes only the sectors in view, and the whole ring again after it", () => {
-  const { count, seam, margin } = MOUNTAINS.sectors,
-    { size } = geometry.userData.sectors,
-    index = geometry.index.array,
-    n = MOUNTAINS.columns;
-  assert.equal(size * count, index.length);
-  const mesh = { material: new ShaderMaterial() };
-  assert.equal(showRanges(mesh, geometry), true);
-  assert.deepEqual([geometry.drawRange.start, geometry.drawRange.count], [0, index.length]);
-  const azimuthOf = (v) =>
-    ((Math.atan2(geometry.attributes.position.getZ(v), geometry.attributes.position.getX(v)) *
-      180) /
-      Math.PI +
-      360) %
-    360;
-  const inView = (camera, azimuth, elevation) => {
-    const direction = new Vector3(
-      Math.cos((azimuth * Math.PI) / 180),
-      Math.tan((elevation * Math.PI) / 180),
-      Math.sin((azimuth * Math.PI) / 180),
-    );
-    const ndc = direction.clone().add(camera.position).project(camera);
-    return (
-      Math.abs(ndc.x) <= 1 &&
-      Math.abs(ndc.y) <= 1 &&
-      ndc.z < 1 &&
-      direction.clone().applyMatrix4(camera.matrixWorldInverse.clone().setPosition(0, 0, 0)).z < 0
-    );
-  };
-  let culled = 0;
-  for (const [aspect, fov] of [
-    [1.6, 45],
-    [0.46, 55],
-    [2.16, 40],
-  ])
-    for (let yaw = 0; yaw < 360; yaw += 7.5)
-      for (const pitch of [-8, 0, 12, 27]) {
-        const camera = new PerspectiveCamera(fov, aspect, 0.1, 500);
-        camera.position.set(3, 5, -2);
-        camera.rotation.order = "YXZ";
-        camera.rotation.set((pitch * Math.PI) / 180, -Math.PI / 2 - (yaw * Math.PI) / 180, 0);
-        camera.updateMatrixWorld();
-        mesh.onBeforeRender(null, null, camera, geometry);
-        const { start, count: drawn } = geometry.drawRange;
-        assert.ok(start % size === 0 && drawn % size === 0 && start + drawn <= index.length);
-        if (drawn < index.length) culled++;
-        // Every direction in view (azimuth and a mountain elevation) lies in a drawn sector.
-        const from = start / size,
-          to = from + drawn / size;
-        for (let a = 0; a < 360; a += 1)
-          for (const e of [-10, 0, 8]) {
-            if (!inView(camera, a, e)) continue;
-            const sector = Math.floor(((((a - seam) % 360) + 360) % 360) / (360 / count));
-            assert.ok(
-              sector >= from && sector < to,
-              `yaw ${yaw} pitch ${pitch} aspect ${aspect}: azimuth ${a} in sector ${sector}, drawn ${from}-${to}`,
-            );
-          }
-        mesh.onAfterRender(null, null, camera, geometry);
-        assert.deepEqual(
-          [geometry.drawRange.start, geometry.drawRange.count],
-          [0, index.length],
-          "whole again after the draw",
-        );
-      }
-  assert.ok(culled > 200, `${culled} views drew part of the ring`);
-  // Each sector's triangles cover its own columns only, nearest range first.
-  const span = n / count,
-    first = Math.round((seam / 360) * n);
-  for (let sector = 0; sector < count; sector++) {
-    let range = 0;
-    for (let t = sector * size; t < (sector + 1) * size; t += 6) {
-      const column = index[t] % n,
-        own = (column - first - sector * span + 2 * n) % n;
-      assert.ok(own >= 0 && own < span, `sector ${sector} holds column ${column}`);
-      const r = Math.floor(index[t] / perRange);
-      assert.ok(r >= range, "nearest range first");
-      range = r;
-    }
-  }
-  // No tour view looks across the seam (fix/perf/azimuths.json: -147 to 193 degrees).
-  assert.ok(seam - margin > 193 && seam + margin < 360 - 147);
-  // Views that cannot be bounded draw everything.
-  assert.equal(sectorsInView(null), null);
-  const up = new PerspectiveCamera(45, 1, 0.1, 500);
-  up.lookAt(0, 1, 0.01);
-  up.updateMatrixWorld();
-  assert.equal(sectorsInView(up), null);
-  near(azimuthOf(first), seam, 1e-4);
-});
-
-test("the mountain shader rides the camera, hazes toward the film sky and writes the mountains' layer", () => {
-  const hill = createHillSilhouette({
-    groundHeight,
-    skyRadius: 130,
-    shellOpacity: 0.52,
-    sunPosition: [-85, 55, -14],
-  });
-  hill.setFilmTreatment(true);
-  const material = hill.mesh.material;
-  assert.match(material.vertexShader, /cameraPosition\s*\+\s*position/);
-  assert.match(material.vertexShader, /attribute vec4 aTerrain, aForm;/);
-  assert.ok(material.fragmentShader.includes(FILM_SKY_GLSL));
-  assert.match(material.fragmentShader, /fwidth\(vT\.x\)/);
-  assert.equal(material.extensions.derivatives, true);
-  assert.doesNotMatch(material.fragmentShader + material.vertexShader, /sampler2D|texture2D/);
-  assert.match(material.fragmentShader, /gl_FragColor=vec4\(c,0\.3333\);\s*}$/);
-  // A shot's low mist on the feet, shared with the ground's (mud-ground.js
-  // slateCalmFor()) and drawn last, only when a shot asks for it.
-  assert.equal(material.uniforms.uMist, RANGE_MIST);
-  assert.deepEqual({ ...RANGE_MIST.value }, { x: 0, y: 0, z: 0, w: 0 }, "off by default");
-  assert.ok(RANGE_MIST_SHAPE.floor < 0 && RANGE_MIST_SHAPE.top > 0 && RANGE_MIST_SHAPE.top < 0.05);
-  assert.match(
-    material.fragmentShader,
-    /uniform vec4 uMist, uLight;[\s\S]*if\(uMist\.w>0\.\)\{[^}]*\}\s*gl_FragColor=vec4\(c,0\.3333\);\s*}$/,
-  );
-  // Lit by the moon key (rendering's sun light, 32,17.8,14).
-  const key = [32, 17.8, 14].map((value) =>
-    (value / Math.hypot(32, 17.8, 14)).toFixed(3).replace(/^0/, ""),
-  );
-  assert.ok(material.fragmentShader.includes(`K=vec3(${key.join(",")})`));
-  // Every polar noise is periodic around the ring (P = 360 x its frequency), so
-  // there is no seam behind the camera.
-  const noises = [
-    ...material.fragmentShader.matchAll(/pn\(vec2\(\w+\*([\d.]+),[^)]*\),([\d.]+)\)/g),
-  ];
-  assert.ok(noises.length >= 8, `${noises.length} polar noises`);
-  for (const [, frequency, period] of noises) near(360 * Number(frequency), Number(period), 1e-6);
-  // The feet haze to the fog colour over the ground's own horizon distances.
-  assert.ok(
-    material.fragmentShader.includes(`smoothstep(${HORIZON_HAZE.near}.,${HORIZON_HAZE.far}.,vD)`),
-  );
-  assert.equal(material.uniforms.uSky.value.x, 130 * 130);
-  assert.equal(material.uniforms.uSky.value.y, 0.52);
-  assert.deepEqual(material.uniforms.uSun.value.toArray(), [-85, 55, -14]);
-  for (const name of ["fogColor", "fogNear", "fogFar"]) assert.ok(material.uniforms[name]);
-  hill.dispose();
-});
-
-test("foot haze keeps the ground seam but clears the exposed low Lantern-study ranges", () => {
-  const height = MOUNTAIN_AIR.footHazeHeight;
-  assert.equal(height, 3);
-  const fogFraction = (aboveDatum) => {
-    const t = Math.max(0, Math.min(1, aboveDatum / height));
-    return 1 - t * t * (3 - 2 * t);
-  };
-  assert.equal(fogFraction(-2), 1, "below the ground datum stays fully fogged");
-  assert.equal(fogFraction(0), 1, "the bottom seam exactly matches the ground fog");
-  assert.equal(fogFraction(1.5), 0.5, "the feet retain a soft transition");
-  assert.equal(fogFraction(3), 0);
-  // Lantern-study capture: camera is 2.637 units above the ground datum. At
-  // azimuth 45 degrees these four mid-bands are exposed; the fifth is occluded.
-  // The old 0..9 fade replaced 70%, 40%, 12%, 1% with the same fog colour.
-  const cameraHeight = 2.637,
-    column = columnOf(45);
-  let preceding = 0,
-    visible = 0;
-  for (let range = 0; range < MOUNTAINS.radii.length; range++) {
-    const crest = crests[range][column];
-    if (crest <= preceding) continue;
-    const middle = (preceding + crest) / 2;
-    const aboveDatum = cameraHeight + MOUNTAINS.radii[range] * Math.tan((middle * Math.PI) / 180);
-    assert.equal(
-      fogFraction(aboveDatum),
-      0,
-      `visible range ${range} must retain its own body shade`,
-    );
-    preceding = crest;
-    visible++;
-  }
-  assert.equal(visible, 4);
-  const hill = createHillSilhouette({ groundHeight });
-  hill.setFilmTreatment(true);
-  assert.match(
-    hill.mesh.material.fragmentShader,
-    /1\.-smoothstep\(0\.,3\.0,vH\)\*smoothstep\(-\.05,-\.008,vL\.y\/r\)/,
-  );
-  hill.dispose();
-});
-
-test("the mountains stay inside the far plane", async () => {
-  assert.ok(MOUNTAIN_AIR.renderOrder < 0);
+test("the ranges stand inside the camera's far plane", async () => {
   const window = { BabelSite: {} };
   vm.runInNewContext(await readFile(new URL("../src/scene/world.js", import.meta.url), "utf8"), {
     window,
   });
-  const far = window.BabelSite.scene.WORLD.CAMERA_FAR,
-    p = geometry.attributes.position;
-  assert.ok(MOUNTAINS.radii.at(-1) * 1.03 < far);
-  let farthest = 0;
-  for (let i = 0; i < p.count; i++)
-    farthest = Math.max(farthest, Math.hypot(p.getX(i), p.getY(i), p.getZ(i)));
-  assert.ok(farthest * 1.03 < far, `a crest reaches ${farthest}`);
-  near(geometry.boundingSphere.radius, farthest, 1e-3);
-  // The ground is fully hazed before the near range rises out of it.
-  assert.ok(HORIZON_HAZE.far <= MOUNTAINS.radii[0] * MOUNTAINS.rows[2]);
+  const { CAMERA_FAR } = window.BabelSite.scene.WORLD;
+  assert.ok(RANGES.radius / Math.cos((20 * Math.PI) / 180) < CAMERA_FAR);
+});
+
+const strip = () => {
+  const events = [];
+  return {
+    events,
+    dispose: () => events.push("dispose"),
+    image: { close: () => events.push("close") },
+  };
+};
+function hillWith(options = {}) {
+  const requests = [],
+    statuses = [];
+  const hill = createHillSilhouette({
+    groundHeight,
+    tier: "high",
+    scheduleTimeout: (task, ms) => ({ task, ms }),
+    cancelTimeout() {},
+    onStatus: (status) => statuses.push(status),
+    load: (url, signal, limits) =>
+      new Promise((resolve, reject) => requests.push({ url, signal, limits, resolve, reject })),
+    ...options,
+  });
+  return { hill, requests, statuses, land: () => hill.mesh.material.uniforms.uLand.value };
+}
+
+test("the strip is asked for only once the film is on and the scene has been revealed", async () => {
+  for (const tier of [...TIERS, null]) {
+    const { hill, requests, statuses } = hillWith({ tier });
+    hill.setFilmTreatment(true);
+    hill.update({ cut: true });
+    await flush();
+    assert.equal(requests.length, 0, "nothing of it before the reveal");
+    assert.equal(hill.ready, null);
+    assert.equal(hill.mesh.visible, true, "the plain's air already stands");
+    hill.setRevealed();
+    await flush();
+    assert.equal(requests.length, 1);
+    assert.match(requests[0].url, tier === "high" ? /\/ranges\.webp$/ : /\/ranges-balanced\.webp$/);
+    assert.equal(requests[0].limits, RANGES.tiers[tier ?? "balanced"]);
+    assert.deepEqual(statuses, ["loading"]);
+    hill.setFilmTreatment(false);
+    hill.setFilmTreatment(true);
+    hill.setRevealed();
+    await flush();
+    assert.equal(requests.length, 1, "requested once");
+    hill.dispose();
+  }
+  const { hill, requests } = hillWith();
+  hill.setRevealed();
+  await flush();
+  assert.equal(requests.length, 0, "the plain estate asks for no ranges");
+  hill.setFilmTreatment(true);
+  await flush();
+  assert.equal(requests.length, 1);
+  hill.dispose();
+});
+
+test("the strip lands whole on a cut or in a still picture, and fades in anywhere else", async () => {
+  for (const [frame, whole] of [
+    [{ cut: true }, true],
+    [{ still: true }, true],
+    [{ deltaSeconds: RANGES.fade / 4 }, false],
+  ]) {
+    let redraws = 0;
+    const { hill, requests, statuses, land } = hillWith({ invalidate: () => redraws++ });
+    hill.setFilmTreatment(true);
+    hill.setRevealed();
+    await flush();
+    hill.update({ cut: true });
+    assert.equal(land(), 0, "clean sky until it is here");
+    const texture = strip();
+    requests[0].resolve(texture);
+    await hill.ready;
+    assert.deepEqual(statuses, ["loading", "ready"]);
+    assert.equal(redraws, 1);
+    assert.equal(hill.mesh.material.uniforms.uRanges.value, texture);
+    assert.equal(land(), 0, "never a pop as it arrives");
+    hill.update(frame);
+    if (whole) assert.equal(land(), 1);
+    else {
+      near(land(), 0.25);
+      for (let i = 0; i < 4; i++) hill.update(frame);
+      assert.equal(land(), 1);
+    }
+    hill.dispose();
+    assert.deepEqual(texture.events, ["dispose", "close"]);
+  }
+});
+
+test("a strip that fails, is late or arrives after disposal leaves clean sky", async () => {
+  const failed = hillWith();
+  failed.hill.setFilmTreatment(true);
+  failed.hill.setRevealed();
+  await flush();
+  failed.requests[0].reject(new Error("offline"));
+  await failed.hill.ready;
+  assert.deepEqual(failed.statuses, ["loading", "fallback"]);
+  failed.hill.update({ cut: true });
+  assert.equal(failed.land(), 0);
+  failed.hill.dispose();
+
+  const timers = [];
+  const late = hillWith({ scheduleTimeout: (task, ms) => timers.push([task, ms]) });
+  late.hill.setFilmTreatment(true);
+  late.hill.setRevealed();
+  await flush();
+  assert.equal(timers[0][1], RANGES.timeout);
+  timers[0][0]();
+  assert.equal(late.requests[0].signal.aborted, true);
+  const texture = strip();
+  late.requests[0].resolve(texture);
+  await late.hill.ready;
+  assert.deepEqual(texture.events, ["dispose", "close"]);
+  assert.deepEqual(late.statuses, ["loading", "fallback"]);
+  late.hill.dispose();
+
+  const gone = hillWith();
+  gone.hill.setFilmTreatment(true);
+  gone.hill.setRevealed();
+  await flush();
+  gone.hill.dispose();
+  assert.equal(gone.requests[0].signal.aborted, true);
+  const orphan = strip();
+  gone.requests[0].resolve(orphan);
+  await gone.hill.ready;
+  assert.deepEqual(orphan.events, ["dispose", "close"]);
+  assert.deepEqual(gone.statuses, ["loading"], "a disposed scene hears nothing more");
+});
+
+test("the strip loads through the sky plates' own reader, clamped at its ends", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "createImageBitmap"),
+    fetched = [],
+    nativeFetch = globalThis.fetch;
+  const { size } = RANGES.tiers.balanced;
+  const bytes = await readFile(stripFile("balanced"));
+  globalThis.createImageBitmap = async () => ({ width: size[0], height: size[1], close() {} });
+  globalThis.fetch = async (url) => {
+    fetched.push(url);
+    return new Response(bytes, { headers: { "content-type": "image/webp" } });
+  };
+  const hill = createHillSilhouette({ groundHeight, tier: "balanced" });
+  try {
+    hill.setFilmTreatment(true);
+    hill.setRevealed();
+    await hill.ready;
+    const texture = hill.mesh.material.uniforms.uRanges.value;
+    assert.deepEqual(fetched, ["/images/materials/ranges-balanced.webp"]);
+    assert.ok(texture, "the delivered file passes the reader's limits");
+    assert.equal(texture.wrapS, ClampToEdgeWrapping);
+    assert.equal(texture.wrapT, ClampToEdgeWrapping);
+  } finally {
+    hill.dispose();
+    globalThis.fetch = nativeFetch;
+    if (previous) Object.defineProperty(globalThis, "createImageBitmap", previous);
+    else delete globalThis.createImageBitmap;
+  }
+});
+
+test("the film swaps the ring for the ranges and gives it back, and frees both", () => {
+  const { hill } = hillWith(),
+    { geometry, material } = hill.mesh;
+  hill.setFilmTreatment(true);
+  const film = { geometry: hill.mesh.geometry, material: hill.mesh.material };
+  assert.ok(film.geometry !== geometry);
+  assert.equal(hill.mesh.frustumCulled, false, "it surrounds the camera");
+  assert.equal(hill.mesh.renderOrder, RANGES.renderOrder);
+  hill.setFilmTreatment(false);
+  assert.ok(hill.mesh.geometry === geometry);
+  assert.equal(hill.mesh.material, material);
+  assert.equal(hill.mesh.frustumCulled, true);
+  assert.equal(hill.mesh.renderOrder, 0);
+  hill.setFilmTreatment(true);
+  assert.equal(hill.mesh.material, film.material, "kept");
+  let freed = 0;
+  for (const part of [geometry, material, film.geometry, film.material])
+    part.addEventListener("dispose", () => freed++);
+  hill.dispose();
+  assert.equal(freed, 4);
+  assert.equal(hill.setFilmTreatment(true), false);
+});
+
+test("the strip draws behind everything over the sky, shown as the clouds are, with one read of its picture", () => {
+  const { hill } = hillWith({ skyRadius: 130 });
+  hill.setFilmTreatment(true);
+  const { material } = hill.mesh,
+    { vertexShader, fragmentShader } = material;
+  // It rides the lens on the far plane, so every nearer surface hides it.
+  assert.match(vertexShader, /cameraPosition\+position/);
+  assert.match(vertexShader, /gl_Position\.z=gl_Position\.w;/);
+  assert.equal(material.depthTest, true);
+  assert.equal(material.depthWrite, false);
+  assert.equal(material.side, FrontSide);
+  assert.ok(RANGES.renderOrder < 0, "before the estate's own transparent surfaces");
+  // Premultiplied over the sky; the target's alpha, the sky's depth layer, stays, so the grade
+  // shows the picture as it is.
+  assert.equal(material.transparent, true);
+  assert.equal(material.blending, CustomBlending);
+  assert.equal(material.blendSrc, OneFactor);
+  assert.equal(material.blendDst, OneMinusSrcAlphaFactor);
+  assert.equal(material.blendSrcAlpha, ZeroFactor);
+  assert.equal(material.blendDstAlpha, OneFactor);
+  assert.equal(fragmentShader.match(/texture2D\(uRanges/g).length, 1);
+  // Its haze turns to the sky this very page draws, on every tier; the plain's air passes the
+  // shot's tone once, here.
+  assert.ok(fragmentShader.includes(FILM_SKY_GLSL));
+  // The picture's faint outermost pixels take the land's own hue at their own light.
+  near(0.2126 * RANGES.rim[0] + 0.7152 * RANGES.rim[1] + 0.0722 * RANGES.rim[2], 1, 0.03);
+  assert.match(
+    fragmentShader,
+    /land\.rgb=mix\(dot\(land\.rgb,.*\),land\.rgb,smoothstep\(0\.,\.5,land\.a\)\);/,
+  );
+  assert.match(
+    fragmentShader,
+    /land\.rgb\*=mix\(vec3\(1\.\),filmSky\(.*\)\/filmSky\(max\(d\.y,0\.\)\),0\.7\);/,
+  );
+  assert.equal(fragmentShader.match(/filmTone\(c\)/g).length, 1);
+  assert.equal(material.uniforms.uTone, FILM_TONE_UNIFORM);
+  assert.equal(material.uniforms.uAir, HORIZON_AIR_UNIFORM);
+  assert.equal(material.uniforms.uSea, OPEN_SEA);
+  // A shot's low mist on the plain, shared with the ground's (mud-ground.js slateCalmFor()).
+  assert.equal(material.uniforms.uMist, RANGE_MIST);
+  assert.deepEqual({ ...RANGE_MIST.value }, { x: 0, y: 0, z: 0, w: 0 }, "off by default");
+  assert.ok(RANGE_MIST_SHAPE.floor < 0 && RANGE_MIST_SHAPE.top > 0 && RANGE_MIST_SHAPE.top < 0.05);
+  hill.dispose();
 });
 
 test("the shared horizon slate reads as distant ground: lighter than a void, below the phone tier's lit slate", () => {
@@ -1147,36 +449,14 @@ test("the shared horizon slate reads as distant ground: lighter than a void, bel
   const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   // The post chain writes shader values without an sRGB encode. At luma .0375
   // the plain past the foothills showed as a near-black band (about 9/255),
-  // darker than both the lit slate and the mountain feet. Matched captures put
+  // darker than the lit slate. Matched captures put
   // luma .08 level with balanced's darker lit slate at the frame edges, where
   // the terrain edge dissolved on phones.
   assert.ok(luma > 0.055 && luma < 0.075, `horizon luma ${luma}`);
   assert.ok(b >= r && b - r <= 0.02, "a cool, near-neutral slate rather than a blue veil");
 });
 
-test("the ranges read as real rock: the moon's Lambert light, no drawn rim or ink about the crests", () => {
-  const hill = createHillSilhouette({ groundHeight });
-  hill.setFilmTreatment(true);
-  const shader = hill.mesh.material.fragmentShader;
-  // The moon lights the faces as it lights the ground: no wrap past the terminator; the sky fills the shade.
-  const { wrap } = MOUNTAIN_AIR,
-    g = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
-  assert.equal(wrap, 0);
-  assert.ok(shader.includes(`float nl=dot(n,K), lit=clamp((nl+${g(wrap)})/${g(1 + wrap)},0.,1.)`));
-  assert.doesNotMatch(shader, /crisp=smoothstep/);
-  // Every name the ring shader reads is declared: the snow's terminator width among them.
-  assert.match(shader, /float te=max\(\.05,1\.5\*fwidth\(nl\)\);/);
-  assert.ok(shader.indexOf("float te=") < shader.indexOf("smoothstep(.3-te,.3+te,ns)"));
-  // No cool or warm rim drawn about the crests, and no crest ink line.
-  assert.doesNotMatch(shader, /float cr=|vec3\(\.55,\.62,\.8\)/);
-  assert.ok(!shader.includes("c=mix(c,vec3(.012,.016,.03)"));
-  // The air glows faintly warm toward the orb; the rock takes no glow of its own.
-  assert.ok(shader.includes("air*=1.+vec3(.1,.03,-.05)*pow(max(dot(v,toSun),0.),10.);"));
-  assert.ok(!shader.includes("c*=1.+vec3(.06,.02,-.04)"));
-  hill.dispose();
-});
-
-test("one moon key: the scene's key light, the sky's glow, the ranges' shade and the ground's occlusion", async () => {
+test("one moon key: the scene's key light, the sky's glow and the ground's occlusion", async () => {
   const text = (file) => readFile(new URL(`../src/scene/${file}`, import.meta.url), "utf8");
   const unit = (v) => v.map((c) => c / Math.hypot(...v));
   // The authority is the scene's key light: rendering.js places its sun
@@ -1208,23 +488,6 @@ test("one moon key: the scene's key light, the sky's glow, the ranges' shade and
   vm.runInNewContext(await text("world.js"), { window });
   const { SUN_DIRECTION } = window.BabelSite.scene.WORLD;
   unit([...SUN_DIRECTION]).forEach((c, i) => near(c, key[i], 1e-12));
-  // The film ranges: the shader's K (to three decimals) and the coarse vertex
-  // shade mountain-build.js bakes for the Blender export (KEY).
-  const hill = createHillSilhouette({ groundHeight });
-  hill.setFilmTreatment(true);
-  const shaderKey = hill.mesh.material.fragmentShader
-    .match(/K=vec3\(([\d.]+),([\d.]+),([\d.]+)\)/)
-    .slice(1)
-    .map(Number);
-  shaderKey.forEach((c, i) => near(c, key[i], 5e-4));
-  hill.dispose();
-  const build = (await text("mountain-build.js")).match(
-    /const KEY = \[([\d.,\s-]+)\]\.map\(\(v\) => v \/ Math\.hypot\(([\d.,\s-]+)\)\);/,
-  );
-  assert.ok(build, "mountain-build.js KEY is a normalised literal");
-  const [numbers, norm] = build.slice(1).map((list) => list.split(",").map(Number));
-  assert.deepEqual(numbers, norm, "normalised by its own length");
-  unit(numbers).forEach((c, i) => near(c, key[i], 1e-12));
   // The ground: the key the roots' occlusion is baked along (terrain-build.js).
   const { KEY_LIGHT } = await import("../src/scene/terrain-build.js");
   KEY_LIGHT.forEach((c, i) => near(c, key[i], 1e-12));

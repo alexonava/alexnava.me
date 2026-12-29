@@ -283,9 +283,16 @@ test("the byte tables in Assets match the files they list", () => {
   const [budgets] = tables(section(markdown, "## Budgets"));
   const [limit, now] = ["Limit", "Now"].map((name) => budgets.header.indexOf(name));
   const sum = (files) => files.reduce((total, file) => total + sizes.get(file), 0);
-  const models = (tier) => [...sizes.keys()].filter((file) => file.endsWith(`-${tier}.glb`));
-  const slateTier = new Map(
-    ["## Slate maps", "## Coast detail", "## The sky's plates"].flatMap((heading) => {
+  // No shot asks for the slate maps, so they are in no scene's total.
+  const materialTier = new Map(
+    [
+      "## The wet plain",
+      "## Coast detail",
+      "## Coast stone",
+      "## Coast water",
+      "## The sky's plates",
+      "## The mountain ranges",
+    ].flatMap((heading) => {
       const [table] = tables(section(markdown, heading)),
         tierColumn = table.header.indexOf("Tier");
       return table.rows.map((row) => [
@@ -294,18 +301,17 @@ test("the byte tables in Assets match the files they list", () => {
       ]);
     }),
   );
-  const slates = (tier) =>
-    [...slateTier].filter(([, own]) => own === tier || own === "both").map(([file]) => file);
-  const largest = (tier) => {
-    const file = models(tier).sort((a, b) => sizes.get(b) - sizes.get(a))[0];
-    return `${grouped(sizes.get(file))} (${path.posix.basename(file, `-${tier}.glb`)})`;
-  };
+  const materials = (tier) =>
+    [...materialTier].filter(([, own]) => own === tier || own === "both").map(([file]) => file);
+  const film = [...sizes.keys()].filter((file) => file.startsWith("images/film/")),
+    tall = (file) => file.startsWith("images/film/falls-");
   const current = [
-    [/^Any one model, (high|balanced)$/, (tier) => largest(tier)],
+    [/^The page's own scene, (high|balanced)\b/, (tier) => grouped(sum(materials(tier)))],
     [
-      /^Complete scene, (high|balanced)\b/,
-      (tier) => grouped(sum([...models(tier), ...slates(tier)])),
+      /^The film's stacks and water, (high)\b/,
+      () => `${grouped(sum(film.filter((file) => !tall(file))))} of files`,
     ],
+    [/^The (tall) falls\b/, () => `${grouped(sum(film.filter(tall)))} of files`],
     [/^`public\/og\.png`$/, () => grouped(sizes.get("public/og.png"))],
   ];
   for (const row of budgets.rows) {

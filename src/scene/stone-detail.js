@@ -10,14 +10,8 @@ export const GROUND_DETAIL_SETTINGS = Object.freeze({
   normalScale: 0.45,
 });
 
-// build.mjs defines the hashed slate map names as a JSON string, like the
-// architecture manifest, so it stays in the scene entry chunk.
-const MATERIAL_URLS =
-  typeof __BABEL_MATERIAL_URLS__ !== "undefined" ? JSON.parse(__BABEL_MATERIAL_URLS__) : {};
-export function slateMaterialUrl(kind, size) {
-  const name = `slate-${kind}-${size}.webp`;
-  return MATERIAL_URLS[name] ?? `/images/materials/${name}`;
-}
+// The slate preset's maps stay in the project alone: no page asks for them, so the build publishes none.
+export const slateMaterialUrl = (kind, size) => `/images/materials/slate-${kind}-${size}.webp`;
 
 export function createStoneDetailController({
   profile,

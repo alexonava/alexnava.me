@@ -58,66 +58,10 @@ measurements ship, a convex hull of points per variant; the model is no longer
 published. Its source, scripts, reports, QA renders and last delivered GLBs are
 in `Assets/Architecture/tower-v2`.
 
-## Supplied tree and lantern
-
-The tree and lantern in `images/architecture/{tree,lantern}-{high,balanced}.glb`
-are Meshy models supplied by Alex Nava, optimized locally without new
-generation. Original files and preparation records are in
-`Assets/Architecture/tree-v2` and `Assets/Architecture/lantern`, and the
-lantern's packaging in `Assets/Architecture/lantern/v2`. Each GLB records its
-own preparation: the tree's `asset.generator` names a Blender reduction and
-the tree-v2 packaging; the lantern's `scenes[0].extras.packaging` names the
-Node script `package-lantern-v2.mjs`, which kept the first version's positions
-byte for byte and quantized its normals and texture coordinates. It encoded the
-colour and metal-roughness maps, and the balanced tier's normal map, as WebP
-from the supplied source; the emission map as lossless WebP of the first
-version's PNG pixels; and kept the first version's JPEG as the high tier's
-normal map.
-
-The tree ships at 39,827 (high) and 26,025 (balanced) triangles, with
-`KHR_mesh_quantization` geometry and embedded WebP colour, metal-roughness and
-normal maps. The lantern in the site was rebuilt in code and in Blender inside
-the supplied lantern's outline and height: 5,842 triangles on both tiers, with
-quantized geometry and two embedded WebP maps of path-traced light: the
-evening's on the iron (1024 on high, 512 on balanced) and the flame's (512).
-
-The stand-in lantern, the iron post lantern the scene shows until the
-supplied lantern commits and keeps if it fails, is built in code
-(`src/scene/architecture.js`) and is part of neither model.
-
-The lantern's stored outline (`src/scene/opening-lantern.js`) is measured from
-the supplied lantern's geometry, the same on both tiers: its convex hull and
-its luminous centre, which place a Lantern study opening's loading light.
-`tools/bake-lantern-outline.mjs` derives it from the delivered GLBs.
-
-The delivered tree also contains a local geometry repair on both tiers: added
-volume at a small tree fork, and the crown's loose twigs seated on its limbs with
-its loose crumbs folded away. `tools/repair-landmark-geometry.py` reproduces these from the
-SHA-pinned original GLBs with local NumPy. Topology, UVs, embedded artwork,
-file sizes, AABBs, roots and ground contacts remain exact; positions and their
-affected surface frames change only within the fork and those pieces. No new
-model generation or broad remeshing is involved.
-
-## Supplied Meshy rocks
-
-The film's scattered stones in `images/architecture/{lichen-rock,weathered-stone}-{high,balanced}.glb`
-come from two Meshy models supplied by Alex Nava on 2026-09-23:
-`Meshy_AI_Lichen_Rock_0923090020_texture.glb` (SHA-256
-`1c3cf68198b3397c910eb8f51c1c162392d5491ba33de58610ace25d5868cbd0`) and
-`Meshy_AI_Weathered_Stone_0923090028_texture.glb` (SHA-256
-`c279db21dbd95ba2f4abf08cab1b471627498bf094a6d823df06afdbd4cdf4a2`).
-
-Each was scaled to unit height, decimated in Blender to 2,990 (high) and 1,194
-(balanced) triangles with new UVs, and its color, normal and ambient occlusion
-re-baked by Cycles. Each GLB carries embedded WebP colour and normal maps (1024
-high, 512 balanced), stored tangents and `KHR_mesh_quantization` geometry; none
-has a separate occlusion map. Scripts, reports and QA renders are in
-`Assets/Architecture/rocks-v1`; none are published.
-
 ## Real mountains (elevation data)
 
-The film's mountains in `images/architecture/{mountain-ridge,mountain-spine,mountain-summit}-{high,balanced}.glb`
-are three real Alpine massifs, the owner's choice of 2026-10-19 ("real terrain")
+The film's mountains, `images/materials/ranges.webp` and `ranges-balanced.webp`,
+show three real Alpine massifs, the owner's choice of 2026-10-19 ("real terrain")
 to replace the supplied Meshy models: the Grandes Jorasses' north face (the
 ridge), the Dents du Midi from the north (the spine) and the Weisshorn's east
 face (the summit). Their heights come from Terrain Tiles on the AWS Open Data
@@ -127,20 +71,26 @@ information funded by the European Union (EU-DEM layers), and **SRTM**, data
 available from the U.S. Geological Survey. The full attribution list is
 https://github.com/tilezen/joerd/blob/master/docs/attribution.md.
 
-Each window was resampled in the eye's frame and set on its plain, given ribs
-and couloirs down its fall line below the data's resolution, and given relative
-rock tones and snow by slope, altitude and curvature. Each was scaled
-vertically to its role's height for its width (between 0.91 and 1.3; recorded
-in the GLB's `extras.mountain.terrain`). Then, as before, each was culled in
-Blender to the faces an eye in its viewing envelope can see, collapse-decimated
-to about 3,800 triangles with its skyline weighted, and unwrapped. Its
-object-space normal, albedo, ambient occlusion and snow were baked by Cycles.
-High uses 512px albedo and object normals with a 256px lossless AO/snow mask;
-balanced uses 256px albedo and normals with a 128px mask. The 22 source tiles,
-the scripts, reports and QA renders are in the private
-`Assets/Architecture/mountains-v2` and are not published.
+The massifs stand round the lens as separate bodies of land, several from more than
+one side, some mirrored, each scaled to the skyline the film already had. Their feet
+run down to the shore, and a water-erosion pass cut ribs and couloirs below the
+data's resolution. Blender Cycles path-traced them as the lens sees them, the sun
+and the sky's light apart; the haze and the clouds' display curve were laid on
+after, and the sectors joined into one strip a tier. The 22 source tiles are in the
+private `Assets/Architecture/mountains-v2`; the scripts, records and previews are in
+`Assets/Film standard 20261222/ranges`. Neither is published.
+
+## The wet plain
+
+The film's ground, `images/materials/plain-*`: its form, ripples, light, stones,
+grass and reflections were modelled and baked by this project in Blender and
+NumPy. No other maker's photograph, scan or model is in them. The tools are in
+`Assets/Film standard 20261222/ground/source`; none are published.
 
 ## Slate ground
+
+No shot shows the slate now (the wet plain took its place); its maps stay in the
+repository.
 
 The ground maps `images/materials/slate-{color,normal}-{1024,512}.webp` and
 `slate-detail-512.webp` were baked locally from the Meshy "Cracked Desert
@@ -216,9 +166,8 @@ source; there is no runtime fetch.
 
 The ring belongs only to the baseline, the scene as it stands before the film
 (both terms are in the [Glossary](GLOSSARY.md)). The film, which starts when
-the watch commits, takes the ring's place at once: it shows an empty stand-in
-until its own ranges (the lazy `src/scene/mountain-build.js` chunk, with the
-massifs) are built, and keeps the stand-in if that chunk fails. The scene is revealed
+the watch commits, takes the ring's place at once: it shows the far plain's air, and the ranges'
+strip over it once that has loaded. The scene is revealed
 only after the watch commits, so visitors never see the ring.
 
 ## Close soil roughness

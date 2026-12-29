@@ -14,13 +14,12 @@ import {
   rapidsSpeed,
   rapidsTravel,
   rapidsWeight,
-  rippleOctaves,
   riverFalls,
   surgeGlsl,
 } from "../src/scene/ocean.js";
 import { MIST_PARS, MIST_UNIFORMS } from "../src/scene/drifting-mist.js";
 import { FLASH_GROUND } from "../src/scene/film-light.js";
-import { RANGE_MIST, SEA_SINK } from "../src/scene/hill-silhouette.js";
+import { OPEN_SEA, RANGE_MIST } from "../src/scene/hill-silhouette.js";
 import { SLATE_TEXT_GUARD } from "../src/scene/mud-ground.js";
 import {
   dripClock,
@@ -38,7 +37,7 @@ const lib = {
   MIST_UNIFORMS,
   FLASH_GROUND,
   RANGE_MIST,
-  SEA_SINK,
+  OPEN_SEA,
 };
 const rendering = () => ({ homeScene: new Scene(), lights: {}, tier: "high" });
 
@@ -175,42 +174,6 @@ test("the surf breaks on the swell's own crests at the rock, the backwash carryi
   assert.ok(Math.abs(W(pair(weak, lag), 0) / W(pair(strong, lag), 0) - low) < 1e-9);
 });
 
-test("the sea's fine ripples: smooth flow noise, a slope that never steepens toward fine, the far water's roughness kept", () => {
-  const octaves = rippleOctaves();
-  assert.equal(octaves.length, SEA.ripple.octaves);
-  for (let o = 1; o < octaves.length; o++) {
-    assert.ok(Math.abs(octaves[o].l / octaves[o - 1].l - SEA.ripple.ratio) < 1e-9, "geometric");
-    assert.ok(octaves[o].slope <= octaves[o - 1].slope, "a finer ripple is never steeper");
-    assert.ok(octaves[o].turn > octaves[o - 1].turn, "finer ripples turn faster");
-  }
-  const finest = octaves.at(-1).l;
-  assert.ok(finest >= 0.15 && finest <= 0.3, "down to about a fifth of a unit");
-  // Together they hand the far water the roughness it had (three value-noise
-  // octaves of slope 0.12 at 0.15 each: 0.00648).
-  const variance = octaves.reduce((sum, { slope }) => sum + slope * slope, 0);
-  assert.ok(Math.abs(variance - 3 * 0.15 * 0.12 ** 2) < 1e-4);
-  assert.ok(SEA.ripple.balanced < SEA.ripple.octaves);
-  const sea = createSea({ lib, clock: dripClock({ value: 0 }), rendering: rendering() }),
-    fragment = sea.material.fragmentShader;
-  // Every octave is the flow noise; the balanced tier keeps the coarser ones.
-  assert.ok(fragment.includes("vec3 seaFlowD(vec2 p,float a){"));
-  assert.equal(fragment.split("vec3 n=seaFlowD(").length - 1, SEA.ripple.octaves);
-  assert.equal(
-    fragment.split("if(seaFine>.5)").length - 1,
-    SEA.ripple.octaves - SEA.ripple.balanced,
-  );
-  // Procedural: its one texture is the moon's shadow map.
-  assert.equal(fragment.split("texture2D(").length - 1, 1, "procedural");
-  assert.ok(fragment.includes("texture2D(seaShadowMap,uv)"));
-  // Where the normal turns within a pixel the mirror and the moon's lobe widen.
-  assert.ok(fragment.includes("vec3 dN=fwidth(N);"));
-  assert.ok(SEA.glitter.alpha >= 0.1 && SEA.knee + SEA.glitter.knee < 0.85);
-  // The cliffs' image follows the swell, not the fine ripples.
-  assert.ok(fragment.includes("vec3 Rt=reflect(V,normalize(vec3(-gw.x,1.,-gw.y)));"));
-  assert.equal(sea.material.uniforms.seaFine.value, 1);
-  sea.material.dispose();
-});
-
 test("the open sea runs straight to the horizon, its air never past the horizon's own light", () => {
   const air = { value: new Vector3(0.4, 0.3, 0.2) },
     sea = createSea({
@@ -224,8 +187,16 @@ test("the open sea runs straight to the horizon, its air never past the horizon'
   // The air is the horizon's own, shared with the shot's tone and never copied; a mix toward
   // it can reach that light but not pass it.
   assert.equal(uniforms.seaAir, air);
-  assert.match(fragment, /c=mix\(c,seaAir,[\d.]+\*\(1\.-exp\(-t\/[\d.]+\)\)\*\(1\.-[\d.]+\*b\)\);/);
-  assert.ok(SEA.air.amount < 1 && SEA.air.rock[0] < SEA.air.amount);
+  assert.match(
+    fragment,
+    /return mix\(c,mix\(vec3\(dot\(seaAir,[^)]+\)\)\),seaAir,[\d.]+\),[\d.]+\*keep\*\(1\.-exp\(/,
+  );
+  assert.match(fragment, /c=coastAir\(filmLimit\(c,[^;]+\),P,vSeaY,1\.-[\d.]+\*b,0\.\);/);
+  assert.ok(SEA.air.amount < 1);
+  // It keeps part of the horizon's colour only, so no water stands redder than its sky; its
+  // haze lies on the water, all but gone 10 units up.
+  assert.ok(SEA.air.warmth > 0 && SEA.air.warmth <= 1);
+  assert.ok(Math.exp(-10 / SEA.air.low[1]) < 0.05);
   // The stacks' and the bay's water keeps its depth: little air within 300 units.
   assert.ok(SEA.air.amount * (1 - Math.exp(-300 / SEA.air.distance)) < 0.06);
   // Behind the text the mirror and the sun's road take one even shade, no knee of their own.
@@ -365,76 +336,22 @@ test("wandering standing crests keep a positive phase gradient, matching reflect
   assert.ok(pixel(k * 1.5, 1, Math.min, Math.max) < pixel(k, 1, Math.min, Math.max));
 });
 
-test("the joined waterfall's per-stream aeration stays bounded, monotone and continuous on the native clock", () => {
-  const falls = createFalls({
-    lib,
-    clock: dripClock({ value: 0 }),
-    drop: riverFalls(RIVER_LINE),
-    height: () => 1.25,
-  });
-  try {
-    const shader = falls.material.fragmentShader,
-      expression = [...shader.matchAll(/\bwhite=(smoothstep[^;]+);/g)].at(-1)?.[1],
-      field = shader.match(
-        /vec3 bend=fallsSheet\(vec2\(q\*([\d.]+)\+([\d.]+),tau\*([\d.]+)-seaTime\*([\d.]+)\),seaTime\*([\d.]+)\)/,
-      );
-    assert.ok(expression && field);
-    const white = new Function(
-        "v",
-        "bend",
-        "a",
-        "smoothstep",
-        `return ${expression.replaceAll("bend.x", "bend")};`,
-      ),
-      [, xScale, offset, tauScale, drift, turn] = field.map(Number);
-    for (let bend = -1; bend <= 1; bend += 0.2)
-      for (let across = 0; across <= 1; across += 0.1) {
-        let previous = 0;
-        for (let v = 0.8; v <= 1.6; v += 0.005) {
-          const value = white(v, bend, across, smoothstep);
-          assert.ok(value >= previous - 1e-12 && value >= 0 && value <= 1);
-          // It whitens a little way down the drop, never at the brink (Alex's pick of 2026-10-28).
-          if (v <= 1.01) assert.equal(value, 0, "the joined head remains its river");
-          if (v >= 1.57) assert.equal(value, 1, "the lower current aerates fully");
-          previous = value;
-        }
-      }
-    const at = (t) =>
-      white(
-        1.06,
-        flow(0.27 * xScale + offset, 1.2 * tauScale - t * drift, t * turn)[0],
-        0.27,
-        smoothstep,
-      );
-    for (let t = 0; t < 6; t += 0.17) {
-      const coarse = (at(t + 1 / 60) - at(t)) * 60,
-        fine = (at(t + 1 / 600) - at(t)) * 600;
-      assert.ok(Math.abs(coarse - fine) < 0.1, "no clock cut or discontinuous per-stream onset");
-    }
-  } finally {
-    falls.dispose();
-  }
-});
-
 test("the falls' run takes the shelf's rapids on the ground's clock, so they meet at its edge", () => {
   const drop = riverFalls(RIVER_LINE),
     clock = dripClock({ value: 0 }),
     flowClock = { value: 3 },
-    falls = createFalls({
-      lib,
-      clock,
-      rendering: rendering(),
-      drop,
-      height: () => 1.25,
-      flow: flowClock,
-    }),
+    make = (flow) =>
+      createFalls({ lib, clock, rendering: rendering(), drop, height: () => 1.25, flow }),
+    falls = make(flowClock),
     fragment = falls.material.fragmentShader;
   assert.equal(falls.material.uniforms.fallsFlow, flowClock);
   assert.ok(fragment.includes(rapidsGlsl("fallsRp", rapidsFrame(drop), RAPIDS, "coastStudy")));
-  assert.ok(fragment.includes("float rpR=a;if(coastStudy>.5){rpR=abs(rpU.y)/"));
-  assert.ok(fragment.includes("vec4 rp=fallsRpRapids(rpU.y,rpA,rpR,fallsFlow,rpFP)*(1.-fall);"));
+  assert.ok(fragment.includes("vec4 rp=fallsRpRapids(u.y,ra,r,fallsFlow,fp);"));
+  // Its ripples are the ground's at the ground's last row, and the sheet's at the lip.
+  assert.ok(fragment.includes("over=smoothstep(.45,1.,vCourse.y);"));
+  assert.ok(fragment.includes("seaTime+(1.-vCourse.y)*.35),over))"));
   falls.dispose();
-  const alone = createFalls({ lib, clock, rendering: rendering(), drop, height: () => 1.25 });
+  const alone = make(undefined);
   assert.equal(
     alone.material.uniforms.fallsFlow,
     clock.uniform,

@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { transform } from "esbuild";
 import { compactShaderSource } from "../tools/shader-compact.mjs";
+import { sameValues } from "./support/same.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -435,52 +436,83 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
     ]) {
       await writeFile(path.join(fixture, file), "fixture\n");
     }
-    for (const file of ["app.js", "scene-entry.js", "webgl-probe-worker.js", "doors-entry.js"]) {
+    for (const file of [
+      "app.js",
+      "scene-entry.js",
+      "webgl-probe-worker.js",
+      "picture-worker.js",
+      "doors-entry.js",
+    ]) {
       await writeFile(path.join(fixture, "src", file), "void 0;\n");
     }
     for (const file of ["index.html", "404.html"]) {
       await writeFile(path.join(fixture, file), '<link rel="stylesheet" href="/styles.css">');
     }
     for (const tier of ["high", "balanced"]) {
-      for (const role of [
-        "tree",
-        "lantern",
-        "lichen-rock",
-        "weathered-stone",
-        "mountain-ridge",
-        "mountain-spine",
-        "mountain-summit",
-      ]) {
+      for (const role of ["tree", "lantern", "lichen-rock", "weathered-stone"]) {
         await writeFile(
           path.join(fixture, "images", "architecture", `${role}-${tier}.glb`),
           binary,
         );
       }
     }
-    for (const map of [
-      "color-1024",
-      "normal-1024",
-      "grit-1024",
-      "relief-1024",
-      "color-512",
-      "normal-512",
-      "detail-512",
-      "soil-roughness-512",
-    ]) {
-      await writeFile(path.join(fixture, "images", "materials", `slate-${map}.webp`), binary);
-    }
+    for (const map of ["broad", "near", "tile", "light-broad", "light-near", "mirror"])
+      for (const tier of ["", "-balanced"])
+        await writeFile(
+          path.join(fixture, "images", "materials", `plain-${map}${tier}.webp`),
+          binary,
+        );
+    for (const part of ["lift", "props", "props-balanced"])
+      await writeFile(path.join(fixture, "images", "materials", `plain-${part}.bin`), binary);
     await writeFile(path.join(fixture, "images", "materials", "coast-detail-256.webp"), binary);
     await writeFile(path.join(fixture, "images", "materials", "coast-albedo-512.webp"), binary);
-    await writeFile(path.join(fixture, "images", "materials", "stack-light-512.webp"), binary);
-    for (const key of ["watch", "moon", "broken-coast", "close-up", "root-and-lantern"])
+    await writeFile(path.join(fixture, "images", "materials", "moon.webp"), binary);
+    for (const tier of ["high", "balanced"])
+      for (const file of [".bin", "-coast.webp", "-coast-hue.webp", "-day.webp", "-day-hue.webp"])
+        await writeFile(
+          path.join(fixture, "images", "materials", `coast-rock-${tier}${file}`),
+          binary,
+        );
+    for (const file of [
+      ...[
+        "flow",
+        "flow-balanced",
+        "foot",
+        "foam",
+        "sand",
+        "ground",
+        "lay",
+        "grit",
+        "burst",
+        "burst-balanced",
+        "river",
+        "river-balanced",
+        "slabs",
+        "slabs-balanced",
+      ].map((part) => `${part}.webp`),
+      "beach.bin",
+    ])
+      await writeFile(path.join(fixture, "images", "materials", `coast-water-${file}`), binary);
+    for (const key of [
+      "watch",
+      "watch-later",
+      "moon",
+      "broken-coast",
+      "close-up",
+      "root-and-lantern",
+    ])
       for (const suffix of ["", "-balanced"])
         await writeFile(
           path.join(fixture, "images", "materials", `cloud-${key}${suffix}.webp`),
           binary,
         );
+    for (const suffix of ["", "-balanced"])
+      await writeFile(path.join(fixture, "images", "materials", `ranges${suffix}.webp`), binary);
     for (const map of ["detail", "height"]) {
       await writeFile(path.join(fixture, "images", "paper", `paper-${map}.webp`), binary);
     }
+    for (const key of ["watch-flow", "watch-phone", "watch-phone-later", "watch-phone-flow"])
+      await writeFile(path.join(fixture, "images", "materials", `cloud-${key}.webp`), binary);
     // The stylesheet's fonts, under their source names.
     for (const name of (await readdir(path.join(projectRoot, "fonts"))).filter((file) =>
       file.endsWith(".woff2"),
@@ -511,7 +543,8 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
     const lfSource = sourceCss.toString("utf8").replace(/\r\n?/g, "\n");
     const lf = await buildCss(lfSource);
     const crlf = await buildCss(lfSource.replace(/\n/g, "\r\n"));
-    assert.deepEqual(crlf, lf, "LF and CRLF checkouts must publish identical CSS bytes and URLs");
+    assert.equal(crlf.name, lf.name, "LF and CRLF checkouts must publish identical CSS URLs");
+    sameValues(crlf.bytes, lf.bytes, "LF and CRLF checkouts must publish identical CSS bytes");
     assert.ok(!crlf.bytes.includes(13), "emitted CSS must contain only LF line endings");
     // The stylesheet's asset URLs, its fonts and the opening's paper, name hashed copies.
     const font = "instrument-sans-variable";
@@ -566,7 +599,7 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
       publishedHtml,
       "a syntax error must leave the last successful page available",
     );
-    assert.deepEqual(
+    sameValues(
       await readFile(path.join(fixture, "dist", "css", edited.name)),
       edited.bytes,
       "a syntax error must leave the last successful assets available",
@@ -583,7 +616,7 @@ test("CSS asset URLs and bytes are portable across checkout line endings", async
       publishedHtml,
       "a missing copied input must also preserve the last successful page",
     );
-    assert.deepEqual(
+    sameValues(
       await readFile(path.join(projectRoot, "styles.css")),
       sourceCss,
       "the tracked stylesheet must not be modified by this regression test",

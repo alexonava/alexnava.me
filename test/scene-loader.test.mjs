@@ -4,18 +4,10 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { rule as cssRule } from "./support/css.mjs";
 import { LENS_FX } from "../src/scene/postprocess.js";
-import { resolveSceneOpening } from "../src/scene/scene-modes.js";
 
 // The title card's loading line (src/ui/scene-loader.js) runs in a fake DOM
-// with controllable observers, frames and timers, and Node's own Response and
-// ReadableStream for the byte counting.
-const source = (
-  await readFile(new URL("../src/ui/scene-loader.js", import.meta.url), "utf8")
-).replace(/^import \{ resolveSceneOpening \} from .*;\r?\n/m, "");
-const SIZES = { high: { tree: 1000 }, balanced: { tree: 400 } };
-const TREE = "/images/architecture/tree-high.0123abcd.glb";
-// Most ledger fixtures explicitly choose the watch, which has no model.
-const TREE_VIEW = "?view=tree";
+// with controllable observers, frames and timers.
+const source = await readFile(new URL("../src/ui/scene-loader.js", import.meta.url), "utf8");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 class FakeClassList {
@@ -43,9 +35,6 @@ class FakeClassList {
 }
 
 function createHarness({
-  search = "?view=watch",
-  selection,
-  sizes = SIZES,
   withLoader = true,
   withStar = true,
   performanceObserver = true,
@@ -206,14 +195,9 @@ function createHarness({
     return id;
   }
   const window = {
-    BabelSite: selection
-      ? { scene: { cinematicSelection: selection.view, cinematicAngle: selection.angle } }
-      : {},
-    location: { search },
+    BabelSite: {},
     MutationObserver,
     ...(performanceObserver ? { PerformanceObserver } : {}),
-    ReadableStream,
-    Response,
     addEventListener(type, handler) {
       if (!eventListeners.has(type)) eventListeners.set(type, new Set());
       eventListeners.get(type).add(handler);
@@ -230,8 +214,7 @@ function createHarness({
     clearTimeout: (id) => timers.delete(id),
     clearInterval: (id) => timers.delete(id),
   };
-  const context = { window, document, URLSearchParams, resolveSceneOpening };
-  if (sizes) context.__BABEL_ARCHITECTURE_PREFETCH_BYTES__ = sizes;
+  const context = { window, document };
   vm.runInNewContext(source, context, { filename: "src/ui/scene-loader.js" });
 
   return {
@@ -300,33 +283,6 @@ function createHarness({
   };
 }
 
-// A model body the test feeds chunk by chunk.
-function modelResponse({ status = 200, headers = { "x-model": "tree" } } = {}) {
-  let controller;
-  const record = { cancelled: null };
-  const stream = new ReadableStream({
-    start(streamController) {
-      controller = streamController;
-    },
-    cancel(reason) {
-      record.cancelled = reason ?? true;
-    },
-  });
-  return {
-    record,
-    response: new Response(stream, { status, statusText: "Fixture", headers }),
-    push(length, fill = 7) {
-      controller.enqueue(new Uint8Array(length).fill(fill));
-    },
-    close() {
-      controller.close();
-    },
-    fail(error) {
-      controller.error(error);
-    },
-  };
-}
-
 // Every stage and the watch's two build steps (it has no model to download).
 function completeWatch(h) {
   h.sceneLoader.stage("bundle");
@@ -334,10 +290,8 @@ function completeWatch(h) {
   for (const step of ["assembly", "shaders"]) h.emit(`babel:${step}:watch`);
 }
 
-test("before a run begins the loading line stays hidden and passes every response through", async () => {
-  const h = createHarness({ search: TREE_VIEW });
-  const model = modelResponse();
-  assert.equal(h.sceneLoader.track(TREE, model.response), model.response);
+test("before a run begins the loading line stays hidden and counts nothing", () => {
+  const h = createHarness();
   h.sceneLoader.stage("bundle");
   h.sceneLoader.end("static");
   assert.equal(h.loader.hidden, true);
@@ -368,99 +322,13 @@ test("begin unhides the line, flushes its style, then fades it in at 0%", () => 
   const state = h.state();
   assert.equal(state.status, "loading");
   assert.equal(state.tier, "high");
-  assert.deepEqual(state.roles, ["watch"]);
-  // The watch downloads no model, so it reports no bytes.
-  assert.deepEqual(state.bytes, {});
   assert.deepEqual(state.stages, { bundle: false, init: false });
-  assert.deepEqual(state.built, { watch: { assembly: false, shaders: false } });
+  assert.deepEqual(state.built, { assembly: false, shaders: false });
   // A second begin while loading keeps the run.
   h.sceneLoader.stage("bundle");
   h.sceneLoader.begin({ tier: "balanced" });
   assert.equal(h.state().tier, "high");
   assert.equal(h.state().progress, 0.1);
-});
-
-test("a tracked body is counted eagerly, before the scene reads its copy", async () => {
-  const h = createHarness({ search: TREE_VIEW });
-  h.sceneLoader.begin({ tier: "high" });
-  assert.deepEqual(h.state().bytes.tree, { received: 0, expected: 1000, done: false });
-  const model = modelResponse();
-  const copy = h.sceneLoader.track(TREE, model.response);
-  assert.notEqual(copy, model.response);
-  model.push(300);
-  model.push(200);
-  await settle();
-  assert.deepEqual(h.state().bytes.tree, { received: 500, expected: 1000, done: false });
-  assert.equal(h.state().progress, 0.35);
-  model.push(500);
-  model.close();
-  await settle();
-  assert.deepEqual(h.state().bytes.tree, { received: 1000, expected: 1000, done: true });
-  assert.equal(h.state().progress, 0.7);
-  // The copy keeps the bytes, status and headers.
-  assert.equal(copy.status, 200);
-  assert.equal(copy.statusText, "Fixture");
-  assert.equal(copy.ok, true);
-  assert.equal(copy.headers.get("x-model"), "tree");
-  const bytes = new Uint8Array(await copy.arrayBuffer());
-  assert.equal(bytes.length, 1000);
-  assert.ok(bytes.every((byte) => byte === 7));
-});
-
-test("a failed body rejects the copy the scene reads", async () => {
-  const h = createHarness({ search: TREE_VIEW });
-  h.sceneLoader.begin({ tier: "high" });
-  const model = modelResponse();
-  const copy = h.sceneLoader.track(TREE, model.response);
-  model.push(100);
-  await settle();
-  model.fail(new Error("connection reset"));
-  await assert.rejects(copy.arrayBuffer(), /connection reset/);
-  assert.equal(h.state().bytes.tree.done, false);
-});
-
-test("a cancelled copy cancels its source and never counts as complete", async () => {
-  const h = createHarness({ search: TREE_VIEW });
-  h.sceneLoader.begin({ tier: "high" });
-  const model = modelResponse();
-  const copy = h.sceneLoader.track(TREE, model.response);
-  model.push(100);
-  await settle();
-  await copy.body.cancel("stale");
-  await settle();
-  assert.equal(model.record.cancelled, "stale");
-  assert.deepEqual(h.state().bytes.tree, { received: 100, expected: 1000, done: false });
-  assert.equal(h.state().progress, 0.07);
-});
-
-test("unsuccessful, empty, optional, unrequired and late responses pass through unchanged", async () => {
-  const h = createHarness({ search: TREE_VIEW });
-  h.sceneLoader.begin({ tier: "high" });
-  const unavailable = modelResponse({ status: 503 }).response;
-  assert.equal(h.sceneLoader.track(TREE, unavailable), unavailable);
-  const empty = new Response(null, { status: 200 });
-  assert.equal(h.sceneLoader.track(TREE, empty), empty);
-  const lantern = modelResponse().response;
-  assert.equal(
-    h.sceneLoader.track("/images/architecture/lantern-high.0123abcd.glb", lantern),
-    lantern,
-  );
-  const rock = modelResponse().response;
-  assert.equal(
-    h.sceneLoader.track("/images/architecture/lichen-rock-high.0123abcd.glb", rock),
-    rock,
-  );
-  assert.equal(h.sceneLoader.track(TREE, undefined), undefined);
-  assert.equal(h.state().progress, 0);
-  h.sceneLoader.end("static");
-  const late = modelResponse().response;
-  assert.equal(h.sceneLoader.track(TREE, late), late);
-  // The default view opens on the watch alone: the tree's download is not its work.
-  const watch = createHarness();
-  watch.sceneLoader.begin({ tier: "high" });
-  const tree = modelResponse().response;
-  assert.equal(watch.sceneLoader.track(TREE, tree), tree);
-  assert.equal(watch.state().progress, 0);
 });
 
 test("every stage and the watch's two build steps hold the line at exactly 96%", () => {
@@ -470,19 +338,15 @@ test("every stage and the watch's two build steps hold the line at exactly 96%",
   assert.equal(h.state().progress, 0.1);
   h.sceneLoader.stage("init");
   assert.equal(h.state().progress, 0.14);
-  // With no model to download, the build takes the bytes' share: 82% over the
-  // watch's commit (0.25) and shader warm-up (0.4).
+  // The build's 82% is shared by the watch's commit (0.25) and shader warm-up (0.4).
   h.emit("babel:assembly:watch");
   assert.equal(h.state().progress, 0.455385);
   // Other entries and roles are not the opening view's work.
   for (const name of [
-    "babel:glb-parse:lantern",
-    "babel:glb-parse:tree",
-    "babel:assembly:tree",
-    "babel:shaders:tree",
+    "babel:assembly:coast",
+    "babel:shaders:coast",
     "babel:shaders:ground",
     "babel:shaders:scene",
-    "babel:shaders:lantern",
     "babel:first-frame",
   ]) {
     h.emit(name);
@@ -491,53 +355,11 @@ test("every stage and the watch's two build steps hold the line at exactly 96%",
   assert.equal(h.state().progress, 0.455385);
   h.emit("babel:shaders:watch");
   assert.equal(h.state().progress, 0.96);
-  assert.deepEqual(h.state().built, { watch: { assembly: true, shaders: true } });
+  assert.deepEqual(h.state().built, { assembly: true, shaders: true });
   h.frame();
   assert.equal(h.value.textContent, "96%");
   assert.equal(h.fill.style.transform, "scaleX(0.96)");
   assert.equal(h.state().status, "loading", "only the reveal completes the line");
-});
-
-test("?view=tree waits for the tree's bytes and build steps as well", async () => {
-  const h = createHarness({ search: "?view=tree&angle=2" });
-  h.sceneLoader.begin({ tier: "high" });
-  assert.deepEqual(h.state().roles, ["watch", "tree"]);
-  assert.deepEqual(h.state().built, {
-    watch: { assembly: false, shaders: false },
-    tree: { "glb-parse": false, assembly: false, shaders: false },
-  });
-  completeWatch(h);
-  // The bytes are all the tree's (70%); the watch's two steps weigh 0.65 of
-  // the 1.65 that share the build's 12%.
-  assert.equal(h.state().progress, 0.187273);
-  const tree = modelResponse();
-  h.sceneLoader.track(TREE, tree.response);
-  tree.push(1000);
-  tree.close();
-  await settle();
-  assert.equal(h.state().progress, 0.887273);
-  h.emit("babel:glb-parse:tree");
-  assert.equal(h.state().progress, 0.912727);
-  for (const step of ["assembly", "shaders"]) h.emit(`babel:${step}:tree`);
-  assert.equal(h.state().progress, 0.96);
-  assert.equal(h.state().status, "loading", "only the reveal completes the line");
-});
-
-test("the loading ledger resolves ordinary, explicit and scripted openings like the scene", () => {
-  for (const [options, roles] of [
-    [{ search: "" }, ["watch", "tree"]],
-    [{ search: "?quality=high" }, ["watch", "tree"]],
-    [{ search: "?view=watch" }, ["watch"]],
-    [{ search: "?view=invalid&angle=2" }, ["watch"]],
-    [{ search: "?angle=2" }, ["watch"]],
-    [{ search: "", selection: { view: "watch" } }, ["watch"]],
-    [{ search: "?view=watch", selection: { view: "tree", angle: 1 } }, ["watch", "tree"]],
-  ]) {
-    const h = createHarness(options);
-    h.sceneLoader.begin({ tier: "high" });
-    assert.deepEqual(h.state().roles, roles, JSON.stringify(options));
-    h.sceneLoader.end("static");
-  }
 });
 
 test("preparation counts completed work, holds below reveal, and cleans up at the reveal", async () => {
@@ -683,71 +505,17 @@ test("a run without progress for 15 visible seconds stalls; hidden time is exclu
   assert.equal(moving.state().status, "stalled");
 });
 
-test("a retried download never lowers or double counts progress", async () => {
-  const h = createHarness({ search: TREE_VIEW });
-  h.sceneLoader.begin({ tier: "high" });
-  const first = modelResponse();
-  h.sceneLoader.track(TREE, first.response);
-  first.push(600);
-  await settle();
-  assert.equal(h.state().progress, 0.42);
-  first.fail(new Error("aborted"));
-  await settle();
-  const second = modelResponse();
-  h.sceneLoader.track(TREE, second.response);
-  second.push(100);
-  await settle();
-  assert.equal(h.state().progress, 0.42);
-  assert.deepEqual(h.state().bytes.tree, { received: 600, expected: 1000, done: false });
-  second.push(800);
-  await settle();
-  assert.equal(h.state().progress, 0.63);
-  second.push(100);
-  second.close();
-  await settle();
-  assert.equal(h.state().progress, 0.7, "the two requests are not added together");
-  assert.deepEqual(h.state().bytes.tree, { received: 1000, expected: 1000, done: true });
-});
-
-test("without a known tier the first model URL names it; an unknown size counts at its end", async () => {
-  const h = createHarness({ search: TREE_VIEW });
-  h.sceneLoader.begin({ tier: null });
-  assert.equal(h.state().tier, null);
-  const model = modelResponse();
-  h.sceneLoader.track("/images/architecture/tree-balanced.89abcdef.glb?v=1", model.response);
-  assert.equal(h.state().tier, "balanced");
-  model.push(200);
-  await settle();
-  assert.deepEqual(h.state().bytes.tree, { received: 200, expected: 400, done: false });
-  assert.equal(h.state().progress, 0.35);
-
-  const unsized = createHarness({ search: TREE_VIEW, sizes: null });
-  unsized.sceneLoader.begin({ tier: "high" });
-  const body = modelResponse();
-  unsized.sceneLoader.track(TREE, body.response);
-  body.push(5000);
-  await settle();
-  assert.equal(unsized.state().progress, 0);
-  body.close();
-  await settle();
-  assert.equal(unsized.state().progress, 0.7);
-});
-
-test("many chunks within one frame cost one draw", async () => {
-  const h = createHarness({ search: TREE_VIEW });
+test("many reports within one frame cost one draw", () => {
+  const h = createHarness();
   h.sceneLoader.begin({ tier: "high" });
   const afterBegin = h.textWrites;
   assert.equal(afterBegin, 1, "begin draws 0% at once");
-  const model = modelResponse();
-  h.sceneLoader.track(TREE, model.response);
-  for (let chunk = 0; chunk < 20; chunk += 1) model.push(10);
-  h.sceneLoader.stage("bundle");
-  await settle();
+  completeWatch(h);
   assert.equal(h.textWrites, afterBegin, "nothing draws between frames");
   assert.equal(h.pendingFrames, 1, "one frame is requested");
   h.frame();
   assert.equal(h.textWrites, afterBegin + 1);
-  assert.equal(h.value.textContent, "24%");
+  assert.equal(h.value.textContent, "96%");
   h.frame();
   assert.equal(h.textWrites, afterBegin + 1, "an idle frame draws nothing");
 });
@@ -858,68 +626,6 @@ test("an unknown, off-frame or malformed star shows nothing, and a late report c
   assert.equal(bare.state().status, "loading");
 });
 
-test("a lantern opening's light is the lantern as the film's lens sees it: the report's kind, its class and the stylesheet's glare", async () => {
-  const styles = await readFile(new URL("../styles.css", import.meta.url), "utf8");
-  // Lantern study, which an address or a script selects: the line waits for the tree too.
-  const h = createHarness({ search: "", selection: { view: "tree", angle: 1 } });
-  h.sceneLoader.begin({ tier: "high" });
-  assert.deepEqual(h.state().roles, ["watch", "tree"]);
-  h.sceneLoader.star({ ...STAR, kind: "lantern" });
-  h.frame();
-  assert.equal(h.star.hidden, false);
-  assert.ok(h.star.classList.contains("is-lantern"));
-  assert.deepEqual(h.state().star, { ...STAR, kind: "lantern" });
-  // A report without a kind, or with one the line does not know, is the star's.
-  for (const report of [{ ...STAR }, { ...STAR, kind: "moon" }]) {
-    h.sceneLoader.star(report);
-    h.frame();
-    assert.equal(h.star.classList.contains("is-lantern"), false, JSON.stringify(report));
-    assert.deepEqual(h.state().star, STAR);
-  }
-  // The camera's glare (the owner's pick of 2026-10-26): a hot core clipped warm white, an
-  // amber bloom and a faint veiling glare, each flickering by brightness alone, so the script
-  // keeps their opacity and transform.
-  const disc = cssRule(styles, ".scene-star.is-lantern > .scene-star__disc");
-  assert.match(disc, /radial-gradient\(\s*circle closest-side,\s*rgba\(255, 251, 240, 1\) 0%/);
-  assert.match(disc, /animation: scene-star-flicker 2\.3s linear infinite;/);
-  const glow = cssRule(styles, ".scene-star.is-lantern > .scene-star__glow");
-  assert.match(glow, /rgba\(255, 168, 86, 0\.36\) 0%/);
-  assert.match(glow, /animation: scene-star-flicker-glow 3\.7s linear infinite;/);
-  for (const name of ["scene-star-flicker", "scene-star-flicker-glow"]) {
-    const keyframes = styles.match(new RegExp(`@keyframes ${name} \\{([\\s\\S]*?)\\n\\}`))?.[1];
-    assert.ok(keyframes, name);
-    assert.doesNotMatch(keyframes, /opacity|transform/, `${name} leaves the script's styles`);
-    for (const [, value] of keyframes.matchAll(/brightness\(([\d.]+)\)/g))
-      assert.ok(Number(value) >= 0.95 && Number(value) <= 1.07, `${name}: ${value}`);
-  }
-  // The lens's anamorphic streak across it, six radii either side (the disc's box is two), as
-  // the scene draws it over the flame (architecture.js FLAME_STREAK), thinned by a mask.
-  const streak = cssRule(styles, ".scene-star.is-lantern > .scene-star__disc::after");
-  assert.match(streak, /left: -250%;/);
-  assert.match(streak, /right: -250%;/);
-  assert.match(streak, /mask-image: linear-gradient\(/);
-  assert.match(
-    styles,
-    /@media \(prefers-reduced-motion: reduce\) \{\s*\.scene-star\.is-lantern > \.scene-star__disc,\s*\.scene-star\.is-lantern > \.scene-star__glow \{\s*animation: none;/,
-  );
-});
-
-test("the photographed sun and lantern retain their own glow sizes at the reveal", async () => {
-  for (const [kind, radii] of [
-    [undefined, 2.5],
-    ["lantern", 2],
-  ]) {
-    const h = createHarness();
-    h.sceneLoader.begin({ tier: "high" });
-    h.sceneLoader.star({ ...STAR, ...(kind ? { kind } : {}) });
-    h.frame();
-    h.host.classList.add("is-ready");
-    await settle();
-    close(scaleOf(h.parts[0].style.transform), (2 * radii * STAR.radius) / 100, kind || "sun");
-    close(Number(h.parts[0].style.opacity), 1, "full glow warmth");
-  }
-});
-
 test("without PerformanceObserver the build share waits for the reveal", async () => {
   const h = createHarness({ performanceObserver: false });
   h.sceneLoader.begin({ tier: "high" });
@@ -929,32 +635,20 @@ test("without PerformanceObserver the build share waits for the reveal", async (
   await settle();
   assert.equal(h.state().status, "revealed");
   assert.equal(h.value.textContent, "100%");
-  // With ?view=tree the tree's bytes still count; its build waits as well.
-  const tree = createHarness({ search: TREE_VIEW, performanceObserver: false });
-  tree.sceneLoader.begin({ tier: "high" });
-  completeWatch(tree);
-  const model = modelResponse();
-  tree.sceneLoader.track(TREE, model.response);
-  model.push(1000);
-  model.close();
-  await settle();
-  for (const step of ["glb-parse", "assembly", "shaders"]) tree.emit(`babel:${step}:tree`);
-  assert.equal(tree.state().progress, 0.84);
 });
 
 test("the scene still names the measures and the mark the line follows", async () => {
   const text = async (file) => readFile(new URL(`../src/scene/${file}`, import.meta.url), "utf8");
   const index = await text("index.js");
-  const assets = await text("architecture-assets.js");
   const marks = await text("perf-marks.js");
-  assert.match(assets, /measureScene\(`glb-parse:\$\{role\}`, parseStart\);/);
   assert.match(index, /measureScene\("assembly:watch", assemblyStart\);/);
-  assert.match(index, /measureScene\("assembly:tree", assemblyStart\);/);
   assert.match(index, /measureScene\(`shaders:\$\{label\}`, start\);/);
   assert.match(index, /warmShaders\("watch"\);/);
-  assert.match(index, /warmShaders\("tree", replacement\.root\);/);
   assert.match(index, /markScene\("reveal"\);/);
-  assert.match(index, /container\?\.classList\.toggle\("is-ready", sceneShown\);/);
+  assert.match(
+    index,
+    /container\?\.classList\.toggle\("is-ready", sceneShown && !rendering\.refilling\);/,
+  );
   assert.match(marks, /timing\?\.mark\?\.\(`babel:\$\{name\}`/);
   assert.match(marks, /timing\?\.measure\?\.\(`babel:\$\{name\}`/);
 });
