@@ -396,12 +396,18 @@ void main() {
   float white = smoothstep(.0, .55, much * 1.15 - 1.50 + .26 * smoothstep(.36, .62, down) + torn * 1.9) * smoothstep(.05, .3, way.r);
   // The light on the wall behind it, without the wall's own marks.
   float sunny = smoothstep(.03, .32, dot(unpackLight(texture2D(tRock, uv, 5.).rgb), vec3(.4, .4, .2)));
-  float relief = -.10 + 1.6 * torn + .25 * way.g;
+  // It is many strands side by side, thick and thin, that cross and part; thinner where it slides over a ledge.
+  float bend = .35 * sin(left * 1.9 + a * .8), s1 = texture2D(tPlumes, vec2((a + bend) / 11.3 + .17, left / 7.1)).r, s2 = texture2D(tPlumes, vec2((a - .7 * bend) / 5.3 + .51, left / 4.6)).r;
+  float strand = smoothstep(.20, .74, .60 * s1 + .40 * s2 + .30 * (torn - .5)), body = smoothstep(.45, 1., way.r);
+  white *= mix(1., .20 + .80 * strand, (.55 + .45 * body) * (1. - .65 * smoothstep(.42, .62, down))) * (1. - .45 * way.g);
+  float relief = -.10 + 1.6 * torn * mix(1., .35 + .80 * strand, .85) + .10 * way.g;
   vec3 stone = unpackLight(texture2D(tRock, uv).rgb), snow = SUN * vec3(1., .93, .84) * .20 * sunny * relief + SKY * vec3(1., .97, 1.) * (.10 + .24 * relief);
   // Wet stone is darker, and where water slides on it unbroken it holds a little of the sky.
   float wet = way.b * .86, film = smoothstep(.10, .5, much) * (.30 + .70 * smoothstep(.3, .8, torn));
   vec3 dark = stone * .27 + (SKY * .055 + SUN * .012 * sunny) * film;
-  float solid = .80 * white, cover = solid + (1. - solid) * wet;
+  // Wet glints: the sun on the strands' own backs.
+  snow += SUN * .16 * sunny * pow(strand, 6.) * smoothstep(.45, .8, run);
+  float solid = .84 * white, cover = solid + (1. - solid) * wet;
   vec3 c = (snow * solid + dark * (1. - solid) * wet) / max(cover, 1e-3);
   c = mix(c, AIR, .05 + .10 * smoothstep(.6, 1., down));
   gl_FragColor = vec4(c, cover * smoothstep(0., .02, down) * smoothstep(.94, .89, down));
