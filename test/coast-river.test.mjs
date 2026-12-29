@@ -22,18 +22,11 @@ import {
   CLOUD_BREAK_UNIFORM,
   setShotRoad,
   SHOT_ROAD,
-  FALLS_FACE_UNIFORM,
   FOAM_LOOSE_UNIFORM,
   shotLook,
   UPRIGHT_SUN_UNIFORM,
 } from "../src/scene/film-light.js";
-import {
-  COAST_SHOTS,
-  createFalls,
-  FALLS_FACE,
-  fallsSteps,
-  riverFalls,
-} from "../src/scene/ocean.js";
+import { COAST_SHOTS, createFalls, fallsSteps, riverFalls } from "../src/scene/ocean.js";
 import { PHONES } from "./support/phone-framing.mjs";
 import {
   filmHeight,
@@ -102,26 +95,12 @@ test("only upright phones tear the foam into drifts, set and cleared on the cut"
       ]) {
         const upright = height > width;
         applyShotTone(shotLook(resolveDirectedShot(shot, width, height), upright));
-        assert.deepEqual(
-          [FOAM_LOOSE_UNIFORM.value, FALLS_FACE_UNIFORM.value],
-          [phone, 0],
-          `${shot.name} ${width}x${height}`,
-        );
+        assert.equal(FOAM_LOOSE_UNIFORM.value, phone, `${shot.name} ${width}x${height}`);
       }
   } finally {
     applyShotTone(null);
   }
-  assert.deepEqual([FOAM_LOOSE_UNIFORM.value, FALLS_FACE_UNIFORM.value], [0, 0]);
-  // The wall stays wet and dark, the lip stays clear water with threads, the spray stays thin.
-  const { wall, lip, veil, rag, side, foot } = FALLS_FACE;
-  assert.ok(wall[0] > 0.03 && wall[0] < 0.15 && wall[1] > 0 && wall[1] < 1);
-  assert.ok(lip.every((share) => share > 0 && share < 1));
-  assert.ok(veil > 0 && veil < 0.35 && rag > 1 && rag < 4 && side < 3);
-  // The water thrown up at the foot is smaller there, and gone where the last strands hang.
-  const [size, from, to] = foot,
-    [x, , z] = flight(FORM.wet[1] - side, FORM.fall),
-    last = (x - FORM.lip[0]) * FORM.across[0] + (z - FORM.lip[1]) * FORM.across[1];
-  assert.ok(size > 0.4 && size < 1 && from < last && to > last && to < last + 1.5);
+  assert.equal(FOAM_LOOSE_UNIFORM.value, 0);
 });
 
 test("an upright frame of Over the fault has more sun and a warmer shade, by the same view and tone", () => {
@@ -189,13 +168,12 @@ test("the water dips at the lip only, and never rises over the river", () => {
         (0.5 + 0.3 * Math.sin(a * 1.9 + 0.6) + 0.2 * Math.sin(a * 4.3 + 2))
       );
     };
-  // By Over the fault's cloud, and a share of it where a phone sees the falls from before.
+  // By Over the fault's cloud alone.
   assert.match(
     source,
-    /float by=max\(coastClouds,0\.35\*fallsFace\);if\(by<=0\.\)return 0\.;.*return by\*/s,
+    /if\(coastClouds<=0\.\)return 0\.;.*return coastClouds\*/s,
     "no other shot moves its water",
   );
-  assert.ok(COAST_RIVER.faced < 1);
   assert.ok(Math.abs(dot(over, along)) < 1e-4, "its two ways stand square");
   // The ground's own river water, which does not dip, reaches to 0.93 feet up from the slanted lip.
   assert.ok(far <= 0.93);

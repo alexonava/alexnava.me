@@ -3151,7 +3151,7 @@ export function settleRoots(
   // The coast's shots (ocean.js COAST_SHOTS) join their list, and with it the tour, while the sea stands.
   const coastShots =
       shore.length && lib.DIRECTED_SHOTS
-        ? COAST_SHOTS.map((shot) => coastShot(shot, ground.parent, falls))
+        ? COAST_SHOTS.map((shot) => coastShot(shot, ground.parent))
         : [],
     shotList = lib?.DIRECTED_SHOTS?.coast;
   // Each frame's word from the film, whatever shot is on: the shore's parts load once the page

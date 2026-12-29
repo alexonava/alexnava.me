@@ -23,10 +23,8 @@ import {
 } from "../src/scene/directed-shots.js";
 import {
   COAST_SHOTS,
-  FALLS,
   SEA,
   SHORE,
-  SPRAY_FIT,
   STACKS,
   coastShot,
   coastDistance,
@@ -94,7 +92,7 @@ for (const tier of ["high", "balanced"])
             height: riverChannel(filmHeight(() => 0, true)).bed,
           }),
           // As every other screen takes them, and as phones did: their own views are held below.
-          coast = COAST_SHOTS.map((base) => coastShot(beforePhones(base), estate, falls)),
+          coast = COAST_SHOTS.map((base) => coastShot(beforePhones(base), estate)),
           shot = coast.find((base) => base.name === shotName),
           camera = new PerspectiveCamera(45, 1, 0.1, 450);
         estate.add(falls.mesh);
@@ -114,17 +112,18 @@ for (const tier of ["high", "balanced"])
           controller.setStatus({ kind, status: "ready" });
         }
         const points = [];
-        // Assert the river's last run and the falling sheet as delivered, independently of fit's point table.
+        // Assert the river's last run and the falling sheet as delivered.
         for (const mesh of [falls.mesh, falls.curtain]) {
           const p = mesh.geometry.attributes.position;
           for (let i = 0; i < p.count; i++) points.push(new Vector3().fromBufferAttribute(p, i));
         }
         const sheetCount = points.length,
           [x, z, radius] = falls.plunge,
-          sigma = radius * FALLS.spray[1],
-          spray = sigma * SPRAY_FIT,
-          centre = SEA.level + FALLS.spray[0];
-        // A denser independent contour than the fit's proxy: all of the
+          sigma = radius * 0.7,
+          // The spray's heart, 3.4 feet over the sea: past 1.2 of its Gaussian scales the cloud thins into a haze.
+          spray = sigma * 1.2,
+          centre = SEA.level + 3.4;
+        // A dense contour: all of the
         // shader's radial fan support and the spray's heart above sea (its
         // thinner haze beyond may run past the frame, as a cloud does).
         for (let turn = 0; turn < 96; turn++) {
@@ -511,7 +510,7 @@ for (const tier of ["high", "balanced"])
             height: terrainHeight,
           }),
           own = COAST_SHOTS.find((base) => base.name === shotName),
-          shot = coastShot(phone ? own : beforePhones(own), estate, falls),
+          shot = coastShot(phone ? own : beforePhones(own), estate),
           camera = new PerspectiveCamera(45, 1, 0.1, 450),
           area = cinematicSafeArea(width, height, hero, nav),
           controller = createCinematicCamera({

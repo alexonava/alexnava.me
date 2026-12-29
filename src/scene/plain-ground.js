@@ -67,17 +67,6 @@ export function readyPlainTexture(texture, name, anisotropy = 4) {
 }
 // The sun's glint on the wet sand holds under this share of the shot's highlight limit.
 const PLAIN_STILL = 0.05;
-// The far plain where a phone sees it edge on, over the falls (a look's `face`; the lite path alone): a pixel there
-// covers more ground than its dunes, whose bounds and slopes came out as gold and dark steps and flickering specks.
-// from: over which feet from the lens it calms; blur: how many sizes smaller its plates and its tile are read;
-// film, water: how wide the bounds of its wet sand and its pools grow; hills: past which feet none of it is wet.
-export const PLAIN_FAR = Object.freeze({
-  from: Object.freeze([50, 100]),
-  blur: Object.freeze([3.5, 3]),
-  film: 0.4,
-  water: 0.12,
-  hills: Object.freeze([195, 212]),
-});
 export const plainUniforms = () => ({
   plainBroad: { value: null },
   plainNear: { value: null },
@@ -89,13 +78,10 @@ export const plainUniforms = () => ({
   // the least blur the water reads the sky with (a look's `pool`): at its sharpest the environment's cube is not
   // whole across its faces' borders, and a cloud lying on one ends in the wet sand in a ruled upright line
   plainStill: { value: PLAIN_STILL },
-  // how far the plain a long way off is calmed (PLAIN_FAR): 1 in a look with a `face`
-  plainFar: { value: 0 },
 });
 // What the shot on screen asks of the plain, at its cut (index.js commitShotSky()).
 export function setPlainShot(uniforms, look = null) {
   uniforms.plainStill.value = look?.pool ?? PLAIN_STILL;
-  uniforms.plainFar.value = look?.face ?? 0;
 }
 
 // The pictures a map set carries (null: none, the plain fallback), bound to the uniforms.
@@ -111,39 +97,25 @@ const v3 = (v) => `vec3(${v.map(f).join(",")})`;
 export const PLAIN_PARS = `
 uniform sampler2D plainBroad, plainNear, plainTile, plainLightBroad, plainLightNear;
 uniform float plainReady, plainStill;
-// The far plain's calm (PLAIN_FAR). PLAIN_LITE stands before this text on the lite path (shadePlain()): SLATE_LITE itself
-// is written after it. PLAIN_OFF: a read that many sizes smaller far away.
-#ifdef PLAIN_LITE
-uniform float plainFar;
-#define PLAIN_OFF(off) ,far*off
-#else
-#define PLAIN_OFF(off)
-#endif
 struct PlainGround { vec2 slope; float c; float damp; float film; float water; float lies; float depth; float lost; vec2 wave; vec3 color; float rough; float sun; float sky; vec2 grain; };
 vec3 plainForm(vec3 t){ vec3 s=(t-.5)*2.; s=sign(s)*s*s; return vec3(s.xy*${f(PLAIN.slope)},s.z); }
 // The tile's ripples travel as brightness, its grain and slow tone as colour (tools' plates.py pack()).
 vec3 plainTone(vec3 t){ return vec3((t.g-.2)/.6,(t.b-t.g)*2.+.5,(t.r-t.g)/.34+.5); }
 vec3 plainTileAt(vec2 uv){ return plainTone(texture2D(plainTile,uv).rgb); }
-PlainGround plainAt(vec2 p, float dist){
+PlainGround plainAt(vec2 p){
   PlainGround g;
-#ifdef PLAIN_LITE
-  float far=plainFar*smoothstep(${f(PLAIN_FAR.from[0])},${f(PLAIN_FAR.from[1])},dist);
-#endif
   vec2 b=(p-vec2(${f(PLAIN.broad[0])},${f(PLAIN.broad[1])}))/${f(PLAIN.broad[2])}, n=(p-vec2(${f(PLAIN.near[0])},${f(PLAIN.near[1])}))/${f(PLAIN.near[2])};
   vec2 e2=min(n,1.-n)*${f(PLAIN.near[2])}; float e=smoothstep(0.,2.,min(e2.x,e2.y));
   // both are read everywhere (no branch about a mipmapped read), then the finer one wins where it lies
-  vec3 form=mix(plainForm(texture2D(plainBroad,b PLAIN_OFF(${f(PLAIN_FAR.blur[0])})).rgb),plainForm(texture2D(plainNear,n PLAIN_OFF(${f(PLAIN_FAR.blur[0])})).rgb),e);
+  vec3 form=mix(plainForm(texture2D(plainBroad,b).rgb),plainForm(texture2D(plainNear,n).rgb),e);
   vec3 light=mix(texture2D(plainLightBroad,b).rgb,texture2D(plainLightNear,n).rgb,e);
   // past the plates' edge: level damp sand in full light
   vec2 b2=min(b,1.-b)*${f(PLAIN.broad[2])}; float on=smoothstep(0.,12.,min(b2.x,b2.y)); form=mix(vec3(0.,0.,.25),form,on); light=mix(vec3(1.),light,on);
   float px=max(length(dFdx(p)),length(dFdy(p))), seen=1.-smoothstep(.30,1.1,px), fine=1.-smoothstep(.008,.05,px), reach=max(.019,px*.7);
-  vec3 t13=plainTone(texture2D(plainTile,p/13. PLAIN_OFF(${f(PLAIN_FAR.blur[1])})).rgb); float t37=plainTone(texture2D(plainTile,mat2(.6216,.7833,-.7833,.6216)*p/37.+vec2(.8333,.3333) PLAIN_OFF(${f(PLAIN_FAR.blur[1])})).rgb).b;
+  vec3 t13=plainTone(texture2D(plainTile,p/13.).rgb); float t37=plainTone(texture2D(plainTile,mat2(.6216,.7833,-.7833,.6216)*p/37.+vec2(.8333,.3333)).rgb).b;
   float tone=.45*t13.b+.55*t37, c=form.z;
   // ripples in patches with clear bounds; none in deep water or on dry crowns
   float a=smoothstep(.47,.56,.35*t13.b+.65*t37), k=${f(PLAIN.ripple)}*(${f(PLAIN.calm)}+${f(1 - PLAIN.calm)}*a)*smoothstep(.42,.22,c)*smoothstep(-.16,-.03,c); g.lost=k*smoothstep(.10,.9,px); k*=seen;
-#ifdef PLAIN_LITE
-  k*=1.-far; form.xy*=1.-far;
-#endif
   vec2 rs=vec2(plainTileAt((p+vec2(reach,0.))/13.).r,plainTileAt((p+vec2(0.,reach))/13.).r)-t13.r;
   float rel=(t13.r-.56)*k; g.wave=rs/reach; g.slope=form.xy+g.wave*k;
   float grain=plainTileAt(p/3.4).g;
@@ -154,13 +126,7 @@ PlainGround plainAt(vec2 p, float dist){
 #endif
   // the last water lies level between the ripples: its edge is where the sand rises out of it
   c+=rel; float cw=c+(tone-.5)*.22*smoothstep(0.,.16,form.z), dry=smoothstep(.30,.62,cw), w=clamp(1.4*fwidth(c),.004,.16), wet=w;
-#ifdef PLAIN_LITE
-  w=mix(w,${f(PLAIN_FAR.water)},far); wet=mix(wet,${f(PLAIN_FAR.film)},far);
-#endif
   g.c=c; g.water=1.-smoothstep(-w,w,c); g.film=(1.-smoothstep(.055-wet,.105+wet,cw))*(1.-.2*smoothstep(.0,.05,cw)); g.lies=(1.-smoothstep(.060,.112+2.*w,cw))*.95; g.damp=1.-smoothstep(.07,.34,cw); g.depth=max(-c,0.);
-#ifdef PLAIN_LITE
-  g.film*=1.-plainFar*smoothstep(${f(PLAIN_FAR.hills[0])},${f(PLAIN_FAR.hills[1])},dist);
-#endif
   vec3 col=mix(mix(${v3(PLAIN.tone.sand)},${v3(PLAIN.tone.damp)},g.damp),${v3(PLAIN.tone.dry)},dry);
   col*=mix(1.,mix(.80,1.22,smoothstep(.25,.75,grain)),.55*max(fine,.25)); col*=mix(vec3(1.),mix(vec3(.90,.90,.93),vec3(1.10,1.08,1.04),smoothstep(.34,.66,tone)),.5);
   col*=mix(.52,1.10,smoothstep(-.050,.030,rel));                                                   // finer, wetter sand settles between the ripples
@@ -282,12 +248,11 @@ export function shadePlain(shader, uniforms) {
       .replace("slateLampGlint*=1.-plainW;", has("slateLampGlint") ? "$&" : "");
   shader.fragmentShader =
     (/\buniform float [^;]*\bslateFlow\b/.test(source) ? "" : "const float slateFlow = 0.;\n") +
-    (/^#define SLATE_LITE\b/m.test(source) ? "#define PLAIN_LITE\n" : "") +
     PLAIN_PARS +
     source
       .replace(
         before,
-        `PlainGround plain = plainAt(vMudWorld.xz, length(vViewPosition));
+        `PlainGround plain = plainAt(vMudWorld.xz);
 float plainW = 1.0${rocky ? (zoned ? "-slateBedrock*slateCoastStudy" : "-slateBedrock") : ""};
 float plainRun = ${zoned ? "smoothstep(1.35,1.,min(slateRiverR,slateStreamR))" : "0."};
 ${

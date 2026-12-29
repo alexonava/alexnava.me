@@ -113,12 +113,12 @@ test("upright phones, and they alone, take each shot's own phone framing over th
       `${name}: its sun`,
     );
   }
-  // The foam's drifts on the two coast shots; neither sees the falls from before.
+  // The foam's drifts on the two coast shots.
   assert.deepEqual(
-    COAST_SHOTS.map(({ look, phone }) => [look.foam, look.face, phone.look.foam, phone.look.face]),
+    COAST_SHOTS.map(({ look, phone }) => [look.foam, phone.look.foam]),
     [
-      [undefined, undefined, 1, undefined],
-      [undefined, undefined, 1, undefined],
+      [undefined, 1],
+      [undefined, 1],
     ],
   );
 });

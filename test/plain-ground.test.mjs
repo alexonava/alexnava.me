@@ -53,29 +53,18 @@ test("every picture and file of the plain is here, for each tier", () => {
   assert.deepEqual([...PLAIN_LIFT.corner, PLAIN_LIFT.size], [...PLAIN.broad]);
 });
 
-test("the plain asks its two shares of each shot's look, and a cut leaves nothing of the last one", () => {
+test("the plain asks its share of each shot's look, and a cut leaves nothing of the last one", () => {
   const moving = plainUniforms();
   assert.equal(moving.plainStill.value, 0.05);
-  assert.equal(moving.plainFar.value, 0);
-  // Far off it is calmed for a look's `face`, and no shot asks for it now.
   for (const { name, look, portrait, phone } of COAST_SHOTS)
     for (const own of [look, portrait?.look, phone?.look]) {
       setPlainShot(moving, own);
-      assert.equal(moving.plainFar.value, 0, name);
       assert.equal(moving.plainStill.value, own?.pool ?? 0.05, name);
     }
   setPlainShot(moving, { pool: 0.15 });
   assert.equal(moving.plainStill.value, 0.15);
   setPlainShot(moving, null);
-  assert.deepEqual([moving.plainStill.value, moving.plainFar.value], [0.05, 0]);
-  // On the lite path alone: high's program never names it.
-  const [lite, high] = [true, false].map((small) =>
-    preprocess(program(small).fragmentShader)
-      .map(([token]) => token)
-      .join(" "),
-  );
-  assert.match(lite, /plainFar/);
-  assert.doesNotMatch(high, /plainFar/);
+  assert.equal(moving.plainStill.value, 0.05);
 });
 
 test("the pictures bind and withdraw as one, and without them the plain is damp sand", () => {

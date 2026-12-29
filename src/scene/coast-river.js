@@ -61,8 +61,6 @@ export const COAST_RIVER = Object.freeze({
   // How far the water dips between them, feet, and over how much of the course: no more than the falls' run has, for the
   // ground's own water beside it lies still and would stand through the skin.
   spill: Object.freeze([0.55, 0.9]),
-  // The share of it where the falls are seen from before, level with their lip.
-  faced: 0.35,
   // How dark the river turns behind the text.
   text: 0.9,
 });
@@ -89,8 +87,6 @@ export const COAST_SHELF = Object.freeze({
     high: Object.freeze([0.13, 0.32, 0.18]),
     balanced: Object.freeze([0.26, 0.6, 0.34]),
   }),
-  // Seen edge on, where the falls are seen from before: how many sizes smaller it is read, and over which feet off.
-  faced: Object.freeze([3, 25, 60]),
 });
 
 // The evening's light on that stone. sky, sun: the colour of what the open sky gives it and of what the low
@@ -331,8 +327,7 @@ export function coastRiverBox(riverPoint, from, shape = COAST_RIVER) {
 }
 
 // How far the water dips at a place of the world (x, z) as it leaves the ledge between the lip's blocks, feet, in the
-// shot that looks down on it, and a little of that where the falls are seen from before (`fallsFace`), whose lip is
-// else one ruled line: the same for all that is drawn there, the run, this skin and the falling sheet.
+// shot that looks down on it: the same for all that is drawn there, the run, this skin and the falling sheet.
 export function lipDipGlsl(riverPoint, shape = COAST_RIVER) {
   const [middle, across] = shape.slant,
     at = shape.start + middle,
@@ -341,8 +336,8 @@ export function lipDipGlsl(riverPoint, shape = COAST_RIVER) {
     [bx, bz] = riverPoint(at + 2),
     l = Math.hypot(bx - ax, bz - az),
     [dx, dz] = [(bx - ax) / l, (bz - az) / l];
-  return `uniform float coastClouds,fallsFace;
-float lipDip(vec2 p){float by=max(coastClouds,${f(shape.faced)}*fallsFace);if(by<=0.)return 0.;p-=${vec([x, z])};float a=dot(p,${vec([-dz, dx])});return by*${f(shape.spill[0])}*(1.-smoothstep(0.,${f(shape.spill[1])},dot(p,${vec([dx, dz])})-${f(across)}*a))*(.5+.3*sin(a*1.9+.6)+.2*sin(a*4.3+2.));}`;
+  return `uniform float coastClouds;
+float lipDip(vec2 p){if(coastClouds<=0.)return 0.;p-=${vec([x, z])};float a=dot(p,${vec([-dz, dx])});return coastClouds*${f(shape.spill[0])}*(1.-smoothstep(0.,${f(shape.spill[1])},dot(p,${vec([dx, dz])})-${f(across)}*a))*(.5+.3*sin(a*1.9+.6)+.2*sin(a*4.3+2.));}`;
 }
 export const coastRiverVertex = (level, dip) => `uniform float coastStudy,waterOn;
 ${dip}
@@ -426,7 +421,7 @@ export const coastShelfFragment = (
   shelf = COAST_SHELF,
 ) => `${pars}
 ${blocksPars(film)}uniform sampler2D waterRiver,waterSlabs,coastAlbedo,coastDetail;
-uniform float coastAlbedoOn,coastDetailOn,fallsFace;
+uniform float coastAlbedoOn,coastDetailOn;
 varying float vLift;
 varying vec3 vW,vN;
 varying vec4 vRiver;
@@ -434,8 +429,7 @@ ${riverPlace(shape)}
 ${landGlsl(shelf)}
 void main(){
 float b=slateBehindText(),l=length(vW-cameraPosition),day=smoothstep(.14,.18,seaKey.y);vec3 V=(vW-cameraPosition)/l;
-// Where the falls are seen from before it lies edge on, each pixel over many of its beds: read so much smaller there.
-vec3 own=slabLight(vW.xz,-.4+${f(shelf.faced[0])}*fallsFace*smoothstep(${f(shelf.faced[1])},${f(shelf.faced[2])},l));float slab=dot(own,vec3(.2126,.7152,.0722));own/=max(slab,1e-3);
+vec3 own=slabLight(vW.xz,-.4);float slab=dot(own,vec3(.2126,.7152,.0722));own/=max(slab,1e-3);
 float cloud=cloudBreak(vW.xz),light=slab,bedSun=1.,shown=1.,damp=0.,rag=.5*seaNoise(vW.xz/7.+2.)+.3*seaNoise(vW.xz/2.3+5.)+.2*seaNoise(vW.xz/.7+9.)-.5;
 shown-=smoothstep(${f(shelf.soil[0])},${f(shelf.soil[1])},vRiver.w+rag*${f(shelf.soil[2])});shown=smoothstep(.25,.75,shown+(seaNoise(vW.xz/.13)-.5)*.5*(1.-smoothstep(25.,70.,l)));
 if(vRiver.z>.5){vec2 at=vRiver.xy,uv=riverUv(at);vec4 bed=texture2D(waterRiver,uv,-.4);float z0=riverHeight(bed.b),side=abs(at.y);
