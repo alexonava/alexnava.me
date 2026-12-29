@@ -271,8 +271,8 @@ uniform sampler2D tPlumes, tFall, tLace;
 uniform float uTime, uLayer;
 varying vec4 vSheet; varying vec3 vOut; varying vec2 vThick; varying vec2 vOther;
 // The three falls of the tile (ropes, comets, plumes), each by the moment its own water left. The tile
-// sways along the lip in no whole number of its turns, so nothing comes back in its place.
-vec2 seat(float a, float left, float wide, float span) { return vec2((a + 1.1 * sin(left * .47) + .6 * sin(left * .173)) / wide, left / span); }
+// drifts and sways along the lip in no whole number of its turns, so nothing comes back in its place.
+vec2 seat(float a, float left, float wide, float span) { return vec2((a + .29 * left + 1.1 * sin(left * .47) + .6 * sin(left * .173)) / wide, left / span); }
 float bell(float a, float middle, float wide) { a = (a - middle) / wide; return exp(-a * a); }
 void main() {
   vec2 at = plane(), uv = pictureAt(at);
