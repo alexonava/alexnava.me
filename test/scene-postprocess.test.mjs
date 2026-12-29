@@ -1121,6 +1121,29 @@ test("the lens reads non-mipmapped frame targets at level zero before its per-pi
   pipeline.dispose();
 });
 
+test("the lens carries the edges' code from the first small page on, and a larger page's links without it", () => {
+  const renderer = createRendererMock();
+  renderer.getSize = (target) => target.set(300, 150);
+  const pipeline = createPostprocessPipeline(renderer, {}, {}, GRADING_ONLY, {
+      matchMedia: createMatchMedia(),
+    }),
+    { material } = pipeline.passes.vignetteGrain;
+  assert.equal(material.defines.SMALL_PAGE, undefined, "nor from the canvas's own first size");
+  pipeline.resize(1440, 900);
+  const { version } = material;
+  assert.equal(material.defines.SMALL_PAGE, undefined);
+  pipeline.resize(1440, 510);
+  assert.equal(material.version, version);
+  pipeline.resize(844, 390);
+  assert.equal(material.defines.SMALL_PAGE, 1);
+  assert.equal(material.version, version + 1);
+  pipeline.resize(1440, 900);
+  pipeline.resize(402, 874);
+  assert.equal(material.version, version + 1, "once");
+  assert.match(material.fragmentShader, /#ifdef SMALL_PAGE\s+#ifdef LENS_LOD0/);
+  pipeline.dispose();
+});
+
 test("explicit lens LOD is selected only with core or extension support", () => {
   for (const [webgl2, extension, expected] of [
     [true, false, 1],

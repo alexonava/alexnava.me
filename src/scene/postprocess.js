@@ -464,6 +464,8 @@ const LENS_REACH = Object.freeze({
 const BARS_COLOR = new Color(0.012, 0.014, 0.022);
 
 const lensNumber = (value) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
+// A page with a side under this many CSS pixels has its edges resolved in the lens (phoneEdge()).
+const SMALL_PAGE = 510;
 const lensVec3 = (values) => `vec3(${values.map(lensNumber).join(", ")})`;
 // The fringes come in over this span about the moon, in the star's radii.
 const LENS_MOON = [0.1, 1.5].map((past) => Number((MOON_LOOK.size + past).toFixed(3)));
@@ -698,10 +700,11 @@ vec4 lensSample(sampler2D map, vec2 uv) {
 // phoneRim: how much of an edge this pixel is, and the least and the greatest luma about it.
 vec3 phoneRim = vec3(0.0);
 vec4 phoneEdge(sampler2D map, vec2 uv, vec4 centre) {
+#ifdef SMALL_PAGE
 #ifdef LENS_LOD0
   // The phone is held upright (isUprightPhone(): 5 x height >= 7 x width; the texel is one over each).
   bool upright = 5.0*uCssTexel.x > 6.999*uCssTexel.y;
-  if (max(uCssTexel.x, uCssTexel.y) > 1.0 / 510.0) {
+  if (max(uCssTexel.x, uCssTexel.y) > 1.0 / ${lensNumber(SMALL_PAGE)}) {
     vec2 d = uCssTexel * 0.43;
     vec4 a = lensSample(map, uv + d), b = lensSample(map, uv - d);
     vec4 c = lensSample(map, uv + vec2(d.x, -d.y)), e = lensSample(map, uv - vec2(d.x, -d.y));
@@ -734,6 +737,7 @@ vec4 phoneEdge(sampler2D map, vec2 uv, vec4 centre) {
     else centre.rgb = mix(centre.rgb, mean, 0.70*soft);
 #endif
   }
+#endif
 #endif
   return centre;
 }
@@ -1197,6 +1201,15 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
     renderer.extensions?.has?.("EXT_shader_texture_lod") === true
   )
     vignetteGrainPass.material.defines.LENS_LOD0 = 1;
+  // The edges' code comes with the first page under SMALL_PAGE pixels either way: a driver takes some
+  // tens of milliseconds more to link it, which a larger page's opening need not wait for. (The page's
+  // own size comes with the first resize(), before anything links: until then the canvas has its default.)
+  const smallPage = (width, height) => {
+    const { material } = vignetteGrainPass;
+    if (material.defines.SMALL_PAGE || !(Math.min(width, height) < SMALL_PAGE)) return;
+    material.defines.SMALL_PAGE = 1;
+    material.needsUpdate = true;
+  };
   // The lean path keeps the plain grain: the soft specks cost its GPU a quarter of a millisecond more.
   if (options.lean ?? qualityProfile?.lean) vignetteGrainPass.material.defines.LEAN_GRAIN = 1;
   const matchMedia = options.matchMedia || globalThis.window?.matchMedia?.bind(globalThis.window);
@@ -1704,6 +1717,9 @@ export function createPostprocessPipeline(renderer, scene, camera, qualityProfil
       applyProfile(currentProfile);
       applySamples(currentProfile);
     },
-    resize,
+    resize(width, height) {
+      smallPage(width, height);
+      resize(width, height);
+    },
   };
 }
